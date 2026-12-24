@@ -254,6 +254,12 @@ private val LocalSectionLeftExit = androidx.compose.runtime.compositionLocalOf<(
 /** TV: a section shown behind the first level does not take focus until Right enters it. */
 private val LocalSectionAutoFocus = androidx.compose.runtime.compositionLocalOf { true }
 
+/** TV: the one top-level folded group open in a section (accordion); null on phones. */
+private val LocalFoldedOpen = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<String?>?> { null }
+
+/** How deep a [Folded] group sits inside another one; nested groups keep their own open state. */
+private val LocalFoldedDepth = androidx.compose.runtime.compositionLocalOf { 0 }
+
 @Composable
 private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     var section by remember { mutableStateOf(SettingsMemory.section) }
@@ -333,12 +339,13 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                         LocalSectionLeftExit provides { returnFromSecond() },
                         LocalSectionAutoFocus provides inSecond,
                     ) {
-                        SectionContent(open) {
+                        // A fresh section starts with every folded group hidden.
+                        androidx.compose.runtime.key(open) { SectionContent(open) {
                             section = it
                             SettingsMemory.section = it
                             expanded = it
                             inSecond = true
-                        }
+                        } }
                     }
                 }
             }
@@ -1004,9 +1011,11 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
     val panel = if (Tokens.IsTv) Color(0xFF303239) else Tokens.Surface
     val line = if (Tokens.IsTv) Color(0xFF24262B) else Tokens.Background
     val top = LocalSectionTop.current
+    val foldedOpen = remember { mutableStateOf<String?>(null) }
     androidx.compose.runtime.CompositionLocalProvider(
         app.tiviate.ui.components.LocalRowIcon provides ::settingIcon,
         app.tiviate.ui.components.LocalRowLeft provides LocalSectionsFocus.current,
+        LocalFoldedOpen provides if (Tokens.IsTv) foldedOpen else null,
     ) { Layout(
         { top?.invoke(); content() },
         Modifier.fillMaxSize().focusRequester(firstRow).tvFocusTrap(leftExit)
@@ -2040,8 +2049,9 @@ private fun PlayerSection() {
     SectionColumn {
         if (Tokens.IsTv) {
             // TV player page, as in the viewer's screenshot: channel list / info panel /
-            // black on switch. History/current channel, the button hide switches, clock and
-            // panel timeout live under Appearance now.
+            // black on switch, every group folded until opened. The clock lives inside the
+            // info panel group; history, the button hide switches and panel timeout stay
+            // under Appearance.
             Heading(t("Player"))
             Folded(t("Channel list"), "setting_player_channel_list") {
                 ToggleRow(t("Channel list with a small video window"), settings.listPreview, { update { it.copy(listPreview = !it.listPreview) } }, tag = "setting_player_list_preview")
@@ -2058,6 +2068,12 @@ private fun PlayerSection() {
                 ToggleRow(t("Show video and sound details"), settings.showStreamBadges, { update { it.copy(showStreamBadges = !it.showStreamBadges) } }, tag = "setting_player_stream_badges")
                 ToggleRow(t("Show playlist and group name in the info bar"), settings.showPlaylistAndGroup, { update { it.copy(showPlaylistAndGroup = !it.showPlaylistAndGroup) } }, tag = "setting_player_show_source")
                 ValueRow(t("Info bar stays for"), "${settings.bannerTimeoutMs / 1000} s", "setting_player_banner_timeout") { update { it.copy(bannerTimeoutMs = nextBanner(it.bannerTimeoutMs)) } }
+                ToggleRow(t("Clock"), settings.showClock, { update { it.copy(showClock = !it.showClock) } }, tag = "setting_appearance_clock", caption = if (settings.showClock) t("On") else t("Off"))
+                ValueRow(t("Clock size"), settings.clockSize.label, "setting_clock_size") { update { it.copy(clockSize = app.tiviate.data.ClockSize.entries.after(it.clockSize)) } }
+                ValueRow(t("Clock format"), settings.clockFormat.label, "setting_clock_format") { update { it.copy(clockFormat = app.tiviate.data.ClockFormat.entries.after(it.clockFormat)) } }
+                ValueRow(t("Clock background"), settings.clockBackground.label, "setting_clock_background") { update { it.copy(clockBackground = app.tiviate.data.ClockBackground.entries.after(it.clockBackground)) } }
+                ToggleRow(t("Show the date"), settings.clockShowDate, { update { it.copy(clockShowDate = !it.clockShowDate) } }, tag = "setting_clock_date")
+                ValueRow(t("Clock on the video"), settings.clockCorner.label, "setting_clock_corner") { update { it.copy(clockCorner = app.tiviate.data.ClockCorner.entries.after(it.clockCorner)) } }
             }
             ToggleRow(t("Black screen while switching channels"), settings.blackOnSwitch, { update { it.copy(blackOnSwitch = !it.blackOnSwitch) } }, tag = "setting_player_black")
         }
@@ -2258,17 +2274,56 @@ private fun PlayerSection() {
     }
 }
 
-/** A group of options folded away until opened (discussion #83: the rarely needed ones out of the way). */
+/**
+ * A group of options folded away until opened (discussion #83: the rarely needed ones out of the way).
+ * TV: every group starts hidden, one top-level group opens at a time, OK on its header opens or
+ * closes it, Left from its rows returns to the header and Left there (or Back anywhere inside)
+ * folds it again. Phones keep the old saved open state.
+ */
 @Composable
 private fun Folded(title: String, tag: String, content: @Composable () -> Unit) {
-    var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    FocusSurface(onClick = { open = !open }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 56.dp).testTag(tag), container = Color.Transparent, shape = Tokens.RowShape) {
+    val shared = LocalFoldedOpen.current
+    val depth = LocalFoldedDepth.current
+    val savedOpen = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val localOpen = remember { mutableStateOf(false) }
+    val useShared = Tokens.IsTv && shared != null && depth == 0
+    val open = when {
+        useShared -> shared!!.value == tag
+        Tokens.IsTv -> localOpen.value
+        else -> savedOpen.value
+    }
+    fun setOpen(value: Boolean) {
+        when {
+            useShared -> shared!!.value = if (value) tag else null
+            Tokens.IsTv -> localOpen.value = value
+            else -> savedOpen.value = value
+        }
+    }
+    val header = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    val inSecond = LocalSectionAutoFocus.current
+    androidx.activity.compose.BackHandler(enabled = Tokens.IsTv && open && inSecond) {
+        setOpen(false)
+        scope.launch { focusSoon(header) }
+    }
+    FocusSurface(
+        onClick = { setOpen(!open) },
+        modifier = Modifier.focusRequester(header).leftTo(app.tiviate.ui.components.LocalRowLeft.current)
+            .onPreviewKeyEvent { e ->
+                if (Tokens.IsTv && open && e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft) { setOpen(false); true } else false
+            }
+            .fillMaxWidth().padding(top = 8.dp).heightIn(min = 56.dp).testTag(tag),
+        container = Color.Transparent, shape = Tokens.RowShape,
+    ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, modifier = Modifier.weight(1f), style = TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
             Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = Tokens.TextSecondary)
         }
     }
-    if (open) content()
+    if (open) androidx.compose.runtime.CompositionLocalProvider(
+        app.tiviate.ui.components.LocalRowLeft provides if (Tokens.IsTv) header else app.tiviate.ui.components.LocalRowLeft.current,
+        LocalFoldedDepth provides depth + 1,
+    ) { content() }
 }
 
 private fun nextPreset(p: BufferPreset) = BufferPreset.entries[(p.ordinal + 1) % BufferPreset.entries.size]
@@ -2284,7 +2339,7 @@ private fun AppIconPicker() {
             val selected = c == picked
             FocusSurface(
                 onClick = { app.tiviate.AppIcons.choose(context, c); picked = c },
-                modifier = Modifier.testTag("app_icon_${c.key}")
+                modifier = Modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).testTag("app_icon_${c.key}")
                     .then(if (selected) Modifier.border(1.5.dp, Tokens.Cyan, Tokens.SmallShape) else Modifier),
                 container = if (selected) Tokens.Selected else Tokens.Surface,
                 shape = Tokens.SmallShape,
@@ -2415,7 +2470,7 @@ private fun AppearanceSection() {
         val seconds = settings.bannerTimeoutMs / 1000
         ValueRow(t("Info bar stays for"), "$seconds s", "setting_banner_timeout") { update { it.copy(bannerTimeoutMs = nextBanner(it.bannerTimeoutMs)) } }
         if (Tokens.IsTv) {
-            Heading(t("Bottom menu"))
+            Folded(t("Bottom menu"), "setting_bottom_menu_group") {
             // 100% is twice the old compact size; each press steps down to 50% (that old size), then back to 100%.
             ValueRow(t("Bottom menu size"), "${settings.bottomMenuScalePercent} %", "setting_bottom_menu_scale") {
                 update { it.copy(bottomMenuScalePercent = app.tiviate.data.BOTTOM_MENU_SCALE_STEPS.after(it.bottomMenuScalePercent)) }
@@ -2445,14 +2500,18 @@ private fun AppearanceSection() {
                 "setting_player_panel_timeout",
                 caption = t("The info box and bottom menu close by themselves after this many idle seconds."),
             ) { update { it.copy(panelTimeoutSec = listOf(5, 10, 20, 30, 0).after(it.panelTimeoutSec)) } }
+            }
         }
-        ToggleRow(if (Tokens.IsTv) t("Clock") else t("Show clock"), settings.showClock, { update { it.copy(showClock = !it.showClock) } }, tag = "setting_appearance_clock", caption = if (Tokens.IsTv) (if (settings.showClock) t("On") else t("Off")) else null)
+        // TV: the clock moved into Playback → Player → Info panel; phones keep it here.
+        if (!Tokens.IsTv) {
+        ToggleRow(t("Show clock"), settings.showClock, { update { it.copy(showClock = !it.showClock) } }, tag = "setting_appearance_clock")
         Folded(t("Clock"), "setting_clock_group") {
             ValueRow(t("Clock size"), settings.clockSize.label, "setting_clock_size") { update { it.copy(clockSize = app.tiviate.data.ClockSize.entries.after(it.clockSize)) } }
             if (Tokens.IsTv) ValueRow(t("Clock format"), settings.clockFormat.label, "setting_clock_format") { update { it.copy(clockFormat = app.tiviate.data.ClockFormat.entries.after(it.clockFormat)) } }
             if (Tokens.IsTv) ValueRow(t("Clock background"), settings.clockBackground.label, "setting_clock_background") { update { it.copy(clockBackground = app.tiviate.data.ClockBackground.entries.after(it.clockBackground)) } }
             ToggleRow(t("Show the date"), settings.clockShowDate, { update { it.copy(clockShowDate = !it.clockShowDate) } }, tag = "setting_clock_date")
             ValueRow(t("Clock on the video"), settings.clockCorner.label, "setting_clock_corner") { update { it.copy(clockCorner = app.tiviate.data.ClockCorner.entries.after(it.clockCorner)) } }
+        }
         }
         // The Play build has its own single icon (TVphile's); the picker's choices are Tiviate's.
         if (!BuildConfig.PLAY) {
