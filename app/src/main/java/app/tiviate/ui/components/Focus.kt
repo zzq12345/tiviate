@@ -61,7 +61,7 @@ fun FocusSurface(
         // The remote's long press is handled by [OkPress], which never lets the TV Surface see a held OK; passing it
         // here keeps the long-click action for TalkBack and Switch Access.
         onLongClick = onLongClick,
-        modifier = modifier.then(chainEntry).onPreviewKeyEvent { ok.consume(it.nativeKeyEvent, longClick) }.then(if (Tokens.IsTv) Modifier else Modifier.pointerInput(Unit) {
+        modifier = modifier.then(chainEntry).onPreviewKeyEvent { ok.consume(it.nativeKeyEvent, longClick) }.pointerInput(Unit) {
             detectTapGestures(
                 onTap = { haptics.performHapticFeedback(HapticFeedbackType.VirtualKey); click() },
                 onLongPress = {
@@ -69,7 +69,7 @@ fun FocusSurface(
                     longClick?.invoke() ?: click()
                 },
             )
-        }),
+        },
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = container,
