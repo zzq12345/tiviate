@@ -13,7 +13,6 @@ import app.tiviate.data.db.TiviateDatabase
 import app.tiviate.data.tvheadend.TvheadendClient
 import java.io.InputStream
 import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okio.buffer
@@ -52,7 +51,7 @@ class PlaylistSyncer(
         .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
         .build()
 
-    suspend fun sync(playlistId: Long, onProgress: (Int) -> Unit = {}): PlaylistSyncResult = withContext(Dispatchers.IO) {
+    suspend fun sync(playlistId: Long, onProgress: (Int) -> Unit = {}): PlaylistSyncResult = withContext(BackgroundSync.dispatcher) {
         val playlist = db.playlists().get(playlistId) ?: throw SyncException("Playlist not found")
         val stamp = clock()
         // What to load: Live TV off (a films-only account) keeps no channels and asks for none.
@@ -77,7 +76,7 @@ class PlaylistSyncer(
                 PlaylistType.STALKER -> syncStalker(playlist, writer)
                 PlaylistType.TVHEADEND -> syncTvheadend(playlist, writer)
             }
-            writer.flush()
+            writer.flush(force = true)
             // Deleted while it loaded (GitHub #90: Delete no longer waits for a load that hangs): leave nothing behind.
             if (db.playlists().get(playlist.id) == null) {
                 db.channels().deleteAll(playlist.id)
@@ -370,6 +369,7 @@ class PlaylistSyncer(
         var hideSeparators = false
         var count = 0
             private set
+        private var lastProgressAt = 0L
 
         /** Keeps the playlist's own name, shows the cleaned one, and dates new channels. */
         fun add(row: ChannelEntity) {
@@ -386,16 +386,23 @@ class PlaylistSyncer(
             return this
         }
 
-        fun flush() {
-            if (buffer.isEmpty()) return
+        fun flush(force: Boolean = false) {
+            if (buffer.isEmpty()) { if (force) onProgress(count); return }
             db.channels().upsertBlocking(playlistId, ArrayList(buffer))
             buffer.clear()
-            onProgress(count)
+            // Progress at most four times a second, and a breath between batches: writing a big
+            // playlist at full tilt starved the remote on low-end boxes (startup auto-update).
+            val nowMs = System.currentTimeMillis()
+            if (force || nowMs - lastProgressAt >= 250) {
+                lastProgressAt = nowMs
+                onProgress(count)
+            }
+            Thread.sleep(5)
         }
     }
 
     private companion object {
-        const val BATCH = 500
+        const val BATCH = 1000
         /** The "#k" StableKeyAssigner gives the k-th row of the same channel (compiled once: lists run to 100,000 rows). */
         val REPEAT_SUFFIX = Regex("""#\d+$""")
     }

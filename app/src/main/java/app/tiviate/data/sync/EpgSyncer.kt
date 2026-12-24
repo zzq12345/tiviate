@@ -13,12 +13,22 @@ import app.tiviate.data.db.EpgSourceEntity
 import app.tiviate.data.db.PlaylistEntity
 import app.tiviate.data.db.ProgrammeEntity
 import app.tiviate.data.db.TiviateDatabase
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import app.tiviate.data.tvheadend.TvheadendClient
 import okhttp3.OkHttpClient
@@ -65,7 +75,7 @@ class EpgSyncer(
      * the channels that playlist uses; a shared (MANUAL) source keeps the channels of every enabled
      * playlist, so refreshing one playlist never drops another playlist's guide.
      */
-    suspend fun syncPlaylists(playlistIds: List<Long>, onProgress: (Int) -> Unit = {}): EpgSyncResult = withContext(Dispatchers.IO) {
+    suspend fun syncPlaylists(playlistIds: List<Long>, onProgress: (Int) -> Unit = {}): EpgSyncResult = withContext(BackgroundSync.dispatcher) {
         progress.value = GuideProgress(null, 0)
         try { syncAll(playlistIds, onProgress) } finally { progress.value = null }
     }
@@ -87,37 +97,101 @@ class EpgSyncer(
         val archiveMs = maxOf(pastMs, (everyPlaylist.maxOfOrNull { db.channels().archiveDays(it).first() } ?: 0).coerceAtMost(14) * DAY)
         var shared: WantedChannels? = null
 
+        // Downloads run up to three at a time (links across all sources share the three slots) into
+        // temp files, while parsing and database writes stay serial on this background thread: the
+        // network waits overlap, but a low-end box never parses three guides at once. At most three
+        // downloaded sources wait for the parser, so temp files stay bounded however many sources there are.
+        val jobs = sources.mapIndexed { index, source ->
+            val owner = playlists.firstOrNull { source.origin == EpgOrigin.AUTO && it.id == source.playlistId }
+            val wanted = if (owner != null) wantedFor(listOf(owner.id)) else shared ?: wantedFor(everyPlaylist).also { shared = it }
+            SourceJob(index, source, owner, wanted)
+        }
         var total = 0
         var ok = 0
         var failed = 0
-        for (source in sources) {
-            val owner = playlists.firstOrNull { source.origin == EpgOrigin.AUTO && it.id == source.playlistId }
-            val wanted = if (owner != null) wantedFor(listOf(owner.id)) else shared ?: wantedFor(everyPlaylist).also { shared = it }
-            try {
-                val base = total
-                total += syncSource(source, owner, wanted, pastMs, archiveMs) { n ->
-                    onProgress(base + n)
-                    progress.update { it?.copy(programmes = base + n) }
+        val changed = HashSet<Long>()
+        if (jobs.isNotEmpty()) coroutineScope {
+            val downloads = Semaphore(DOWNLOAD_THREADS)
+            val inFlight = Semaphore(DOWNLOAD_THREADS)
+            val ready = Channel<Downloaded>(Channel.UNLIMITED)
+            val tracker = DownloadProgress(jobs.size)
+            val producers = jobs.map { job ->
+                launch(Dispatchers.IO) {
+                    var acquired = false
+                    var handedOff = false
+                    var bundle: Downloaded? = null
+                    try {
+                        inFlight.acquire()
+                        acquired = true
+                        bundle = downloadSource(job, downloads, tracker)
+                        ready.send(bundle)
+                        handedOff = true
+                    } catch (e: CancellationException) {
+                        bundle?.deleteFiles()
+                        if (acquired && !handedOff) inFlight.release()
+                        throw e
+                    } catch (e: Exception) {
+                        // downloadSource already turns link failures into a bundle; anything else is this source's failure.
+                        val failedBundle = bundle ?: Downloaded(job, emptyList(), emptyList(), e)
+                        ready.send(failedBundle)
+                        handedOff = true
+                    }
                 }
-                ok++
-                app.tiviate.data.EventLog.note("Guide", "source ${source.id} (${source.origin}): ${total - base} programmes")
-            } catch (e: CancellationException) {
-                withContext(NonCancellable) { discardNextGeneration(source.id) }
-                throw e
-            } catch (e: Exception) {
-                failed++
-                app.tiviate.data.EventLog.note("Guide", "source ${source.id} (${source.origin}) failed: ${e.message ?: e.javaClass.simpleName}")
-                discardNextGeneration(source.id)
-                db.epg().source(source.id)?.let { db.epg().updateSource(it.copy(lastError = e.message ?: e.javaClass.simpleName)) }
+            }
+            try {
+                repeat(jobs.size) {
+                    val bundle = ready.receive()
+                    try {
+                        val base = total
+                        val result = parseSource(bundle, pastMs, archiveMs) { n ->
+                            onProgress(base + n)
+                            progress.update { it?.copy(programmes = base + n) }
+                        }
+                        total += result.programmes
+                        if (result.changed) changed += bundle.job.source.id
+                        ok++
+                        app.tiviate.data.EventLog.note("Guide", "source ${bundle.job.source.id} (${bundle.job.source.origin}): ${result.programmes} programmes")
+                    } catch (e: CancellationException) {
+                        withContext(NonCancellable) { discardNextGeneration(bundle.job.source.id) }
+                        throw e
+                    } catch (e: Exception) {
+                        failed++
+                        app.tiviate.data.EventLog.note("Guide", "source ${bundle.job.source.id} (${bundle.job.source.origin}) failed: ${e.message ?: e.javaClass.simpleName}")
+                        discardNextGeneration(bundle.job.source.id)
+                        db.epg().source(bundle.job.source.id)?.let { db.epg().updateSource(it.copy(lastError = e.message ?: e.javaClass.simpleName)) }
+                    } finally {
+                        bundle.deleteFiles()
+                        inFlight.release()
+                    }
+                }
+            } finally {
+                producers.forEach { it.cancel() }
+                // Bundles downloaded but never parsed (cancellation): their files go too.
+                while (true) {
+                    val left = ready.tryReceive().getOrNull() ?: break
+                    left.deleteFiles()
+                }
             }
         }
-        val relinked = if (shared != null) everyPlaylist else playlists.map { it.id }
-        val loose = looseMatch()
-        val idOnly = idOnlyMatch()
-        relinked.forEach { EpgLinker(db, clock, loose, idOnly).relink(it) }
-        db.epg().deleteEndedBefore(clock() - pastMs, clock() - archiveMs)
+        // Incremental: relinking rescans every channel against every guide channel. Only playlists
+        // whose guide actually changed (channel list or which channels have programmes) are relinked;
+        // a refresh that brought the same guide leaves links and the guide display untouched.
+        val allRelinked = if (shared != null) everyPlaylist else playlists.map { it.id }
+        val changedManual = jobs.any { it.source.id in changed && it.source.origin != EpgOrigin.AUTO }
+        val relinked = when {
+            changed.isEmpty() -> emptyList()
+            changedManual -> allRelinked
+            else -> jobs.filter { it.source.id in changed }.mapNotNull { it.owner?.id }.distinct()
+        }
+        if (relinked.isNotEmpty()) {
+            val loose = looseMatch()
+            val idOnly = idOnlyMatch()
+            relinked.forEach { EpgLinker(db, clock, loose, idOnly).relink(it) }
+        }
+        if (ok > 0) db.epg().deleteEndedBefore(clock() - pastMs, clock() - archiveMs)
         // Discussion #50: a refresh writes the whole guide again; the database's write-ahead log stays that big unless cut back.
-        runCatching { db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").close() }
+        // PASSIVE, not TRUNCATE: truncating waits for every reader and stalls the UI on a big guide.
+        runCatching { db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(PASSIVE)").close() }
         return EpgSyncResult(total, ok, failed)
     }
 
@@ -147,15 +221,32 @@ class EpgSyncer(
         }
     }
 
-    /** Counts what is read of a guide file of [size] bytes (the packed size for .gz), for [progress]; unknown size: no percent. */
-    private fun counted(input: java.io.InputStream, size: Long): java.io.InputStream = if (size <= 0) input else object : java.io.FilterInputStream(input) {
-        private var read = 0L
-        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { n ->
-            if (n > 0) {
-                read += n
-                val percent = (read * 100 / size).toInt().coerceAtMost(100)
-                if (progress.value?.percent != percent) progress.update { it?.copy(percent = percent) }
-            }
+    /** One source to refresh, with the channels it should keep. */
+    private class SourceJob(val index: Int, val source: EpgSourceEntity, val owner: PlaylistEntity?, val wanted: WantedChannels)
+
+    /** A source's guide links downloaded to temp files ([files] aligns with [links]; null = portal link or a failed link). */
+    private class Downloaded(val job: SourceJob, val links: List<String>, val files: List<File?>, val failure: Exception?) {
+        fun deleteFiles() { files.forEach { it?.delete() } }
+    }
+
+    private data class ParsedSource(val programmes: Int, val changed: Boolean)
+
+    /** Overall download percent across sources; null once every download is in (the programme count shows then). */
+    private inner class DownloadProgress(private val total: Int) {
+        private val fractions = DoubleArray(total)
+        private var finished = 0
+        @Synchronized fun set(index: Int, fraction: Double) {
+            fractions[index] = fraction.coerceIn(0.0, 1.0)
+            publish()
+        }
+        @Synchronized fun finish(index: Int) {
+            fractions[index] = 1.0
+            finished++
+            publish()
+        }
+        private fun publish() {
+            val percent = if (finished >= total) null else (fractions.sum() / total * 100).toInt().coerceIn(0, 100)
+            if (progress.value?.percent != percent) progress.update { it?.copy(percent = percent) }
         }
     }
 
@@ -165,57 +256,142 @@ class EpgSyncer(
      */
     private val guideHttp: OkHttpClient by lazy { http.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build() }
 
-    private suspend fun syncSource(source: EpgSourceEntity, owner: PlaylistEntity?, wanted: WantedChannels, pastMs: Long, archiveMs: Long, onProgress: (Int) -> Unit): Int {
+    /**
+     * Downloads every link of one source to a temp file. Link downloads across all sources share the
+     * [downloads] slots (three at a time); a link that fails doesn't stop the source's other links,
+     * and one source failing never cancels the others.
+     */
+    private suspend fun downloadSource(job: SourceJob, downloads: Semaphore, tracker: DownloadProgress): Downloaded {
+        val source = job.source
+        // A playlist may list several guide links (comma-separated): each is read, one that fails doesn't stop the rest.
+        val links = source.url.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val fractions = DoubleArray(links.size)
+        fun report(i: Int, fraction: Double) {
+            synchronized(fractions) {
+                fractions[i] = fraction
+                tracker.set(job.index, if (fractions.isEmpty()) 1.0 else fractions.average())
+            }
+        }
+        try {
+            val results = coroutineScope {
+                links.mapIndexed { i, link ->
+                    async(Dispatchers.IO) {
+                        if (link.startsWith(PORTAL_GUIDE)) {
+                            report(i, 1.0)
+                            return@async null to null
+                        }
+                        downloads.withPermit {
+                            var file: File? = null
+                            try {
+                                // A Tvheadend server's guide wants its login (Digest by default), answered only to that server
+                                // itself; every other guide link is fetched as it always was.
+                                val fetchHttp = job.owner?.takeIf { it.type == app.tiviate.data.db.PlaylistType.TVHEADEND && !it.url.isNullOrBlank() }
+                                    ?.let { TvheadendClient(guideHttp, it.url!!, it.xtreamUser.orEmpty(), it.xtreamPass.orEmpty()).httpFor(link) }
+                                    ?: guideHttp
+                                file = File.createTempFile("epg-", ".xml")
+                                atBackgroundPriority {
+                                    fetchHttp.getOrThrow(link, job.owner?.userAgent, "Guide").use { response ->
+                                        val size = response.body.contentLength()
+                                        response.body.byteStream().use { input ->
+                                            FileOutputStream(file).use { out ->
+                                                val buffer = ByteArray(64 * 1024)
+                                                var read = 0L
+                                                while (true) {
+                                                    val n = input.read(buffer)
+                                                    if (n < 0) break
+                                                    out.write(buffer, 0, n)
+                                                    read += n
+                                                    if (size > 0) report(i, read.toDouble() / size)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                report(i, 1.0)
+                                file to null
+                            } catch (e: CancellationException) {
+                                file?.delete()
+                                throw e
+                            } catch (e: Exception) {
+                                file?.delete()
+                                report(i, 1.0)
+                                null to e
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+            val failure = results.firstNotNullOfOrNull { it.second }
+            return Downloaded(job, links, results.map { it.first }, failure)
+        } finally {
+            tracker.finish(job.index)
+        }
+    }
+
+    /** Parses one downloaded source and swaps it in. Serial (one source at a time) on the background sync thread. */
+    private suspend fun parseSource(bundle: Downloaded, pastMs: Long, archiveMs: Long, onProgress: (Int) -> Unit): ParsedSource {
+        val job = bundle.job
+        val source = job.source
+        // Every link failed (or the only one did): nothing was written, the old guide stays.
+        if (bundle.failure != null && bundle.files.all { it == null } && bundle.links.none { it.startsWith(PORTAL_GUIDE) }) throw bundle.failure
         val generation = source.activeGeneration + 1
         db.epg().deleteGeneration(source.id, generation)
         val now = clock()
         // Channels assigned to this guide by hand are always wanted, even when no name or tvg-id matches.
         val assigned = db.channels().overridesForSource(source.id).map { it.substringAfter(':') }.toSet()
-        val handler = Writer(source, generation, wanted, onProgress, assigned, descriptions(), channelOffsets())
-        // A playlist may list several guide links (comma-separated): each is read, one that fails doesn't stop the rest.
-        val links = source.url.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        var failure: Exception? = null
+        val handler = Writer(source, generation, job.wanted, onProgress, assigned, descriptions(), channelOffsets())
         // GitHub #130 (TCL, Android 9): a 580,000-programme guide read at the screen's own priority made garbage faster than
         // the collector freed it, and the UI thread waited on it: the remote stopped answering until the guide was in.
-        val tid = android.os.Process.myTid()
-        val priority = android.os.Process.getThreadPriority(tid)
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-        try { for (link in links) {
+        // This thread is already background priority (BackgroundSync); keep it so however it was reached.
+        var failure = bundle.failure
+        for ((i, link) in bundle.links.withIndex()) {
+            val file = bundle.files.getOrNull(i)
             try {
-                if (link.startsWith(PORTAL_GUIDE)) { portalGuide(link, handler); handler.linkDone(); continue }
-                // A Tvheadend server's guide wants its login (Digest by default), answered only to that server
-                // itself; every other guide link is fetched as it always was.
-                val fetchHttp = owner?.takeIf { it.type == app.tiviate.data.db.PlaylistType.TVHEADEND && !it.url.isNullOrBlank() }
-                    ?.let { TvheadendClient(guideHttp, it.url!!, it.xtreamUser.orEmpty(), it.xtreamPass.orEmpty()).httpFor(link) }
-                    ?: guideHttp
-                fetchHttp.getOrThrow(link, owner?.userAgent, "Guide").use { response ->
-                    XmltvParser(newPullParser, windowStartMs = now - archiveMs, windowEndMs = now + futureMs)
-                        .parse(Decompress.wrap(counted(response.body.byteStream(), response.body.contentLength())), handler)
+                when {
+                    link.startsWith(PORTAL_GUIDE) -> portalGuide(link, handler)
+                    file != null -> atBackgroundPriority {
+                        FileInputStream(file).use { input ->
+                            XmltvParser(newPullParser, windowStartMs = now - archiveMs, windowEndMs = now + futureMs)
+                                .parse(Decompress.wrap(input), handler)
+                        }
+                    }
+                    else -> continue // a link that failed to download keeps its channels' programmes (keepMissing below)
                 }
-                handler.linkDone()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (links.size == 1) throw e
+                // One bad link doesn't stop the rest; a single-link source fails as a whole.
+                if (bundle.links.size == 1) throw e
                 failure = e
+                continue
             }
-        } } finally {
-            android.os.Process.setThreadPriority(tid, priority)
+            handler.linkDone()
         }
-        handler.flush()
+        handler.flush(force = true)
         // Its playlist was deleted while the guide loaded (GitHub #90): what was written goes too.
         if (db.epg().source(source.id) == null) {
             db.epg().deleteProgrammes(source.id)
             db.epg().deleteChannels(source.id)
-            return 0
+            return ParsedSource(0, changed = false)
         }
         if (handler.channels.isEmpty()) throw failure ?: SyncException("Guide has no channels — is this an XMLTV file?")
 
+        // Incremental: an unchanged channel list is not rewritten (no database invalidation, no
+        // relink), and a guide whose channels and programme-bearing channels are the same as last
+        // time does not make every playlist relink against it.
+        val existingChannels = db.epg().channels(source.id)
+        val channelsChanged = existingChannels.toSet() != handler.channels.toSet()
+        val refsChanged = failure == null &&
+            db.epg().refsWithProgrammesForSource(source.id).toSet() != handler.refsWithProgrammes
         // A link that failed this time keeps its guide channels (so channels stay linked) and their programmes.
-        if (failure == null) db.epg().replaceChannels(source.id, handler.channels) else handler.channels.chunked(500).forEach { db.epg().insertChannels(it) }
+        if (failure == null) {
+            if (channelsChanged) db.epg().replaceChannels(source.id, handler.channels)
+        } else {
+            handler.channels.chunked(500).forEach { db.epg().insertChannels(it) }
+        }
         db.epg().swapGeneration(source.id, generation, now, now - pastMs, now - archiveMs, keepMissing = failure != null)
         db.epg().source(source.id)?.let { db.epg().updateSource(it.copy(lastSyncAt = now, lastError = null)) }
-        return handler.count
+        return ParsedSource(handler.count, changed = channelsChanged || refsChanged || failure != null)
     }
 
     /**
@@ -261,6 +437,9 @@ class EpgSyncer(
         private fun canon(id: String) = spelling.getOrPut(id.lowercase()) { id }
         private val buffer = ArrayList<ProgrammeEntity>(BATCH)
         private val offsetMs = source.timeOffsetMin * 60_000L
+        /** Guide channels that got programmes this refresh, to tell whether relinking is needed at all. */
+        val refsWithProgrammes = HashSet<String>()
+        private var lastProgressAt = 0L
         var count = 0
             private set
 
@@ -292,6 +471,7 @@ class EpgSyncer(
                 generation = generation,
                 isNew = p.isNew,
             )
+            refsWithProgrammes += ref
             count++
             if (buffer.size >= BATCH) flush()
         }
@@ -301,12 +481,17 @@ class EpgSyncer(
             filling.clear()
         }
 
-        fun flush() {
+        fun flush(force: Boolean = false) {
             if (buffer.isEmpty()) return
             db.epg().insertProgrammesBlocking(buffer)
             buffer.clear()
-            onProgress(count)
-            Thread.sleep(BATCH_PAUSE_MS) // the collector catches up between batches (#130): ~12 s over 580,000 programmes
+            // Progress at most four times a second: every batch recomposed Settings on the UI thread.
+            val nowMs = System.currentTimeMillis()
+            if (force || nowMs - lastProgressAt >= 250) {
+                lastProgressAt = nowMs
+                onProgress(count)
+            }
+            Thread.sleep(BATCH_PAUSE_MS) // the collector catches up between batches (#130)
         }
     }
 
@@ -336,8 +521,10 @@ class EpgSyncer(
         const val PORTAL_GUIDE = "stalker-guide:"
         // shortcut: two days ahead, as Kodi's add-on asks a day at a time (more can run a portal out of memory); more if asked.
         private const val PORTAL_GUIDE_HOURS = 48
-        private const val BATCH = 500
-        private const val BATCH_PAUSE_MS = 10L
+        /** Guide links downloaded at once, across all sources; parsing/writing stays serial. */
+        private const val DOWNLOAD_THREADS = 3
+        private const val BATCH = 1000
+        private const val BATCH_PAUSE_MS = 8L
         /** The guide's error while the device's clock isn't set (Settings shows it translated). */
         const val CLOCK_WRONG = "This device's date is wrong, so the guide wasn't updated. Set the date and time in the device's settings."
         // shortcut: a fixed date before this release; a clock earlier than it is unset. Move it on in a later release if needed.

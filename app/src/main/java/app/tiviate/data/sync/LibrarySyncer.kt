@@ -12,7 +12,6 @@ import app.tiviate.data.db.SeriesEntity
 import app.tiviate.data.db.TiviateDatabase
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -40,7 +39,7 @@ class LibrarySyncer(
      * Returns how many films and series were loaded (0 for playlists without an Xtream login). Films and series load on their own:
      * one failing keeps that list as it was and still loads the other; it then throws the first failure.
      */
-    suspend fun sync(playlistId: Long): Int = withContext(Dispatchers.IO) {
+    suspend fun sync(playlistId: Long): Int = withContext(BackgroundSync.dispatcher) {
         val p = db.playlists().get(playlistId) ?: return@withContext 0
         if (p.type == app.tiviate.data.db.PlaylistType.STALKER) return@withContext syncPortal(p).also { LibraryRepository.markAdult(db, p.id, emptySet(), emptySet(), clock()) }
         val creds = LibraryRepository.libraryCreds(p) ?: run {
@@ -186,7 +185,7 @@ class LibrarySyncer(
         list.withIndex().associate { (i, c) -> c.id to (c.name to i) }
 
     companion object {
-        private const val BATCH = 500
+        private const val BATCH = 1000
 
         /**
          * A portal's title id as the number the library keys titles by: its own when it is one, else a stable hash of it
