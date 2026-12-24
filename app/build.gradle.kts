@@ -16,19 +16,36 @@ android {
     // (com.amitdevstudio.couchwave, kept from its first name, Couchwave TV), targeting Android 16 as new Play apps must.
     val play = project.hasProperty("play")
     defaultConfig {
-        applicationId = if (play) "com.amitdevstudio.couchwave" else "app.tiviate"
+        // Custom builds are Xivimate, with their own package so they install alongside the
+        // original Tiviate (app.tiviate) instead of replacing it; the phone/tv flavors add
+        // their suffix below (app.xivimate.custom.phone / .tv). The namespace/code package
+        // stays app.tiviate -- only the installed identity changes, and the FileProvider
+        // authority follows via ${applicationId}.files in the manifest.
+        applicationId = if (play) "com.amitdevstudio.couchwave" else "app.xivimate.custom"
         minSdk = 24
         targetSdk = if (play) 36 else 35
-        versionCode = 73
-        versionName = if (play) "1.4.0" else "0.9.22"
-        resValue("string", "app_name", if (play) "TVphile" else "Tiviate")
+        versionCode = 71
+        versionName = if (play) "1.4.0" else "0.9.20"
+        resValue("string", "app_name", if (play) "TVphile" else "Xivimate")
         testInstrumentationRunner = "app.tiviate.TiviateTestRunner"
         // Each instrumented test runs in a fresh process with cleared app data.
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
         // F-Droid builds (-Pfdroid) leave updates to F-Droid: no GitHub check and no install permission.
         // Google Play builds leave them to Play, and also go without donation links and starting with the TV.
-        buildConfigField("boolean", "SELF_UPDATE", (!project.hasProperty("fdroid") && !play).toString())
+        // Custom builds (Xivimate, app.xivimate.custom.*) also skip it: the upstream release APK is the original
+        // app.tiviate, so "updating" would just install that alongside instead of updating this app.
+        buildConfigField("boolean", "SELF_UPDATE", "false")
         buildConfigField("boolean", "PLAY", play.toString())
+        externalNativeBuild {
+            cmake {
+                // Actions-built minimal FFmpeg (AVS+ cavs + DRA software,
+                // tools/build-avs-ffmpeg.sh; AVS2/AVS3 are hardware-only);
+                // absent locally, CMake then links stubs and TvAvsSoft claims nothing.
+                val avsFfmpegDir = (project.findProperty("avsFfmpegDir") as String?)
+                    ?: System.getenv("AVS_FFMPEG_DIR") ?: ""
+                arguments += "-DAVS_FFMPEG_DIR=$avsFfmpegDir"
+            }
+        }
     }
     if (project.hasProperty("fdroid")) sourceSets["release"].manifest.srcFile("src/fdroid/AndroidManifest.xml")
     if (play) {
@@ -52,9 +69,36 @@ android {
             create("release") {
                 storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
                 storePassword = keystoreProps.getProperty("storePassword")
+                keystoreProps.getProperty("storeType")?.let { storeType = it }
                 keyAlias = keystoreProps.getProperty("keyAlias")
                 keyPassword = keystoreProps.getProperty("keyPassword")
             }
+        }
+    }
+
+    flavorDimensions += "form"
+    productFlavors {
+        create("phone") {
+            dimension = "form"
+            // app.xivimate.custom.phone / .tv: phone and TV builds can also coexist on one device.
+            // Play keeps its single published package, so no suffix there.
+            if (!play) applicationIdSuffix = ".phone"
+            versionNameSuffix = "-phone"
+            buildConfigField("String", "FORM_FACTOR", "\"phone\"")
+        }
+        create("tv") {
+            dimension = "form"
+            if (!play) applicationIdSuffix = ".tv"
+            versionNameSuffix = "-tv"
+            buildConfigField("String", "FORM_FACTOR", "\"tv\"")
+        }
+    }
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("armeabi-v7a", "arm64-v8a")
+            isUniversalApk = false
         }
     }
 
@@ -64,6 +108,15 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    // AVS3 software decoding is cancelled (2026-12-24): the DIYP
+    // libuavs3d.so is no longer decoded, packaged or linked.
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
         }
     }
 
@@ -85,6 +138,13 @@ android {
 
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
+    }
+}
+
+// Custom APKs are xivimate-*.apk; the workflow renames them to xivimate-<form>-<abi>.apk.
+if (!project.hasProperty("play")) {
+    extensions.configure<org.gradle.api.plugins.BasePluginExtension>("base") {
+        archivesName.set("xivimate")
     }
 }
 
@@ -147,8 +207,6 @@ dependencies {
     debugImplementation(libs.compose.ui.test.manifest)
 
     testImplementation(libs.junit)
-    testImplementation(libs.snakeyaml)
-    testImplementation(libs.swagger.parser)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.junit)
@@ -168,10 +226,4 @@ dependencies {
     androidTestImplementation(libs.coroutines.test)
     androidTestUtil(libs.androidx.test.orchestrator)
     androidTestUtil(libs.androidx.test.services)
-}
-
-// OpenApiSpecTest reads docs/openapi.yaml, outside the module: Gradle must re-run the tests when it changes,
-// or a spec-only edit would keep the last, now stale, results.
-tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-    inputs.file(rootProject.file("docs/openapi.yaml"))
 }

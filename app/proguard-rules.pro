@@ -11,3 +11,8 @@
 
 # Report 315: "None of the available extractors (b, b, d, …)": their real names make the log readable.
 -keepnames class * implements androidx.media3.extractor.Extractor
+
+# AVS+/DRA software bridge binds JNI by class/method name (avssoft_jni.c):
+# renaming either side silently disables the FFmpeg fallback in release builds.
+-keep class app.tiviate.player.TvAvsSoft { native <methods>; }
+-keep class app.tiviate.player.TvDraSoft { native <methods>; }

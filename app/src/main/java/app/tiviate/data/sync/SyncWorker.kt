@@ -25,7 +25,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result {
         val graph = (applicationContext as TiviateApp).graph
         val settings = graph.settings.settings.first()
-        graph.playlists.scheduledUpdate(settings.playlistUpdate, inputData.getBoolean(KEY_AT_START, false), settings.updateOnStart)
+        graph.playlists.scheduledUpdate(settings.playlistUpdate, inputData.getBoolean(KEY_AT_START, false), settings.updateOnStart, forceStart = inputData.getBoolean(KEY_FORCE_START, false))
         // Record series: the fresh guide's airings are booked here too. They were booked only while Tiviate was open,
         // two days ahead, so on a TV left alone for longer a series stopped recording.
         try {
@@ -38,13 +38,15 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         return Result.success()
     }
 
-    companion object { const val KEY_AT_START = "at_start" }
+    companion object { const val KEY_AT_START = "at_start"; const val KEY_FORCE_START = "force_start" }
 }
 
 object SyncScheduler {
     private const val PERIODIC = "tiviate-sync-periodic"
     private const val NOW = "tiviate-sync-now"
     const val STALE_MS = 12 * 3_600_000L
+    /** TV start update begins almost at once (background work, playback is not blocked). */
+    const val TV_START_DELAY_SEC = 5L
 
     /**
      * "Update when Tiviate starts": refresh unless it was updated within the last hour. A playlist
@@ -79,10 +81,10 @@ object SyncScheduler {
     }
 
     /** [delaySec]: the start-up refresh waits a little, so downloading the guide doesn't slow the first zaps. */
-    fun syncNow(context: Context, atStart: Boolean = false, delaySec: Long = 0) {
+    fun syncNow(context: Context, atStart: Boolean = false, delaySec: Long = 0, forceStart: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(network)
             .setInitialDelay(delaySec, TimeUnit.SECONDS)
-            .setInputData(workDataOf(SyncWorker.KEY_AT_START to atStart)).build()
+            .setInputData(workDataOf(SyncWorker.KEY_AT_START to atStart, SyncWorker.KEY_FORCE_START to forceStart)).build()
         WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, request)
     }
 }

@@ -13,8 +13,13 @@ import okhttp3.Response
 
 object HttpClients {
 
+    // TV: no ExoPlayerLib token. Some live dispatchers (Fengshows' FLV one, checked 2026-12-23)
+    // answer a User-Agent carrying it with a download web page instead of the stream, so the
+    // channel failed as "not HLS / not FLV" while PotPlayer (a different agent) played it.
+    // The phone build keeps the upstream agent unchanged.
     val defaultUserAgent: String =
-        "${app.tiviate.APP_NAME}/${BuildConfig.VERSION_NAME} (Linux; Android ${Build.VERSION.RELEASE}) ExoPlayerLib/1.11.1"
+        "${app.tiviate.APP_NAME}/${BuildConfig.VERSION_NAME} (Linux; Android ${Build.VERSION.RELEASE})" +
+            if (BuildConfig.FORM_FACTOR == "tv") "" else " ExoPlayerLib/1.11.2"
 
     /**
      * One shared client (one connection pool) for playlists, guides, logos and streams.
@@ -28,9 +33,28 @@ object HttpClients {
         .retryOnConnectionFailure(true)
         .dns(Ipv4FirstDns())
         .cookieJar(SessionCookies())
+        // Links carrying a login (Tvheadend streams): answer the server's Basic/Digest challenge with it.
+        .authenticator { _, response ->
+            val url = response.request.url
+            val user = java.net.URLDecoder.decode(url.username, "UTF-8")
+            if (user.isEmpty()) null
+            else app.tiviate.data.tvheadend.TvheadendAuthenticator(user, java.net.URLDecoder.decode(url.password, "UTF-8"))
+                .authenticate(null, response)
+        }
         .addInterceptor { chain ->
             val req = withUrlLogin(chain.request())
-            chain.proceed(if (req.header("User-Agent") == null) req.newBuilder().header("User-Agent", userAgent).build() else req)
+            val withAgent = if (req.header("User-Agent") == null) req.newBuilder().header("User-Agent", userAgent).build() else req
+            try {
+                chain.proceed(withAgent)
+            } catch (e: javax.net.ssl.SSLException) {
+                // TV: some live FLV dispatchers hand out an https:// link to a port that only
+                // speaks plain HTTP; the TLS handshake fails before any stream arrives. The
+                // same link over http is the stream meant (headers and cookies kept).
+                val url = withAgent.url
+                if (BuildConfig.FORM_FACTOR != "tv" || url.scheme != "https") throw e
+                app.tiviate.data.EventLog.note("Player", "TLS failed on an https link: retrying over plain http")
+                chain.proceed(withAgent.newBuilder().url(url.newBuilder().scheme("http").build()).build())
+            }
         }
         .build()
 

@@ -10,6 +10,7 @@ import app.tiviate.data.db.ChannelEntity
 import app.tiviate.data.db.PlaylistEntity
 import app.tiviate.data.db.PlaylistType
 import app.tiviate.data.db.TiviateDatabase
+import app.tiviate.data.tvheadend.TvheadendClient
 import java.io.InputStream
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +75,7 @@ class PlaylistSyncer(
                 PlaylistType.M3U_FILE -> openLocal(requireNotNull(playlist.url)).use { syncM3u(it, writer, keepOneNumber) }
                 PlaylistType.XTREAM -> syncXtream(playlist, writer)
                 PlaylistType.STALKER -> syncStalker(playlist, writer)
+                PlaylistType.TVHEADEND -> syncTvheadend(playlist, writer)
             }
             writer.flush()
             // Deleted while it loaded (GitHub #90: Delete no longer waits for a load that hangs): leave nothing behind.
@@ -312,6 +314,52 @@ class PlaylistSyncer(
         }
         // The portal's own guide comes with the guide update (EpgSyncer.PORTAL_GUIDE), unless the playlist names an XMLTV link.
         return PlaylistSyncResult(writer.count, 0, null)
+    }
+
+    /**
+     * A Tvheadend server's channels, in its channel tags. The login rides in each stream link and as a Basic header
+     * with the channel (see [TvheadendClient]); the guide is the server's own XMLTV, fetched with the login by
+     * [EpgSyncer]. A channel in several tags gets a row in each, as an Xtream stream in several groups does.
+     */
+    private fun syncTvheadend(p: PlaylistEntity, writer: ChannelWriter): PlaylistSyncResult {
+        val client = TvheadendClient(slowHttp, requireNotNull(p.url), p.xtreamUser.orEmpty(), p.xtreamPass.orEmpty(), p.userAgent)
+        val tags = client.tags().filter { it.enabled }
+        val tagName = tags.associate { it.uuid to it.name }
+        val rank = tags.withIndex().associate { (i, t) -> t.uuid to i }
+        val band = Int.MAX_VALUE.toLong() / (tags.size + 2)
+        val headers = client.basicHeader()?.let { app.tiviate.core.m3u.StoredHeaders.encode(mapOf("Authorization" to it)) }
+        val channels = client.channels()
+        // The server's own order is its channel numbers; a channel without one goes after them, by name.
+        val ordered = channels.filter { it.enabled }
+            .sortedWith(compareBy({ it.number ?: Int.MAX_VALUE }, { it.name.lowercase() }))
+        ordered.forEachIndexed { index, c ->
+            val position = index + 1
+            val groups = c.tagUuids.filter { it in tagName }
+            fun row(key: String, tagUuid: String?) = ChannelEntity(
+                playlistId = writer.playlistId,
+                stableKey = key,
+                number = c.number ?: position,
+                name = c.name,
+                groupName = tagUuid?.let(tagName::get),
+                logoUrl = client.iconUrl(c.icon),
+                streamUrl = client.streamUrl(c.uuid),
+                // The server's XMLTV names its channels by uuid; the name is there for guides that don't.
+                tvgId = c.uuid,
+                tvgName = c.name,
+                userAgent = p.userAgent,
+                referrer = null,
+                headers = headers,
+                epgRef = null,
+                logoFallback = null,
+                catchupDays = null,
+                sortIndex = (((tagUuid?.let(rank::get) ?: tags.size) * band) + position)
+                    .coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                syncStamp = writer.stamp,
+            )
+            writer.add(row("h:${c.uuid}", groups.firstOrNull()))
+            for (tagUuid in groups.drop(1)) writer.add(row("h:${c.uuid}@$tagUuid", tagUuid))
+        }
+        return PlaylistSyncResult(writer.count, channels.count { !it.enabled }, client.xmltvUrl())
     }
 
     /** Buffers rows and writes them in transactions of [BATCH] to keep memory flat on large playlists. */

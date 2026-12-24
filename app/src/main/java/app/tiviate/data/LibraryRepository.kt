@@ -466,7 +466,7 @@ class LibraryRepository(
                 XtreamUrls.normalizeServer(requireNotNull(p.xtreamServer)), requireNotNull(p.xtreamUser), requireNotNull(p.xtreamPass),
             )
             PlaylistType.M3U_URL -> p.url?.let(::xtreamCredentialsFromM3uUrl)
-            PlaylistType.M3U_FILE, PlaylistType.STALKER -> null
+            PlaylistType.M3U_FILE, PlaylistType.STALKER, PlaylistType.TVHEADEND -> null
         }
     }
 }

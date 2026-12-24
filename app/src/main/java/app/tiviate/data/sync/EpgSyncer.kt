@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import app.tiviate.data.tvheadend.TvheadendClient
 import okhttp3.OkHttpClient
 import org.xmlpull.v1.XmlPullParser
 
@@ -94,7 +95,7 @@ class EpgSyncer(
             val wanted = if (owner != null) wantedFor(listOf(owner.id)) else shared ?: wantedFor(everyPlaylist).also { shared = it }
             try {
                 val base = total
-                total += syncSource(source, owner?.userAgent, wanted, pastMs, archiveMs) { n ->
+                total += syncSource(source, owner, wanted, pastMs, archiveMs) { n ->
                     onProgress(base + n)
                     progress.update { it?.copy(programmes = base + n) }
                 }
@@ -134,6 +135,8 @@ class EpgSyncer(
             ?: playlist.url?.takeIf { playlist.type == app.tiviate.data.db.PlaylistType.M3U_URL }
                 ?.let { app.tiviate.core.xtream.xtreamCredentialsFromM3uUrl(it) }?.let(app.tiviate.core.xtream.XtreamUrls::xmltv)
             // GitHub #142, report 322: a Stalker portal's own guide, as a MAG box shows it.
+            // A Tvheadend server's own guide, even before a sync has recorded it (its address was just edited).
+            ?: playlist.url?.takeIf { playlist.type == app.tiviate.data.db.PlaylistType.TVHEADEND }?.let(TvheadendClient::xmltvUrl)
             ?: "$PORTAL_GUIDE${playlist.id}".takeIf { playlist.type == app.tiviate.data.db.PlaylistType.STALKER && stalker != null }
             ?: return
         val existing = db.epg().autoSource(playlist.id)
@@ -162,7 +165,7 @@ class EpgSyncer(
      */
     private val guideHttp: OkHttpClient by lazy { http.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build() }
 
-    private suspend fun syncSource(source: EpgSourceEntity, userAgent: String?, wanted: WantedChannels, pastMs: Long, archiveMs: Long, onProgress: (Int) -> Unit): Int {
+    private suspend fun syncSource(source: EpgSourceEntity, owner: PlaylistEntity?, wanted: WantedChannels, pastMs: Long, archiveMs: Long, onProgress: (Int) -> Unit): Int {
         val generation = source.activeGeneration + 1
         db.epg().deleteGeneration(source.id, generation)
         val now = clock()
@@ -180,7 +183,12 @@ class EpgSyncer(
         try { for (link in links) {
             try {
                 if (link.startsWith(PORTAL_GUIDE)) { portalGuide(link, handler); handler.linkDone(); continue }
-                guideHttp.getOrThrow(link, userAgent, "Guide").use { response ->
+                // A Tvheadend server's guide wants its login (Digest by default), answered only to that server
+                // itself; every other guide link is fetched as it always was.
+                val fetchHttp = owner?.takeIf { it.type == app.tiviate.data.db.PlaylistType.TVHEADEND && !it.url.isNullOrBlank() }
+                    ?.let { TvheadendClient(guideHttp, it.url!!, it.xtreamUser.orEmpty(), it.xtreamPass.orEmpty()).httpFor(link) }
+                    ?: guideHttp
+                fetchHttp.getOrThrow(link, owner?.userAgent, "Guide").use { response ->
                     XmltvParser(newPullParser, windowStartMs = now - archiveMs, windowEndMs = now + futureMs)
                         .parse(Decompress.wrap(counted(response.body.byteStream(), response.body.contentLength())), handler)
                 }

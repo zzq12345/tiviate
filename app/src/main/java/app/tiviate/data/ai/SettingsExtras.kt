@@ -43,7 +43,7 @@ internal val SETTINGS_EXTRA: Map<String, Pair<Change, (suspend (app.tiviate.AppG
         Change.Choice(choices(listOf(ChannelSort.MANUAL, ChannelSort.NAME, ChannelSort.NUMBER)), { it.favoritesSort.name }, { s, v -> s.copy(favoritesSort = ChannelSort.valueOf(v)) }) to null
         ),
     "setting_update_interval" to (
-        Change.Choice(listOf(6, 12, 24).map { "$it" to "$it hours" }, { it.updateIntervalHours.toString() }, { s, v -> s.copy(updateIntervalHours = v.toInt()) }) to
+        Change.Choice((if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") listOf(1, 2, 6, 12, 24) else listOf(6, 12, 24)).map { "$it" to "$it hours" }, { it.updateIntervalHours.toString() }, { s, v -> s.copy(updateIntervalHours = v.toInt()) }) to
             { _, context, s -> app.tiviate.data.sync.SyncScheduler.schedulePeriodic(context, s.updateIntervalHours) }
         ),
     "setting_search_history" to (

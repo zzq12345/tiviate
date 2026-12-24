@@ -50,7 +50,7 @@ class TiviateActivity : ComponentActivity() {
             }
         })
         // TVs stay landscape; phones and tablets turn freely (upright = video and list, sideways = fullscreen).
-        if (app.tiviate.ui.forcedFormFactor == app.tiviate.ui.FormFactor.TV || app.tiviate.ui.isTvDevice(this)) {
+        if (onTv) {
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             app.tiviate.ui.phone.Rotation.free(this)
@@ -183,7 +183,7 @@ class TiviateActivity : ComponentActivity() {
     /** "Keep playing in the background" took over when Tiviate left the screen (see [onPause]). */
     private var playingInBackground = false
 
-    private val onTv get() = app.tiviate.ui.forcedFormFactor == app.tiviate.ui.FormFactor.TV || app.tiviate.ui.isTvDevice(this)
+    private val onTv get() = (app.tiviate.ui.forcedFormFactor ?: app.tiviate.ui.flavorFormFactor) == app.tiviate.ui.FormFactor.TV
 
     // Started here, while still on screen: Android doesn't let a hidden app start a foreground service.
     override fun onPause() {
@@ -216,8 +216,14 @@ class TiviateActivity : ComponentActivity() {
         // Back from the TV's sleep or home screen: an old guide updates as it does when Tiviate starts (Reddit, n8th8n:
         // sync ran on wake, the guide check only at the first start). The first start is AppRoot's.
         if (wasHidden) lifecycleScope.launch {
+            // TV: coming back counts as a start — sources and EPG update again
+            // (unless the start-update switch is off). Phone keeps its schedule.
             val s = graph.settings.settings.first()
-            if (graph.playlists.needsStartSync(s.playlistUpdate, s.updateOnStart)) SyncScheduler.syncNow(this@TiviateActivity, atStart = true, delaySec = 45)
+            if (BuildConfig.FORM_FACTOR == "tv") {
+                if (s.updateOnStart) SyncScheduler.syncNow(this@TiviateActivity, atStart = true, delaySec = SyncScheduler.TV_START_DELAY_SEC, forceStart = true)
+            } else {
+                if (graph.playlists.needsStartSync(s.playlistUpdate, s.updateOnStart)) SyncScheduler.syncNow(this@TiviateActivity, atStart = true, delaySec = 45)
+            }
         }
     }
 

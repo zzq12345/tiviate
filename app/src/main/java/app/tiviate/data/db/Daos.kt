@@ -422,6 +422,9 @@ interface HistoryDao {
 
     @Query("DELETE FROM history WHERE playlistId = :playlistId") suspend fun clear(playlistId: Long)
 
+    /** Every playlist's recent channels for the active profile; channels and favourites stay. */
+    @Query("DELETE FROM history") suspend fun clearAll()
+
     /** One channel out of Recent (and its watch time). */
     @Query("DELETE FROM history WHERE playlistId = :playlistId AND stableKey = :key") suspend fun remove(playlistId: Long, key: String)
 }

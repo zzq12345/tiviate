@@ -14,6 +14,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import java.io.File
+import app.tiviate.BuildConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -63,6 +64,16 @@ enum class BufferPreset(override val english: String, val minMs: Int, val maxMs:
     }
 }
 
+/** TV decoder choice (Settings → Playback → Decoder). Phone keeps its own switches; this is read only on TV. */
+enum class DecoderMode(override val english: String) : Labelled {
+    DEFAULT("Use the default decoder"),
+    HARDWARE("Always use the native hardware decoder"),
+    EXO("ExoPlayer (Media3) decoder"),
+    SYSTEM_VIEW("System default view (TextureView)"),
+    SOFTWARE("Always use the software decoder"),
+    EXTERNAL("Always use an external player"),
+}
+
 enum class StereoUpmixMode(override val english: String) : Labelled {
     OFF("Off"), SURROUND("Surround"), FULL_STEREO("Full stereo"),
 }
@@ -84,7 +95,7 @@ enum class OpenOn(override val english: String) : Labelled { ALL("All channels")
 
 enum class AccentColor(override val english: String, val argb: Long) : Labelled {
     CYAN("Cyan", 0xFF2EC5E8), BLUE("Blue", 0xFF3B8BFF), INDIGO("Indigo", 0xFF6C7BFF), PURPLE("Purple", 0xFFB06CFF),
-    PINK("Pink", 0xFFFF5FA2), RED("Red", 0xFFFF5A5A), ORANGE("Orange", 0xFFFF9A3C), AMBER("Amber", 0xFFFFC23D),
+    PINK("Pink", 0xFFFF5FA2), RED("Red", 0xFFFF5A5A), ORANGE("Orange", 0xFFFF9A3C), AMBER("Amber", if (BuildConfig.FORM_FACTOR == "tv") 0xFFFFC400 else 0xFFFFC23D),
     YELLOW("Yellow", 0xFFE8E04A), LIME("Lime", 0xFFA6E04A), GREEN("Green", 0xFF45D483), TEAL("Teal", 0xFF2BC2A8),
 }
 
@@ -94,21 +105,61 @@ enum class FontSize(override val english: String, val scale: Float) : Labelled {
 
 enum class ClockSize(override val english: String) : Labelled { SMALL("Small"), MEDIUM("Medium"), LARGE("Large") }
 
+/** TV clock display: 12-hour (with AM/PM) or 24-hour. */
+enum class ClockFormat(override val english: String) : Labelled { H12("12-hour"), H24("24-hour") }
+
+/** TV clock background: see-through, or a solid box behind the time. */
+enum class ClockBackground(override val english: String) : Labelled { TRANSPARENT("Transparent"), OPAQUE("Opaque") }
+
 /** A clock shown over the video in fullscreen. */
 enum class ClockCorner(override val english: String) : Labelled { OFF("Off"), TOP_LEFT("Top left"), TOP_RIGHT("Top right"), BOTTOM_LEFT("Bottom left"), BOTTOM_RIGHT("Bottom right") }
 
 enum class LogoStyle(override val english: String) : Labelled { ROUNDED("Rounded"), SQUARE("Square"), CIRCLE("Circle") }
 
-/** The fullscreen options cards, in their default order. */
-val DEFAULT_OPTION_CARDS = listOf(
+/**
+ * The fullscreen options cards, in their default order. On TV every visible card sits in the
+ * one bottom menu row (there is no second row or Playback sub-menu) and Exit stays last; a new
+ * installation shows only channel list, video track, audio track, subtitles, settings and clear
+ * channels, with everything else hidden until switched on in Settings → Playback → Player → Menu.
+ * Phone keeps the upstream order and shows everything by default.
+ */
+val DEFAULT_OPTION_CARDS = if (BuildConfig.FORM_FACTOR == "tv") listOf(
+    "option_channels", "option_quality", "option_audio", "option_subtitles", "option_settings", "option_clear_recent",
+    "option_search", "option_history", "option_movies", "option_series", "option_recordings", "option_my_list",
+    "option_multiview", "option_pip", "option_audio_sync", "option_display",
+    "option_guide", "option_exit_fullscreen", "option_library", "option_archive", "option_start_over", "option_playpause", "option_live", "option_reload",
+    "option_previous", "option_recent", "option_speed", "option_zoom", "option_stats", "option_sleep",
+    "option_screen_off", "option_record", "option_favorite", "option_channel",
+    "option_external", "option_sources", "option_assistant", "option_exit",
+) else listOf(
     "option_channels", "option_guide", "option_exit", "option_library", "option_recordings", "option_archive", "option_start_over", "option_playpause", "option_reload", "option_previous", "option_audio", "option_speed", "option_subtitles", "option_display", "option_zoom",
     "option_quality", "option_audio_sync", "option_stats", "option_sleep", "option_screen_off", "option_record", "option_multiview", "option_favorite", "option_channel", "option_pip",
     "option_external", "option_search", "option_assistant", "option_settings",
 )
 
-/** The TV side menu's entries that can be hidden or moved, in their default order (GitHub #198). The playlist, the
- *  profile and Settings stay where they are. */
-val DEFAULT_MENU_ENTRIES = listOf("rail_search", "rail_assistant", "rail_tv", "rail_sports", "rail_radar", "rail_library", "rail_recordings")
+/** The TV default order before the bottom row followed the viewer's order; an untouched saved copy migrates. */
+internal val LEGACY_TV_OPTION_CARDS = listOf(
+    "option_settings", "option_channels", "option_guide", "option_exit_fullscreen", "option_library", "option_recordings", "option_archive", "option_playpause", "option_live", "option_reload", "option_previous", "option_recent", "option_audio", "option_speed", "option_subtitles", "option_display", "option_zoom",
+    "option_quality", "option_audio_sync", "option_stats", "option_sleep", "option_screen_off", "option_record", "option_multiview", "option_favorite", "option_channel", "option_pip",
+    "option_external", "option_sources", "option_search", "option_assistant", "option_exit",
+)
+
+/** TV cards hidden on a new installation: everything after the screenshot's visible row. */
+val DEFAULT_HIDDEN_OPTION_CARDS: Set<String> = if (BuildConfig.FORM_FACTOR == "tv") {
+    DEFAULT_OPTION_CARDS.drop(6).toSet()
+} else emptySet()
+
+/** The TV default order just before the screenshot defaults; an untouched copy migrates. */
+internal val PREVIOUS_TV_OPTION_CARDS = listOf(
+    "option_channels", "option_quality", "option_audio", "option_subtitles", "option_display", "option_guide", "option_settings",
+    "option_exit_fullscreen", "option_library", "option_recordings", "option_archive", "option_playpause", "option_live", "option_reload",
+    "option_previous", "option_recent", "option_clear_recent", "option_speed", "option_zoom", "option_audio_sync", "option_stats", "option_sleep",
+    "option_screen_off", "option_record", "option_multiview", "option_favorite", "option_channel", "option_pip",
+    "option_external", "option_sources", "option_search", "option_assistant", "option_exit",
+)
+
+/** TV bottom menu scale choices (Settings → Appearance); 100% is twice the old compact size. */
+val BOTTOM_MENU_SCALE_STEPS = listOf(100, 90, 80, 70, 60, 50)
 
 /** How the TV guide marks programmes on air. */
 enum class GuideHighlight(override val english: String) : Labelled { ON_AIR("On-air programmes"), PROGRESS("Progress only"), NONE("None") }
@@ -153,6 +204,8 @@ data class AppSettings(
     val activePlaylistId: Long? = null,
     val bufferPreset: BufferPreset = BufferPreset.MEDIUM,
     val preferSoftwareDecoder: Boolean = false,
+    /** TV only: which decoder plays. Native hardware by default, so the box chip is called first. */
+    val decoderMode: DecoderMode = if (BuildConfig.FORM_FACTOR == "tv") DecoderMode.HARDWARE else DecoderMode.DEFAULT,
     val tunneling: Boolean = false,
     /** Always play the best quality the TV supports; off = automatic (adapts to the connection). */
     val highestQuality: Boolean = true,
@@ -182,8 +235,6 @@ data class AppSettings(
     val confirmExit: Boolean = true,
     /** Back in the TV guide goes to the playing channel instead of leaving Tiviate (GitHub #63, trmdi). */
     val guideBackToVideo: Boolean = false,
-    /** Back in the TV guide opens the groups, then the side menu, then leaves Tiviate (GitHub #198). */
-    val backThroughMenus: Boolean = false,
     val upDownMode: UpDownMode = UpDownMode.UP_NEXT_DOWN_OPTIONS,
     /** Left/Right in fullscreen switch to the previous/next channel (instead of groups / TV guide). */
     val leftRightZap: Boolean = false,
@@ -241,7 +292,7 @@ data class AppSettings(
     val catchupBadge: Boolean = true,
     val guideHighlight: GuideHighlight = GuideHighlight.ON_AIR,
     /** Channel list and options close after this many idle seconds; 0 = stay until closed (10 by default: owner, discussion #42). */
-    val panelTimeoutSec: Int = 10,
+    val panelTimeoutSec: Int = if (BuildConfig.FORM_FACTOR == "tv") 5 else 10,
     /** Display mode chosen for single channels ("<playlistId>:<stableKey>"), overriding [displayMode]. */
     val channelDisplayModes: Map<String, DisplayMode> = emptyMap(),
     // --- B2: organising
@@ -253,6 +304,8 @@ data class AppSettings(
     val guideOverlay: Boolean = false,
     /** A smaller video preview at the top of the TV guide, so more of the guide fits (Reddit, 5 Dec 2026). */
     val guideSmallPreview: Boolean = false,
+    /** TV guide tab last chosen: false = multi-column TV guide (no preview), true = This channel (preview + its EPG). */
+    val guideThisChannel: Boolean = false,
     /** Channel list with the video in a small window (instead of over the full-screen video). */
     val listPreview: Boolean = false,
     val stayOnList: Boolean = false,
@@ -260,10 +313,11 @@ data class AppSettings(
     val autoplayDelaySec: Int = 0,
     // --- B2: player
     val optionCards: List<String> = DEFAULT_OPTION_CARDS,
-    val hiddenOptionCards: Set<String> = emptySet(),
-    /** The TV side menu's entries in the viewer's order, and the hidden ones (GitHub #198); TV always shows. */
-    val menuEntries: List<String> = DEFAULT_MENU_ENTRIES,
-    val hiddenMenuEntries: Set<String> = emptySet(),
+    val hiddenOptionCards: Set<String> = DEFAULT_HIDDEN_OPTION_CARDS,
+    /** TV: the bottom playback menu row (Settings → Remote control); off leaves only the info and seek bar. */
+    val showBottomMenu: Boolean = true,
+    /** TV bottom menu scale percent (Settings → Appearance); 100 = twice the old compact size. */
+    val bottomMenuScalePercent: Int = 100,
     /** Subtitles on by default when the channel's sound is English (Hindi and other channels stay off). */
     val englishSubtitles: Boolean = true,
     /** Look for a new Tiviate on GitHub Releases once a day. */
@@ -471,13 +525,15 @@ data class AppSettings(
     /** A goal of a followed team (football, hockey) pops up over any screen while Tiviate is open. */
     val goalAlerts: Boolean = true,
     // --- B2: appearance
-    val accent: AccentColor = AccentColor.CYAN,
-    val backgroundTheme: BackgroundTheme = BackgroundTheme.DARK,
+    val accent: AccentColor = if (BuildConfig.FORM_FACTOR == "tv") AccentColor.AMBER else AccentColor.CYAN,
+    val backgroundTheme: BackgroundTheme = if (BuildConfig.FORM_FACTOR == "tv") BackgroundTheme.BLUE_GREY else BackgroundTheme.DARK,
     val fontSize: FontSize = FontSize.MEDIUM,
     /** Panel transparency, 0 (solid) to 60 %. */
     val panelTransparency: Int = 0,
     val clockSize: ClockSize = ClockSize.MEDIUM,
     val clockShowDate: Boolean = false,
+    val clockFormat: ClockFormat = ClockFormat.H24,
+    val clockBackground: ClockBackground = ClockBackground.OPAQUE,
     /** The resolution, frame rate and sound format beside the channel's name in the info bar (Reddit, Fickle_Orange_1787). */
     val showStreamBadges: Boolean = true,
     /** The info bar on solid black instead of a fade over the picture (Reddit, Academic-Chance4660). */
@@ -588,6 +644,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p.setOrRemove(ACTIVE_PLAYLIST, next.activePlaylistId)
             p[BUFFER] = next.bufferPreset.name
             p[SOFTWARE_DECODER] = next.preferSoftwareDecoder
+            p[DECODER_MODE] = next.decoderMode.name
             p[TUNNELING] = next.tunneling
             p[HIGHEST_QUALITY] = next.highestQuality
             p[MATCH_REFRESH] = next.matchRefreshRate
@@ -606,7 +663,6 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p.setOrRemove(PHONE_FIXED_CODE, next.phoneFixedCode)
             p[CONFIRM_EXIT] = next.confirmExit
             p[GUIDE_BACK_TO_VIDEO] = next.guideBackToVideo
-            p[BACK_THROUGH_MENUS] = next.backThroughMenus
             p[UP_DOWN] = next.upDownMode.name
             p[LEFT_RIGHT_ZAP] = next.leftRightZap
             p[INVERT_CHANNEL_KEYS] = next.invertChannelKeys
@@ -649,13 +705,12 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[OPEN_ON] = next.openPlaylistOn.name
             p[GUIDE_OVERLAY] = next.guideOverlay
             p[GUIDE_SMALL_PREVIEW] = next.guideSmallPreview
+            p[GUIDE_THIS_CHANNEL] = next.guideThisChannel
             p[LIST_PREVIEW] = next.listPreview
             p[STAY_ON_LIST] = next.stayOnList
             p[AUTOPLAY] = next.autoplayDelaySec
             p[OPTION_CARDS] = next.optionCards.joinToString(",")
             p[HIDDEN_CARDS] = next.hiddenOptionCards
-            p[MENU_ENTRIES] = next.menuEntries.joinToString(",")
-            p[HIDDEN_MENU] = next.hiddenMenuEntries
             p[PREFER_SURROUND] = next.preferSurround
             p[ENGLISH_SUBTITLES] = next.englishSubtitles
             p[CHECK_UPDATES] = next.checkUpdates
@@ -747,6 +802,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[FAILOVER_SIBLINGS] = next.failoverWithinPlaylist
             p[SPORTS_SCORES] = next.sportsScores
             p[SHOW_SPORTS] = next.showSports
+            p[SHOW_BOTTOM_MENU] = next.showBottomMenu
+            p[BOTTOM_MENU_SCALE] = next.bottomMenuScalePercent
             p[SHOW_RADAR] = next.showRadar
             p[STUCK_RESTART] = next.stuckRestartSec
             p[SUBTITLE_SIZE] = next.subtitleSize.name
@@ -779,6 +836,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[TRANSPARENCY] = next.panelTransparency
             p[CLOCK_SIZE] = next.clockSize.name
             p[CLOCK_DATE] = next.clockShowDate
+            p[CLOCK_FORMAT] = next.clockFormat.name
+            p[CLOCK_BACKGROUND] = next.clockBackground.name
             p[STREAM_BADGES] = next.showStreamBadges
             p[SOLID_INFO_BAR] = next.solidInfoBar
             p[INFO_BAR_TRANSPARENCY] = next.infoBarTransparency
@@ -807,6 +866,13 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         activePlaylistId = p[ACTIVE_PLAYLIST],
         bufferPreset = BufferPreset.fromStored(p[BUFFER]),
         preferSoftwareDecoder = p[SOFTWARE_DECODER] ?: false,
+        // No stored choice yet: an older install that always opened another player keeps doing so;
+        // every other TV install starts on the native hardware decoder.
+        decoderMode = enumOr(p[DECODER_MODE], when {
+            p[ALWAYS_EXTERNAL] == true -> DecoderMode.EXTERNAL
+            BuildConfig.FORM_FACTOR == "tv" -> DecoderMode.HARDWARE
+            else -> DecoderMode.DEFAULT
+        }),
         tunneling = p[TUNNELING] ?: false,
         highestQuality = p[HIGHEST_QUALITY] ?: true,
         matchRefreshRate = p[MATCH_REFRESH] ?: false,
@@ -825,7 +891,6 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         phoneFixedCode = p[PHONE_FIXED_CODE],
         confirmExit = p[CONFIRM_EXIT] ?: true,
         guideBackToVideo = p[GUIDE_BACK_TO_VIDEO] ?: false,
-        backThroughMenus = p[BACK_THROUGH_MENUS] ?: false,
         upDownMode = p[UP_DOWN]?.let { runCatching { UpDownMode.valueOf(it) }.getOrNull() } ?: UpDownMode.UP_NEXT_DOWN_OPTIONS,
         leftRightZap = p[LEFT_RIGHT_ZAP] ?: false,
         invertChannelKeys = p[INVERT_CHANNEL_KEYS] ?: false,
@@ -861,7 +926,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         detailsBesideList = p[DETAILS_BESIDE_LIST] ?: true,
         catchupBadge = p[CATCHUP_BADGE] ?: true,
         guideHighlight = p[GUIDE_HIGHLIGHT]?.let { runCatching { GuideHighlight.valueOf(it) }.getOrNull() } ?: GuideHighlight.ON_AIR,
-        panelTimeoutSec = p[PANEL_TIMEOUT] ?: 10,
+        panelTimeoutSec = p[PANEL_TIMEOUT] ?: if (BuildConfig.FORM_FACTOR == "tv") 5 else 10,
         channelDisplayModes = p[CHANNEL_DISPLAY].orEmpty().mapNotNull { entry ->
             val mode = runCatching { DisplayMode.valueOf(entry.substringBefore('=')) }.getOrNull() ?: return@mapNotNull null
             entry.substringAfter('=') to mode
@@ -871,15 +936,20 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         openPlaylistOn = enumOr(p[OPEN_ON], OpenOn.ALL),
         guideOverlay = p[GUIDE_OVERLAY] ?: false,
         guideSmallPreview = p[GUIDE_SMALL_PREVIEW] ?: false,
+        guideThisChannel = p[GUIDE_THIS_CHANNEL] ?: false,
         listPreview = p[LIST_PREVIEW] ?: false,
         stayOnList = p[STAY_ON_LIST] ?: false,
         autoplayDelaySec = p[AUTOPLAY] ?: 0,
         optionCards = p[OPTION_CARDS]?.split(',')?.filter { it.isNotBlank() }?.let { saved ->
             mergeCardOrder(saved, DEFAULT_OPTION_CARDS) // new cards appear where they sit by default
         } ?: DEFAULT_OPTION_CARDS,
-        hiddenOptionCards = p[HIDDEN_CARDS] ?: emptySet(),
-        menuEntries = p[MENU_ENTRIES]?.split(',')?.filter { it.isNotBlank() }?.let { mergeCardOrder(it, DEFAULT_MENU_ENTRIES) } ?: DEFAULT_MENU_ENTRIES,
-        hiddenMenuEntries = p[HIDDEN_MENU] ?: emptySet(),
+        // A saved order/hidden set is the viewer's own and is never replaced by the new
+        // defaults; only cards that did not exist in that saved order start hidden (except
+        // clear channels, which stays visible in the one bottom row until switched off).
+        hiddenOptionCards = migratedHiddenOptionCards(
+            savedOrder = p[OPTION_CARDS]?.split(',')?.filter { it.isNotBlank() },
+            savedHidden = p[HIDDEN_CARDS],
+        ),
         preferSurround = p[PREFER_SURROUND] ?: false,
         englishSubtitles = p[ENGLISH_SUBTITLES] ?: true,
         checkUpdates = p[CHECK_UPDATES] ?: true,
@@ -971,6 +1041,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         repeatsAsSources = p[REPEATS_AS_SOURCES] ?: false,
         sportsScores = p[SPORTS_SCORES] ?: false,
         showSports = p[SHOW_SPORTS] ?: true,
+        showBottomMenu = p[SHOW_BOTTOM_MENU] ?: true,
+        bottomMenuScalePercent = p[BOTTOM_MENU_SCALE]?.takeIf { it in BOTTOM_MENU_SCALE_STEPS } ?: 100,
         showRadar = p[SHOW_RADAR] ?: true,
         stuckRestartSec = p[STUCK_RESTART] ?: 20,
         subtitleSize = p[SUBTITLE_SIZE]?.let { runCatching { SubtitleSize.valueOf(it) }.getOrNull() } ?: SubtitleSize.TV,
@@ -997,12 +1069,14 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         sportsPreview = p[SPORTS_PREVIEW] ?: false,
         sportsLiveOnly = p[SPORTS_LIVE_ONLY] ?: false,
         goalAlerts = p[GOAL_ALERTS] ?: true,
-        accent = enumOr(p[ACCENT], AccentColor.CYAN),
-        backgroundTheme = enumOr(p[BACKGROUND], BackgroundTheme.DARK),
+        accent = enumOr(p[ACCENT], if (BuildConfig.FORM_FACTOR == "tv") AccentColor.AMBER else AccentColor.CYAN),
+        backgroundTheme = enumOr(p[BACKGROUND], if (BuildConfig.FORM_FACTOR == "tv") BackgroundTheme.BLUE_GREY else BackgroundTheme.DARK),
         fontSize = enumOr(p[FONT_SIZE], FontSize.MEDIUM),
         panelTransparency = p[TRANSPARENCY] ?: 0,
         clockSize = enumOr(p[CLOCK_SIZE], ClockSize.MEDIUM),
         clockShowDate = p[CLOCK_DATE] ?: false,
+        clockFormat = enumOr(p[CLOCK_FORMAT], ClockFormat.H24),
+        clockBackground = enumOr(p[CLOCK_BACKGROUND], ClockBackground.OPAQUE),
         showStreamBadges = p[STREAM_BADGES] ?: true,
         solidInfoBar = p[SOLID_INFO_BAR] ?: false,
         infoBarTransparency = p[INFO_BAR_TRANSPARENCY] ?: 0,
@@ -1037,6 +1111,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val ACTIVE_PLAYLIST = longPreferencesKey("active_playlist")
         private val BUFFER = stringPreferencesKey("buffer_preset")
         private val SOFTWARE_DECODER = booleanPreferencesKey("prefer_software_decoder")
+        private val DECODER_MODE = stringPreferencesKey("decoder_mode")
         private val TUNNELING = booleanPreferencesKey("tunneling")
         private val HIGHEST_QUALITY = booleanPreferencesKey("highest_quality")
         private val MATCH_REFRESH = booleanPreferencesKey("match_refresh_rate")
@@ -1055,7 +1130,6 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val PHONE_FIXED_CODE = stringPreferencesKey("phone_fixed_code")
         private val CONFIRM_EXIT = booleanPreferencesKey("confirm_exit")
         private val GUIDE_BACK_TO_VIDEO = booleanPreferencesKey("guide_back_to_video")
-        private val BACK_THROUGH_MENUS = booleanPreferencesKey("back_through_menus")
         private val UP_DOWN = stringPreferencesKey("up_down_mode")
         private val LEFT_RIGHT_ZAP = booleanPreferencesKey("left_right_zap")
         private val INVERT_CHANNEL_KEYS = booleanPreferencesKey("invert_channel_keys")
@@ -1098,13 +1172,12 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val OPEN_ON = stringPreferencesKey("open_playlist_on")
         private val GUIDE_OVERLAY = booleanPreferencesKey("guide_overlay")
         private val GUIDE_SMALL_PREVIEW = booleanPreferencesKey("guide_small_preview")
+        private val GUIDE_THIS_CHANNEL = booleanPreferencesKey("guide_this_channel")
         private val LIST_PREVIEW = booleanPreferencesKey("list_preview")
         private val STAY_ON_LIST = booleanPreferencesKey("stay_on_list")
         private val AUTOPLAY = intPreferencesKey("autoplay_delay_sec")
         private val OPTION_CARDS = stringPreferencesKey("option_cards")
         private val HIDDEN_CARDS = stringSetPreferencesKey("hidden_option_cards")
-        private val MENU_ENTRIES = stringPreferencesKey("menu_entries")
-        private val HIDDEN_MENU = stringSetPreferencesKey("hidden_menu_entries")
         private val PREFER_SURROUND = booleanPreferencesKey("prefer_surround")
         private val ENGLISH_SUBTITLES = booleanPreferencesKey("english_subtitles")
         private val CHECK_UPDATES = booleanPreferencesKey("check_updates")
@@ -1206,6 +1279,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val TOUCH_SIDE_GESTURES = booleanPreferencesKey("touch_side_gestures")
         private val FOLLOW_TILT = booleanPreferencesKey("follow_tilt")
         private val SHOW_SPORTS = booleanPreferencesKey("show_sports")
+        private val SHOW_BOTTOM_MENU = booleanPreferencesKey("show_bottom_menu")
+        private val BOTTOM_MENU_SCALE = intPreferencesKey("bottom_menu_scale_percent")
         private val SHOW_RADAR = booleanPreferencesKey("show_radar")
         private val ALL_PLAYLISTS_CHANNELS = booleanPreferencesKey("all_playlists_channels")
         private val STUCK_RESTART = intPreferencesKey("stuck_restart_sec")
@@ -1244,6 +1319,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val TRANSPARENCY = intPreferencesKey("panel_transparency")
         private val CLOCK_SIZE = stringPreferencesKey("clock_size")
         private val CLOCK_DATE = booleanPreferencesKey("clock_show_date")
+        private val CLOCK_FORMAT = stringPreferencesKey("clock_format")
+        private val CLOCK_BACKGROUND = stringPreferencesKey("clock_background")
         private val STREAM_BADGES = booleanPreferencesKey("show_stream_badges")
         private val SOLID_INFO_BAR = booleanPreferencesKey("solid_info_bar")
         private val INFO_BAR_TRANSPARENCY = intPreferencesKey("info_bar_transparency")
@@ -1271,8 +1348,26 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
     }
 }
 
+/**
+ * Hidden cards for a stored settings file. No saved order is a new installation (the TV
+ * screenshot defaults). With a saved order, the viewer's choices stand; cards added since
+ * that order was saved start hidden when they are default-hidden, clear channels excepted.
+ */
+internal fun migratedHiddenOptionCards(savedOrder: List<String>?, savedHidden: Set<String>?): Set<String> {
+    if (savedOrder == null) return savedHidden ?: DEFAULT_HIDDEN_OPTION_CARDS
+    val untouched = savedOrder == LEGACY_TV_OPTION_CARDS || savedOrder == PREVIOUS_TV_OPTION_CARDS ||
+        savedOrder == PREVIOUS_TV_OPTION_CARDS - "option_clear_recent"
+    if (untouched && savedHidden.isNullOrEmpty()) return DEFAULT_HIDDEN_OPTION_CARDS
+    val addedHidden = DEFAULT_HIDDEN_OPTION_CARDS.filter { it !in savedOrder && it != "option_clear_recent" }
+    return (savedHidden ?: emptySet()) + addedHidden
+}
+
 /** The viewer's card order, with cards added in an update slotted in at their default position. */
 fun mergeCardOrder(saved: List<String>, defaults: List<String>): List<String> {
+    // An untouched legacy TV order takes the new screenshot default order.
+    if ((saved == LEGACY_TV_OPTION_CARDS || saved == PREVIOUS_TV_OPTION_CARDS ||
+            saved == PREVIOUS_TV_OPTION_CARDS - "option_clear_recent") && "option_history" in defaults
+    ) return defaults
     val out = saved.filter { it in defaults }.toMutableList()
     defaults.forEachIndexed { i, card -> if (card !in out) out.add(i.coerceAtMost(out.size), card) }
     return out

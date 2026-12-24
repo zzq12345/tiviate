@@ -8,7 +8,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /** STALKER: a Stalker (Ministra) portal, as MAG set-top boxes use; its address is [PlaylistEntity.url], its MAC [PlaylistEntity.xtreamUser]. */
-enum class PlaylistType { M3U_URL, M3U_FILE, XTREAM, STALKER }
+enum class PlaylistType { M3U_URL, M3U_FILE, XTREAM, STALKER, TVHEADEND }
 
 enum class EpgOrigin { AUTO, MANUAL }
 
@@ -17,10 +17,10 @@ data class PlaylistEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val type: PlaylistType,
-    /** M3U link, the content/file URI of a local playlist, or a Stalker portal's address. */
+    /** M3U link, the content/file URI of a local playlist, a Stalker portal's address, or a Tvheadend server's. */
     val url: String? = null,
     val xtreamServer: String? = null,
-    /** Xtream: the username. Stalker portal: the MAC address (no new column: no database migration). */
+    /** Xtream / Tvheadend: the username. Stalker portal: the MAC address (no new column: no database migration). */
     val xtreamUser: String? = null,
     val xtreamPass: String? = null,
     val preferHls: Boolean = false,

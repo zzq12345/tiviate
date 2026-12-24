@@ -16,6 +16,7 @@ import app.tiviate.data.sync.EpgSyncer
 import app.tiviate.data.sync.PlaylistSyncer
 import app.tiviate.data.sync.SyncScheduler
 import app.tiviate.data.sync.getOrThrow
+import app.tiviate.data.tvheadend.TvheadendClient
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -108,6 +109,37 @@ class PlaylistRepository(
 
     suspend fun updateStalker(id: Long, name: String, portal: String, mac: String, userAgent: String?, box: String? = null) = edit(id) {
         it.copy(name = name.trim().ifEmpty { it.name }, url = portal.trim(), xtreamUser = mac, xtreamPass = box, userAgent = userAgent.blankToNull())
+    }
+
+    /**
+     * A Tvheadend server: its address in [PlaylistEntity.url], its login in the Xtream columns (no migration).
+     * A blank username is a server that lets anyone in. It has no films or series, so those stay off.
+     */
+    suspend fun addTvheadend(name: String, server: String, username: String, password: String, userAgent: String? = null): Long =
+        db.playlists().insert(
+            PlaylistEntity(
+                name = name,
+                type = PlaylistType.TVHEADEND,
+                url = TvheadendClient.normalizeServer(server),
+                xtreamUser = username.trim().ifEmpty { null },
+                xtreamPass = password.ifEmpty { null },
+                userAgent = userAgent.blankToNull(),
+                loadMovies = false,
+                loadSeries = false,
+            ),
+        )
+
+    /** A blank User-Agent clears it. A new server address drops the old guide link; the next sync finds the new one. */
+    suspend fun updateTvheadend(id: Long, name: String, server: String, username: String, password: String, userAgent: String? = null) = edit(id) {
+        val address = TvheadendClient.normalizeServer(server)
+        it.copy(
+            name = name.trim().ifEmpty { it.name },
+            url = address,
+            xtreamUser = username.trim().ifEmpty { null },
+            xtreamPass = password.ifEmpty { null },
+            userAgent = userAgent.blankToNull(),
+            detectedEpgUrl = if (address == it.url) it.detectedEpgUrl else null,
+        )
     }
 
     /** Saves edited details; the next sync uses them (favorites and history follow the channels' stable keys). */
@@ -306,6 +338,9 @@ class PlaylistRepository(
 
     suspend fun clearHistory(playlistId: Long) = db.history().clear(playlistId)
 
+    /** TV "Clear channels": all recent-channel records, without touching playlists, channels or favourites. */
+    suspend fun clearAllHistory() = db.history().clearAll()
+
     suspend fun syncAll() {
         val enabled = db.playlists().all().filter { it.enabled }.map { it.id }
         syncLock.withLock { for (id in enabled) runCatching { playlistSyncer.sync(id) } }
@@ -318,16 +353,32 @@ class PlaylistRepository(
      * under [mode], then the guide. At start the guide only updates when [guideOnStart] is on and it
      * is over an hour old, or when a playlist was just reloaded.
      */
-    suspend fun scheduledUpdate(mode: PlaylistUpdate, atStart: Boolean, guideOnStart: Boolean) {
+    suspend fun scheduledUpdate(mode: PlaylistUpdate, atStart: Boolean, guideOnStart: Boolean, forceStart: Boolean = false) {
         val enabled = db.playlists().all().filter { it.enabled }
         val now = clock()
-        val due = enabled.filter { SyncScheduler.playlistDue(mode, it.lastSyncAt, now, atStart, appUpdatedAt()) }
+        // TV start: every programme source updates, whatever schedule was picked.
+        val due = if (forceStart && atStart) enabled else enabled.filter { SyncScheduler.playlistDue(mode, it.lastSyncAt, now, atStart, appUpdatedAt()) }
         // Only playlists that did reload bring the guide along: one whose server is gone stays due, and its failed reload
         // made every start and every return from the home screen download all the guides again (Fire TV reports 280–295).
-        val reloaded = syncLock.withLock { due.filter { p -> runCatching { playlistSyncer.sync(p.id) }.isSuccess } }
-        if (!atStart || reloaded.isNotEmpty() || SyncScheduler.shouldSyncOnStart(guideOnStart, oldestGuideUpdate(enabled), now)) {
-            guideLock.withLock { runCatching { epgSyncer.syncPlaylists(enabled.map { it.id }) } } // shared guide links download once
+        val startUpdate = forceStart && atStart
+        if (startUpdate) EventLog.note("Update", "Start update: ${due.size} programme source(s), then the EPG (background)")
+        // One source failing never stops the others, the EPG, or playback: failures are
+        // noted in the event log and the old channels/guide stay in place.
+        val reloaded = syncLock.withLock {
+            due.filter { p ->
+                runCatching { playlistSyncer.sync(p.id) }
+                    .onFailure { if (startUpdate) EventLog.note("Update", "Source \"${p.name}\" failed: ${it.message ?: it.javaClass.simpleName}") }
+                    .isSuccess
+            }
         }
+        // TV start: the EPG updates too, even if no playlist reloaded or it was updated recently.
+        if ((forceStart && atStart) || !atStart || reloaded.isNotEmpty() || SyncScheduler.shouldSyncOnStart(guideOnStart, oldestGuideUpdate(enabled), now)) {
+            guideLock.withLock {
+                runCatching { epgSyncer.syncPlaylists(enabled.map { it.id }) } // shared guide links download once
+                    .onFailure { if (startUpdate) EventLog.note("Update", "EPG update failed: ${it.message ?: it.javaClass.simpleName}") }
+            }
+        }
+        if (startUpdate) EventLog.note("Update", "Start update done: ${reloaded.size}/${due.size} source(s) updated")
         libraryLock.withLock { for (p in reloaded) runCatching { librarySyncer?.sync(p.id) } }
     }
 
@@ -406,7 +457,7 @@ class PlaylistRepository(
         val creds = when (p.type) {
             PlaylistType.XTREAM -> XtreamCredentials(p.xtreamServer.orEmpty(), p.xtreamUser.orEmpty(), p.xtreamPass.orEmpty())
             PlaylistType.M3U_URL -> p.url?.let(::xtreamCredentialsFromM3uUrl)
-            else -> null
+            PlaylistType.M3U_FILE, PlaylistType.STALKER, PlaylistType.TVHEADEND -> null
         } ?: return@withContext null
         runCatching { http.getOrThrow(XtreamUrls.api(creds), p.userAgent, "Account").use { XtreamJson.account(it.body.source()) } }.getOrNull()
     }
