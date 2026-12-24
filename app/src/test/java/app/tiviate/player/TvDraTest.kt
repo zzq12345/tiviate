@@ -35,6 +35,8 @@ class TvDraTest {
         assertEquals("audio/vnd.dra", TvDra.chooseMime(listOf("OMX.vendor.dra.decoder" to listOf("audio/vnd.dra"))))
         assertEquals("audio/dra", TvDra.chooseMime(listOf("c2.vendor.decoder" to listOf("audio/dra"))))
         assertEquals("audio/vnd.vendor.x", TvDra.chooseMime(listOf("OMX.vendor.dra.decoder" to listOf("audio/vnd.vendor.x"))))
+        // A DRA-named component listing only a well-known other type must not mislabel DRA as AAC.
+        assertEquals(null, TvDra.chooseMime(listOf("OMX.vendor.dra.decoder" to listOf("audio/mp4a-latm"))))
         assertEquals(null, TvDra.chooseMime(emptyList()))
     }
 

@@ -196,7 +196,6 @@ dependencies {
     implementation(libs.media3.exoplayer.rtsp)
     // DASH (.mpd): most DRM-protected channels (Widevine, ClearKey, PlayReady) come this way.
     implementation(libs.media3.exoplayer.dash)
-    implementation(libs.media3.exoplayer.dash)
     implementation(libs.media3.datasource.okhttp)
     implementation(libs.media3.ui)
     implementation(libs.coil.compose)

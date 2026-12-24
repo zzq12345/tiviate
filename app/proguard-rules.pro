@@ -16,3 +16,4 @@
 # renaming either side silently disables the FFmpeg fallback in release builds.
 -keep class app.tiviate.player.TvAvsSoft { native <methods>; }
 -keep class app.tiviate.player.TvDraSoft { native <methods>; }
+-keep class app.tiviate.player.TvAvs3Soft { native <methods>; }

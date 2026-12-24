@@ -35,6 +35,9 @@ class TvHdrTest {
         val p7 = TvHdr.dvProfile(format(MimeTypes.VIDEO_DOLBY_VISION, "dvhe.07.06"))
         assertTrue(p7!!.baseLayerCompatible)
 
+        // The DV entry is not always first in the codecs string.
+        assertEquals(8, TvHdr.dvProfile(format(MimeTypes.VIDEO_DOLBY_VISION, "mp4a.40.2,dvhe.08.06"))?.profile)
+
         // Mime alone: Dolby Vision, profile unknown, never assumed compatible.
         val unknown = TvHdr.dvProfile(format(MimeTypes.VIDEO_DOLBY_VISION))
         assertEquals(0, unknown?.profile)
@@ -56,6 +59,11 @@ class TvHdrTest {
             .setColorSpace(C.COLOR_SPACE_BT2020).setColorTransfer(C.COLOR_TRANSFER_HLG)
             .setColorRange(C.COLOR_RANGE_LIMITED).build()
         assertEquals("HLG", TvHdr.hdrLabel(format(MimeTypes.VIDEO_H265, color = hlg)))
+        // PQ with BT.709 primaries is not HDR10.
+        val pq709 = ColorInfo.Builder()
+            .setColorSpace(C.COLOR_SPACE_BT709).setColorTransfer(C.COLOR_TRANSFER_ST2084)
+            .setColorRange(C.COLOR_RANGE_LIMITED).build()
+        assertEquals("PQ", TvHdr.hdrLabel(format(MimeTypes.VIDEO_H265, color = pq709)))
         assertNull(TvHdr.hdrLabel(format(MimeTypes.VIDEO_H264)))
         assertNull(TvHdr.colorLabel(format(MimeTypes.VIDEO_H264)))
     }

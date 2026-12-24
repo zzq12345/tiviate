@@ -39,8 +39,11 @@ typedef struct {
     AVFrame *frm, *out;
     struct SwsContext *sws;
     Frame *head, *tail;
+    int queued;
+    long long next_pts; /* for frames the decoder stamps AV_NOPTS_VALUE */
     /* DRA audio (libdra): decoded PCM waiting for the renderer. */
     struct SwrContext *swr;
+    int swr_rate, swr_channels, swr_format;
     AudioFrame *ahead, *atail;
 } Bridge;
 
@@ -51,6 +54,7 @@ static void free_frame(Frame *f) {
 static void clear_queue(Bridge *b) {
     while (b->head) { Frame *n = b->head->next; free_frame(b->head); b->head = n; }
     b->tail = NULL;
+    b->queued = 0;
 }
 
 /* Convert one decoded frame (any AVS pixel format: yuv420p, yuv420p10le,
@@ -63,6 +67,20 @@ static void queue_decoded(Bridge *b) {
     b->sws = sws_getCachedContext(b->sws, w, h, src->format, w, h,
                                   AV_PIX_FMT_YUV420P, SWS_BILINEAR, NULL, NULL, NULL);
     if (!b->sws) return;
+    /* Keep the stream's own colour matrix through the 10->8-bit conversion: swscale
+     * otherwise assumes BT.601, which shifted every HD/UHD AVS+ picture's colours.
+     * The Kotlin side labels the output with the same primaries. */
+    {
+        int cs = SWS_CS_ITU709;
+        if (src->colorspace == AVCOL_SPC_BT2020_NCL || src->colorspace == AVCOL_SPC_BT2020_CL)
+            cs = SWS_CS_BT2020;
+        else if (src->colorspace == AVCOL_SPC_BT470BG || src->colorspace == AVCOL_SPC_SMPTE170M)
+            cs = SWS_CS_ITU601;
+        int full = src->color_range == AVCOL_RANGE_JPEG ? 1 : 0;
+        const int *coeff = sws_getCoefficients(cs);
+        if (coeff)
+            sws_setColorspaceDetails(b->sws, coeff, full, coeff, full, 0, 1 << 16, 1 << 16);
+    }
     av_frame_unref(b->out);
     b->out->format = AV_PIX_FMT_YUV420P; b->out->width = w; b->out->height = h;
     if (av_frame_get_buffer(b->out, 32) < 0) return;
@@ -70,7 +88,14 @@ static void queue_decoded(Bridge *b) {
                   0, h, b->out->data, b->out->linesize) < 0) return;
     Frame *f = calloc(1, sizeof(Frame));
     if (!f) return;
-    f->pts = src->pts; f->width = w; f->height = h;
+    /* A decoder that stamps no PTS (AV_NOPTS_VALUE = INT64_MIN) must not wedge the
+     * queue: the Kotlin side reads that value as "no frame". Fall back to the
+     * best-effort stamp, then to a monotonic synthetic one. */
+    f->pts = src->pts;
+    if (f->pts == AV_NOPTS_VALUE) f->pts = src->best_effort_timestamp;
+    if (f->pts == AV_NOPTS_VALUE) f->pts = b->next_pts;
+    b->next_pts = f->pts + 40000;
+    f->width = w; f->height = h;
     int cw = (w + 1) / 2, ch = (h + 1) / 2;
     f->y = malloc((size_t) w * h); f->u = malloc((size_t) cw * ch); f->v = malloc((size_t) cw * ch);
     if (!f->y || !f->u || !f->v) { free_frame(f); return; }
@@ -83,6 +108,15 @@ static void queue_decoded(Bridge *b) {
     f->next = NULL;
     if (b->tail) b->tail->next = f; else b->head = f;
     b->tail = f;
+    /* Bound the queue: a stalled renderer must not turn decoded pictures into
+     * unbounded native memory. Oldest frames go first. */
+    if (++b->queued > 120 && b->head) {
+        Frame *old = b->head;
+        b->head = old->next;
+        if (!b->head) b->tail = NULL;
+        free_frame(old);
+        b->queued--;
+    }
 }
 
 static void clear_audio_queue(Bridge *b) {
@@ -97,10 +131,20 @@ static void queue_audio(Bridge *b) {
     AVFrame *src = b->frm;
     int channels = src->ch_layout.nb_channels;
     if (channels <= 0 || src->nb_samples <= 0 || src->sample_rate <= 0) return;
+    /* Recreate the resampler when the stream's rate/layout/format changes (a DRA
+     * channel switching 5.1 to stereo, say): converting with the first frame's
+     * parameters produced garbage PCM labelled with the new format. */
+    if (b->swr && (b->swr_rate != src->sample_rate || b->swr_channels != channels ||
+                   b->swr_format != src->format)) {
+        swr_free(&b->swr);
+    }
     if (!b->swr) {
         if (swr_alloc_set_opts2(&b->swr, &src->ch_layout, AV_SAMPLE_FMT_S16, src->sample_rate,
                                 &src->ch_layout, src->format, src->sample_rate, 0, NULL) < 0) return;
         if (swr_init(b->swr) < 0) { swr_free(&b->swr); return; }
+        b->swr_rate = src->sample_rate;
+        b->swr_channels = channels;
+        b->swr_format = src->format;
     }
     int out_samples = swr_get_out_samples(b->swr, src->nb_samples);
     if (out_samples <= 0) return;
@@ -218,13 +262,14 @@ Java_app_tiviate_player_TvAvsSoft_nativePeek(JNIEnv *env, jclass clazz, jlong ha
     (void) clazz;
 #ifdef HAVE_AVS_FFMPEG
     Bridge *b = (Bridge *) (intptr_t) handle;
-    if (!b || !b->head) return -1;
+    /* INT64_MIN is the "no frame queued" sentinel; a frame's own PTS may be negative. */
+    if (!b || !b->head) return (jlong) INT64_MIN;
     jint dims[2] = {b->head->width, b->head->height};
     (*env)->SetIntArrayRegion(env, meta, 0, 2, dims);
     return b->head->pts;
 #else
     (void) env; (void) handle; (void) meta;
-    return -1;
+    return (jlong) INT64_MIN;
 #endif
 }
 
@@ -234,9 +279,10 @@ Java_app_tiviate_player_TvAvsSoft_nativePoll(JNIEnv *env, jclass clazz, jlong ha
     (void) clazz;
 #ifdef HAVE_AVS_FFMPEG
     Bridge *b = (Bridge *) (intptr_t) handle;
-    if (!b || !b->head) return -1;
+    if (!b || !b->head) return (jlong) INT64_MIN;
     Frame *f = b->head;
     b->head = f->next; if (!b->head) b->tail = NULL;
+    if (b->queued > 0) b->queued--;
     jobject planes[3] = {yPlane, uPlane, vPlane};
     unsigned char *src[3] = {f->y, f->u, f->v};
     int cw = (f->width + 1) / 2, ch = (f->height + 1) / 2;
@@ -251,7 +297,7 @@ Java_app_tiviate_player_TvAvsSoft_nativePoll(JNIEnv *env, jclass clazz, jlong ha
     return pts;
 #else
     (void) env; (void) handle; (void) yPlane; (void) uPlane; (void) vPlane;
-    return -1;
+    return (jlong) INT64_MIN;
 #endif
 }
 

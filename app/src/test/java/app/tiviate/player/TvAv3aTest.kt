@@ -34,6 +34,7 @@ class TvAv3aTest {
         assertEquals("audio/av3a", TvAv3a.chooseMime(listOf("OMX.vendor.av3a.decoder" to listOf("audio/av3a"))))
         assertEquals("audio/x-av3a", TvAv3a.chooseMime(listOf("c2.vendor.decoder" to listOf("audio/x-av3a"))))
         assertEquals("audio/vnd.vendor.vivid", TvAv3a.chooseMime(listOf("OMX.vendor.audiovivid.decoder" to listOf("audio/vnd.vendor.vivid"))))
+        assertEquals(null, TvAv3a.chooseMime(listOf("OMX.vendor.av3a.decoder" to listOf("audio/mp4a-latm"))))
         // No hardware decoder: no software AV3A body is bundled, so nothing is claimed.
         assertEquals(null, TvAv3a.chooseMime(emptyList()))
         assertTrue(TvAv3a.isAv3aMime("audio/av3a"))

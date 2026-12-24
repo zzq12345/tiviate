@@ -105,10 +105,33 @@ class TvFlvExtractorTest {
         assertEquals(3840, output.videoFormats.single().width)
     }
 
+    @Test
+    fun seekBackToStartEndsTracksAgain() {
+        val bytes = flv(flags = 5) {
+            tag(18, metadata(1280, 720), 0)
+            tag(9, byteArrayOf(0x90.toByte()) + "hvc1".toByteArray() + byteArrayOf(1, 1, 1), 0)
+            tag(9, byteArrayOf(0x91.toByte()) + "hvc1".toByteArray() + byteArrayOf(0, 0, 0, 0, 0, 0, 2, 0x26, 0x01), 0)
+        }
+        val extractor = TvFlvExtractor { null }
+        val output = Output()
+        extractor.init(output)
+        run(extractor, bytes)
+        val firstEnd = output.endTracksCount
+        assertTrue(firstEnd > 0)
+        extractor.seek(0, 0)
+        run(extractor, bytes)
+        assertTrue(output.endTracksCount > firstEnd)
+    }
+
     private fun read(bytes: ByteArray, avsMime: (TvAvs.Kind) -> String? = { null }): Output {
         val extractor = TvFlvExtractor(avsMime)
         val output = Output()
         extractor.init(output)
+        run(extractor, bytes)
+        return output
+    }
+
+    private fun run(extractor: TvFlvExtractor, bytes: ByteArray) {
         var at = 0
         val reader = DataReader { buffer, offset, length ->
             if (at >= bytes.size) C.RESULT_END_OF_INPUT
@@ -118,7 +141,6 @@ class TvFlvExtractorTest {
         val holder = PositionHolder()
         @Suppress("ControlFlowWithEmptyBody")
         while (extractor.read(input, holder) == Extractor.RESULT_CONTINUE) {}
-        return output
     }
 
     private class TagWriter(private val out: ByteArrayOutputStream) {
@@ -173,6 +195,7 @@ class TvFlvExtractorTest {
         val videoFormats = mutableListOf<Format>()
         val audioFormats = mutableListOf<Format>()
         val samples = mutableListOf<Sample>()
+        var endTracksCount = 0
 
         override fun track(id: Int, type: Int): TrackOutput = object : TrackOutput {
             private var pending = ByteArray(0)
@@ -188,7 +211,7 @@ class TvFlvExtractorTest {
                 samples += Sample(type, timeUs, flags, pending)
             }
         }
-        override fun endTracks() {}
+        override fun endTracks() { endTracksCount++ }
         override fun seekMap(seekMap: SeekMap) {}
     }
 }
