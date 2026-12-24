@@ -2674,12 +2674,22 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
     val epgRow = remember { FocusRequester() }
     var wasPickingEpg by remember { mutableStateOf(false) }
     LaunchedEffect(pickingEpg) { if (!pickingEpg && wasPickingEpg && Tokens.IsTv) focusSoon(epgRow); wasPickingEpg = pickingEpg }
+    val ownEpg = epgSources.firstOrNull { it.id == p.autoEpgSourceId }
+        ?: epgSources.firstOrNull { it.origin == EpgOrigin.AUTO && it.playlistId == p.id }
     val epgChoiceLabel = when {
         p.epgSourceId == -1L -> t("No EPG")
         p.epgSourceId != null -> epgSources.firstOrNull { it.id == p.epgSourceId }?.name ?: t("Automatic")
+        ownEpg != null -> t("Automatic") + " · " + ownEpg.name
         else -> t("Automatic")
     }
-    ValueRow(t("EPG for this playlist"), epgChoiceLabel, "playlist_epg_$index", modifier = Modifier.focusRequester(epgRow)) { pickingEpg = true }
+    ValueRow(
+        t("EPG for this playlist"), epgChoiceLabel, "playlist_epg_$index",
+        modifier = Modifier.focusRequester(epgRow).onPreviewKeyEvent { e ->
+            // Right enters the choice like OK (the settings row chain would otherwise
+            // just step to the next row, leaving the choice unreachable by Right).
+            if (Tokens.IsTv && e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight) { pickingEpg = true; true } else false
+        },
+    ) { pickingEpg = true }
     if (pickingEpg) {
         fun pick(choice: Long?) {
             pickingEpg = false
@@ -2688,6 +2698,13 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
                 if (choice != -1L) runCatching { graph.playlists.refreshGuide(p.id) }
             }
         }
+        // Its own window over the whole screen: drawn inline in the scrolling
+        // settings panel the choice list fell below the panel edge — title and
+        // message showed, the rows did not, and the remote seemed dead.
+        androidx.compose.ui.window.Dialog(
+            { pickingEpg = false },
+            androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
         app.tiviate.ui.player.ChoiceDialog(
             title = t("Choose EPG"),
             choices = listOf(
@@ -2703,6 +2720,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
             tag = "playlist_epg_dialog_$index",
             onDismiss = { pickingEpg = false },
         )
+        }
     }
     NavRow(t("Names editor"), { namesEditor = true }, tag = "playlist_names_$index", icon = Icons.Rounded.TextFields, modifier = Modifier.focusRequester(namesRow))
     // Reddit (ariadri): in the scrolling list the remote couldn't get from the fields to Apply. Its own window, as
