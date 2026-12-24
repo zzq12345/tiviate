@@ -381,7 +381,7 @@ class Media3Engine(
             val audio = tracks.selectedFormat(C.TRACK_TYPE_AUDIO)
             // TV HDR (incl. HDR Vivid): the metadata only works if the box/display pipeline does;
             // log what Android says the display can do (it has no HDR Vivid type of its own).
-            if (BuildConfig.FORM_FACTOR == "tv" && TvHdrVivid.hdrLabel(video) != null) noteDisplayHdr()
+            if (TvHdr.hdrLabel(video) != null) noteDisplayHdr()
             _state.update {
                 it.copy(
                     frameRate = video?.frameRate?.takeIf { f -> f > 0 } ?: it.frameRate, audioLabel = audio?.let(::audioBadge),
@@ -467,6 +467,7 @@ class Media3Engine(
         val builder = player.trackSelectionParameters.buildUpon()
             .apply { if (!keepOverrides) clearOverrides() }
             .setPreferredAudioLanguages(*listOfNotNull(s.preferredAudioLanguage).toTypedArray())
+            .setPreferredAudioMimeTypes(*if (s.preferAac) arrayOf(MimeTypes.AUDIO_AAC) else emptyArray())
             .setPreferredTextLanguages(*listOfNotNull(s.preferredTextLanguage.takeIf { s.subtitlesForAll }).toTypedArray())
             .setSelectUndeterminedTextLanguage(s.subtitlesForAll)
             // TV: automatic quality always prefers the highest supported quality, even if an older
@@ -612,6 +613,28 @@ class Media3Engine(
         val softwareFirst = s.preferSoftwareVideo || (softwareVideo && s.softwareFallbackAllowed)
         val tvMode = s.tvDecoderMode
         renderers.setMediaCodecSelector { mimeType, secure, tunneling ->
+            // Dolby Vision (phone and TV): the viewer's policy decides which decoders are
+            // offered. AUTO/ASSUME_SUPPORTED: the box's DV decoder (ASSUME_SUPPORTED also
+            // finds one registered under another mime, by component name). No DV decoder
+            // registered and AUTO: fall through to the HEVC/AV1 base-layer decoders below,
+            // so a compatible profile (7/8/10) still shows a picture instead of none;
+            // profile 5 has no compatible base and will fail honestly rather than show
+            // wrong colours. ASSUME_UNSUPPORTED: base-layer decoders only, and the track
+            // selector prefers a non-DV rendition when the manifest offers one.
+            if (TvHdr.isDolbyVisionMime(mimeType)) {
+                val dv = TvHdr.dolbyVisionDecoders(s.dolbyVisionPolicy, secure, tunneling)
+                if (dv.isNotEmpty()) {
+                    val usable = dv.filterNot { it.name in avoidedDecoders }.ifEmpty { dv }
+                    return@setMediaCodecSelector TvHdr.preferredFirst(usable, s.preferredVideoDecoder)
+                }
+                val base = listOf(MimeTypes.VIDEO_H265, MimeTypes.VIDEO_AV1).flatMap { baseMime ->
+                    runCatching { MediaCodecUtil.getDecoderInfos(baseMime, secure, tunneling) }.getOrDefault(emptyList())
+                }.distinctBy { it.name }
+                val hardwareBase = if (tvMode == DecoderMode.SOFTWARE) base.filterNot { it.hardwareAccelerated }
+                    else base.filter { it.hardwareAccelerated }.ifEmpty { base }
+                val usable = hardwareBase.filterNot { it.name in avoidedDecoders }.ifEmpty { hardwareBase }
+                return@setMediaCodecSelector TvHdr.preferredFirst(usable, s.preferredVideoDecoder)
+            }
             val all = MediaCodecUtil.getDecoderInfos(mimeType, secure, tunneling)
             if (!MimeTypes.isVideo(mimeType)) {
                 // Reports 327 and 336 (Galaxy S24/S25): every Full HD channel with MP2 sound stayed loading on Samsung's own MP2
@@ -621,11 +644,18 @@ class Media3Engine(
                 // there is no bundled software AV3A decoder to fall back to, and a
                 // software MediaCodec entry must not shadow the hardware one.
                 if (TvAv3a.isAv3aMime(mimeType) || TvDra.isDraMime(mimeType)) {
-                    return@setMediaCodecSelector all.sortedBy { !it.hardwareAccelerated }
-                        .filterNot { it.name in avoidedDecoders }.ifEmpty { all }
+                    return@setMediaCodecSelector TvHdr.preferredFirst(
+                        all.sortedBy { !it.hardwareAccelerated }
+                            .filterNot { it.name in avoidedDecoders }.ifEmpty { all },
+                        s.preferredAudioDecoder,
+                    )
                 }
-                // Sound keeps the platform order and its own fallback.
-                return@setMediaCodecSelector all.filterNot { it.name in avoidedDecoders }.ifEmpty { all }
+                // Sound keeps the platform order and its own fallback, with the viewer's
+                // chosen decoder name first when it is compatible with this track.
+                return@setMediaCodecSelector TvHdr.preferredFirst(
+                    all.filterNot { it.name in avoidedDecoders }.ifEmpty { all },
+                    s.preferredAudioDecoder,
+                )
             }
             // Stable order: the vendor's own order stays within hardware (and within software).
             val ordered = when {
@@ -647,7 +677,10 @@ class Media3Engine(
             val usable = ordered.filterNot { it.name in avoidedDecoders }
             // In an "always" mode an empty list stays empty (no silent switch of kind);
             // otherwise a decoder that failed before is still better than none.
-            if (tvMode == DecoderMode.HARDWARE || tvMode == DecoderMode.SOFTWARE) usable else usable.ifEmpty { ordered }
+            val result = if (tvMode == DecoderMode.HARDWARE || tvMode == DecoderMode.SOFTWARE) usable else usable.ifEmpty { ordered }
+            // The viewer's decoder-by-name choice first, within the kind the mode allows:
+            // a name outside the compatible list (or filtered out by the mode) changes nothing.
+            TvHdr.preferredFirst(result, s.preferredVideoDecoder)
         }
 
         val preset = s.bufferPreset
@@ -662,7 +695,20 @@ class Media3Engine(
         val trackSelector = DefaultTrackSelector(context).apply {
             // Tunnelling needs the hardware decoder writing to a SurfaceView; the
             // AVS software renderer cannot tunnel, so it is off while forced.
-            setParameters(buildUponParameters().setTunnelingEnabled(s.useTunneling && !TvAvs.anySoftwareForced()))
+            setParameters(
+                buildUponParameters()
+                    .setTunnelingEnabled(s.useTunneling && !TvAvs.anySoftwareForced())
+                    .apply {
+                        // Display has no Dolby Vision: an adaptive manifest's HDR10/HLG/SDR
+                        // rendition wins over the DV one; a lone DV stream still plays
+                        // through its base layer (see the selector above).
+                        if (s.dolbyVisionPolicy == app.tiviate.data.DolbyVisionPolicy.ASSUME_UNSUPPORTED) {
+                            setPreferredVideoMimeTypes(
+                                MimeTypes.VIDEO_H265, MimeTypes.VIDEO_AV1, MimeTypes.VIDEO_VP9, MimeTypes.VIDEO_H264,
+                            )
+                        }
+                    },
+            )
         }
         return ExoPlayer.Builder(context, renderers)
             .setLoadControl(loadControl)
@@ -704,6 +750,9 @@ class Media3Engine(
         val needsRebuild = newSettings.bufferPreset != settings.bufferPreset ||
             newSettings.preferSoftwareDecoder != settings.preferSoftwareDecoder ||
             newSettings.decoderMode != settings.decoderMode ||
+            newSettings.dolbyVisionPolicy != settings.dolbyVisionPolicy ||
+            newSettings.preferredVideoDecoder != settings.preferredVideoDecoder ||
+            newSettings.preferredAudioDecoder != settings.preferredAudioDecoder ||
             newSettings.preferSoftwareAudio != settings.preferSoftwareAudio ||
             newSettings.audioPassthrough != settings.audioPassthrough ||
             newSettings.stereoUpmixMode != settings.stereoUpmixMode ||
@@ -715,7 +764,8 @@ class Media3Engine(
             newSettings.syncDvbSubtitles != settings.syncDvbSubtitles ||
             newSettings.hlsAllAudio != settings.hlsAllAudio ||
             newSettings.aiLiveSubtitles != settings.aiLiveSubtitles
-        val prefsChanged = newSettings.preferredAudioLanguage != settings.preferredAudioLanguage ||
+        val prefsChanged = newSettings.preferAac != settings.preferAac ||
+            newSettings.preferredAudioLanguage != settings.preferredAudioLanguage ||
             newSettings.subtitlesForAll != settings.subtitlesForAll ||
             newSettings.preferredTextLanguage != settings.preferredTextLanguage ||
             newSettings.highestQuality != settings.highestQuality
@@ -753,6 +803,8 @@ class Media3Engine(
         alternatives: List<String>, subtitle: ExternalSubtitle?, quick: Boolean,
     ) {
         main.removeCallbacks(retryRunnable)
+        // A new channel: forget the last one's SEI-detected HDR kind (HDR10+/Vivid).
+        TvHdr.clearDetected()
         // Reports 327, 336: viewers left channels that never started before the 20 s check, so the log never said which
         // decoder held them. Now a channel left loading after 3 s or more notes how far each decoder got.
         val waited = SystemClock.elapsedRealtime() - requestedAtMs
@@ -884,8 +936,8 @@ class Media3Engine(
         // Not archives, films, DRM or the rewind buffer; a link that failed so before it played goes back to the HLS player.
         allAudioPath = settings.hlsAllAudio && isHls && live && local == null && r.drm == null && allAudioFailed != r.url
         val source = try {
-            if (tv && isDash && r.subtitle == null) {
-                // TV: a manifest with raw "&" in its URLs (not "&amp;") is repaired and read
+            if (isDash && r.subtitle == null) {
+                // Phone and TV: a manifest with raw "&" in its URLs (not "&amp;") is repaired and read
                 // anyway instead of failing as Manifest Malformed (TvDashManifest.kt). DRM keeps
                 // the same session manager the default factory would have used.
                 androidx.media3.exoplayer.dash.DashMediaSource.Factory(
@@ -1632,7 +1684,8 @@ class Media3Engine(
             bufferedMs = player.totalBufferedDuration,
             droppedFrames = player.videoDecoderCounters?.droppedBufferCount ?: 0,
             bandwidthKbps = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(context).bitrateEstimate / 1000,
-            hdrFormat = if (BuildConfig.FORM_FACTOR == "tv") TvHdrVivid.hdrLabel(v) else null,
+            hdrFormat = TvHdr.hdrLabel(v),
+            colorFormat = TvHdr.colorLabel(v),
         )
     }
 
@@ -1825,8 +1878,16 @@ class Media3Engine(
         fun audioCodec(f: Format): String? = when (f.sampleMimeType) {
             MimeTypes.AUDIO_AAC -> "AAC"
             MimeTypes.AUDIO_AC3 -> "Dolby Digital"
-            MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Digital+"
-            MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD -> "DTS"
+            MimeTypes.AUDIO_E_AC3 -> "Dolby Digital+"
+            // JOC is the Atmos object layer over E-AC-3; TrueHD may carry Atmos too, but the
+            // format alone does not say so, so only JOC is labelled Atmos.
+            MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Atmos"
+            MimeTypes.AUDIO_TRUEHD -> "Dolby TrueHD"
+            MimeTypes.AUDIO_AC4 -> "AC-4"
+            MimeTypes.AUDIO_DTS -> "DTS"
+            MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
+            MimeTypes.AUDIO_DTS_X -> "DTS:X"
+            MimeTypes.AUDIO_FLAC -> "FLAC"
             MimeTypes.AUDIO_MPEG -> "MP3"
             MimeTypes.AUDIO_MPEG_L2 -> "MP2"
             MimeTypes.AUDIO_OPUS -> "Opus"
@@ -1835,10 +1896,13 @@ class Media3Engine(
 
         fun undecodedName(encoding: Int): String = when (encoding) {
             C.ENCODING_AC3 -> "Dolby Digital"
-            C.ENCODING_E_AC3, C.ENCODING_E_AC3_JOC -> "Dolby Digital+"
+            C.ENCODING_E_AC3 -> "Dolby Digital+"
+            C.ENCODING_E_AC3_JOC -> "Dolby Atmos (passthrough)"
             C.ENCODING_AC4 -> "AC-4"
-            C.ENCODING_DTS, C.ENCODING_DTS_HD, C.ENCODING_DTS_UHD_P2 -> "DTS"
-            C.ENCODING_DOLBY_TRUEHD -> "TrueHD"
+            C.ENCODING_DTS -> "DTS"
+            C.ENCODING_DTS_HD -> "DTS-HD"
+            C.ENCODING_DTS_UHD_P2 -> "DTS:X"
+            C.ENCODING_DOLBY_TRUEHD -> "Dolby TrueHD"
             else -> "encoding $encoding"
         }
 
@@ -1997,7 +2061,7 @@ internal fun describeTracks(tracks: Tracks): String {
             val f = g.getTrackFormat(i)
             val mime = f.sampleMimeType?.substringAfter('/')?.uppercase(Locale.ROOT) ?: "?"
             val about = when (type) {
-                C.TRACK_TYPE_VIDEO -> listOfNotNull(mime, "${f.width}×${f.height}".takeIf { f.width > 0 && f.height > 0 }, TvHdrVivid.hdrLabel(f))
+                C.TRACK_TYPE_VIDEO -> listOfNotNull(mime, "${f.width}×${f.height}".takeIf { f.width > 0 && f.height > 0 }, TvHdr.hdrLabel(f))
                 C.TRACK_TYPE_AUDIO -> listOfNotNull(Media3Engine.audioCodec(f) ?: mime, Media3Engine.audioChannels(f), f.language)
                 else -> listOf(f.language ?: mime)
             }

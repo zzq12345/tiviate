@@ -78,6 +78,21 @@ enum class StereoUpmixMode(override val english: String) : Labelled {
     OFF("Off"), SURROUND("Surround"), FULL_STEREO("Full stereo"),
 }
 
+/**
+ * Dolby Vision output (Settings → Playback → Decoder), phone and TV. AUTO hands a Dolby Vision
+ * track to the box's own DV decoder when it registered one; ASSUME_SUPPORTED also offers a DV
+ * decoder registered under another mime (found by component name); ASSUME_UNSUPPORTED never
+ * offers a DV decoder -- an adaptive manifest's HDR10/HLG rendition is preferred, and a lone
+ * compatible-profile (7/8/10) stream is attempted through its HEVC/AV1 base layer. There is no
+ * DV-to-HDR10+ conversion: that needs the private media3 fork FongMi ships, public Media3 has
+ * no such API, so it is not faked here.
+ */
+enum class DolbyVisionPolicy(override val english: String) : Labelled {
+    AUTO("Dolby Vision: automatic"),
+    ASSUME_SUPPORTED("Dolby Vision: always try the box decoder"),
+    ASSUME_UNSUPPORTED("Dolby Vision: display has none (HDR10/base layer)"),
+}
+
 const val DEFAULT_REAR_PERCENT = 85
 
 /** Volume boost steps in dB (Settings → Playback); Just Player boosts up to about 20 dB, Kodi further. */
@@ -206,6 +221,11 @@ data class AppSettings(
     val preferSoftwareDecoder: Boolean = false,
     /** TV only: which decoder plays. Native hardware by default, so the box chip is called first. */
     val decoderMode: DecoderMode = if (BuildConfig.FORM_FACTOR == "tv") DecoderMode.HARDWARE else DecoderMode.DEFAULT,
+    /** Dolby Vision handling on both form factors; see [DolbyVisionPolicy]. */
+    val dolbyVisionPolicy: DolbyVisionPolicy = DolbyVisionPolicy.AUTO,
+    /** Decoder component name to try first for video/audio; null = platform order. Never forces an incompatible codec. */
+    val preferredVideoDecoder: String? = null,
+    val preferredAudioDecoder: String? = null,
     val tunneling: Boolean = false,
     /** Always play the best quality the TV supports; off = automatic (adapts to the connection). */
     val highestQuality: Boolean = true,
@@ -369,6 +389,8 @@ data class AppSettings(
     /** The version the viewer said "Later" to (not offered again; a newer one is). */
     val skippedUpdate: String? = null,
     val preferSurround: Boolean = false,
+    /** Prefer an AAC sound track when a channel offers several (FongMi's prefer-AAC choice). */
+    val preferAac: Boolean = false,
     /** Audio delay against the picture, ms (+ = sound later). */
     val audioOffsetMs: Int = 0,
     val pipOnHome: Boolean = false,
@@ -652,6 +674,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[BUFFER] = next.bufferPreset.name
             p[SOFTWARE_DECODER] = next.preferSoftwareDecoder
             p[DECODER_MODE] = next.decoderMode.name
+            p[DOLBY_VISION_POLICY] = next.dolbyVisionPolicy.name
+            p.setOrRemove(PREFERRED_VIDEO_DECODER, next.preferredVideoDecoder)
+            p.setOrRemove(PREFERRED_AUDIO_DECODER, next.preferredAudioDecoder)
             p[TUNNELING] = next.tunneling
             p[HIGHEST_QUALITY] = next.highestQuality
             p[MATCH_REFRESH] = next.matchRefreshRate
@@ -721,6 +746,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[OPTION_CARDS] = next.optionCards.joinToString(",")
             p[HIDDEN_CARDS] = next.hiddenOptionCards
             p[PREFER_SURROUND] = next.preferSurround
+            p[PREFER_AAC] = next.preferAac
             p[ENGLISH_SUBTITLES] = next.englishSubtitles
             p[CHECK_UPDATES] = next.checkUpdates
             p[TEST_BUILDS] = next.testBuilds
@@ -889,6 +915,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             BuildConfig.FORM_FACTOR == "tv" -> DecoderMode.HARDWARE
             else -> DecoderMode.DEFAULT
         }),
+        dolbyVisionPolicy = enumOr(p[DOLBY_VISION_POLICY], DolbyVisionPolicy.AUTO),
+        preferredVideoDecoder = p[PREFERRED_VIDEO_DECODER],
+        preferredAudioDecoder = p[PREFERRED_AUDIO_DECODER],
         tunneling = p[TUNNELING] ?: false,
         highestQuality = p[HIGHEST_QUALITY] ?: true,
         matchRefreshRate = p[MATCH_REFRESH] ?: false,
@@ -970,6 +999,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             savedHidden = p[HIDDEN_CARDS],
         ),
         preferSurround = p[PREFER_SURROUND] ?: false,
+        preferAac = p[PREFER_AAC] ?: false,
         englishSubtitles = p[ENGLISH_SUBTITLES] ?: true,
         checkUpdates = p[CHECK_UPDATES] ?: true,
         testBuilds = p[TEST_BUILDS] ?: false,
@@ -1131,6 +1161,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val BUFFER = stringPreferencesKey("buffer_preset")
         private val SOFTWARE_DECODER = booleanPreferencesKey("prefer_software_decoder")
         private val DECODER_MODE = stringPreferencesKey("decoder_mode")
+        private val DOLBY_VISION_POLICY = stringPreferencesKey("dolby_vision_policy")
+        private val PREFERRED_VIDEO_DECODER = stringPreferencesKey("preferred_video_decoder")
+        private val PREFERRED_AUDIO_DECODER = stringPreferencesKey("preferred_audio_decoder")
         private val TUNNELING = booleanPreferencesKey("tunneling")
         private val HIGHEST_QUALITY = booleanPreferencesKey("highest_quality")
         private val MATCH_REFRESH = booleanPreferencesKey("match_refresh_rate")
@@ -1200,6 +1233,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val OPTION_CARDS = stringPreferencesKey("option_cards")
         private val HIDDEN_CARDS = stringSetPreferencesKey("hidden_option_cards")
         private val PREFER_SURROUND = booleanPreferencesKey("prefer_surround")
+        private val PREFER_AAC = booleanPreferencesKey("prefer_aac")
         private val ENGLISH_SUBTITLES = booleanPreferencesKey("english_subtitles")
         private val CHECK_UPDATES = booleanPreferencesKey("check_updates")
         private val TEST_BUILDS = booleanPreferencesKey("test_builds")
