@@ -954,7 +954,7 @@ internal fun ChannelRow(
     val touch = onLogoClick != null
     FocusSurface(
         onClick = onClick, onLongClick = onLongClick,
-        modifier = modifier.fillMaxWidth().height(if (touch) 64.dp else 72.dp).then(if (isPlaying && !touch) Modifier.border(1.5.dp, Tokens.LiveSoft, RoundedCornerShape(14.dp)) else Modifier),
+        modifier = modifier.fillMaxWidth().height(if (touch) 64.dp else 61.dp).then(if (isPlaying && !touch) Modifier.border(1.5.dp, Tokens.LiveSoft, RoundedCornerShape(14.dp)) else Modifier),
         container = if (isPlaying && touch) Tokens.Selected else androidx.compose.ui.graphics.Color.Transparent, shape = RoundedCornerShape(if (touch) 14.dp else 4.dp), scale = 1.02f,
     ) {
         if (channel == null) return@FocusSurface
@@ -963,7 +963,7 @@ internal fun ChannelRow(
                 Text("${number ?: channel.number}", modifier = Modifier.width(40.dp), style = TextStyle(color = if (isPlaying) Tokens.Cyan else Tokens.TextSecondary, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
             }
             if (onLogoClick == null) {
-                ChannelLogo(channel, 48.dp)
+                ChannelLogo(channel, 42.dp)
             } else {
                 androidx.compose.foundation.layout.Box(
                     Modifier.clickable(onClickLabel = t("Programmes"), role = androidx.compose.ui.semantics.Role.Button, onClick = onLogoClick)

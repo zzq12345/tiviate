@@ -55,7 +55,10 @@ fun TiviateTheme(settings: AppSettings = AppSettings(), content: @Composable () 
         if (longSidePx > 0f) longSidePx / Tokens.TvDesignWidthDp else density.density
     } else density.density
     CompositionLocalProvider(
-        LocalDensity provides Density(designDensity, density.fontScale * settings.fontSize.scale),
+        // TV type sits one step smaller across every screen (guide, panels, settings, dialogs):
+        // the 960 dp canvas made sofa-sized type look oversized on real TVs. The viewer's own
+        // font-size setting still multiplies on top; phones are unchanged.
+        LocalDensity provides Density(designDensity, density.fontScale * settings.fontSize.scale * if (Tokens.IsTv) 0.85f else 1f),
         LocalBringIntoViewSpec provides ComfortableScroll,
     ) {
         MaterialTheme(colorScheme = colors, typography = typography, content = content)

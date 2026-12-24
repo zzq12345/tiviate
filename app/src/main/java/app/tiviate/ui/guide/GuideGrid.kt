@@ -60,7 +60,7 @@ import app.tiviate.ui.t
 import app.tiviate.ui.tf
 import app.tiviate.ui.components.minutesLeft
 
-val GUIDE_ROW_HEIGHT = if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") 64.dp else 58.dp
+val GUIDE_ROW_HEIGHT = if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") 54.dp else 58.dp
 
 /**
  * A row height that fills [available] with whole rows (discussion #78: 4½ rows showed, the last one cut): one row more
@@ -105,7 +105,7 @@ fun GuideHeader(viewStartMs: Long, windowMs: Long, slotMs: Long, stripWidth: Dp,
     // half hours; one partly scrolled away is left out.
     val first = viewStartMs + Math.floorMod(-(viewStartMs + java.util.TimeZone.getDefault().getOffset(viewStartMs)), slotMs)
     val slots = if (!timeGrid) emptyList() else generateSequence(first) { it + slotMs }.takeWhile { it < viewStartMs + windowMs }.toList()
-    Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(if (Tokens.IsTv) 31.dp else 36.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(dayLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(channelWidth).padding(start = if (channelWidth < 120.dp) 6.dp else 16.dp), style = TextStyle(color = Tokens.Cyan, fontSize = if (channelWidth < 120.dp) Tokens.CaptionSize else Tokens.BodySize, fontWeight = FontWeight.SemiBold))
         Layout(
             content = {

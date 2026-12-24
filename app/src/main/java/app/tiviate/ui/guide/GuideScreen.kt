@@ -808,7 +808,7 @@ private fun GuideScreenBody() {
                     val windowMs = state.windowMs
                     NowLine(viewStart, state.windowMs, now, stripWidth, channelWidth = channelWidth, multiColumn = tvLayout && !listView) // under the rows: shows between tiles, behind no words
                     BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val rowHeight = wholeRowHeight(maxHeight, usual = guideRowHeight(guideScale(settings)), smallest = 48.dp * guideScale(settings).coerceAtLeast(1f))
+                    val rowHeight = wholeRowHeight(maxHeight, usual = guideRowHeight(guideScale(settings)), smallest = 42.dp * guideScale(settings).coerceAtLeast(1f))
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
