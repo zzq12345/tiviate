@@ -55,10 +55,10 @@ fun TiviateTheme(settings: AppSettings = AppSettings(), content: @Composable () 
         if (longSidePx > 0f) longSidePx / Tokens.TvDesignWidthDp else density.density
     } else density.density
     CompositionLocalProvider(
-        // TV type sits one step smaller across every screen (guide, panels, settings, dialogs):
-        // the 960 dp canvas made sofa-sized type look oversized on real TVs. The viewer's own
-        // font-size setting still multiplies on top; phones are unchanged.
-        LocalDensity provides Density(designDensity, density.fontScale * settings.fontSize.scale * if (Tokens.IsTv) 0.85f else 1f),
+        // TV type is 1.5x the size it had (the smallest font-size step included, every
+        // step alike): sofa distance made the old size hard to read. The viewer's own
+        // font-size step still multiplies on top; phones are unchanged.
+        LocalDensity provides Density(designDensity, density.fontScale * settings.fontSize.scale * if (Tokens.IsTv) 1.275f else 1f),
         // TV menus: the focused row is brought into view at once. The default spec animates
         // that scroll (~300 ms), so every D-pad step in a menu queued another scroll
         // animation and the remote felt laggy on the N1. Phones keep the animated scroll.

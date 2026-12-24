@@ -468,7 +468,7 @@ fun Modifier.tvRowChainKeys(chain: TvRowChain, enabled: () -> Boolean = { true }
 @Composable
 fun ToggleRow(label: String, checked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, tag: String? = null, caption: String? = null, icon: ImageVector? = null) {
     val badge = if (Tokens.IsTv) null else icon ?: LocalRowIcon.current(tag)
-    FocusSurface(onClick = onToggle, modifier = modifier.tvMenuRow(tag).leftTo(LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 40.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
+    FocusSurface(onClick = onToggle, modifier = modifier.tvMenuRow(tag).leftTo(LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 52.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
         Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 9.dp else 16.dp, vertical = if (Tokens.IsTv) 4.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (Tokens.IsTv) 6.dp else 14.dp)) {
             badge?.let { RowIcon(it) }
             RowText(label, caption, Modifier.weight(1f))
@@ -505,8 +505,9 @@ val LocalSettingsMenuLevel = androidx.compose.runtime.compositionLocalOf { 2 }
 @Composable
 fun RowText(label: String, caption: String?, modifier: Modifier = Modifier, color: Color = Tokens.Text) {
     val level = LocalSettingsMenuLevel.current
-    val labelSize = if (!Tokens.IsTv) Tokens.BodySize else when (level) { 1 -> 16.sp; 3 -> 13.sp; else -> 15.sp }
-    val captionSize = if (!Tokens.IsTv) Tokens.CaptionSize else when (level) { 1 -> 12.sp; 3 -> 11.sp; else -> 12.sp }
+    // Menu levels keep their order (first > second > third) at the bigger TV type size.
+    val labelSize = if (!Tokens.IsTv) Tokens.BodySize else when (level) { 1 -> 17.sp; 3 -> 14.sp; else -> 16.sp }
+    val captionSize = if (!Tokens.IsTv) Tokens.CaptionSize else when (level) { 1 -> 12.5.sp; 3 -> 11.5.sp; else -> 12.5.sp }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(if (Tokens.IsTv) 2.dp else 3.dp)) {
         Text(label, style = TextStyle(color = color, fontSize = labelSize, lineHeight = labelSize * 1.25f, fontWeight = FontWeight.Medium))
         caption?.let { Text(it, style = TextStyle(color = Tokens.TextSecondary, fontSize = captionSize, lineHeight = captionSize * 1.3f)) }

@@ -78,7 +78,8 @@ val GUIDE_CHANNEL_WIDTH = 250.dp
 fun guideRowHeight(fontScale: Float): Dp = GUIDE_ROW_HEIGHT * fontScale.coerceAtLeast(1f)
 
 /** The guide's text scale: its own size if set (Reddit, dberthia), else the app's. */
-fun guideScale(s: app.tiviate.data.AppSettings): Float = (s.guideFontSize ?: s.fontSize).scale
+fun guideScale(s: app.tiviate.data.AppSettings): Float =
+    (s.guideFontSize ?: s.fontSize).scale * if (app.tiviate.ui.theme.Tokens.IsTv) 1.5f else 1f
 
 /** Settings → TV guide font size: the app's size, then Small … Largest, then the app's again. */
 fun nextGuideFontSize(current: app.tiviate.data.FontSize?): app.tiviate.data.FontSize? =

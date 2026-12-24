@@ -530,7 +530,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     val firstLabels = remember(app.tiviate.ui.I18n.current) { ClassicSections.map { it.label } + t("Settings") }
     val firstWidth = menuWidthFor(
         firstLabels,
-        fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+        fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
         extra = 44.dp, min = 140.dp, max = 180.dp,
     )
     val openSection = expanded
@@ -542,7 +542,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
         val secondLabels = remember(openSection, app.tiviate.ui.I18n.current) { sectionMenuLabels(openSection) + openSection.label }
         val measured = menuWidthFor(
             secondLabels,
-            fontSize = 15.sp, fontWeight = FontWeight.Bold,
+            fontSize = 16.sp, fontWeight = FontWeight.Bold,
             // Panel/row padding + expand icon; the minimum keeps third-level rows (label +
             // switch) comfortable inside the same frame, long rows wrap instead of truncating.
             extra = 72.dp, min = if (wide) 480.dp else 320.dp, max = 480.dp,
@@ -739,8 +739,8 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
                     scale = 1f,
                     focusedBorderColor = Color.Transparent,
                 ) {
-                    Row(Modifier.padding(horizontal = if (Tokens.IsTv) 10.dp else 14.dp, vertical = if (Tokens.IsTv) 7.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(s.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) 16.sp else Tokens.BodySize, lineHeight = if (Tokens.IsTv) 20.sp else Tokens.BodySize * 1.25f, fontWeight = if (Tokens.IsTv) FontWeight.SemiBold else FontWeight.Normal))
+                    Row(Modifier.padding(horizontal = if (Tokens.IsTv) 10.dp else 14.dp, vertical = if (Tokens.IsTv) 10.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(s.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) 17.sp else Tokens.BodySize, lineHeight = if (Tokens.IsTv) 21.sp else Tokens.BodySize * 1.25f, fontWeight = if (Tokens.IsTv) FontWeight.SemiBold else FontWeight.Normal))
                     }
                 }
             }
@@ -1568,7 +1568,7 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
 
 @Composable
 internal fun Caption(text: String) {
-    val size = if (!Tokens.IsTv) Tokens.CaptionSize else if (LocalFoldedDepth.current > 0) 9.5.sp else 10.sp
+    val size = if (!Tokens.IsTv) Tokens.CaptionSize else if (LocalFoldedDepth.current > 0) 10.5.sp else 11.sp
     Text(text, Modifier.padding(horizontal = if (Tokens.IsTv) 10.dp else 16.dp), style = TextStyle(color = Tokens.TextSecondary, fontSize = size, lineHeight = size * 1.35f))
 }
 
@@ -1576,7 +1576,7 @@ internal fun Caption(text: String) {
 @Composable
 internal fun ValueRow(label: String, value: String, tag: String, caption: String? = null, swatch: androidx.compose.ui.graphics.Color? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val badge = if (Tokens.IsTv) null else app.tiviate.ui.components.LocalRowIcon.current(tag)
-    FocusSurface(onClick = onClick, modifier = modifier.tvMenuRow(tag).leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 40.dp else 56.dp).layoutId(GroupedRow).testTag(tag), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
+    FocusSurface(onClick = onClick, modifier = modifier.tvMenuRow(tag).leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 52.dp else 56.dp).layoutId(GroupedRow).testTag(tag), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
         Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 10.dp else 16.dp, vertical = if (Tokens.IsTv) 6.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (Tokens.IsTv) 8.dp else 14.dp)) {
             badge?.let { app.tiviate.ui.components.RowIcon(it) }
             if (Tokens.IsTv) app.tiviate.ui.components.RowText(label, caption ?: value, Modifier.weight(1f)) else SideOrUnder(Modifier.weight(1f), { app.tiviate.ui.components.RowText(label, caption) }) {
@@ -1623,7 +1623,7 @@ private fun SideOrUnder(modifier: Modifier, text: @Composable () -> Unit, minTex
 internal fun NavRow(label: String, onClick: () -> Unit, tag: String? = null, caption: String? = null, danger: Boolean = false, icon: ImageVector? = null, modifier: Modifier = Modifier) {
     FocusSurface(
         onClick = onClick,
-        modifier = modifier.tvMenuRow(tag).leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 40.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        modifier = modifier.tvMenuRow(tag).leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 52.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier),
         shape = Tokens.RowShape,
         scale = if (Tokens.IsTv) 1f else 1.01f,
         container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface,
@@ -1642,11 +1642,11 @@ internal fun NavRow(label: String, onClick: () -> Unit, tag: String? = null, cap
 @Composable
 private fun StepperRow(label: String, labelTag: String, minus: String, minusTag: String, onMinus: () -> Unit, plus: String, plusTag: String, onPlus: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = if (Tokens.IsTv) 40.dp else 56.dp).layoutId(GroupedRow).padding(horizontal = if (Tokens.IsTv) 10.dp else 14.dp, vertical = if (Tokens.IsTv) 6.dp else 7.dp),
+        Modifier.fillMaxWidth().heightIn(min = if (Tokens.IsTv) 52.dp else 56.dp).layoutId(GroupedRow).padding(horizontal = if (Tokens.IsTv) 10.dp else 14.dp, vertical = if (Tokens.IsTv) 6.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SideOrUnder(Modifier.weight(1f), { Text(label, Modifier.testTag(labelTag), style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) (if (LocalFoldedDepth.current > 0) 13.sp else 15.sp) else Tokens.BodySize, fontWeight = FontWeight.Medium)) }) {
+        SideOrUnder(Modifier.weight(1f), { Text(label, Modifier.testTag(labelTag), style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) (if (LocalFoldedDepth.current > 0) 14.sp else 16.sp) else Tokens.BodySize, fontWeight = FontWeight.Medium)) }) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ActionButton(minus, onMinus, Modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current), tag = minusTag)
                 ActionButton(plus, onPlus, tag = plusTag)
@@ -1659,7 +1659,7 @@ private fun StepperRow(label: String, labelTag: String, minus: String, minusTag:
 @Composable
 internal fun InfoRow(label: String, caption: String? = null, color: androidx.compose.ui.graphics.Color = Tokens.Text, trailing: (@Composable () -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = if (Tokens.IsTv) 40.dp else 56.dp).layoutId(GroupedRow).padding(horizontal = if (Tokens.IsTv) 9.dp else 14.dp, vertical = if (Tokens.IsTv) 6.dp else 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = if (Tokens.IsTv) 52.dp else 56.dp).layoutId(GroupedRow).padding(horizontal = if (Tokens.IsTv) 9.dp else 14.dp, vertical = if (Tokens.IsTv) 6.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -2063,7 +2063,7 @@ private fun ParentalSection() {
 }
 
 @Composable
-internal fun Heading(text: String) = Text(text, Modifier.padding(start = if (Tokens.IsTv) 8.dp else 4.dp, top = if (Tokens.IsTv) 3.dp else 14.dp, bottom = if (Tokens.IsTv) 1.dp else 2.dp), style = if (Tokens.IsTv) TextStyle(color = Tokens.SectionBlue, fontSize = if (LocalFoldedDepth.current > 0) 12.sp else 13.5.sp, fontWeight = FontWeight.Medium) else TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
+internal fun Heading(text: String) = Text(text, Modifier.padding(start = if (Tokens.IsTv) 8.dp else 4.dp, top = if (Tokens.IsTv) 3.dp else 14.dp, bottom = if (Tokens.IsTv) 1.dp else 2.dp), style = if (Tokens.IsTv) TextStyle(color = Tokens.SectionBlue, fontSize = if (LocalFoldedDepth.current > 0) 13.sp else 14.5.sp, fontWeight = FontWeight.Medium) else TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
 
 @Composable
 private fun PlaylistsSection() {
@@ -2250,7 +2250,7 @@ private fun TvPlaylistsSection(
     val playlistLabels = remember(playlists, app.tiviate.ui.I18n.current) { playlists.map { it.name } + listOf(t("Add another playlist"), t("Options")) }
     val listWidth = menuWidthFor(
         playlistLabels,
-        fontSize = 15.sp, fontWeight = FontWeight.Medium,
+        fontSize = 16.sp, fontWeight = FontWeight.Medium,
         extra = 76.dp, min = 140.dp, max = 210.dp,
     )
     Row(Modifier.fillMaxSize()) {
@@ -2418,7 +2418,7 @@ private fun TvSettingsLevelRow(
                     else -> false
                 }
             }
-            .fillMaxWidth().heightIn(min = if (Tokens.IsTv) 36.dp else 36.dp).testTag(tag),
+            .fillMaxWidth().heightIn(min = if (Tokens.IsTv) 48.dp else 36.dp).testTag(tag),
         container = if (selected) (if (Tokens.IsTv) Tokens.Raised else Color(0xFF3A3D47)) else Color.Transparent,
         focusedContainer = Tokens.PanelFocus,
         shape = RoundedCornerShape(9.dp),
@@ -2658,6 +2658,43 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
         }
     }, tag = "playlist_refresh_$index", icon = Icons.Rounded.Refresh, modifier = if (!active && p.enabled) Modifier else firstAction)
     NavRow(t("Edit"), { nav.push(Screen.AddPlaylist(p.type, editId = p.id)) }, tag = "playlist_edit_$index", icon = Icons.Rounded.Edit)
+    // This playlist's EPG: automatic, none, or any one of the listed sources (shared
+    // links are downloaded once, however many playlists pick them).
+    val epgSources by graph.playlists.epgSources.collectAsStateWithLifecycle(emptyList())
+    var pickingEpg by remember(p.id) { mutableStateOf(false) }
+    val epgRow = remember { FocusRequester() }
+    var wasPickingEpg by remember { mutableStateOf(false) }
+    LaunchedEffect(pickingEpg) { if (!pickingEpg && wasPickingEpg && Tokens.IsTv) focusSoon(epgRow); wasPickingEpg = pickingEpg }
+    val epgChoiceLabel = when {
+        p.epgSourceId == -1L -> t("No EPG")
+        p.epgSourceId != null -> epgSources.firstOrNull { it.id == p.epgSourceId }?.name ?: t("Automatic")
+        else -> t("Automatic")
+    }
+    ValueRow(t("EPG for this playlist"), epgChoiceLabel, "playlist_epg_$index", modifier = Modifier.focusRequester(epgRow)) { pickingEpg = true }
+    if (pickingEpg) {
+        fun pick(choice: Long?) {
+            pickingEpg = false
+            graph.appScope.launch {
+                graph.playlists.setPlaylistEpgChoice(p.id, choice, graph.settings.latest.looseGuideMatch, graph.settings.latest.guideIdOnly)
+                if (choice != -1L) runCatching { graph.playlists.refreshGuide(p.id) }
+            }
+        }
+        app.tiviate.ui.player.ChoiceDialog(
+            title = t("Choose EPG"),
+            choices = listOf(
+                app.tiviate.ui.player.Choice(t("Automatic (its own guide and added links)"), p.epgSourceId == null) { pick(null) },
+                app.tiviate.ui.player.Choice(t("No EPG"), p.epgSourceId == -1L) { pick(-1L) },
+            ) + epgSources.map { source ->
+                app.tiviate.ui.player.Choice(
+                    source.name + if (source.origin == EpgOrigin.AUTO) "  (" + t("from playlist") + ")" else "",
+                    p.epgSourceId == source.id,
+                ) { pick(source.id) }
+            },
+            message = t("The same link is one shared source, downloaded once for every playlist that uses it."),
+            tag = "playlist_epg_dialog_$index",
+            onDismiss = { pickingEpg = false },
+        )
+    }
     NavRow(t("Names editor"), { namesEditor = true }, tag = "playlist_names_$index", icon = Icons.Rounded.TextFields, modifier = Modifier.focusRequester(namesRow))
     // Reddit (ariadri): in the scrolling list the remote couldn't get from the fields to Apply. Its own window, as
     // "Choose countries": the fields and the buttons together, Back cancels.
@@ -2711,6 +2748,7 @@ private fun GuideSection() {
     val graph = LocalGraph.current
     val scope = rememberCoroutineScope()
     val sources by graph.playlists.epgSources.collectAsStateWithLifecycle(emptyList())
+    val playlists by graph.playlists.playlists.collectAsStateWithLifecycle(emptyList())
     val settings by graph.settings.settings.collectAsStateWithLifecycle(graph.settings.latest)
     var url by remember { mutableStateOf("") }
     var unguided by remember { mutableStateOf<List<app.tiviate.data.db.ChannelEntity>?>(null) }
@@ -2726,6 +2764,7 @@ private fun GuideSection() {
     if (Tokens.IsTv) {
         TvGuideSection(
             sources = sources,
+            playlists = playlists,
             settings = settings,
             url = url,
             onUrl = { url = it },
@@ -2738,10 +2777,11 @@ private fun GuideSection() {
     SectionColumn {
         Heading(t("TV guide sources"))
         Caption(t("The guide from your playlist is added automatically. Add more XMLTV links (plain, .gz or .xz) to fill gaps."))
+        Caption(t("Every playlist's guide is listed here. The same link is one shared source, downloaded once; any source can be removed, and each playlist can pick its EPG in its own settings."))
         // Design A: one panel per guide. Its switch turns it on or off (GitHub #54: the playlist's own guide can step
         // aside for one the viewer added); the rows under it adjust, rename, remove and order it.
         sources.forEach { s ->
-            androidx.compose.runtime.key(s.id) { EpgSourceRows(s, settings, manualSources) }
+            androidx.compose.runtime.key(s.id) { EpgSourceRows(s, settings, manualSources, playlists) }
             Box(Modifier) // ends this guide's panel: the next guide gets its own
         }
         if (manualSources > 1) Caption(t("When two guide links have the same channel, the higher one wins (from the next guide update)."))
@@ -2764,6 +2804,7 @@ private fun GuideSection() {
 @Composable
 private fun TvGuideSection(
     sources: List<app.tiviate.data.db.EpgSourceEntity>,
+    playlists: List<PlaylistEntity>,
     settings: AppSettings,
     url: String,
     onUrl: (String) -> Unit,
@@ -2855,7 +2896,7 @@ private fun TvGuideSection(
     val sourceLabels = remember(sources, app.tiviate.ui.I18n.current) { sources.map { it.name } + listOf(t("Add a guide link"), t("Update guide now"), t("Options")) }
     val listWidth = menuWidthFor(
         sourceLabels,
-        fontSize = 15.sp, fontWeight = FontWeight.Medium,
+        fontSize = 16.sp, fontWeight = FontWeight.Medium,
         extra = 76.dp, min = 140.dp, max = 210.dp,
     )
     Row(Modifier.fillMaxSize()) {
@@ -2879,6 +2920,8 @@ private fun TvGuideSection(
                             label = source.name,
                             caption = listOfNotNull(
                                 t("from playlist").takeIf { source.origin == EpgOrigin.AUTO },
+                                playlists.count { app.tiviate.data.sync.EpgUrls.uses(it, source) }
+                                    .takeIf { it > 0 }?.let { tf("Used by %d playlists", it) },
                                 if (source.enabled) t("On") else t("Off"),
                                 source.lastSyncAt?.let {
                                     tf(
@@ -2968,6 +3011,7 @@ private fun TvGuideSection(
                         when {
                             shownKey == "add" -> {
                                 Caption(t("The guide from your playlist is added automatically. Add more XMLTV links (plain, .gz or .xz) to fill gaps."))
+                                Caption(t("Every playlist's guide is listed here. The same link is one shared source, downloaded once; any source can be removed, and each playlist can pick its EPG in its own settings."))
                                 AddGuideLinkRows(url, onUrl, Modifier.focusRequester(submenuFirst))
                             }
                             shownKey == "update" -> {
@@ -2985,7 +3029,7 @@ private fun TvGuideSection(
                                 if (source != null) {
                                     androidx.compose.runtime.key(source.id) {
                                         EpgSourceRows(
-                                            source, settings, manualSources,
+                                            source, settings, manualSources, playlists,
                                             firstAction = Modifier.focusRequester(submenuFirst),
                                         )
                                     }
@@ -3004,6 +3048,7 @@ private fun EpgSourceRows(
     s: app.tiviate.data.db.EpgSourceEntity,
     settings: AppSettings,
     manualSources: Int,
+    playlists: List<PlaylistEntity> = emptyList(),
     firstAction: Modifier = Modifier,
 ) {
     val graph = LocalGraph.current
@@ -3018,7 +3063,9 @@ private fun EpgSourceRows(
         caption = if (s.url.startsWith(app.tiviate.data.sync.EpgSyncer.PORTAL_GUIDE)) t("Stalker portal") + "\n" + updated
         else s.url.split(',').map { it.trim() }.filter { it.isNotEmpty() }.let { links ->
             XtreamUrls.redact(links.firstOrNull() ?: s.url) + if (links.size > 1) "  +${links.size - 1}" else ""
-        } + "\n" + updated,
+        } + "\n" + updated +
+            playlists.count { app.tiviate.data.sync.EpgUrls.uses(it, s) }
+                .takeIf { it > 0 }?.let { "\n" + tf("Used by %d playlists", it) }.orEmpty(),
     )
     s.lastError?.let { InfoRow(t(it), color = Tokens.Danger) } // known errors are translated
     // A guide in the wrong time zone: move all its programmes by an hour at a time.
@@ -3045,7 +3092,13 @@ private fun EpgSourceRows(
     } else {
         NavRow(t("Rename"), { renaming = true }, tag = "epg_rename_${s.id}", modifier = Modifier.focusRequester(renameRow))
     }
-    if (s.origin == EpgOrigin.MANUAL) NavRow(t("Remove"), { scope.launch { graph.playlists.deleteEpgSource(s.id) } }, tag = "epg_remove_${s.id}", danger = true)
+    // Any listed source can go, a playlist's own guide included; the playlists stay.
+    NavRow(
+        t("Remove"),
+        { scope.launch { graph.playlists.deleteEpgSource(s.id, settings.looseGuideMatch, settings.guideIdOnly) } },
+        tag = "epg_remove_${s.id}", danger = true,
+        caption = t("Deleting removes this EPG for every playlist that uses it. The playlists stay."),
+    )
     if (s.origin == EpgOrigin.MANUAL && manualSources > 1) {
         NavRow(t("Move up"), { scope.launch { graph.playlists.moveEpgSource(s.id, up = true) } }, tag = "epg_up_${s.id}")
         NavRow(t("Move down"), { scope.launch { graph.playlists.moveEpgSource(s.id, up = false) } }, tag = "epg_down_${s.id}")
@@ -3620,11 +3673,11 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
                     else -> false
                 }
             }
-            .fillMaxWidth().padding(top = if (Tokens.IsTv) 0.dp else 8.dp).heightIn(min = if (Tokens.IsTv) 44.dp else 56.dp).testTag(tag),
+            .fillMaxWidth().padding(top = if (Tokens.IsTv) 0.dp else 8.dp).heightIn(min = if (Tokens.IsTv) 56.dp else 56.dp).testTag(tag),
         container = Color.Transparent, shape = Tokens.RowShape,
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 9.dp else 16.dp, vertical = if (Tokens.IsTv) 4.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) (if (depth > 0) 13.sp else 15.sp) else 17.sp, lineHeight = if (Tokens.IsTv) (if (depth > 0) 16.5.sp else 19.sp) else 21.sp, fontWeight = FontWeight.Bold))
+            Text(title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) (if (depth > 0) 14.sp else 16.sp) else 17.sp, lineHeight = if (Tokens.IsTv) (if (depth > 0) 17.5.sp else 20.sp) else 21.sp, fontWeight = FontWeight.Bold))
             // TV: a right arrow into the hidden submenu; phones keep the dropdown arrow.
             if (Tokens.IsTv) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Tokens.TextSecondary)
             else Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = Tokens.TextSecondary)
