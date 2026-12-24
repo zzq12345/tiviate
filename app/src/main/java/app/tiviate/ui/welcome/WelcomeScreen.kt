@@ -159,11 +159,11 @@ fun WelcomeScreen() {
                         Icons.Rounded.PlaylistAdd,
                         contentDescription = null,
                         tint = if (addFocused) Tokens.SwitchBlue else Color(0xFFC9CCD1),
-                        modifier = Modifier.size(if (addFocused) 112.dp else 104.dp),
+                        modifier = Modifier.size(if (addFocused) 96.dp else 90.dp),
                     )
                     Text(
                         t("Start by adding your playlist"),
-                        Modifier.padding(top = 28.dp),
+                        Modifier.padding(top = 22.dp),
                         style = TextStyle(color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
                     )
                     Text(
@@ -172,7 +172,7 @@ fun WelcomeScreen() {
                         style = TextStyle(color = Color(0xFF9A9DA3), fontSize = 15.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
                     )
                     Row(
-                        Modifier.padding(top = 36.dp),
+                        Modifier.padding(top = 28.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -276,7 +276,7 @@ private fun PillButton(title: String, icon: ImageVector, modifier: Modifier = Mo
         scale = 1f,
     ) {
         Row(
-            Modifier.padding(horizontal = 28.dp, vertical = 14.dp),
+            Modifier.padding(horizontal = 24.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -303,7 +303,7 @@ private fun SourceRow(icon: ImageVector, title: String, subtitle: String, tag: S
         focusedBorderColor = Color.White,
         scale = 1f,
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, contentDescription = null, tint = if (focused) Color.Black else Tokens.SwitchBlue, modifier = Modifier.size(28.dp))
             Column(Modifier.padding(start = 20.dp)) {
                 Text(title, style = TextStyle(color = if (focused) Color.Black else Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Bold))
