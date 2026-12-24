@@ -271,6 +271,16 @@ private fun GuideScreenBody() {
         if (side == SideNav.GRID) focusSoon(gridFocus) // also This channel: its keys arrive here // while browsing groups the focus stays there
     }
 
+    // TV: the group shrank under the focused row (a refresh removed channels): no row was
+    // highlighted and OK did nothing until an arrow happened to coerce the row back in.
+    LaunchedEffect(items.itemCount, initialised) {
+        if (Tokens.IsTv && initialised && items.itemCount > 0 && state.row >= items.itemCount) {
+            state.focusRow(items.itemCount - 1, rowProgrammes(items.itemCount - 1))
+            keepRowVisible()
+            tick++
+        }
+    }
+
     // Load programmes for the rows on screen and the window being shown. Keyed on the rows' guide
     // links too: after login the guide opens before its data arrives, and channels get linked later.
     val firstRow = listState.firstVisibleItemIndex
@@ -407,6 +417,10 @@ private fun GuideScreenBody() {
             val onAir = onAirIndex(listProgrammes, System.currentTimeMillis())
             val wanted = listStartMs?.let { start -> listProgrammes.indexOfFirst { it.startMs == start }.takeIf { it >= 0 } }
             listIndex = wanted ?: if (archiveStart) (onAir - 1).coerceAtLeast(0) else onAir // the archive opens on what aired last
+        } else if (Tokens.IsTv && listView && listProgrammes.isNotEmpty() && listIndex > listProgrammes.lastIndex) {
+            // The reload dropped aired programmes and the selection fell off the end:
+            // nothing was highlighted and Down did nothing until Up walked it back in.
+            listIndex = listProgrammes.lastIndex
         }
     }
     LaunchedEffect(listIndex, listView) {
@@ -474,11 +488,18 @@ private fun GuideScreenBody() {
         when (code) {
             AndroidKeyEvent.KEYCODE_DPAD_UP -> when {
                 tabsFocused -> Unit
-                listIndex <= 0 -> if (!Tokens.IsTv) tabsFocused = true // TV has no tabs to go up to
+                // TV: dock at the top; an unset/out-of-range index first lands back in range.
+                Tokens.IsTv -> if (listProgrammes.isNotEmpty()) listIndex =
+                    if (listIndex < 0) onAirIndex(listProgrammes, System.currentTimeMillis())
+                    else (listIndex.coerceAtMost(listProgrammes.lastIndex) - 1).coerceAtLeast(0)
+                listIndex <= 0 -> tabsFocused = true
                 else -> listIndex--
             }
             AndroidKeyEvent.KEYCODE_DPAD_DOWN -> when {
                 tabsFocused -> tabsFocused = false
+                Tokens.IsTv -> if (listProgrammes.isNotEmpty()) listIndex =
+                    if (listIndex < 0) onAirIndex(listProgrammes, System.currentTimeMillis())
+                    else (listIndex.coerceIn(0, listProgrammes.lastIndex) + 1).coerceAtMost(listProgrammes.lastIndex)
                 listIndex < listProgrammes.lastIndex -> listIndex++
             }
             AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER -> tabsFocused = false
@@ -505,6 +526,12 @@ private fun GuideScreenBody() {
         if (tabsFocused || listView) return handleListKey(native)
         // Left on the programme on air opens the groups column; a long Left (or Left elsewhere) moves in time.
         if (native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT) {
+            // TV, an empty (or still loading) group: Up/Down/OK have nothing to act on,
+            // and Left only walked back in time towards a programme that isn't there.
+            if (Tokens.IsTv && items.itemCount == 0 && native.action == AndroidKeyEvent.ACTION_DOWN) {
+                side = SideNav.GROUPS
+                return true
+            }
             state.keepUpWith(System.currentTimeMillis(), rowProgrammes(state.row)) // what is on air right now, as for Right
             if (!state.leftOpensGroups(System.currentTimeMillis())) {
                 if (native.action == AndroidKeyEvent.ACTION_DOWN) {

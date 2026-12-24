@@ -12,6 +12,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
@@ -78,14 +79,22 @@ fun ChoiceDialog(
     val toggleFocus = remember { FocusRequester() }
     var focusedRow by remember { mutableIntStateOf(-1) }
     val pickerScope = rememberCoroutineScope()
+    var focusJob by remember { mutableStateOf<Job?>(null) }
     fun focusRow(index: Int) {
         val total = choices.size + if (toggle != null) 1 else 0
         if (total == 0) { first.tryFocus(); return }
         val target = index.mod(total)
         focusedRow = target
-        pickerScope.launch {
+        // A row already composed takes the focus at once, in press order: queueing every press
+        // behind a scroll let an earlier press land after a later one (two Downs moved one row),
+        // and scrolling on every step made the list jump under the highlight.
+        val requester = if (target < choices.size) rowFocus[target] else toggleFocus
+        if (tvPicker) {
+            focusJob?.cancel()
+            if (requester.tryFocus()) return
+        }
+        focusJob = pickerScope.launch {
             if (target < choices.size) listState.scrollToItem((target - 2).coerceAtLeast(0))
-            val requester = if (target < choices.size) rowFocus[target] else toggleFocus
             repeat(30) { if (requester.tryFocus()) return@launch; delay(16) }
         }
     }

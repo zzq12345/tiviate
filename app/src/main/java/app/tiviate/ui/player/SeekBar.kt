@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
@@ -132,6 +133,10 @@ fun SeekBar(
         holding?.cancel()
         holding = null
     }
+    // The held stepping must not outlive the line: focus moving on (Up/Down to the menu row,
+    // an error card) or the stream stopping being seekable took the KeyUp with it, and the
+    // stepping kept seeking behind whatever came next.
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { stopHold() } }
     val fraction = (dragged ?: (i.positionMs.toFloat() / total)).coerceIn(0f, 1f)
     val draggedMs = dragged?.let { (it * total).toLong() }
     val (left, right) = if (span != null) {
@@ -166,13 +171,15 @@ fun SeekBar(
                                         KeyEventType.KeyUp -> { stopHold(); true }
                                         else -> true
                                     }
-                                    // Up/Down leave the line (they go back to changing channel).
+                                    // Up/Down leave the line: the panel above (or the column
+                                    // around it) answers them; they never change channel here.
                                     Key.DirectionUp, Key.DirectionDown -> {
                                         if (e.type == KeyEventType.KeyDown) { stopHold(); false } else false
                                     }
                                     else -> false
                                 }
                             }
+                            .onFocusChanged { if (!it.isFocused) stopHold() }
                             .focusable(interactionSource = interaction)
                         else -> Modifier
                             .pointerInput(i.durationMs) { detectTapGestures { seekTo(it.x / size.width) } }

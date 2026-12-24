@@ -50,6 +50,7 @@ import androidx.tv.material3.Icon
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -139,7 +140,7 @@ fun OptionsPanel(
     /** TV bottom menu scale (Settings → Appearance): 100% is 1.5× the old compact size. */
     bottomMenuScalePercent: Int = 100,
     /** TV info box (short OK): focus starts on the one bottom row; Left/Right select in it and
-     *  Up/Down stay there (no channel change) until the box closes. */
+     *  Up/Down cycle through the info area, the seek line and the row (never a channel change). */
     initialInfoMenu: Boolean = false,
     /** TV: a focusable seek line is in [top] right now, so Up/Down can cycle through it. */
     hasSeekBar: Boolean = false,
@@ -172,12 +173,14 @@ fun OptionsPanel(
     if (Tokens.IsTv && LocalFormFactor.current == FormFactor.TV) {
         // Direct index focus: every arrow press (repeats included) moves the focus at once,
         // with no focus search and no scroll animation in between, so the menu feels instant.
-        var zone by remember { mutableStateOf(0) } // 0 the one menu row, 2 seek bar
+        var zone by remember { mutableStateOf(0) } // 0 the one menu row, 1 info area, 2 seek bar
         var bottomIndex by remember { mutableStateOf(if (initialInfoMenu) 0 else bottomOptions.indexOfFirst { it.tag == focusTag }.coerceAtLeast(0)) }
         // Remembered for this opening only: using a button clears the caller's flag, but the
         // arrows keep selecting in the row until this panel closes.
         val infoMenuMode = remember { initialInfoMenu }
         val seekFocus = remember { FocusRequester() }
+        val infoFocus = remember { FocusRequester() }
+        var infoFocused by remember { mutableStateOf(false) }
         val panelFocus = remember { FocusRequester() }
         var panelHasFocus by remember { mutableStateOf(false) }
         val noButtons = !showBottomMenu || bottomOptions.isEmpty()
@@ -185,6 +188,12 @@ fun OptionsPanel(
             zone = 2
             if (!seekFocus.tryFocus()) wrapScope.launch {
                 repeat(30) { if (seekFocus.tryFocus()) return@launch; kotlinx.coroutines.delay(8) }
+            }
+        }
+        fun focusInfo() {
+            zone = 1
+            if (!infoFocus.tryFocus()) wrapScope.launch {
+                repeat(30) { if (infoFocus.tryFocus()) return@launch; kotlinx.coroutines.delay(8) }
             }
         }
         fun focusPanel() {
@@ -205,6 +214,24 @@ fun OptionsPanel(
                 repeat(30) { if (requester.tryFocus()) return@launch; kotlinx.coroutines.delay(8) }
             }
         }
+        // Up/Down walk the stops that are on screen, top to bottom (info, seek line, menu row)
+        // and wrap at both ends, in the info box as in the full menu: they never reach the
+        // player root behind the panel, so they never change channel or volume here.
+        fun moveZone(delta: Int) {
+            val stops = buildList {
+                if (channel != null) add(1)
+                if (hasSeekBar) add(2)
+                if (!noButtons) add(0)
+            }
+            if (stops.isEmpty()) { focusPanel(); return }
+            val at = stops.indexOf(zone)
+            val target = if (at < 0) stops.first() else stops[(at + delta).mod(stops.size)]
+            when (target) {
+                1 -> focusInfo()
+                2 -> focusSeek()
+                else -> focusBottom(bottomIndex)
+            }
+        }
         // Opening focus: focusSoon() above gives up after one try (requestFocus() does not throw
         // for a target that is not laid out yet), which left the focus on the player root behind
         // this panel: no yellow circle, and no arrow ever reached the handler below. Keep trying
@@ -212,11 +239,14 @@ fun OptionsPanel(
         LaunchedEffect(Unit) {
             if (focusSuspended) return@LaunchedEffect // error card up: recovery focuses us when it goes
             if (noButtons) {
-                // Bottom menu hidden (or every button hidden): the seek line is the only stop,
-                // and with no seek line either the panel itself holds the remote for Back.
+                // Bottom menu hidden (or every button hidden): the seek line (or the info area)
+                // is the stop, and with neither the panel itself holds the remote for Back.
                 repeat(60) {
-                    if (hasSeekBar && seekFocus.tryFocus()) { zone = 2; return@LaunchedEffect }
-                    if (!hasSeekBar && panelFocus.tryFocus()) return@LaunchedEffect
+                    when {
+                        hasSeekBar -> if (seekFocus.tryFocus()) { zone = 2; return@LaunchedEffect }
+                        channel != null -> if (infoFocus.tryFocus()) { zone = 1; return@LaunchedEffect }
+                        else -> if (panelFocus.tryFocus()) return@LaunchedEffect
+                    }
                     kotlinx.coroutines.delay(16)
                 }
                 return@LaunchedEffect
@@ -241,9 +271,14 @@ fun OptionsPanel(
             when {
                 // The stream stopped being seekable while the line had the focus: its node is
                 // gone and the focus with it — land back on a menu button (or the panel).
-                !hasSeekBar && zone == 2 -> if (noButtons) focusPanel() else focusBottom(bottomIndex)
-                // No buttons and the seek line just appeared: it is the only stop, take it.
-                hasSeekBar && noButtons && focusedTag == null && zone != 2 -> focusSeek()
+                !hasSeekBar && zone == 2 -> when {
+                    !noButtons -> focusBottom(bottomIndex)
+                    channel != null -> focusInfo()
+                    else -> focusPanel()
+                }
+                // No buttons and the seek line just appeared: take it, unless the viewer is
+                // already on the info area (Down reaches the line from there).
+                hasSeekBar && noButtons && zone != 2 && zone != 1 -> focusSeek()
             }
         }
         // Focus recovery: the error card over the panel takes the focus and hands it to nothing
@@ -256,7 +291,9 @@ fun OptionsPanel(
                 if (panelHasFocus || focusSuspended) return@collectLatest
                 kotlinx.coroutines.delay(400)
                 when {
+                    zone == 1 && channel != null -> focusInfo()
                     noButtons && hasSeekBar -> focusSeek()
+                    noButtons && channel != null -> focusInfo()
                     noButtons -> focusPanel()
                     zone == 2 && hasSeekBar -> focusSeek()
                     else -> focusBottom(bottomIndex)
@@ -267,7 +304,7 @@ fun OptionsPanel(
         // button that had it, unless the viewer is on the seek bar.
         LaunchedEffect(cardFocus, focusSuspended) {
             val tag = focusedTag ?: return@LaunchedEffect
-            if (zone == 2 || focusSuspended) return@LaunchedEffect
+            if (zone == 1 || zone == 2 || focusSuspended) return@LaunchedEffect
             val requester = cardFocus[tag] ?: return@LaunchedEffect
             repeat(30) { if (requester.tryFocus()) return@LaunchedEffect; kotlinx.coroutines.delay(16) }
         }
@@ -287,26 +324,21 @@ fun OptionsPanel(
                     // On the seek line Left/Right seek (SeekBar's own handler); every other
                     // arrow is answered here, so focus search never escapes to the root behind.
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent zone != 2 || key == Key.DirectionUp || key == Key.DirectionDown
-                    if (noButtons) {
-                        // Info (and maybe the seek line) only: arrows cycle onto the seek line
-                        // or stay on the panel; Left/Right on the line still seek.
-                        if (zone == 2 && (key == Key.DirectionLeft || key == Key.DirectionRight)) return@onPreviewKeyEvent false
-                        if (hasSeekBar) focusSeek() else focusPanel()
-                        return@onPreviewKeyEvent true
-                    }
-                    if (focusedTag == null && zone != 2) { focusBottom(bottomIndex); return@onPreviewKeyEvent true }
-                    // One bottom row only. Left/Right select in it. In the OK info box
-                    // Up/Down stay on the row (never change channel); in the full menu
-                    // (Menu / long OK) Up/Down go between the row and the seek line.
                     when {
-                        key == Key.DirectionLeft && zone == 0 -> { focusBottom(bottomIndex - 1); true }
-                        key == Key.DirectionRight && zone == 0 -> { focusBottom(bottomIndex + 1); true }
-                        (key == Key.DirectionUp || key == Key.DirectionDown) && zone == 0 -> {
-                            if (!infoMenuMode && hasSeekBar) focusSeek() else focusBottom(bottomIndex)
-                            true
+                        // Left/Right select in the one bottom row, wrapping at both ends.
+                        (key == Key.DirectionLeft || key == Key.DirectionRight) && zone == 0 && !noButtons -> {
+                            focusBottom(bottomIndex + if (key == Key.DirectionRight) 1 else -1); true
                         }
-                        (key == Key.DirectionUp || key == Key.DirectionDown) && zone == 2 -> { focusBottom(bottomIndex); true }
-                        else -> false
+                        // Left/Right on the seek line seek; if the line has just gone
+                        // (hasSeekBar lagging the stream), land on the next stop instead of
+                        // letting the arrow escape to the player root.
+                        (key == Key.DirectionLeft || key == Key.DirectionRight) && zone == 2 && hasSeekBar -> false
+                        key == Key.DirectionLeft || key == Key.DirectionRight -> {
+                            if (zone == 2) moveZone(1) // stale seek stop: back to a live one
+                            true // info area: Left/Right stay there
+                        }
+                        key == Key.DirectionUp -> { moveZone(-1); true }
+                        else -> { moveZone(1); true } // DirectionDown
                     }
                 },
             contentAlignment = Alignment.BottomStart,
@@ -331,7 +363,18 @@ fun OptionsPanel(
                 val fitScale = (buttonWidth / desiredButtonWidth).coerceIn(0.55f, 1f)
                 val contentScale = menuScale * fitScale
                 val menuRowHeight = (panelMaxHeight * 0.10f).coerceIn(38.dp, 50.dp) * contentScale
-                channel?.let { ChannelInfo(it, info, playback, showNumber, now, source = source, catchup = catchup, number = number) }
+                channel?.let {
+                    // The info area is a stop of its own: Up from the row (or the seek line)
+                    // lands here, Down walks back; the frame shows where the remote is.
+                    Box(
+                        Modifier.fillMaxWidth().focusRequester(infoFocus)
+                            .onFocusChanged { infoFocused = it.isFocused; if (it.isFocused) zone = 1 }
+                            .focusable()
+                            .border(2.dp, if (infoFocused) Tokens.Selector else Color.Transparent, Tokens.SmallShape)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .testTag("options_info"),
+                    ) { ChannelInfo(it, info, playback, showNumber, now, source = source, catchup = catchup, number = number) }
+                }
                 Box(
                     Modifier.focusRequester(seekFocus).focusGroup()
                         .onFocusChanged { if (it.hasFocus) zone = 2 },
