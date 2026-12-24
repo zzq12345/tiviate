@@ -24,8 +24,8 @@ android {
         applicationId = if (play) "com.amitdevstudio.couchwave" else "app.xivimate.custom"
         minSdk = 24
         targetSdk = if (play) 36 else 35
-        versionCode = 71
-        versionName = if (play) "1.4.0" else "0.9.20"
+        versionCode = 76
+        versionName = if (play) "1.4.0" else "0.9.25"
         resValue("string", "app_name", if (play) "TVphile" else "Xivimate")
         testInstrumentationRunner = "app.tiviate.TiviateTestRunner"
         // Each instrumented test runs in a fresh process with cleared app data.
@@ -206,6 +206,8 @@ dependencies {
     debugImplementation(libs.compose.ui.test.manifest)
 
     testImplementation(libs.junit)
+    testImplementation(libs.snakeyaml)
+    testImplementation(libs.swagger.parser)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.junit)
@@ -225,4 +227,10 @@ dependencies {
     androidTestImplementation(libs.coroutines.test)
     androidTestUtil(libs.androidx.test.orchestrator)
     androidTestUtil(libs.androidx.test.services)
+}
+
+// OpenApiSpecTest reads docs/openapi.yaml, outside the module: Gradle must re-run the tests when it changes,
+// or a spec-only edit would keep the last, now stale, results.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    inputs.file(rootProject.file("docs/openapi.yaml"))
 }

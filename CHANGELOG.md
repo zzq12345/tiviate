@@ -2,6 +2,38 @@
 
 All notable changes to Tiviate. Versions follow `versionName` in `app/build.gradle.kts`.
 
+## 0.9.25 — 2026-12-24
+
+### New
+- **Save a recording to Downloads** (GitHub #105, Denio-7): Recordings → Save to Downloads copies a finished recording to the Download/Tiviate folder, where a file manager can move it to a USB drive or share it. (Recordings kept as a folder on a FAT32 stick aren't offered yet.)
+- **Order of the leagues** (discussion #184, drnks1-rgb): Settings → Sports → Order of the leagues puts the leagues in your order in Sports; those with a game on now still come first.
+
+### Fixed
+- **"Live events only" showed replays** (discussion #184): it now also leaves out replays, delayed showings and highlights on now, in the guide's own language (Repetição, Diferido, Wiederholung, Rediffusion, Highlights…).
+
+## 0.9.24 — 2026-12-24
+
+### New
+- **A remote button for a channel** (GitHub #172): Settings → Remote control → Remote buttons → a button can play "Favorites: channel 1" to "channel 9", the channel in that place of your Favorites. Handy on boxes without number keys.
+- **The Google Drive key from your phone** (GitHub #197): on a TV, Settings → Sync → Google Drive has "Easier with your phone": paste the client ID and secret on the phone instead of typing them with the remote.
+- **Movies & Series: switch playlists on phones and tablets** (GitHub #201, found by djjuniord-boop): with two playlists or more that have films or series, the playlist chip sits next to Manage groups.
+
+### Fixed
+- **Subtitles picked on a live channel went back to CC seconds later** (report 410): some live streams list their tracks anew now and then; the subtitles and sound picked are put back on the new list.
+- **Some channels took 5 seconds to switch with "Every sound track" on** (report 409): a channel whose stream can't be read that way plays the usual way until Tiviate restarts, also when its link changes each time.
+- **Manage groups' Hide all and Show all were out of reach on a phone held upright** (GitHub #201): the buttons wrap onto a second line.
+
+## 0.9.23 — 2026-12-24
+
+### New
+- **Each channel's sound and subtitles are remembered after Tiviate closes** (GitHub #172): the sound track and subtitles picked on a channel (subtitles off too) come back the next time it plays, also after a restart. They stay on the device they were picked on.
+
+### Fixed
+- **Phoenix TV and other FLV channels from ".php" links didn't play** (GitHub #174, found by zzq12345): their server sends a page asking for its own app when the player's name ("ExoPlayerLib") is in the request. When a link reads neither as a stream nor as an HLS list, Tiviate asks once more without that word.
+- **A live FLV stream stamped hours in never showed a picture** (GitHub #174): when the first frame comes far past zero and the stream can't seek, it now starts at zero.
+- **Ask Tiviate answered a channel's name with something else** (reports 405, 406): a message that is only a name, like "vtv", is looked up as a channel or programme.
+- **Out of memory on Fire TV** (reports 403, 404): the cause isn't known yet; once Tiviate's memory passes 80 %, the log now says how much is in use and what was playing, so the next report shows it.
+
 ## 0.9.22 — 2026-12-24
 
 ### New
