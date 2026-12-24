@@ -3,6 +3,8 @@ package app.tiviate.ui.player
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.ui.unit.sp
@@ -35,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.flow.map
@@ -77,6 +80,7 @@ import app.tiviate.ui.components.FocusSurface
 import app.tiviate.ui.components.HoldStepper
 import app.tiviate.ui.components.ProgressLine
 import app.tiviate.ui.components.formatTime
+import app.tiviate.ui.components.minutesLeft
 import app.tiviate.ui.components.progressOf
 import app.tiviate.ui.components.rememberNow
 import app.tiviate.ui.theme.Tokens
@@ -158,7 +162,30 @@ fun categoryLabel(c: Category) = when (c) {
 }
 
 /**
- * Channel list over the left of the video, with an optional categories rail and a details card
+ * TV channel-list columns, left to right: groups, channel names, the EPG timetable, then the
+ * preview box at the top right with the programme's detailed introduction under it. The widths
+ * shrink together on a 960 dp TV so all four columns stay on screen; PlayerScreen sizes the
+ * preview window from the same numbers.
+ */
+internal object TvChannelPanelLayout {
+    data class Widths(val groups: androidx.compose.ui.unit.Dp, val channels: androidx.compose.ui.unit.Dp, val programmes: androidx.compose.ui.unit.Dp, val right: androidx.compose.ui.unit.Dp)
+
+    fun widths(screenWidth: androidx.compose.ui.unit.Dp, programmes: Boolean): Widths {
+        // Groups get the room first: at 160 dp on a 960 dp TV the icon, indent and count badge
+        // left ~20 dp for the name, so every group read as two characters and an ellipsis.
+        // The timetable and preview columns give up the width instead.
+        val (groups, channels, timetable) = when {
+            !programmes -> Triple(280.dp, 360.dp, 0.dp)
+            screenWidth >= 1400.dp -> Triple(280.dp, 360.dp, 360.dp)
+            screenWidth >= 1100.dp -> Triple(248.dp, 312.dp, 280.dp)
+            else -> Triple(232.dp, 264.dp, 224.dp)
+        }
+        return Widths(groups, channels, timetable, (screenWidth - groups - channels - timetable).coerceAtLeast(240.dp))
+    }
+}
+
+/**
+ * Channel list over the right of the video, with an optional categories rail at the far right and a details card
  * for the focused channel (programme image, times, description and what's next).
  */
 @OptIn(FlowPreview::class)
@@ -188,8 +215,6 @@ fun ChannelPanel(
     onOpenRail: () -> Unit,
     onCloseRail: () -> Unit,
     onBrowse: (Category) -> Unit = {},
-    /** GitHub #198: Left past the groups (and the other playlists) opens the side menu; null: Left stops there. */
-    onMenu: (() -> Unit)? = null,
     /** Raised by one when the channel menu closes: the row highlighted last (the one held) gets the focus back. */
     refocus: Int = 0,
     /** "Loop lists": a single Down on the last row goes to the first, Up on the first to the last. */
@@ -208,6 +233,8 @@ fun ChannelPanel(
     descriptionUnderVideo: Boolean = false,
     /** Discussion #173: the playing stream's tags (quality, sound, its languages), shown with [current]'s details. */
     currentBadges: List<String> = emptyList(),
+    /** Something modal is over the panel (error card, channel menu): don't take the focus back until it goes. */
+    focusSuspended: Boolean = false,
 ) {
     val programmeFocus = remember { FocusRequester() }
     // The programme the programmes column describes, for the space under the video window (discussion #121).
@@ -221,11 +248,30 @@ fun ChannelPanel(
     LaunchedEffect(refocus) { if (refocus > 0) focusSoon(focused?.let { rowHandles[it.id] } ?: rowFocus) }
     val now = rememberNow()
     val focusManager = LocalFocusManager.current
-    // Autoplay: the channel you rest on starts playing after a short pause.
-    LaunchedEffect(focused?.stableKey, autoplayDelaySec) {
+    // TV accordion: group submenus (channels) start hidden; picking a group expands its channels below it.
+    val tvAccordion = app.tiviate.ui.flavorFormFactor == app.tiviate.ui.FormFactor.TV
+    // TV layout: the menu (Search / Sports / Settings) is a far-right column, opened with Right.
+    var menuFocused by remember { mutableStateOf(false) }
+    // Where closing that menu hands the focus back: "channels", "programmes" or "groups".
+    var menuReturn by remember { mutableStateOf("channels") }
+    var panelHasFocus by remember { mutableStateOf(false) }
+    var railRefocus by remember { mutableIntStateOf(0) }
+    // Right-hand menu rows (Settings/Search/Sports plus Exit at the bottom): handles so
+    // Up/Down wrap round the ends instead of stopping on Settings or Exit.
+    val menuHandles = remember { List(4) { FocusRequester() } }
+    var focusedMenuIndex by remember { mutableIntStateOf(0) }
+    // Autoplay: the channel you rest on starts playing after a short pause. On TV the cursor
+    // landing on a channel always starts it (a short debounce, so a fast scroll tunes nothing);
+    // the phone keeps its "Play the channel you stop on" setting (0 = off).
+    LaunchedEffect(focused?.id, focused?.stableKey, autoplayDelaySec, categoriesFocused, menuFocused) {
         val f = focused ?: return@LaunchedEffect
-        if (autoplayDelaySec <= 0 || categoriesFocused) return@LaunchedEffect
-        delay(autoplayDelaySec * 1_000L)
+        if (categoriesFocused || menuFocused) return@LaunchedEffect
+        val waitMs = when {
+            Tokens.IsTv -> 600L
+            autoplayDelaySec > 0 -> autoplayDelaySec * 1_000L
+            else -> return@LaunchedEffect
+        }
+        delay(waitMs)
         onAutoplay(f)
     }
     fun pageRows() = (listState.layoutInfo.visibleItemsInfo.size - 1).coerceAtLeast(1)
@@ -248,8 +294,10 @@ fun ChannelPanel(
         val first = firstStep.getAndSet(false)
         val last = channels.itemCount - 1
         when {
-            last > 0 && delta > 0 && focusedIndex == last -> if (wrap && first) wrapTo(0)
-            last > 0 && delta < 0 && focusedIndex == 0 -> if (wrap && first) wrapTo(last)
+            // TV: a single press at either end wraps round whatever "Loop lists" says, so
+            // Up/Down never stop dead in the channel column; a hold still stops at the end.
+            last > 0 && delta > 0 && focusedIndex == last -> if ((wrap || tvAccordion) && first) wrapTo(0)
+            last > 0 && delta < 0 && focusedIndex == 0 -> if ((wrap || tvAccordion) && first) wrapTo(last)
             else -> focusManager.moveFocus(if (delta < 0) FocusDirection.Up else FocusDirection.Down)
         }
     } }
@@ -272,10 +320,85 @@ fun ChannelPanel(
     // An empty group (Catch-up without archives, Favorites before the first one) has no row to focus: its message takes
     // the focus so Left and OK still lead back to the groups (Reddit: an empty group kept the remote stuck).
     val emptyFocus = remember { FocusRequester() }
-    LaunchedEffect(categoriesFocused, channels.itemCount, targetLoaded, initialIndex) {
-        if (!categoriesFocused) {
+    var expandedCategory by remember { mutableStateOf<Category?>(null) }
+    val menuFocus = remember { FocusRequester() }
+    LaunchedEffect(menuFocused) {
+        if (!menuFocused) return@LaunchedEffect
+        if (tvAccordion) repeat(60) { if (menuFocus.tryFocus()) return@LaunchedEffect; delay(16) } else focusSoon(menuFocus)
+    }
+    // Back to the channel row the focus was on, brought back on screen first: the old code
+    // asked only the list's start row, which deep in a group is not composed any more, so
+    // closing the right-hand menu could hand the focus to nothing and kill every arrow.
+    fun focusChannelRow() {
+        holdScope.launch {
+            if (channels.itemCount == 0) {
+                repeat(30) { if (emptyFocus.tryFocus()) return@launch; delay(16) }
+                return@launch
+            }
+            if (focusedIndex >= 0) runCatching { listState.scrollToItem((focusedIndex - 3).coerceAtLeast(0)) }
+            val handle = focused?.let { rowHandles[it.id] }
+            repeat(30) {
+                if (handle?.tryFocus() == true) return@launch
+                if (rowFocus.tryFocus()) return@launch
+                delay(16)
+            }
+        }
+    }
+    fun focusRowAt(index: Int) {
+        if (channels.itemCount == 0) { focusChannelRow(); return }
+        val target = index.coerceIn(0, channels.itemCount - 1)
+        holdScope.launch {
+            listState.scrollToItem((target - 3).coerceAtLeast(0))
+            repeat(30) {
+                val id = channels.peek(target)?.id
+                val handle = id?.let { rowHandles.getOrPut(it) { FocusRequester() } }
+                if (handle?.tryFocus() == true) return@launch
+                delay(16)
+            }
+            focusChannelRow()
+        }
+    }
+    fun openMenu(from: String) { menuReturn = from; menuFocused = true }
+    fun closeMenu() {
+        menuFocused = false
+        when (menuReturn) {
+            // The groups column becomes active again and takes the focus back itself.
+            "groups" -> Unit
+            "programmes" -> holdScope.launch {
+                repeat(30) { if (programmeFocus.tryFocus()) return@launch; delay(16) }
+                focusChannelRow()
+            }
+            else -> focusChannelRow()
+        }
+    }
+    // Right from the channels: into the programmes when there are any, else the far-right menu.
+    fun openRightFromChannels() {
+        if (programmes && focused?.epgRef != null) {
+            holdScope.launch { repeat(60) { if (programmeFocus.tryFocus()) return@launch; delay(16) } }
+        } else openMenu("channels")
+    }
+    androidx.activity.compose.BackHandler(enabled = menuFocused) { closeMenu() }
+    // Focus recovery (TV): the error card or channel menu over the panel takes the focus and
+    // can hand it to nothing when it goes; take it back to wherever the viewer was. Never
+    // while something modal is still up ([focusSuspended]).
+    LaunchedEffect(panelHasFocus, focusSuspended, menuFocused, categoriesFocused, focused?.id) {
+        if (!tvAccordion || focusSuspended || panelHasFocus) return@LaunchedEffect
+        delay(400)
+        when {
+            menuFocused -> repeat(30) { if (menuFocus.tryFocus()) return@LaunchedEffect; delay(16) }
+            categoriesFocused -> railRefocus++
+            else -> focusChannelRow()
+        }
+    }
+    LaunchedEffect(categoriesFocused, expandedCategory, channels.itemCount, targetLoaded, initialIndex) {
+        // TV: never steal the focus from the right-hand menu or a modal over the panel when
+        // the paging count changes under them; recovery above hands it back afterwards.
+        if (tvAccordion && (menuFocused || focusSuspended)) return@LaunchedEffect
+        if (!categoriesFocused || expandedCategory != null) {
             val target = if (channels.itemCount > 0) rowFocus else emptyFocus
-            repeat(10) {
+            if (tvAccordion) {
+                repeat(60) { if (target.tryFocus()) return@LaunchedEffect; delay(16) }
+            } else repeat(10) {
                 if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
                 delay(16)
             }
@@ -283,12 +406,11 @@ fun ChannelPanel(
     }
 
     val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
-    Row(Modifier.fillMaxSize()) {
-        if (categoriesFocused) CategoriesRail(railEntries, category, onRail, onCloseRail, onBrowse, onGroupMenu, onMenu)
+    LaunchedEffect(categoriesFocused) { if (categoriesFocused) expandedCategory = null }
+    @Composable
+    fun ChannelColumn(modifier: Modifier) {
         Column(
-            Modifier
-                .width(if (descriptionUnderVideo) screenWidth * PreviewLayout.CHANNELS else 400.dp)
-                .fillMaxHeight()
+            modifier
                 .background(panelBackground())
                 .padding(top = 24.dp, start = 16.dp, end = 12.dp)
                 .testTag("channel_panel"),
@@ -326,8 +448,15 @@ fun ChannelPanel(
                         .onFocusChanged { emptyFocused = it.isFocused }
                         .onPreviewKeyEvent { e ->
                             val back = e.key == Key.DirectionLeft || e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
-                            if (back && e.type == KeyEventType.KeyDown) onOpenRail()
-                            back
+                            when {
+                                back -> { if (e.type == KeyEventType.KeyDown) onOpenRail(); true }
+                                tvAccordion && e.key == Key.DirectionRight -> {
+                                    if (e.type == KeyEventType.KeyDown) openRightFromChannels()
+                                    true
+                                }
+                                tvAccordion && (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> true
+                                else -> false
+                            }
                         }
                         .focusable(),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -360,17 +489,33 @@ fun ChannelPanel(
                                 else -> false
                             }
                             KeyEventType.KeyDown -> when (e.key) {
+                                Key.DirectionRight -> {
+                                    if (tvAccordion) {
+                                        // Right: into the programmes/EPG on the right, else the far-right menu.
+                                        openRightFromChannels()
+                                        true
+                                    } else (programmes && focused?.epgRef != null).also { if (it) holdScope.launch { focusSoon(programmeFocus) } }
+                                }
+                                // Left: to the groups (far left on TV, left rail upstream on phone).
                                 Key.DirectionLeft -> { onOpenRail(); true }
-                                // Into the focused channel's programmes (as soon as they're listed); a channel without a guide: Right goes on as before.
-                                Key.DirectionRight -> (programmes && focused?.epgRef != null).also { if (it) holdScope.launch { focusSoon(programmeFocus) } }
                                 Key.DirectionUp, Key.DirectionDown -> {
                                     val delta = if (e.key == Key.DirectionUp) -1 else 1
                                     if (e.nativeKeyEvent.repeatCount == 0) { firstStep.set(true); hold.start(delta, holdScope) }
                                     true
                                 }
                                 // A page at a time: CH±, Pg± and RW/FF move the focus by one screen of rows.
-                                Key.PageDown, Key.ChannelDown, Key.MediaFastForward -> { repeat(pageRows()) { focusManager.moveFocus(FocusDirection.Down) }; true }
-                                Key.PageUp, Key.ChannelUp, Key.MediaRewind -> { repeat(pageRows()) { focusManager.moveFocus(FocusDirection.Up) }; true }
+                                // TV: by index inside this column — repeated focus search at the
+                                // end of the list escaped sideways into groups/programmes.
+                                Key.PageDown, Key.ChannelDown, Key.MediaFastForward -> {
+                                    if (tvAccordion) focusRowAt((if (focusedIndex >= 0) focusedIndex else initialIndex) + pageRows())
+                                    else repeat(pageRows()) { focusManager.moveFocus(FocusDirection.Down) }
+                                    true
+                                }
+                                Key.PageUp, Key.ChannelUp, Key.MediaRewind -> {
+                                    if (tvAccordion) focusRowAt((if (focusedIndex >= 0) focusedIndex else initialIndex) - pageRows())
+                                    else repeat(pageRows()) { focusManager.moveFocus(FocusDirection.Up) }
+                                    true
+                                }
                                 else -> false
                             }
                             else -> false
@@ -401,6 +546,140 @@ fun ChannelPanel(
                 }
             }
         }
+    }
+
+    if (tvAccordion) {
+        // TV layout, left to right: groups, channel names, the EPG timetable, then the preview
+        // box at the top right with the programme's detailed introduction under it. The menu is
+        // a far-right column over the preview column when opened (Right from the timetable).
+        val groupEntries = railEntries.filter { it is RailEntry.Pick || it is RailEntry.SwitchPlaylist || it is RailEntry.Header }
+        // Settings at the top of the right-hand menu; Exit Tiviate is added at the very bottom below.
+        val menuEntries = listOf(RailEntry.Settings, RailEntry.Search, RailEntry.Sports).filter { it in railEntries }
+        val layout = TvChannelPanelLayout.widths(screenWidth, programmes)
+        val previewHeight = 16.dp + (layout.right - 32.dp) * 9f / 16f + 12.dp
+        Box(
+            Modifier.fillMaxSize().testTag("channel_panel_tv")
+                .onFocusChanged { panelHasFocus = it.hasFocus },
+        ) {
+            Row(Modifier.fillMaxSize()) {
+                CategoriesRail(
+                    groupEntries, category,
+                    onRail = onRail,
+                    onClose = onCloseRail, onBrowse = onBrowse, onHold = onGroupMenu,
+                    leftSide = true, active = categoriesFocused && !menuFocused, railWidth = layout.groups,
+                    onLeftMenu = { openMenu("groups") }, refocus = railRefocus,
+                )
+                ChannelColumn(Modifier.width(layout.channels).fillMaxHeight())
+                val ch = focused ?: current
+                if (programmes) {
+                    if (ch != null && ch.epgRef != null) {
+                        // The timetable keeps the middle column; its focused programme is the
+                        // one described in detail under the preview on the right.
+                        ProgrammeColumn(
+                            ch, now, programmeFocus, false, { playable(ch, it) }, { onProgramme(ch, it) },
+                            onLeft = { focusChannelRow() },
+                            onAbout = { about = it },
+                            onRight = { openMenu("programmes") },
+                            width = layout.programmes, rightSide = true, modifier = Modifier.fillMaxHeight(),
+                        )
+                    } else {
+                        Column(
+                            Modifier.width(layout.programmes).fillMaxHeight().background(panelBackground())
+                                .padding(top = 24.dp, start = 16.dp, end = 12.dp).testTag("channel_programmes_empty"),
+                        ) {
+                            Text(t("No programme information"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                        }
+                    }
+                }
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    // The preview window (PlayerScreen, top-right) shows through here.
+                    Spacer(Modifier.height(previewHeight))
+                    if (ch != null) {
+                        ProgrammeDetailsUnderPreview(
+                            ch,
+                            about?.takeIf { it.epgRef == ch.epgRef },
+                            ch.epgRef?.let(nowNext::get),
+                            now,
+                            Modifier.weight(1f),
+                        )
+                    } else Spacer(Modifier.weight(1f))
+                }
+            }
+            if (menuFocused) {
+                Column(
+                    Modifier.align(Alignment.CenterEnd).width(248.dp).fillMaxHeight()
+                        .background(Tokens.PanelSlate.copy(alpha = 0.98f * (1f - app.tiviate.ui.theme.ThemeState.transparency / 100f)))
+                        .padding(top = 24.dp, bottom = 16.dp, start = 12.dp, end = 12.dp)
+                        .testTag("channel_menu_right")
+                        .onPreviewKeyEvent { e ->
+                            when {
+                                // Left/Right close back to the column the menu was opened from.
+                                e.key == Key.DirectionLeft || e.key == Key.DirectionRight -> {
+                                    if (e.type == KeyEventType.KeyDown) closeMenu()
+                                    true
+                                }
+                                e.key == Key.DirectionUp || e.key == Key.DirectionDown -> {
+                                    if (e.type == KeyEventType.KeyDown) {
+                                        val total = menuEntries.size + 1 // + Exit at the bottom
+                                        val delta = if (e.key == Key.DirectionUp) -1 else 1
+                                        menuHandles[(focusedMenuIndex + delta).mod(total)].tryFocus()
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    menuEntries.forEachIndexed { i, entry ->
+                        val (label, icon) = when (entry) {
+                            RailEntry.Search -> t("Search") to androidx.compose.material.icons.Icons.Rounded.Search
+                            RailEntry.Sports -> t("Sports") to androidx.compose.material.icons.Icons.Rounded.SportsSoccer
+                            else -> t("Settings") to androidx.compose.material.icons.Icons.Rounded.Settings
+                        }
+                        FocusSurface(
+                            onClick = { menuFocused = false; onRail(entry) },
+                            modifier = (if (i == 0) Modifier.focusRequester(menuFocus) else Modifier)
+                                .focusRequester(menuHandles[i])
+                                .onFocusChanged { if (it.isFocused) focusedMenuIndex = i }
+                                .fillMaxWidth()
+                                .testTag("channel_menu_" + label.lowercase()),
+                            container = androidx.compose.ui.graphics.Color.Transparent, shape = Tokens.PillShape, scale = 1.02f,
+                        ) {
+                            Row(Modifier.padding(start = 6.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                androidx.tv.material3.Icon(icon, contentDescription = null, tint = Tokens.Cyan, modifier = Modifier.size(20.dp))
+                                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Medium))
+                            }
+                        }
+                    }
+                    // Exit Tiviate sits at the very bottom of the right-hand menu.
+                    Spacer(Modifier.weight(1f))
+                    run {
+                        val context = LocalContext.current
+                        FocusSurface(
+                            onClick = { (context as? android.app.Activity)?.finish() },
+                            modifier = Modifier.focusRequester(menuHandles[menuEntries.size])
+                                .onFocusChanged { if (it.isFocused) focusedMenuIndex = menuEntries.size }
+                                .fillMaxWidth().testTag("channel_menu_exit"),
+                            container = androidx.compose.ui.graphics.Color.Transparent, shape = Tokens.PillShape, scale = 1.02f,
+                        ) {
+                            Row(Modifier.padding(start = 6.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                androidx.tv.material3.Icon(androidx.compose.material.icons.Icons.AutoMirrored.Rounded.ExitToApp, contentDescription = null, tint = Tokens.Cyan, modifier = Modifier.size(20.dp))
+                                Text(t("Exit Tiviate"), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Medium))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+    // Phone (upstream layout): groups rail on the left when open, then channels, then programmes/details.
+    Row(Modifier.fillMaxSize()) {
+        if (categoriesFocused) CategoriesRail(railEntries, category, onRail, onCloseRail, onBrowse, onGroupMenu)
+        ChannelColumn(
+            Modifier.width(if (descriptionUnderVideo) screenWidth * PreviewLayout.CHANNELS else 400.dp).fillMaxHeight(),
+        )
         if (!categoriesFocused) focused?.let { ch ->
             if (programmes && ch.epgRef != null) {
                 val badges = if (ch.id == current?.id) currentBadges else emptyList()
@@ -469,7 +748,7 @@ private fun androidx.compose.foundation.layout.RowScope.DescriptionUnderVideo(p:
 /**
  * GitHub #83 (just this channel's programmes) and #84 (selivanoff2009: the archive beside the list, no extra screen): the
  * focused channel's programmes, the aired ones its archive still has above the one on now, the day's later ones below.
- * Left or Back returns to the channel; the focused programme's description shows at the bottom.
+ * Right or Back returns to the channel; the focused programme's description shows at the bottom.
  */
 @Composable
 private fun ProgrammeColumn(
@@ -477,9 +756,14 @@ private fun ProgrammeColumn(
     playable: (app.tiviate.data.db.ProgrammeEntity) -> Boolean, onPick: (app.tiviate.data.db.ProgrammeEntity) -> Unit, onLeft: () -> Unit,
     /** The programme described (the focused one, else the one on now), for a description shown elsewhere. */
     onAbout: (app.tiviate.data.db.ProgrammeEntity?) -> Unit = {},
+    /** TV layout: Right leaves the timetable for the far-right menu instead of opening the description. */
+    onRight: (() -> Unit)? = null,
     width: androidx.compose.ui.unit.Dp = 360.dp,
     /** Discussion #173: the playing stream's tags, when [channel] is the one playing. */
     badges: List<String> = emptyList(),
+    /** TV layout: Left returns to the channels; Right opens the menu (or the whole description). */
+    rightSide: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val graph = app.tiviate.ui.LocalGraph.current
     val archive = app.tiviate.core.catchup.Catchup.supported(channel.catchupType, channel.catchupSource)
@@ -500,6 +784,20 @@ private fun ProgrammeColumn(
     // Brought to what's on now once per channel, not at every reload (the viewer may have scrolled).
     LaunchedEffect(channel.epgRef, list.isNotEmpty()) { if (list.isNotEmpty()) state.scrollToItem((nowIndex - 2).coerceAtLeast(0)) }
     var shown by remember(channel.id) { mutableStateOf<app.tiviate.data.db.ProgrammeEntity?>(null) }
+    var focusedProgrammeIndex by remember(channel.id) { mutableIntStateOf(-1) }
+    val programmeHandles = remember(channel.epgRef) { HashMap<Int, FocusRequester>() }
+    val programmeScope = rememberCoroutineScope()
+    fun focusProgramme(index: Int) {
+        if (list.isEmpty()) { entry.tryFocus(); return }
+        val target = index.mod(list.size)
+        programmeScope.launch {
+            state.scrollToItem((target - 2).coerceAtLeast(0))
+            repeat(30) {
+                if (programmeHandles.getOrPut(target) { FocusRequester() }.tryFocus()) return@launch
+                delay(16)
+            }
+        }
+    }
     var details by remember(channel.id) { mutableStateOf<app.tiviate.data.db.ProgrammeEntity?>(null) }
     // Its own window over the whole screen: Back closes it, and the programme keeps the focus for when it does.
     details?.let { p ->
@@ -512,28 +810,63 @@ private fun ProgrammeColumn(
     var focusedHere by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = focusedHere) { onLeft() }
     Column(
-        Modifier.width(width).fillMaxHeight().background(panelBackground())
+        modifier.width(width).then(if (rightSide) Modifier else Modifier.fillMaxHeight()).background(panelBackground())
             // A thin line between the channels and this channel's programmes.
-            .drawBehind { drawLine(Tokens.Outline, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(0f, size.height), 1.dp.toPx()) }
-            .padding(top = 24.dp, start = 12.dp, end = 16.dp, bottom = 16.dp)
-            .onFocusChanged { focusedHere = it.hasFocus }.testTag("channel_programmes"),
+            .drawBehind { drawLine(Tokens.Outline, androidx.compose.ui.geometry.Offset(if (rightSide) size.width else 0f, 0f), androidx.compose.ui.geometry.Offset(if (rightSide) size.width else 0f, size.height), 1.dp.toPx()) }
+            .padding(top = 24.dp, start = if (rightSide) 16.dp else 12.dp, end = if (rightSide) 12.dp else 16.dp, bottom = 16.dp)
+            .onFocusChanged { focusedHere = it.hasFocus }
+            .onPreviewKeyEvent { e ->
+                when {
+                    // On the right, Left returns to the channels and Right opens the far-right
+                    // menu where there is one, else shows the whole description.
+                    e.key == Key.DirectionLeft -> { if (e.type == KeyEventType.KeyDown) onLeft(); true }
+                    e.key == Key.DirectionRight -> {
+                        if (e.type == KeyEventType.KeyDown) { if (onRight != null) onRight() else shown?.let { details = it } }
+                        true
+                    }
+                    // TV: Up on the first programme wraps to the last, Down on the last to the
+                    // first (and a lone/empty timetable just stays), instead of focus-searching
+                    // out of the column or stopping dead.
+                    rightSide && (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
+                        if (e.type == KeyEventType.KeyDown && list.size > 1) {
+                            when {
+                                e.key == Key.DirectionUp && focusedProgrammeIndex <= 0 -> focusProgramme(list.lastIndex)
+                                e.key == Key.DirectionDown && focusedProgrammeIndex >= list.lastIndex -> focusProgramme(0)
+                                else -> return@onPreviewKeyEvent false
+                            }
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .testTag("channel_programmes"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(Modifier.padding(start = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             app.tiviate.ui.components.ChannelLogo(channel, 38.dp)
             Text(channel.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold))
         }
-        if (list.isEmpty()) Text(t("No programme information"), modifier = Modifier.padding(start = 8.dp), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+        if (list.isEmpty()) {
+            if (rightSide) {
+                FocusSurface(
+                    onClick = {},
+                    modifier = Modifier.focusRequester(entry).fillMaxWidth().testTag("channel_programmes_empty_focus"),
+                    container = androidx.compose.ui.graphics.Color.Transparent, shape = RoundedCornerShape(12.dp), scale = 1.02f,
+                ) {
+                    Text(
+                        t("No programme information"),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize),
+                    )
+                }
+            } else {
+                Text(t("No programme information"), modifier = Modifier.padding(start = 8.dp), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+            }
+        }
         LazyColumn(
             state = state,
-            modifier = Modifier.weight(1f).onPreviewKeyEvent { e ->
-                when {
-                    e.key == Key.DirectionLeft -> { if (e.type == KeyEventType.KeyDown) onLeft(); true }
-                    // GitHub #127 (selivanoff2009): Right shows the programme's whole description.
-                    e.key == Key.DirectionRight -> { if (e.type == KeyEventType.KeyDown) shown?.let { details = it }; true }
-                    else -> false
-                }
-            },
+            modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             contentPadding = ListFocusRoom,
         ) {
@@ -548,8 +881,10 @@ private fun ProgrammeColumn(
                 }
                 FocusSurface(
                     onClick = { onPick(p) },
-                    modifier = (if (i == nowIndex) Modifier.focusRequester(entry) else Modifier).fillMaxWidth()
-                        .onFocusChanged { if (it.isFocused) shown = p }
+                    modifier = (if (i == nowIndex) Modifier.focusRequester(entry) else Modifier)
+                        .focusRequester(programmeHandles.getOrPut(i) { FocusRequester() })
+                        .fillMaxWidth()
+                        .onFocusChanged { if (it.isFocused) { shown = p; focusedProgrammeIndex = i } }
                         .testTag(if (onNow) "channel_programme_now" else if (canPlay) "channel_programme_archive" else "channel_programme"),
                     // The one on now stands out even without the focus.
                     container = if (onNow) Tokens.Cyan.copy(alpha = 0.12f).compositeOver(Tokens.Background) else androidx.compose.ui.graphics.Color.Transparent,
@@ -608,8 +943,8 @@ internal fun ChannelRow(
     val touch = onLogoClick != null
     FocusSurface(
         onClick = onClick, onLongClick = onLongClick,
-        modifier = modifier.fillMaxWidth().height(64.dp).then(if (isPlaying && !touch) Modifier.border(1.5.dp, Tokens.LiveSoft, RoundedCornerShape(14.dp)) else Modifier),
-        container = if (isPlaying && touch) Tokens.Selected else androidx.compose.ui.graphics.Color.Transparent, shape = RoundedCornerShape(14.dp), scale = 1.02f,
+        modifier = modifier.fillMaxWidth().height(if (touch) 64.dp else 72.dp).then(if (isPlaying && !touch) Modifier.border(1.5.dp, Tokens.LiveSoft, RoundedCornerShape(14.dp)) else Modifier),
+        container = if (isPlaying && touch) Tokens.Selected else androidx.compose.ui.graphics.Color.Transparent, shape = RoundedCornerShape(if (touch) 14.dp else 4.dp), scale = 1.02f,
     ) {
         if (channel == null) return@FocusSurface
         Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -658,11 +993,67 @@ internal fun ChannelRow(
     }
 }
 
+/**
+ * TV layout: the detailed introduction under the preview picture (top right), for the programme
+ * focused in the EPG timetable beside it, else the one on now: channel, programme name, times,
+ * progress with the time left, and as much of the description as the space under the picture
+ * holds, then what's next.
+ */
 @Composable
-private fun DetailsCard(channel: ChannelEntity, info: NowNext?, now: Long, showDescription: Boolean, modifier: Modifier, badges: List<String> = emptyList()) {
-    Box(modifier.fillMaxHeight().padding(Tokens.SafeMargin).testTag("channel_details"), contentAlignment = Alignment.BottomEnd) {
+private fun ProgrammeDetailsUnderPreview(
+    channel: ChannelEntity,
+    focused: app.tiviate.data.db.ProgrammeEntity?,
+    info: NowNext?,
+    now: Long,
+    modifier: Modifier,
+) {
+    val p = focused ?: info?.now
+    Box(modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp).testTag("channel_preview_details"), contentAlignment = Alignment.TopStart) {
         Column(
-            Modifier.width(440.dp).background(panelBackground(), RoundedCornerShape(22.dp)).padding(20.dp),
+            Modifier.fillMaxSize().background(panelBackground(), RoundedCornerShape(22.dp)).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(channel.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
+            if (p == null) {
+                Text(t("No programme information"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+                return@Column
+            }
+            Text(p.title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            listOfNotNull(p.subtitle, p.episode, p.category).filter { it.isNotBlank() }.distinct().takeIf { it.isNotEmpty() }?.let {
+                Text(it.joinToString("  ·  "), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${formatTime(p.startMs)} – ${formatTime(p.stopMs)}", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+                if (p.isNew) app.tiviate.ui.components.NewBadge()
+            }
+            if (p.startMs <= now && now < p.stopMs) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ProgressLine(progressOf(p.startMs, p.stopMs, now), Modifier.weight(1f))
+                    Text(tf("%d min left", minutesLeft(p.stopMs, now)), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                }
+            }
+            // The whole introduction the space holds, not a four-line strip: the column under
+            // the picture is tall, and the timetable beside it already shows the times.
+            p.description?.takeIf { it.isNotBlank() }?.let {
+                Text(
+                    it,
+                    modifier = Modifier.weight(1f, fill = false).testTag("channel_preview_description"),
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, lineHeight = 21.sp),
+                )
+            }
+            if (p.id == info?.now?.id) info.next?.let {
+                Text(tf("Next  %s  %s", formatTime(it.startMs), it.title), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailsCard(channel: ChannelEntity, info: NowNext?, now: Long, showDescription: Boolean, modifier: Modifier, badges: List<String> = emptyList(), underPreview: Boolean = false) {
+    Box(modifier.then(if (underPreview) Modifier else Modifier.fillMaxHeight()).padding(if (underPreview) 16.dp else Tokens.SafeMargin).testTag("channel_details"), contentAlignment = if (underPreview) Alignment.TopStart else Alignment.BottomEnd) {
+        Column(
+            Modifier.then(if (underPreview) Modifier.fillMaxWidth() else Modifier.width(440.dp)).background(panelBackground(), RoundedCornerShape(22.dp)).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val p = info?.now
@@ -709,7 +1100,7 @@ internal class SettledBrowse(private val scope: kotlinx.coroutines.CoroutineScop
     fun focus(category: Category) {
         pending = category
         job?.cancel()
-        job = scope.launch { delay(SETTLE_MS); take()?.let(browse()) }
+        job = scope.launch { delay(if (Tokens.IsTv) 150 else SETTLE_MS); take()?.let(browse()) }
     }
 
     fun flush() {
@@ -734,7 +1125,17 @@ internal fun rememberSettledBrowse(onBrowse: (Category) -> Unit): SettledBrowse 
 @Composable
 private fun CategoriesRail(
     entries: List<RailEntry>, selected: Category, onRail: (RailEntry) -> Unit, onClose: () -> Unit, onBrowse: (Category) -> Unit,
-    onHold: (Category) -> Unit, onMenu: (() -> Unit)? = null,
+    onHold: (Category) -> Unit,
+    expandedCategory: Category? = null,
+    expandedContent: (@Composable () -> Unit)? = null,
+    /** TV layout: groups are the far-left column, always visible; focus only while [active]. */
+    leftSide: Boolean = false,
+    active: Boolean = true,
+    railWidth: androidx.compose.ui.unit.Dp = 300.dp,
+    /** Left from the far-left groups opens the far-right menu. */
+    onLeftMenu: () -> Unit = {},
+    /** Raised when the panel lost the focus entirely and the groups should take it back (TV). */
+    refocus: Int = 0,
 ) {
     val counts = groupCountsShown()
     // Playlists as sections ([railTree]): OK on the open one closes it, and opens it again.
@@ -750,35 +1151,70 @@ private fun CategoriesRail(
     // Left keeps going (Reddit, Tokyotree): channel list, groups, then the other playlists at the end of the rail.
     val playlistsAt = shown.indexOfFirst { it is RailEntry.SwitchPlaylist }
     val playlistFocus = remember { FocusRequester() }
-    var focusedAt by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val browse = rememberSettledBrowse(onBrowse)
-    LaunchedEffect(Unit) {
-        repeat(10) {
+    // TV: per-row handles + the focused row, so Up/Down wrap round the ends of the groups.
+    val railHandles = remember(shown.size) { List(shown.size) { FocusRequester() } }
+    var focusedRailIndex by remember { mutableIntStateOf(-1) }
+    fun focusRail(index: Int) {
+        scope.launch {
+            state.scrollToItem((index - 3).coerceAtLeast(0))
+            repeat(30) { if (railHandles.getOrNull(index)?.tryFocus() == true) return@launch; delay(16) }
+        }
+    }
+    LaunchedEffect(active, refocus) {
+        if (!active) return@LaunchedEffect
+        if (leftSide) {
+            repeat(60) { if (first.tryFocus()) return@LaunchedEffect; delay(16) }
+        } else repeat(10) {
             if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect
             delay(16)
         }
     }
+    val rightPress = remember { app.tiviate.ui.components.LongPressDetector() }
     LazyColumn(
         state = state,
         modifier = Modifier
-            .width(300.dp)
+            .width(railWidth)
             .fillMaxHeight()
-            // Full height, the right-hand corners rounded, a shade lighter than the channels beside it (as in the guide).
-            .background(Tokens.Raised.copy(alpha = 0.98f * (1f - app.tiviate.ui.theme.ThemeState.transparency / 100f)), RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp))
+            .background(
+                if (leftSide) Tokens.PanelSlate.copy(alpha = 0.98f * (1f - app.tiviate.ui.theme.ThemeState.transparency / 100f))
+                else Tokens.Raised.copy(alpha = 0.98f * (1f - app.tiviate.ui.theme.ThemeState.transparency / 100f)),
+                if (leftSide) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
+            )
             .padding(start = 12.dp, end = 12.dp) // its top space is inside the list, below: outside it cut the first ring flat
             .testTag("categories_rail")
             .onPreviewKeyEvent { e ->
                 when {
+                    leftSide && e.key == Key.DirectionRight -> {
+                        // Right to the channels; a held Right jumps to the other playlists.
+                        when (rightPress.onKey(e.nativeKeyEvent)) {
+                            app.tiviate.ui.components.KeyAction.Short -> { browse.flush(); onClose() }
+                            app.tiviate.ui.components.KeyAction.Long -> if (playlistsAt >= 0) scope.launch { state.scrollToItem(playlistsAt); focusSoon(playlistFocus) } else { browse.flush(); onClose() }
+                            app.tiviate.ui.components.KeyAction.None -> Unit
+                        }
+                        true
+                    }
                     e.type != KeyEventType.KeyDown -> false
-                    e.key == Key.DirectionRight -> { browse.flush(); onClose(); true }
+                    // Phone/upstream: Right closes the left rail; Left jumps to the other playlists.
+                    !leftSide && e.key == Key.DirectionRight -> { browse.flush(); onClose(); true }
+                    e.key == Key.DirectionLeft && leftSide -> { browse.flush(); onLeftMenu(); true }
                     // A fresh press only: the held Left that opened the rail mustn't run on into the playlists.
-                    e.key == Key.DirectionLeft && playlistsAt >= 0 && focusedAt < playlistsAt && e.nativeKeyEvent.repeatCount == 0 -> {
+                    e.key == (if (leftSide) Key.DirectionRight else Key.DirectionLeft) && playlistsAt >= 0 && e.nativeKeyEvent.repeatCount == 0 -> {
                         scope.launch { state.scrollToItem(playlistsAt); focusSoon(playlistFocus) }
                         true
                     }
-                    // GitHub #198: one more Left (from the playlists, or the groups without them) opens the side menu.
-                    e.key == Key.DirectionLeft && onMenu != null && e.nativeKeyEvent.repeatCount == 0 -> { browse.flush(); onMenu(); true }
+                    // TV: Up on the first group wraps to the last row, Down on the last to the
+                    // first, instead of stopping dead at the end of the column.
+                    leftSide && (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
+                        val focusable = shown.indices.filter { !(shown[it] is RailEntry.Header && (shown[it] as RailEntry.Header).playlist == null) }
+                        when {
+                            focusable.size <= 1 -> true
+                            e.key == Key.DirectionUp && focusedRailIndex == focusable.first() -> { focusRail(focusable.last()); true }
+                            e.key == Key.DirectionDown && focusedRailIndex == focusable.last() -> { focusRail(focusable.first()); true }
+                            else -> false
+                        }
+                    }
                     else -> false
                 }
             },
@@ -825,18 +1261,27 @@ private fun CategoriesRail(
                 onLongClick = (entry as? RailEntry.Pick)?.let { p -> { onHold(p.category) } },
                 modifier = (if (i == selectedIndex) Modifier.focusRequester(first) else Modifier)
                     .then(if (i == playlistsAt) Modifier.focusRequester(playlistFocus) else Modifier)
+                    .focusRequester(railHandles[i])
                     .then(if (entry is RailEntry.SwitchPlaylist) Modifier.testTag("rail_playlist_${entry.playlist.id}") else Modifier)
                     .then(if (entry is RailEntry.Header) Modifier.testTag("rail_header_${entry.playlist?.id}") else Modifier)
                     // A section's lists sit a little in from its title.
                     .padding(start = if (tree && entry is RailEntry.Pick) 12.dp else 0.dp)
                     .fillMaxWidth()
-                    .onFocusChanged { if (it.isFocused) { focusedAt = i; if (entry is RailEntry.Pick) browse.focus(entry.category) } },
+                    .onFocusChanged {
+                        if (it.isFocused) {
+                            focusedRailIndex = i
+                            if (entry is RailEntry.Pick) browse.focus(entry.category)
+                        }
+                    },
                 container = app.tiviate.ui.guide.groupRowColor(highlight),
                 shape = Tokens.PillShape,
                 scale = 1.02f,
             ) {
-                app.tiviate.ui.guide.GroupRowContent(icon, label, highlight, count, expand)
+                // TV groups (far left): no icons, just the names, as in the guide — the badge
+                // ate 42 dp of an already narrow column and cut every group name short.
+                app.tiviate.ui.guide.GroupRowContent(icon, label, highlight, count, expand, showIcon = !leftSide)
             }
+            if (entry is RailEntry.Pick && entry.category == expandedCategory) expandedContent?.invoke()
         }
         item { Spacer(Modifier.height(40.dp)) }
     }

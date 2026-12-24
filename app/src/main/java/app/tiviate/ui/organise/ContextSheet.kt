@@ -78,6 +78,7 @@ import app.tiviate.ui.LocalNavigator
 import app.tiviate.ui.Screen
 import app.tiviate.ui.components.ChannelLogo
 import app.tiviate.ui.components.FocusSurface
+import app.tiviate.ui.components.tvFocusTrap
 import app.tiviate.ui.components.RowIcon
 import app.tiviate.ui.components.formatTime
 import app.tiviate.ui.components.minutesLeft
@@ -268,10 +269,16 @@ fun ChannelSheet(
     val rows = buildList<SheetItem> {
         // Phones have Search and Settings in the bottom bar: the sheet starts with the channel.
         if (!bottomSheet) {
-            add(SheetItem.Top(
-                SheetItem.Row("sheet_search", t("Search")) { onClose(); nav.push(Screen.Search) },
-                SheetItem.Row("sheet_settings", t("Settings")) { onClose(); nav.push(Screen.Settings) },
-            ))
+            if (app.tiviate.ui.theme.Tokens.IsTv) {
+                // TV right-hand menu: Settings first, at the very top (Exit is added last below).
+                add(SheetItem.Row("sheet_settings", t("Settings")) { onClose(); nav.push(Screen.Settings) })
+                add(SheetItem.Row("sheet_search", t("Search")) { onClose(); nav.push(Screen.Search) })
+            } else {
+                add(SheetItem.Top(
+                    SheetItem.Row("sheet_search", t("Search")) { onClose(); nav.push(Screen.Search) },
+                    SheetItem.Row("sheet_settings", t("Settings")) { onClose(); nav.push(Screen.Settings) },
+                ))
+            }
         }
         if (target.programmeTitle != null && onDescription != null) {
             add(SheetItem.Header(target.programmeTitle, sub = programmeTimes))
@@ -402,12 +409,18 @@ fun ChannelSheet(
         }
         add(SheetItem.Row("sheet_create_group", t("Create group")) { dialog = SheetDialog.CreateGroup })
         add(SheetItem.Row("sheet_manage_groups", t("Manage groups")) { onClose(); nav.push(Screen.ManageGroups(target.playlistId)) })
+        // TV right-hand menu: Exit Tiviate last, at the very bottom (a kids profile filters it out).
+        if (app.tiviate.ui.theme.Tokens.IsTv) add(SheetItem.Row("sheet_exit", t("Exit Tiviate")) { (context as? android.app.Activity)?.finish() })
     }.filter { !kids || it !is SheetItem.Row || it.tag in KIDS_ROWS }
 
     val list: @Composable (Modifier) -> Unit = { listModifier ->
         // The padding is inside the list, so a focused row's ring and scale are never cut at its edges.
         LazyColumn(listModifier, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp)) {
-            val firstRow = rows.indexOfFirst { it is SheetItem.Row && (ch == null || it.tag == "sheet_favorite") }.coerceAtLeast(0)
+            // TV: the menu opens on its first row (Settings, at the top). Favourite sits far down the
+            // lazy list, often not composed yet, so asking for it left nothing focused at all.
+            val firstRow = rows.indexOfFirst {
+                it is SheetItem.Row && (Tokens.IsTv || ch == null || it.tag == "sheet_favorite")
+            }.coerceAtLeast(0)
             items(rows.size) { i ->
                 when (val item = rows[i]) {
                     is SheetItem.Top -> SheetTop(item)
@@ -425,7 +438,8 @@ fun ChannelSheet(
         app.tiviate.ui.components.BottomSheet(onClose, "channel_sheet") { list(Modifier.fillMaxWidth().weight(1f, fill = false)) }
     } else {
         Box(Modifier.fillMaxSize().background(Tokens.ScrimSoft).testTag("channel_sheet"), contentAlignment = Alignment.CenterEnd) {
-            list(Modifier.width(440.dp).fillMaxHeight().background(Tokens.Surface))
+            // Trapped on TV: Left/Right at the sheet's edges used to escape to the guide/player behind it.
+            list(Modifier.width(440.dp).fillMaxHeight().tvFocusTrap().background(if (Tokens.IsTv) Tokens.PanelSlate else Tokens.Surface))
         }
     }
 }

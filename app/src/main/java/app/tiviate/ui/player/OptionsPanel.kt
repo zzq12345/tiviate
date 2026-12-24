@@ -3,12 +3,15 @@ package app.tiviate.ui.player
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.LooksOne
 import androidx.compose.material.icons.rounded.LooksTwo
 import androidx.compose.material.icons.rounded.Looks3
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Movie
@@ -30,12 +33,14 @@ import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.AvTimer
+import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material.icons.Icons
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -48,11 +53,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -86,8 +94,11 @@ import androidx.tv.material3.Text
 import app.tiviate.data.NowNext
 import app.tiviate.data.db.ChannelEntity
 import app.tiviate.player.PlaybackState
+import app.tiviate.ui.FormFactor
+import app.tiviate.ui.LocalFormFactor
 import app.tiviate.ui.components.FocusSurface
 import app.tiviate.ui.components.rememberNow
+import app.tiviate.ui.t
 import app.tiviate.ui.theme.Tokens
 
 /** One card in the options row: what it is, and its current value (e.g. "Audio" · "Hindi · Stereo"). */
@@ -122,22 +133,229 @@ fun OptionsPanel(
     wrap: Boolean = false,
     /** "Show playlist and group name" (Settings): the line under the channel, also here, since phones open the options on a tap (Reddit). */
     source: String? = null,
+    /** TV master switch (Settings → Remote control): off hides the bottom menu row, info and seek bar stay. */
+    showBottomMenu: Boolean = true,
+    /** TV bottom menu scale (Settings → Appearance): 100% is twice the old compact size, 50% is that size. */
+    bottomMenuScalePercent: Int = 100,
+    /** TV info box (short OK): focus starts on the one bottom row; Left/Right select in it and
+     *  Up/Down stay there (no channel change) until the box closes. */
+    initialInfoMenu: Boolean = false,
+    /** TV: a focusable seek line is in [top] right now, so Up/Down can cycle through it. */
+    hasSeekBar: Boolean = false,
+    /** Something modal is over the panel (the error card): don't take the focus back until it goes. */
+    focusSuspended: Boolean = false,
 ) {
     val now = rememberNow()
     val focus = remember { FocusRequester() }
-    val cardFocus = remember(options.map { it.tag }) { options.associate { it.tag to FocusRequester() } }
+    // TV bottom menu: one row only — every visible button in the viewer's order, scrolling
+    // sideways when more are switched on than fit. Hidden buttons (Settings → Playback →
+    // Player → Menu) never appear; there is no second row and no Playback sub-menu.
+    val bottomOptions = remember(options) { tvBottomMenuOptions(options) }
+    val shownOptions = options
+    val cardFocus = remember(options.map { it.tag }) {
+        options.associate { it.tag to FocusRequester() }
+    }
     var focusedCard by remember { mutableStateOf(-1) }
     var focusedTag by remember { mutableStateOf<String?>(null) }
     val wrapScope = rememberCoroutineScope()
-    val start = options.indexOfFirst { it.tag == focusTag }.coerceAtLeast(0)
+    val start = shownOptions.indexOfFirst { it.tag == focusTag }.coerceAtLeast(0)
     // Back from a picker: the row as it was (only if the focused card is still in that view).
     val saved = savedScroll?.takeIf { start - it.first in 0..9 }
     val rowState = rememberLazyListState(saved?.first ?: firstCardShown(start), saved?.second ?: 0)
+    val bottomState = rememberLazyListState()
     DisposableEffect(Unit) { onDispose { onLeave(rowState.firstVisibleItemIndex to rowState.firstVisibleItemScrollOffset) } }
     LaunchedEffect(channel?.epgRef) { channel?.epgRef?.let(requestInfo) }
-    LaunchedEffect(Unit) { focusSoon(focus) }
+    LaunchedEffect(Unit) { if (!(Tokens.IsTv && focusSuspended)) focusSoon(focus) }
     // GitHub #82: "Back to live" removes its own card; the focus would stay on nothing and the remote do nothing.
-    LaunchedEffect(cardFocus) { if (focusedTag != null && focusedTag !in cardFocus) focusSoon(focus) }
+    LaunchedEffect(cardFocus) { if (focusedTag != null && focusedTag !in cardFocus && !(Tokens.IsTv && focusSuspended)) focusSoon(focus) }
+    if (Tokens.IsTv && LocalFormFactor.current == FormFactor.TV) {
+        // Direct index focus: every arrow press (repeats included) moves the focus at once,
+        // with no focus search and no scroll animation in between, so the menu feels instant.
+        var zone by remember { mutableStateOf(0) } // 0 the one menu row, 2 seek bar
+        var bottomIndex by remember { mutableStateOf(if (initialInfoMenu) 0 else bottomOptions.indexOfFirst { it.tag == focusTag }.coerceAtLeast(0)) }
+        // Remembered for this opening only: using a button clears the caller's flag, but the
+        // arrows keep selecting in the row until this panel closes.
+        val infoMenuMode = remember { initialInfoMenu }
+        val seekFocus = remember { FocusRequester() }
+        val panelFocus = remember { FocusRequester() }
+        var panelHasFocus by remember { mutableStateOf(false) }
+        val noButtons = !showBottomMenu || bottomOptions.isEmpty()
+        fun focusSeek() {
+            zone = 2
+            if (!seekFocus.tryFocus()) wrapScope.launch {
+                repeat(30) { if (seekFocus.tryFocus()) return@launch; kotlinx.coroutines.delay(8) }
+            }
+        }
+        fun focusPanel() {
+            if (!panelFocus.tryFocus()) wrapScope.launch {
+                repeat(30) { if (panelFocus.tryFocus()) return@launch; kotlinx.coroutines.delay(8) }
+            }
+        }
+        // TV rows wrap at both ends whatever "Loop lists" says: an arrow must never stop dead
+        // at the side of a menu (the phone row below keeps the setting).
+        fun focusBottom(index: Int) {
+            if (bottomOptions.isEmpty()) return
+            val target = index.mod(bottomOptions.size)
+            bottomIndex = target; zone = 0
+            val requester = cardFocus[bottomOptions[target].tag] ?: return
+            if (!requester.tryFocus()) wrapScope.launch {
+                // Not composed yet (off the row's edge): jump there without animation, then focus.
+                bottomState.scrollToItem((target - 2).coerceAtLeast(0))
+                repeat(30) { if (requester.tryFocus()) return@launch; kotlinx.coroutines.delay(8) }
+            }
+        }
+        // Opening focus: focusSoon() above gives up after one try (requestFocus() does not throw
+        // for a target that is not laid out yet), which left the focus on the player root behind
+        // this panel: no yellow circle, and no arrow ever reached the handler below. Keep trying
+        // the actual card until it takes the focus; fall back to the menu row's first button.
+        LaunchedEffect(Unit) {
+            if (focusSuspended) return@LaunchedEffect // error card up: recovery focuses us when it goes
+            if (noButtons) {
+                // Bottom menu hidden (or every button hidden): the seek line is the only stop,
+                // and with no seek line either the panel itself holds the remote for Back.
+                repeat(60) {
+                    if (hasSeekBar && seekFocus.tryFocus()) { zone = 2; return@LaunchedEffect }
+                    if (!hasSeekBar && panelFocus.tryFocus()) return@LaunchedEffect
+                    kotlinx.coroutines.delay(16)
+                }
+                return@LaunchedEffect
+            }
+            val initial = when {
+                infoMenuMode -> bottomOptions.firstOrNull()?.tag
+                bottomOptions.any { it.tag == focusTag } -> focusTag
+                else -> bottomOptions.firstOrNull()?.tag
+            }
+            val initialAt = bottomOptions.indexOfFirst { it.tag == initial }
+            if (initialAt > 0) runCatching { bottomState.scrollToItem((initialAt - 2).coerceAtLeast(0)) }
+            val target = initial?.let { cardFocus[it] }
+            repeat(60) {
+                if (target?.tryFocus() == true) return@LaunchedEffect
+                kotlinx.coroutines.delay(16)
+            }
+            bottomOptions.firstOrNull()?.let { cardFocus[it.tag] }?.let { first ->
+                repeat(30) { if (first.tryFocus()) return@LaunchedEffect; kotlinx.coroutines.delay(16) }
+            }
+        }
+        LaunchedEffect(hasSeekBar) {
+            when {
+                // The stream stopped being seekable while the line had the focus: its node is
+                // gone and the focus with it — land back on a menu button (or the panel).
+                !hasSeekBar && zone == 2 -> if (noButtons) focusPanel() else focusBottom(bottomIndex)
+                // No buttons and the seek line just appeared: it is the only stop, take it.
+                hasSeekBar && noButtons && focusedTag == null && zone != 2 -> focusSeek()
+            }
+        }
+        // Focus recovery: the error card over the panel takes the focus and hands it to nothing
+        // when it goes (retry worked), which left every arrow dead until Back. Take it back —
+        // but never while that card (or anything modal) is still up.
+        LaunchedEffect(panelHasFocus, focusSuspended, zone, hasSeekBar, showBottomMenu) {
+            if (panelHasFocus || focusSuspended) return@LaunchedEffect
+            kotlinx.coroutines.delay(400)
+            when {
+                noButtons && hasSeekBar -> focusSeek()
+                noButtons -> focusPanel()
+                zone == 2 && hasSeekBar -> focusSeek()
+                else -> focusBottom(bottomIndex)
+            }
+        }
+        // The option set changed under the panel (new requesters): put the focus back on the
+        // button that had it, unless the viewer is on the seek bar.
+        LaunchedEffect(cardFocus, focusSuspended) {
+            val tag = focusedTag ?: return@LaunchedEffect
+            if (zone == 2 || focusSuspended) return@LaunchedEffect
+            val requester = cardFocus[tag] ?: return@LaunchedEffect
+            repeat(30) { if (requester.tryFocus()) return@LaunchedEffect; kotlinx.coroutines.delay(16) }
+        }
+        BoxWithConstraints(
+            Modifier.fillMaxSize()
+                .background(Brush.verticalGradient(0f to Color.Transparent, 0.62f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.82f)))
+                .testTag("options_panel")
+                .onFocusChanged { panelHasFocus = it.hasFocus }
+                // Only when there is nothing else to focus (no buttons, no seek line): the panel
+                // itself, so the remote is held here instead of on the player root behind it.
+                .then(if (noButtons && !hasSeekBar) Modifier.focusRequester(panelFocus).focusable() else Modifier)
+                .onPreviewKeyEvent { e ->
+                    val key = e.key
+                    if (key != Key.DirectionLeft && key != Key.DirectionRight && key != Key.DirectionUp && key != Key.DirectionDown) {
+                        return@onPreviewKeyEvent false
+                    }
+                    // On the seek line Left/Right seek (SeekBar's own handler); every other
+                    // arrow is answered here, so focus search never escapes to the root behind.
+                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent zone != 2 || key == Key.DirectionUp || key == Key.DirectionDown
+                    if (noButtons) {
+                        // Info (and maybe the seek line) only: arrows cycle onto the seek line
+                        // or stay on the panel; Left/Right on the line still seek.
+                        if (zone == 2 && (key == Key.DirectionLeft || key == Key.DirectionRight)) return@onPreviewKeyEvent false
+                        if (hasSeekBar) focusSeek() else focusPanel()
+                        return@onPreviewKeyEvent true
+                    }
+                    if (focusedTag == null && zone != 2) { focusBottom(bottomIndex); return@onPreviewKeyEvent true }
+                    // One bottom row only. Left/Right select in it. In the OK info box
+                    // Up/Down stay on the row (never change channel); in the full menu
+                    // (Menu / long OK) Up/Down go between the row and the seek line.
+                    when {
+                        key == Key.DirectionLeft && zone == 0 -> { focusBottom(bottomIndex - 1); true }
+                        key == Key.DirectionRight && zone == 0 -> { focusBottom(bottomIndex + 1); true }
+                        (key == Key.DirectionUp || key == Key.DirectionDown) && zone == 0 -> {
+                            if (!infoMenuMode && hasSeekBar) focusSeek() else focusBottom(bottomIndex)
+                            true
+                        }
+                        (key == Key.DirectionUp || key == Key.DirectionDown) && zone == 2 -> { focusBottom(bottomIndex); true }
+                        else -> false
+                    }
+                },
+            contentAlignment = Alignment.BottomStart,
+        ) {
+            val panelMaxHeight = maxHeight
+            Column(
+                Modifier.fillMaxWidth().padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                // Bottom menu scale (Settings → Appearance): 100% is twice the old compact
+                // size, 50% is that old size. Icon, text and button width scale with it.
+                val menuScale = bottomMenuScalePercent.coerceIn(50, 100) / 100f * 2f
+                val menuRowHeight = (panelMaxHeight * 0.10f).coerceIn(44.dp, 58.dp) * menuScale
+                channel?.let { ChannelInfo(it, info, playback, showNumber, now, source = source, catchup = catchup, number = number) }
+                Box(
+                    Modifier.focusRequester(seekFocus).focusGroup()
+                        .onFocusChanged { if (it.hasFocus) zone = 2 },
+                ) { top() }
+                // The one bottom row: every visible button, scrolling sideways when more
+                // are switched on than fit. A compact icon and label, focused in a circle.
+                if (showBottomMenu) LazyRow(
+                    state = bottomState,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp * menuScale),
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("options_bottom_row"),
+                ) {
+                    itemsIndexed(bottomOptions, key = { _, o -> o.tag }) { i, o ->
+                        val focused = focusedTag == o.tag
+                        FocusSurface(
+                            onClick = { onUse(o.tag); o.onClick() },
+                            modifier = (if (o.tag == focusTag || (bottomOptions.none { it.tag == focusTag } && i == 0)) Modifier.focusRequester(focus) else Modifier)
+                                .focusRequester(cardFocus.getValue(o.tag))
+                                .onFocusChanged { if (it.isFocused) { focusedCard = i; focusedTag = o.tag; bottomIndex = i; zone = 0 } }
+                                .width(112.dp * menuScale).height(menuRowHeight).testTag(o.tag),
+                            container = Color.Transparent,
+                            focusedContainer = Color.Transparent,
+                            focusedBorderColor = Color.Transparent,
+                            shape = Tokens.SmallShape,
+                            scale = 1f,
+                        ) {
+                            TvCompactOptionContent(
+                                icon = optionIcon(o.tag),
+                                label = tvBottomLabel(o),
+                                focused = focused,
+                                compact = false,
+                                scale = menuScale,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
     Box(
         Modifier
             .fillMaxSize()
@@ -209,6 +427,40 @@ fun OptionsPanel(
     }
 }
 
+/** Compact TV menu item: icon beside one label line. [scale] 2 = the 100% size, 1 = the old compact size. */
+@Composable
+private fun TvCompactOptionContent(icon: ImageVector, label: String, focused: Boolean, compact: Boolean, scale: Float = 2f) {
+    Row(
+        Modifier.fillMaxSize().padding(horizontal = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size((if (compact) 20.dp else 34.dp) * scale)
+                .background(if (focused) Tokens.Selector else Color.Transparent, androidx.compose.foundation.shape.CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (focused) Color.Black else Tokens.Text,
+                modifier = Modifier.size((if (compact) 13.dp else 20.dp) * scale),
+            )
+        }
+        Text(
+            label,
+            modifier = Modifier.weight(1f, fill = false),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(
+                color = Tokens.Text,
+                fontSize = ((if (compact) 11f else 13f) * scale).sp,
+                fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+            ),
+        )
+    }
+}
+
 /** [base] with three times its touch slop: a shaky tap stays a tap (GitHub #155). */
 internal class SteadyTapConfiguration(private val base: androidx.compose.ui.platform.ViewConfiguration) : androidx.compose.ui.platform.ViewConfiguration by base {
     override val touchSlop: Float get() = base.touchSlop * 3
@@ -224,7 +476,10 @@ fun optionIcon(tag: String): ImageVector = when (tag) {
     "option_guide" -> Icons.Rounded.CalendarMonth
     "option_exit_fullscreen" -> Icons.Rounded.FullscreenExit
     "option_exit" -> Icons.AutoMirrored.Rounded.ExitToApp
-    "option_library" -> Icons.Rounded.Movie
+    "option_library", "option_movies" -> Icons.Rounded.Movie
+    "option_series" -> Icons.Rounded.Tv
+    "option_my_list" -> Icons.Rounded.Bookmark
+    "option_history" -> Icons.Rounded.History
     "option_recordings" -> Icons.Rounded.VideoLibrary
     "option_archive" -> Icons.Rounded.History // the guide's ↺ (GitHub #16)
     "option_start_over" -> Icons.Rounded.Replay
@@ -233,12 +488,14 @@ fun optionIcon(tag: String): ImageVector = when (tag) {
     "option_reload" -> Icons.Rounded.Refresh
     // Report 394: Last channel and the Recent cards all had one icon; now each is told apart at a glance.
     "option_previous" -> Icons.Rounded.SwapHoriz
+    "option_recent" -> Icons.Rounded.SkipPrevious
     "option_recent_1" -> Icons.Rounded.LooksOne
     "option_recent_2" -> Icons.Rounded.LooksTwo
     "option_recent_3" -> Icons.Rounded.Looks3
+    "option_clear_recent" -> Icons.Rounded.DeleteSweep
     "option_audio" -> Icons.Rounded.Audiotrack
     "option_speed" -> Icons.Rounded.Speed
-    "option_subtitles" -> Icons.Rounded.Subtitles
+    "option_subtitles" -> if (Tokens.IsTv) Icons.Rounded.ClosedCaption else Icons.Rounded.Subtitles
     "option_audio_sync" -> Icons.Rounded.AvTimer
     "option_pip" -> Icons.Rounded.PictureInPictureAlt
     "option_display" -> Icons.Rounded.AspectRatio
@@ -255,4 +512,25 @@ fun optionIcon(tag: String): ImageVector = when (tag) {
     "option_search" -> Icons.Rounded.Search
     "option_settings" -> Icons.Rounded.Settings
     else -> Icons.Rounded.MoreHoriz
+}
+
+/**
+ * The TV bottom menu: every visible option, already in the viewer's saved order
+ * (Settings → Playback → Player → Menu), in the one bottom row. Hidden buttons are
+ * filtered out by the caller and never appear; there is no second row to spill into.
+ */
+internal fun tvBottomMenuOptions(options: List<OptionItem>): List<OptionItem> = options
+
+/** What a bottom-row button says under its icon: its current value, as in the screenshot. */
+internal fun tvBottomLabel(option: OptionItem): String = when (option.tag) {
+    "option_channels" -> t("Channel list")
+    "option_quality" -> option.value ?: t("Video track")
+    "option_audio" -> option.value
+        ?.replace("Mono", t("Mono audio"))?.replace("Stereo", t("Stereo audio"))
+        ?: option.title
+    "option_subtitles" -> option.value ?: t("Off")
+    // "Fit" is the normal, undistorted picture.
+    "option_display" -> if (option.value == t("Fit")) t("Normal") else option.value ?: t("Display mode")
+    "option_guide" -> t("Guide")
+    else -> option.title
 }

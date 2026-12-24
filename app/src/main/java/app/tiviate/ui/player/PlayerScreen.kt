@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
@@ -139,6 +140,14 @@ fun PlayerScreen() {
     val showCatchup = app.tiviate.ui.guide.rememberShowCatchup(playlist?.id, settings.showCatchupGroup)
 
     val rootFocus = remember { FocusRequester() }
+    var rootHasFocus by remember { mutableStateOf(false) }
+    // TV options: whether its seek line is focusable right now (reported by SeekBar).
+    var optionsSeekable by remember { mutableStateOf(false) }
+    // TV short OK: the info box with the one bottom menu row showing and Left/Right selecting
+    // in it (Up/Down neither switch rows nor change channel) until it closes;
+    // Menu / long OK opens the menu as before.
+    var optionsInfoMenu by remember { mutableStateOf(false) }
+    fun openOptions(infoMenu: Boolean) { optionsInfoMenu = infoMenu; vm.open(Overlay.Options) }
     val okPress = remember { LongPressDetector() }
     val presses = remember { HashMap<Int, RemotePress>() } // Remote buttons with a double-press or hold action
     val keyScope = rememberCoroutineScope()
@@ -147,7 +156,7 @@ fun PlayerScreen() {
     var browsing by remember { mutableStateOf<Category?>(null) }
     LaunchedEffect(browsing) {
         val c = browsing ?: return@LaunchedEffect
-        delay(300)
+        delay(if (Tokens.IsTv) 120 else 300)
         if (c != category) {
             vm.selectCategory(c, save = false)
             // Start on the playing channel if this group has it, else on the first row.
@@ -182,6 +191,14 @@ fun PlayerScreen() {
     LaunchedEffect(inFullscreen, playback.error) {
         if (inFullscreen && playback.error == null) focusSoon(rootFocus)
     }
+    // TV fullscreen focus recovery: closing the channel menu / error card over the video can
+    // hand the focus to nothing, after which Up/Down/Left/Right (zap/volume) never arrive.
+    // Take the root back — only in fullscreen, with nothing modal up; menus recover themselves.
+    LaunchedEffect(rootHasFocus, inFullscreen, sheet, playback.issue) {
+        if (!Tokens.IsTv || !inFullscreen || sheet != null || playback.issue != null || rootHasFocus) return@LaunchedEffect
+        delay(400)
+        repeat(30) { if (rootFocus.tryFocus()) return@LaunchedEffect; delay(16) }
+    }
 
     fun openPanel(categories: Boolean) {
         val ch = current
@@ -199,7 +216,11 @@ fun PlayerScreen() {
 
     // The player options: the cards in the options row, and the actions remote buttons can be given (Settings → Remote buttons).
     // Reddit (AXO831): the channels watched before the previous one, as cards after it (shown and hidden with it).
-    val earlier by androidx.compose.runtime.produceState(emptyList<app.tiviate.data.db.ChannelEntity>(), current?.id, overlay == Overlay.Options) {
+    var recentClearedVersion by remember { mutableIntStateOf(0) }
+    val earlier by androidx.compose.runtime.produceState(
+        emptyList<app.tiviate.data.db.ChannelEntity>(), current?.id, overlay == Overlay.Options, recentClearedVersion,
+    ) {
+        if (recentClearedVersion > 0) value = emptyList()
         value = vm.earlierChannels(setOfNotNull(current?.id, graph.player.previous.value?.id))
     }
 
@@ -212,7 +233,7 @@ fun PlayerScreen() {
         val ch = current
         val onAir = catchup?.let { it.stopMs > System.currentTimeMillis() } == true // played from its start (discussion #184)
         return listOfNotNull(
-            OptionItem("option_channels", t("Channels"), null) { vm.lastOptionTag = "option_channels"; openPanel(categories = false) },
+            OptionItem("option_channels", t(if (Tokens.IsTv) "Channel list" else "Channels"), null) { vm.lastOptionTag = "option_channels"; openPanel(categories = false) },
             // With the guide turned off it stays here when the playlist has one: Right and Back keep their guide-less ways,
             // and Back from it returns to the channel (Reddit, Vincenz-G).
             if (settings.guideScreen || hasGuide) OptionItem("option_guide", t("TV guide"), null) { vm.close(); showGuide() } else null,
@@ -220,6 +241,25 @@ fun PlayerScreen() {
             if (libraryCount > 0 && !kidsOn) OptionItem("option_library", t("Movies & Series"), null) { vm.close(); nav.push(Screen.Library) } else null,
             // Reddit (polfrey1, Realistic-Balance310): recordings were only in the guide's side menu, and people didn't find them.
             if (hasRecordings.isNotEmpty() && !kidsOn) OptionItem("option_recordings", t("Recordings"), null) { vm.close(); nav.push(Screen.Recordings) } else null,
+            // TV screenshot buttons, hidden by default: History opens the Recent list;
+            // Movies / Series / My list open the library on that tab.
+            if (Tokens.IsTv) OptionItem("option_history", t("History"), null) {
+                vm.lastOptionTag = "option_history"
+                vm.selectCategory(Category.Recent, save = false)
+                panelIndex = 0
+                vm.open(Overlay.Panel(categories = false))
+            } else null,
+            if (Tokens.IsTv && !kidsOn) OptionItem("option_movies", t("Movies"), null) {
+                vm.close(); app.tiviate.ui.library.LibraryTab.series = false
+                app.tiviate.ui.library.LibraryTab.savedChoiceRequest = false; nav.push(Screen.Library)
+            } else null,
+            if (Tokens.IsTv && !kidsOn) OptionItem("option_series", t("Series"), null) {
+                vm.close(); app.tiviate.ui.library.LibraryTab.series = true
+                app.tiviate.ui.library.LibraryTab.savedChoiceRequest = false; nav.push(Screen.Library)
+            } else null,
+            if (Tokens.IsTv && !kidsOn) OptionItem("option_my_list", t("Watch list"), null) {
+                vm.close(); app.tiviate.ui.library.LibraryTab.savedChoiceRequest = true; nav.push(Screen.Library)
+            } else null,
             // Phones: a tap opens this menu straight away (GitHub #48), so leaving fullscreen is one of its first cards.
             if (phoneFullscreen) OptionItem("option_exit_fullscreen", t("Exit fullscreen"), null) { vm.close(); leaveFullscreen() } else null,
             // TVs: the same way out, also for touch screens in the TV layout that have no Back key (discussion #43).
@@ -263,7 +303,7 @@ fun PlayerScreen() {
             } else null,
             // GitHub #87: a stream that froze starts again from here, without zapping away and back.
             if (ch != null) OptionItem("option_reload", t("Reload"), null) { vm.lastOptionTag = "option_reload"; vm.close(); graph.player.retry() } else null,
-            OptionItem("option_audio", t("Audio"), playback.audioLabel ?: t("Default")) { pick("option_audio", PickerKind.AUDIO) },
+            OptionItem("option_audio", t(if (Tokens.IsTv) "Audio track" else "Audio"), playback.audioLabel ?: t("Default")) { pick("option_audio", PickerKind.AUDIO) },
             if (catchup != null) OptionItem("option_speed", t("Speed"), app.tiviate.ui.library.speedLabel(engine.speed)) { pick("option_speed", PickerKind.SPEED) } else null,
             graph.player.previous.value?.let { prev ->
                 OptionItem("option_previous", t("Last channel"), prev.name) { vm.lastOptionTag = "option_previous"; vm.close(); vm.previousChannel() }
@@ -271,26 +311,38 @@ fun PlayerScreen() {
             *earlier.mapIndexed { i, c ->
                 OptionItem("option_recent_${i + 1}", t("Recent"), c.name) { vm.lastOptionTag = "option_recent_${i + 1}"; vm.close(); vm.playEarlier(c) }
             }.toTypedArray(),
+            // TV only: clear watched-channel records from every playlist (the active profile's
+            // history table). Playlists, channels and favourites are untouched; Room flows and
+            // the version bump above refresh Recent lists and this menu at once.
+            if (Tokens.IsTv) OptionItem("option_clear_recent", t("Clear channels"), null) {
+                vm.lastOptionTag = "option_clear_recent"
+                graph.appScope.launch {
+                    graph.playlists.clearAllHistory()
+                    graph.player.clearPrevious()
+                    recentClearedVersion++
+                    vm.showToast(t("History cleared"))
+                }
+            } else null,
             OptionItem("option_subtitles", t("Subtitles"), subtitle) { pick("option_subtitles", PickerKind.SUBTITLES) },
-            OptionItem("option_audio_sync", t("Audio sync"), audioSyncLabel(settings.audioOffsetMs)) { pick("option_audio_sync", PickerKind.AUDIO_SYNC) },
+            OptionItem("option_audio_sync", t(if (Tokens.IsTv) "Audio offset" else "Audio sync"), audioSyncLabel(settings.audioOffsetMs)) { pick("option_audio_sync", PickerKind.AUDIO_SYNC) },
             OptionItem("option_pip", t("Picture-in-picture"), null) {
                 vm.lastOptionTag = "option_pip"
                 vm.close()
                 if ((context as? app.tiviate.MainActivity)?.enterPip() != true) vm.showToast(t("This TV doesn't support picture-in-picture"))
             },
-            OptionItem("option_display", t("Display"), settings.displayModeFor(ch?.let { "${it.playlistId}:${it.stableKey}" }).label) { pick("option_display", PickerKind.DISPLAY) },
+            OptionItem("option_display", t(if (Tokens.IsTv) "Display mode" else "Display"), settings.displayModeFor(ch?.let { "${it.playlistId}:${it.stableKey}" }).label) { pick("option_display", PickerKind.DISPLAY) },
             OptionItem("option_zoom", t("Zoom"), "${settings.zoomPercent}%") { pick("option_zoom", PickerKind.ZOOM) },
             OptionItem(
-                "option_quality", t("Quality"),
+                "option_quality", t(if (Tokens.IsTv) "Video track" else "Quality"),
                 if (playback.videoHeight > 0) "${playback.videoWidth} × ${playback.videoHeight}" else t("Automatic"),
             ) { pick("option_quality", PickerKind.QUALITY) },
-            if (catchup == null && (settings.repeatsAsSources || playlists.count { it.enabled } > 1)) OptionItem("option_sources", t("Sources"), sourceCount.takeIf { it > 1 }?.let { tf("Link %d / %d", vm.currentLine(), it) } ?: tf("Link %d", vm.currentLine())) {
+            if (catchup == null && settings.repeatsAsSources) OptionItem("option_sources", t("Sources"), sourceCount.takeIf { it > 1 }?.let { tf("Link %d / %d", vm.currentLine(), it) } ?: tf("Link %d", vm.currentLine())) {
                 pick("option_sources", PickerKind.SOURCES)
             } else null,
             OptionItem("option_stats", t("Stats"), if (showStats) t("On") else t("Off")) { vm.lastOptionTag = "option_stats"; vm.toggleStats() },
             OptionItem("option_sleep", t("Sleep timer"), sleepMinutes?.let { tf("%d min left", it) } ?: t("Off")) { pick("option_sleep", PickerKind.SLEEP) },
             OptionItem("option_screen_off", t("Screen off"), null) { vm.close(); screenOff = true },
-            OptionItem("option_multiview", t("Multi-view"), null) { vm.lastOptionTag = "option_multiview"; vm.close(); nav.push(Screen.MultiView) },
+            OptionItem("option_multiview", t(if (Tokens.IsTv) "Multi-screen" else "Multi-view"), null) { vm.lastOptionTag = "option_multiview"; vm.close(); nav.push(Screen.MultiView) },
             // While an archive plays, Record saves that programme from the archive (#105, Denio-7), not the channel live.
             // One still on air (from its start, discussion #184) records live as usual: its archive holds only what has aired.
             ch?.takeIf { settings.recordingAllowed && catchup != null && !onAir && recordingNow == null }?.let {
@@ -340,7 +392,7 @@ fun PlayerScreen() {
     fun runAction(action: String) {
         when (action) {
             RemoteButtons.NOTHING -> Unit
-            RemoteButtons.OPTIONS -> vm.open(Overlay.Options)
+            RemoteButtons.OPTIONS -> openOptions(infoMenu = false)
             RemoteButtons.INFO -> vm.showInfo()
             RemoteButtons.GROUPS -> openPanel(categories = true)
             RemoteButtons.EXIT -> (context as? Activity)?.finish()
@@ -373,18 +425,45 @@ fun PlayerScreen() {
         val down = native.action == AndroidKeyEvent.ACTION_DOWN
         // The error card's buttons sit in a row: Left/Right move between them (Up/Down still zap).
         if (playback.issue != null && (native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT || native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_RIGHT)) return false
+        // TV default while watching (no menu open): Up previous channel, Down next channel,
+        // Left volume down, Right volume up. With a menu/panel/picker open the arrows are
+        // left alone here so they only move focus in that menu.
+        if (Tokens.IsTv && native.keyCode in intArrayOf(
+                AndroidKeyEvent.KEYCODE_DPAD_UP, AndroidKeyEvent.KEYCODE_DPAD_DOWN,
+                AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+            )
+        ) {
+            if (overlay != Overlay.None && overlay != Overlay.Banner) return false
+            if (down) when (native.keyCode) {
+                AndroidKeyEvent.KEYCODE_DPAD_UP -> if (native.repeatCount % 3 == 0) vm.zap(forward = false)
+                AndroidKeyEvent.KEYCODE_DPAD_DOWN -> if (native.repeatCount % 3 == 0) vm.zap(forward = true)
+                AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_DPAD_RIGHT ->
+                    context.getSystemService(android.media.AudioManager::class.java)?.adjustStreamVolume(
+                        android.media.AudioManager.STREAM_MUSIC,
+                        if (native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT) android.media.AudioManager.ADJUST_LOWER
+                        else android.media.AudioManager.ADJUST_RAISE,
+                        android.media.AudioManager.FLAG_SHOW_UI,
+                    )
+            }
+            return true
+        }
         when (native.keyCode) {
             AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER, AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> {
                 when (okPress.onKey(native)) {
                     // "OK opens the channel list" (Settings): the list on the playing channel, as TiviMate has it.
                     KeyAction.Short -> if (!vm.commitPeek()) {
                         when {
+                            // TV: OK brings up the info box (channel, programme, seek bar) with
+                            // the one bottom menu row; Left/Right select in it and Up/Down do
+                            // not zap, until it closes (Back or idle). Menu or a long press
+                            // of OK opens the full menu.
+                            Tokens.IsTv -> openOptions(infoMenu = true)
                             settings.okOpensChannelList -> openPanel(categories = false)
                             settings.okShowsInfo -> vm.showInfo() // hides by itself (a viewer's email)
-                            else -> vm.open(Overlay.Options)
+                            else -> openOptions(infoMenu = false)
                         }
                     }
-                    KeyAction.Long -> vm.open(Overlay.Options)
+                    KeyAction.Long -> openOptions(infoMenu = false)
                     KeyAction.None -> Unit
                 }
                 return true
@@ -399,7 +478,7 @@ fun PlayerScreen() {
                 if (settings.upDownMode == UpDownMode.ZAP) {
                     if (down && native.repeatCount % 3 == 0) vm.zap(forward = settings.invertChannelKeys)
                 } else if (down && native.repeatCount == 0) {
-                    vm.open(Overlay.Options)
+                    openOptions(infoMenu = false)
                 }
                 return true
             }
@@ -433,7 +512,7 @@ fun PlayerScreen() {
                 }
                 return true
             }
-            AndroidKeyEvent.KEYCODE_MENU, AndroidKeyEvent.KEYCODE_SETTINGS -> { if (down) vm.open(Overlay.Options); return true }
+            AndroidKeyEvent.KEYCODE_MENU, AndroidKeyEvent.KEYCODE_SETTINGS -> { if (down) openOptions(infoMenu = false); return true }
             AndroidKeyEvent.KEYCODE_INFO -> { if (down) vm.showInfo(); return true }
             AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, AndroidKeyEvent.KEYCODE_MEDIA_PLAY, AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> {
                 if (down) {
@@ -544,6 +623,7 @@ fun PlayerScreen() {
             .fillMaxSize()
             .backgroundWithHole(Color.Black, { videoRect })
             .testTag("player_screen")
+            .onFocusChanged { rootHasFocus = it.hasFocus }
             .focusRequester(rootFocus)
             .onPreviewKeyEvent {
                 lastInputAt = SystemClock.uptimeMillis()
@@ -568,7 +648,7 @@ fun PlayerScreen() {
             }
             .pointerInput(Unit) {
                 // A tap opens the options with the programme on now (GitHub #48); another tap on the video closes them.
-                detectTapGestures(onTap = { if (overlay == Overlay.None || overlay == Overlay.Banner) vm.open(Overlay.Options) else vm.close() })
+                detectTapGestures(onTap = { if (overlay == Overlay.None || overlay == Overlay.Banner) openOptions(infoMenu = false) else vm.close() })
             }
             .sideSwipes(settings.touchSideGestures, onLevel = { sideLevel = it }) { forward ->
                 haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.GestureThresholdActivate)
@@ -576,9 +656,16 @@ fun PlayerScreen() {
             },
     ) {
         val channelKey = current?.let { "${it.playlistId}:${it.stableKey}" }
-        // Channel list in preview mode: the video moves into a window at the top right.
+        // Channel list in preview mode: TV layout has groups/channels/the EPG timetable on the
+        // left, so the video moves into a box at the top right with the programme's detailed
+        // introduction under it, as wide as that right column (ChannelPanel's own widths).
         val preview = settings.listPreview && overlay is Overlay.Panel
-        val videoModifier = if (preview) {
+        val videoModifier = if (preview && Tokens.IsTv) {
+            val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+            val right = TvChannelPanelLayout.widths(screenWidth, settings.programmesBesideList).right
+            Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 16.dp)
+                .width((right - 32.dp).coerceAtLeast(208.dp)).aspectRatio(16f / 9f)
+        } else if (preview) {
             Modifier.align(Alignment.TopEnd).padding(Tokens.SafeMargin)
                 .width(PreviewLayout.videoWidth(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp)).aspectRatio(16f / 9f)
         } else {
@@ -589,7 +676,7 @@ fun PlayerScreen() {
         sideLevel?.let { (zone, level) -> SideLevelIndicator(zone, level, Modifier.align(if (zone < 0) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 48.dp)) }
 
         // Switching: the previous channel's picture is still on screen (TextureView), so the spinner waits.
-        val holdingLastFrame = settings.videoTextureView && !settings.blackOnSwitch &&
+        val holdingLastFrame = settings.videoTextureView && !Tokens.IsTv && !settings.blackOnSwitch &&
             playback.retrying == 0 && playback.notice == null && ChannelSwitch.holdingRecent()
         if (playback.isBuffering && !playback.isPaused && playback.error == null && !holdingLastFrame) BufferingIndicator(playback.retrying, playback.notice)
         if (playback.isPaused) PausedBadge()
@@ -668,7 +755,12 @@ fun PlayerScreen() {
                         }
                     },
                     autoplayDelaySec = settings.autoplayDelaySec,
-                    onAutoplay = { ch -> if (ch.stableKey != current?.stableKey) vm.tune(ch) },
+                    // TV: resting the cursor on a channel plays it in the preview (never launches the external player).
+                    onAutoplay = { ch ->
+                        val already = ch.stableKey == current?.stableKey && ch.playlistId == current?.playlistId
+                        val locked = Tokens.IsTv && !graph.player.unlocked.value && app.tiviate.data.Parental.locked(settings, ch)
+                        if (!already && !locked && !(Tokens.IsTv && settings.alwaysExternalPlayer)) vm.tune(ch)
+                    },
                     onRail = { entry ->
                         when (entry) {
                             RailEntry.Search -> { vm.close(); nav.push(Screen.Search) }
@@ -683,14 +775,13 @@ fun PlayerScreen() {
                                 if (ch == null) panelIndex = 0
                                 graph.appScope.launch {
                                     if (ch != null) panelIndex = vm.positionOf(entry.category, ch)
-                                    vm.open(Overlay.Panel(categoriesFocused = false))
+                                    // TV accordion: stay on the group menu, channels expanded below the group.
+                                    vm.open(Overlay.Panel(categoriesFocused = app.tiviate.ui.flavorFormFactor == app.tiviate.ui.FormFactor.TV))
                                 }
                             }
                         }
                     },
                     onOpenRail = { vm.open(Overlay.Panel(categoriesFocused = true)) },
-                    // GitHub #198: Left past the groups opens the guide's side menu (Movies & Series, Recordings…) in one step.
-                    onMenu = if (formFactor == app.tiviate.ui.FormFactor.TV) ({ vm.close(); app.tiviate.ui.guide.GuideLaunch.openMenu = true; showGuide() }) else null,
                     onCloseRail = {
                         // Right straight after moving to a group: show that group (the debounce hadn't fired yet).
                         val c = browsing
@@ -716,6 +807,7 @@ fun PlayerScreen() {
                     details = settings.detailsBesideList,
                     descriptionUnderVideo = settings.listPreview,
                     currentBadges = streamBadges(playback),
+                    focusSuspended = playback.issue != null || sheet != null,
                     playable = { c, p ->
                         app.tiviate.core.catchup.Catchup.available(
                             app.tiviate.core.catchup.Catchup.effectiveType(c.catchupType, c.catchupSource, settings.catchupGuess), c.catchupSource, c.catchupDays,
@@ -751,18 +843,24 @@ fun PlayerScreen() {
                     focusTag = vm.lastOptionTag,
                     savedScroll = vm.optionsScroll,
                     onLeave = { vm.optionsScroll = it },
-                    onUse = { vm.lastOptionTag = it },
+                    onUse = { vm.lastOptionTag = it; optionsInfoMenu = false },
                     top = {
                         SeekBar(
                             engine, onUse = { lastInputAt = SystemClock.uptimeMillis() }, span = catchup?.let { it.startMs to it.stopMs },
                             onLive = { vm.close(); ch?.let { graph.player.tune(it, playlist?.userAgent) } },
+                            onSeekable = { optionsSeekable = it },
                         )
                     },
+                    hasSeekBar = optionsSeekable,
+                    focusSuspended = playback.issue != null,
                     catchup = catchup,
                     number = bannerPlace.takeIf { ch?.id == bannerChannel?.id },
-                    options = optionItems(subtitle).filter { (if (it.tag.startsWith("option_recent_")) "option_previous" else it.tag) !in settings.hiddenOptionCards }
-                        .sortedBy { optionOrder(settings.optionCards, it.tag) },
+                    options = optionItems(subtitle).filter { (if (it.tag.startsWith("option_recent_")) (if (Tokens.IsTv) "option_recent" else "option_previous") else it.tag) !in settings.hiddenOptionCards }
+                        .sortedBy { optionOrder(settings.optionCards, it.tag, exitLast = Tokens.IsTv) },
                     wrap = settings.wrapLists,
+                    showBottomMenu = settings.showBottomMenu,
+                    bottomMenuScalePercent = settings.bottomMenuScalePercent,
+                    initialInfoMenu = optionsInfoMenu,
                     source = if (settings.showPlaylistAndGroup) listOfNotNull(playlist?.name, ch?.groupName).joinToString("  ·  ").ifEmpty { null } else null,
                 )
             }
@@ -776,6 +874,7 @@ fun PlayerScreen() {
                 issue = issue,
                 detail = playback.issueDetail,
                 channel = current,
+                arrowsMoveFocus = !inFullscreen,
                 onRetry = { graph.player.retry() },
                 onNext = { vm.zap(forward = true) },
                 onExternal = { current?.let { if (!ExternalPlayer.open(context, it.streamUrl, it.name)) vm.showToast(t("No other video player is installed")) } },
@@ -783,7 +882,7 @@ fun PlayerScreen() {
         }
         sheet?.let { t -> ChannelSheet(t, onClose = { sheet = null }, onMessage = vm::showToast) }
         // "Clock on the video": always visible in fullscreen at the chosen corner.
-        if (inFullscreen && settings.clockCorner != app.tiviate.data.ClockCorner.OFF && !inPip) {
+        if (inFullscreen && (!Tokens.IsTv || settings.showClock) && settings.clockCorner != app.tiviate.data.ClockCorner.OFF && !inPip) {
             val align = when (settings.clockCorner) {
                 app.tiviate.data.ClockCorner.TOP_LEFT -> Alignment.TopStart
                 app.tiviate.data.ClockCorner.TOP_RIGHT -> Alignment.TopEnd
@@ -793,7 +892,8 @@ fun PlayerScreen() {
             Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = align) {
                 app.tiviate.ui.components.Clock(
                     androidx.compose.ui.text.TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
-                    Modifier.background(Tokens.Scrim, Tokens.SmallShape).padding(horizontal = 12.dp, vertical = 6.dp),
+                    // TV clock background (transparent/opaque) is handled inside Clock; phone keeps the scrim box.
+                    if (Tokens.IsTv) Modifier else Modifier.background(Tokens.Scrim, Tokens.SmallShape).padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
         }
@@ -883,11 +983,19 @@ fun audioSyncLabel(ms: Int): String = when {
 
 /**
  * Position of an option card: the viewer's order; "Back to live" sits right after Pause and a phone's "Exit fullscreen"
- * right after TV guide (GitHub #48); unknown cards go last.
+ * right after TV guide (GitHub #48); unknown cards go last. On TV ([exitLast]) the saved order is
+ * followed exactly — every button can be reordered in Settings → Remote control → Menu buttons —
+ * except "Exit Tiviate", which always sits at the very bottom (last), and the earlier channels,
+ * which follow the "Recent channels" button they are shown and hidden with.
  */
-internal fun optionOrder(order: List<String>, tag: String): Double {
+internal fun optionOrder(order: List<String>, tag: String, exitLast: Boolean = false): Double {
+    if (exitLast && tag == "option_exit") return Double.MAX_VALUE
     val recent = tag.removePrefix("option_recent_").toIntOrNull() // the earlier channels follow "Previous channel"
-    val after = if (recent != null) "option_previous" else mapOf("option_live" to "option_playpause", "option_exit_fullscreen" to "option_guide")[tag]
+    val after = when {
+        recent != null -> if (exitLast) "option_recent" else "option_previous"
+        exitLast -> null
+        else -> mapOf("option_live" to "option_playpause", "option_exit_fullscreen" to "option_guide")[tag]
+    }
     val i = order.indexOf(after ?: tag)
     return if (i < 0) Double.MAX_VALUE else i + if (after != null) 0.5 + (recent ?: 0) / 10.0 else 0.0
 }
@@ -986,7 +1094,7 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                     }
                 },
                 empty = t("This channel has only one audio track."),
-                tag = "track_dialog", onDismiss = { done() },
+                tag = "track_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
             )
         }
         PickerKind.SUBTITLES -> {
@@ -1018,7 +1126,7 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                     save { it.copy(subtitlesForAll = on, preferredTextLanguage = if (on) lang else it.preferredTextLanguage) }
                 },
                 empty = t("This channel sends no subtitles."),
-                tag = "track_dialog", onDismiss = { done() },
+                tag = "track_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
             )
         }
         PickerKind.DISPLAY -> {
@@ -1042,13 +1150,13 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                         if (on) save { s -> s.copy(channelDisplayModes = s.channelDisplayModes - it) }
                     }
                 },
-                tag = "display_dialog", onDismiss = { done() },
+                tag = "display_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
             )
         }
         PickerKind.ZOOM -> ChoiceDialog(
             title = t("Zoom (all channels)"),
             choices = ZOOM_STEPS.map { z -> Choice("$z%", z == settings.zoomPercent) { save { it.copy(zoomPercent = z) }; done() } },
-            tag = "zoom_dialog", onDismiss = { done() },
+            tag = "zoom_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
         )
         PickerKind.QUALITY -> {
             val tracks = remember(o, playback.channelKey) { engine.videoTracks() }
@@ -1057,13 +1165,13 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                 title = t("Quality"),
                 choices = listOf(Choice(t("Automatic"), auto) { engine.selectVideo(null); done() }) +
                     tracks.map { t -> Choice(t.label, !auto && t.selected) { engine.selectVideo(t); done() } },
-                tag = "quality_dialog", onDismiss = { done() },
+                tag = "quality_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
             )
         }
         PickerKind.AUDIO_SYNC -> ChoiceDialog(
             title = t("Audio sync (all channels)"),
             choices = AUDIO_SYNC_STEPS.map { ms -> Choice(audioSyncLabel(ms), ms == settings.audioOffsetMs) { save { it.copy(audioOffsetMs = ms) }; done() } },
-            tag = "audio_sync_dialog", onDismiss = { done() },
+            tag = "audio_sync_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
         )
         PickerKind.SOURCES -> {
             val ch = current
@@ -1080,26 +1188,25 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                         val height = vm.seenHeights[src.channel.stableKey] ?: vm.seenHeights["${src.channel.playlistId}:${src.channel.stableKey}"]
                         Choice(
                             src.channel.name.ifBlank { tf("Link %d", i + 1) },
-                            // A bare key is the channel's own playlist playing: another playlist's same channel has the same key (Reddit).
-                            (src.channel.playlistId == current?.playlistId && playback.channelKey == src.channel.stableKey) || playback.channelKey == "${src.channel.playlistId}:${src.channel.stableKey}",
+                            playback.channelKey == src.channel.stableKey || playback.channelKey == "${src.channel.playlistId}:${src.channel.stableKey}",
                             detail = listOfNotNull(tf("Link %d", i + 1), src.playlist.name, height?.let(::resolutionLabel)).joinToString("  ·  "),
                         ) { vm.playSource(src); done() }
                     },
                     empty = t("This channel has only one link."),
-                    tag = "sources_dialog", onDismiss = { done() },
+                    tag = "sources_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
                 )
             }
         }
         PickerKind.SPEED -> ChoiceDialog(
             title = t("Speed"),
             choices = app.tiviate.ui.library.SPEEDS.map { v -> Choice(app.tiviate.ui.library.speedLabel(v), v == engine.speed) { engine.setSpeed(v); done() } },
-            tag = "speed_dialog", onDismiss = { done() },
+            tag = "speed_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
         )
         PickerKind.SLEEP -> ChoiceDialog(
             title = t("Sleep timer"),
             choices = listOf(Choice(t("Off"), sleepMinutes == null) { graph.player.setSleepTimer(null); done() }) +
                 SLEEP_STEPS.map { m -> Choice(tf("%d min", m), false) { graph.player.setSleepTimer(m); vm.showToast(tf("Tiviate will stop in %d min", m)); done() } },
-            tag = "sleep_dialog", onDismiss = { done() },
+            tag = "sleep_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
         )
     }
 }

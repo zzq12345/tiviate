@@ -14,9 +14,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,6 +58,7 @@ import app.tiviate.ui.LocalGraph
 import app.tiviate.ui.LocalNavigator
 import app.tiviate.ui.components.ActionButton
 import app.tiviate.ui.components.FocusSurface
+import app.tiviate.ui.components.Switch
 import app.tiviate.ui.player.categoryLabel
 import app.tiviate.ui.player.focusSoon
 import app.tiviate.ui.theme.Tokens
@@ -66,11 +70,30 @@ import app.tiviate.ui.tf
 private fun ManagerFrame(title: String, hint: String, tag: String, actions: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
     val nav = LocalNavigator.current
     BackHandler { nav.back() }
-    Column(Modifier.fillMaxSize().background(Tokens.Background).padding(Tokens.SafeMargin).testTag(tag), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold))
-        Text(hint, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { actions() }
-        content()
+    if (Tokens.IsTv) {
+        // TV widescreen: explanation/actions on the left, the operation list in the right panel.
+        Row(Modifier.fillMaxSize().background(Tokens.Background).testTag(tag)) {
+            Column(
+                Modifier.weight(1f).fillMaxHeight().padding(horizontal = 48.dp, vertical = 40.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold))
+                Text(hint, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize, lineHeight = Tokens.BodySize * 1.45f))
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { actions() }
+            }
+            Column(
+                Modifier.width(520.dp).fillMaxHeight().background(Tokens.PanelSlate)
+                    .padding(horizontal = 20.dp, vertical = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) { content() }
+        }
+    } else {
+        Column(Modifier.fillMaxSize().background(Tokens.Background).padding(Tokens.SafeMargin).testTag(tag), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold))
+            Text(hint, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { actions() }
+            content()
+        }
     }
 }
 
@@ -445,88 +468,149 @@ fun ReorderList(items: SnapshotStateList<Pair<String, String>>, onDrop: (List<Pa
 
 /** Names of the fullscreen option cards, for the "Option cards" setting. */
 val OPTION_CARD_TITLES = mapOf(
-    "option_channels" to "Channels", "option_guide" to "TV guide", "option_library" to "Movies & Series", "option_recordings" to "Recordings", "option_exit" to "Exit Tiviate", "option_archive" to "Archive", "option_start_over" to "From the start", "option_playpause" to "Pause / Back to live", "option_previous" to "Last channel",
-    "option_audio" to "Audio", "option_speed" to "Speed", "option_subtitles" to "Subtitles", "option_display" to "Display", "option_zoom" to "Zoom",
-    "option_quality" to "Quality", "option_audio_sync" to "Audio sync", "option_stats" to "Stats", "option_sleep" to "Sleep timer", "option_screen_off" to "Screen off",
-    "option_record" to "Record", "option_multiview" to "Multi-view", "option_favorite" to "Favorite", "option_channel" to "Channel options", "option_pip" to "Picture-in-picture",
-    "option_external" to "Other player", "option_search" to "Search", "option_settings" to "Settings", "option_reload" to "Reload",
+    // TV names follow the viewer's screenshot; phone keeps its upstream names.
+    "option_channels" to if (Tokens.IsTv) "Channel list" else "Channels", "option_guide" to "TV guide", "option_exit_fullscreen" to "Exit fullscreen", "option_library" to "Movies & Series", "option_recordings" to "Recordings", "option_exit" to "Exit Tiviate", "option_archive" to "Archive", "option_start_over" to "From the start", "option_playpause" to "Pause / Back to live", "option_previous" to "Last channel", "option_recent" to "Recent channels", "option_clear_recent" to "Clear channels",
+    "option_history" to "History", "option_movies" to "Movies", "option_series" to "Series", "option_my_list" to "Watch list",
+    "option_audio" to if (Tokens.IsTv) "Audio track" else "Audio", "option_speed" to "Speed", "option_subtitles" to "Subtitles", "option_display" to if (Tokens.IsTv) "Display mode" else "Display", "option_zoom" to "Zoom",
+    "option_quality" to if (Tokens.IsTv) "Video track" else "Quality", "option_audio_sync" to if (Tokens.IsTv) "Audio offset" else "Audio sync", "option_stats" to "Stats", "option_sleep" to "Sleep timer", "option_screen_off" to "Screen off",
+    "option_record" to "Record", "option_multiview" to if (Tokens.IsTv) "Multi-screen" else "Multi-view", "option_favorite" to "Favorite", "option_channel" to "Channel options", "option_pip" to "Picture-in-picture",
+    "option_external" to "Other player", "option_live" to "Back to live", "option_sources" to "Sources", "option_search" to "Search", "option_settings" to "Settings", "option_reload" to "Reload",
     "option_assistant" to "Ask Tiviate",
 )
+
+/** Visible first, then hidden, each group keeping the viewer's saved order. */
+internal fun optionCardGroups(order: List<String>, hidden: Set<String>): Pair<List<String>, List<String>> =
+    order.filterNot { it in hidden } to order.filter { it in hidden }
+
+/** [tag] moved one place earlier ([step] -1) or later (+1) in the saved order; ends stay put. */
+internal fun moveOptionCard(order: List<String>, tag: String, step: Int): List<String> {
+    val from = order.indexOf(tag)
+    val to = from + step
+    if (from < 0 || to !in order.indices) return order
+    return order.toMutableList().apply { add(to, removeAt(from)) }
+}
 
 /** Which option cards show in the fullscreen options, and in what order. */
 @Composable
 fun OptionCardsScreen() {
     val graph = LocalGraph.current
-    val settings by graph.settings.settings.collectAsState(initial = app.tiviate.data.AppSettings())
-    ShowHideOrder(
-        t("Option cards"), "option_cards", "cards_mode", "card_row_", settings.optionCards, settings.hiddenOptionCards, OPTION_CARD_TITLES,
-        showHint = t("OK shows or hides a card in the fullscreen options (Down / Menu)."),
-        orderHint = t("OK picks a card; Up/Down move it; Left/Right send it to the start or end; OK again puts it down."),
-        showLabel = t("Show or hide cards"),
-        saveOrder = { order -> graph.settings.update { it.copy(optionCards = order) } },
-        toggle = { tag -> graph.settings.update { it.copy(hiddenOptionCards = if (tag in it.hiddenOptionCards) it.hiddenOptionCards - tag else it.hiddenOptionCards + tag) } },
-    )
-}
-
-/** Names of the TV side menu's entries, for Settings → Side menu. */
-val MENU_ENTRY_TITLES = mapOf(
-    "rail_search" to "Search", "rail_assistant" to "Ask Tiviate", "rail_tv" to "TV", "rail_sports" to "Sports", "rail_radar" to "Radar",
-    "rail_library" to "Movies & Series", "rail_recordings" to "Recordings",
-)
-
-/** GitHub #198: which entries the TV side menu shows, and in what order. TV always shows. */
-@Composable
-fun SideMenuScreen() {
-    val graph = LocalGraph.current
-    val settings by graph.settings.settings.collectAsState(initial = app.tiviate.data.AppSettings())
-    ShowHideOrder(
-        t("Side menu"), "side_menu", "menu_mode", "menu_row_", settings.menuEntries, settings.hiddenMenuEntries, MENU_ENTRY_TITLES,
-        showHint = t("OK shows or hides an entry in the TV side menu."),
-        orderHint = t("OK picks an entry; Up/Down move it; Left/Right send it to the start or end; OK again puts it down."),
-        showLabel = t("Show or hide entries"),
-        fixed = setOf("rail_tv"),
-        saveOrder = { order -> graph.settings.update { it.copy(menuEntries = order) } },
-        toggle = { tag -> graph.settings.update { it.copy(hiddenMenuEntries = if (tag in it.hiddenMenuEntries) it.hiddenMenuEntries - tag else it.hiddenMenuEntries + tag) } },
-    )
-}
-
-/** A list of things to show or hide with OK, or to put in order ([ReorderList]); [fixed] ones always show. */
-@Composable
-private fun ShowHideOrder(
-    title: String, tag: String, modeTag: String, rowTag: String,
-    order: List<String>, hidden: Set<String>, names: Map<String, String>,
-    showHint: String, orderHint: String, showLabel: String, fixed: Set<String> = emptySet(),
-    saveOrder: suspend (List<String>) -> Unit, toggle: suspend (String) -> Unit,
-) {
     val scope = rememberCoroutineScope()
+    val settings by graph.settings.settings.collectAsState(initial = app.tiviate.data.AppSettings())
     var reorder by remember { mutableStateOf(false) }
     val list = remember { mutableStateListOf<Pair<String, String>>() }
-    LaunchedEffect(reorder) { if (reorder) { list.clear(); list.addAll(order.map { it to t(names[it] ?: it) }) } }
+    LaunchedEffect(reorder) { if (reorder) { list.clear(); list.addAll(settings.optionCards.map { it to t(OPTION_CARD_TITLES[it] ?: it) }) } }
     val first = remember { FocusRequester() }
-    LaunchedEffect(reorder) { if (!reorder) focusSoon(first) }
-    ManagerFrame(
-        title, if (reorder) orderHint else showHint, tag,
-        actions = { ActionButton(if (reorder) showLabel else t("Change the order"), { reorder = !reorder }, tag = modeTag) },
-    ) {
-        if (reorder) {
-            ReorderList(list, onDrop = { ordered -> scope.launch { saveOrder(ordered.map { p -> p.first }) } })
-        } else {
+    val reorderFocus = remember { FocusRequester() }
+    LaunchedEffect(reorder) { if (!reorder) focusSoon(if (Tokens.IsTv) reorderFocus else first) }
+    if (Tokens.IsTv) {
+        // TV, as in the viewer's screenshot: one "Menu" page, "Reorder buttons" at the top,
+        // then every function button grouped under Visible buttons / Hidden buttons, each with
+        // its switch. OK shows or hides a button (it moves to the other group); Left/Right
+        // reorder it. Visible buttons are the player's one bottom row; hidden ones never show.
+        val (visible, hiddenCards) = optionCardGroups(settings.optionCards, settings.hiddenOptionCards)
+        val firstTag = visible.firstOrNull() ?: hiddenCards.firstOrNull()
+        ManagerFrame(
+            t("Menu"),
+            t("Visible buttons show in the one bottom menu row; hidden buttons do not show. OK shows or hides a button; Left and Right move it earlier or later."),
+            "option_cards",
+            actions = {
+                ActionButton(t("Reset order"), {
+                    scope.launch { graph.settings.update { it.copy(optionCards = app.tiviate.data.DEFAULT_OPTION_CARDS, hiddenOptionCards = app.tiviate.data.DEFAULT_HIDDEN_OPTION_CARDS) } }
+                }, tag = "cards_reset")
+            },
+        ) {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = ListFocusRoom) {
-                itemsIndexed(order, key = { _, t -> t }) { i, item ->
-                    val always = item in fixed
-                    val off = !always && item in hidden
+                item(key = "reorder_buttons") {
                     FocusSurface(
-                        onClick = { if (!always) scope.launch { toggle(item) } },
-                        modifier = (if (i == 0) Modifier.focusRequester(first) else Modifier).fillMaxWidth().testTag("$rowTag$item"),
+                        onClick = { focusSoon(first) },
+                        modifier = Modifier.focusRequester(reorderFocus).fillMaxWidth().testTag("cards_reorder"),
                         container = Color.Transparent,
                         scale = 1.01f,
                     ) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(t(names[item] ?: item), modifier = Modifier.weight(1f), style = TextStyle(color = if (off) Tokens.TextSecondary else Tokens.Text, fontSize = Tokens.BodySize))
+                        Text(
+                            t("Reorder buttons"),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                            style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold),
+                        )
+                    }
+                }
+                for ((title, tags, hidden) in listOf(Triple("Visible buttons", visible, false), Triple("Hidden buttons", hiddenCards, true))) {
+                    item(key = "section_$hidden") {
+                        Text(
+                            t(title),
+                            modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 6.dp).testTag(if (hidden) "cards_hidden_section" else "cards_visible_section"),
+                            style = TextStyle(color = Tokens.Selector, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold),
+                        )
+                    }
+                    if (tags.isEmpty()) {
+                        item(key = "section_empty_$hidden") {
                             Text(
-                                if (always) t("Always shown") else if (off) t("Hidden") else t("Shown"),
-                                style = TextStyle(color = if (off || always) Tokens.TextSecondary else Tokens.Cyan, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold),
+                                t(if (hidden) "No hidden buttons" else "No visible buttons"),
+                                modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+                                style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize),
                             )
+                        }
+                    }
+                    items(tags, key = { it }) { tag ->
+                        FocusSurface(
+                            onClick = {
+                                scope.launch {
+                                    graph.settings.update {
+                                        it.copy(hiddenOptionCards = if (tag in it.hiddenOptionCards) it.hiddenOptionCards - tag else it.hiddenOptionCards + tag)
+                                    }
+                                }
+                            },
+                            modifier = (if (tag == firstTag) Modifier.focusRequester(first) else Modifier)
+                                .fillMaxWidth().testTag("card_row_$tag")
+                                .onPreviewKeyEvent { e ->
+                                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    val step = when (e.key) {
+                                        Key.DirectionLeft -> -1
+                                        Key.DirectionRight -> 1
+                                        else -> return@onPreviewKeyEvent false
+                                    }
+                                    scope.launch {
+                                        graph.settings.update { it.copy(optionCards = moveOptionCard(it.optionCards, tag, step)) }
+                                    }
+                                    true
+                                },
+                            container = Color.Transparent,
+                            scale = 1.01f,
+                        ) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                androidx.tv.material3.Icon(app.tiviate.ui.player.optionIcon(tag), contentDescription = null, tint = if (hidden) Tokens.TextSecondary else Tokens.Text, modifier = Modifier.size(22.dp))
+                                Text(t(OPTION_CARD_TITLES[tag] ?: tag), modifier = Modifier.weight(1f), style = TextStyle(color = if (hidden) Tokens.TextSecondary else Tokens.Text, fontSize = Tokens.BodySize))
+                                Switch(!hidden)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+    ManagerFrame(
+        t("Option cards"),
+        if (reorder) t("OK picks a card; Up/Down move it; Left/Right send it to the start or end; OK again puts it down.")
+        else t("OK shows or hides a card in the fullscreen options (Down / Menu)."),
+        "option_cards",
+        actions = { ActionButton(if (reorder) t("Show or hide cards") else t("Change the order"), { reorder = !reorder }, tag = "cards_mode") },
+    ) {
+        if (reorder) {
+            ReorderList(list, onDrop = { ordered -> scope.launch { graph.settings.update { it.copy(optionCards = ordered.map { p -> p.first }) } } })
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = ListFocusRoom) {
+                itemsIndexed(settings.optionCards, key = { _, t -> t }) { i, tag ->
+                    val hidden = tag in settings.hiddenOptionCards
+                    FocusSurface(
+                        onClick = { scope.launch { graph.settings.update { it.copy(hiddenOptionCards = if (hidden) it.hiddenOptionCards - tag else it.hiddenOptionCards + tag) } } },
+                        modifier = (if (i == 0) Modifier.focusRequester(first) else Modifier).fillMaxWidth().testTag("card_row_$tag"),
+                        container = Color.Transparent,
+                        scale = 1.01f,
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Text(t(OPTION_CARD_TITLES[tag] ?: tag), modifier = Modifier.weight(1f), style = TextStyle(color = if (hidden) Tokens.TextSecondary else Tokens.Text, fontSize = Tokens.BodySize))
+                            Text(if (hidden) t("Hidden") else t("Shown"), style = TextStyle(color = if (hidden) Tokens.TextSecondary else Tokens.Cyan, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
                         }
                     }
                 }

@@ -7,11 +7,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +41,7 @@ import app.tiviate.ui.LocalGraph
 import app.tiviate.ui.components.ActionButton
 import app.tiviate.ui.components.FocusSurface
 import app.tiviate.ui.components.TvTextField
+import app.tiviate.ui.components.tvFocusTrap
 import app.tiviate.ui.player.focusSoon
 import app.tiviate.ui.theme.Tokens
 import kotlinx.coroutines.delay
@@ -57,8 +60,20 @@ fun DialogFrame(title: String, tag: String, width: Int = 620, onDismiss: (() -> 
         }
         return
     }
-    Box(Modifier.fillMaxSize().background(Tokens.ScrimSoft).testTag(tag), contentAlignment = Alignment.Center) {
-        Column(Modifier.width(width.dp).background(Tokens.Surface, Tokens.Shape).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // TV dialogs are a single-column menu panel at the far right. Focus is trapped in the panel:
+    // at its edges the arrows used to escape to the screen behind, moving an invisible highlight.
+    // Back closes it here too (some callers had no Back of their own, so Back left the screen).
+    androidx.activity.compose.BackHandler(enabled = Tokens.IsTv && onDismiss != null) { onDismiss?.invoke() }
+    // A first focus for dialogs whose caller doesn't ask for one (or asks before its rows exist):
+    // the panel's first focusable. Callers that name their own first row ask for the same place.
+    val panel = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (Tokens.IsTv) focusSoon(panel) }
+    Box(Modifier.fillMaxSize().background(Tokens.ScrimSoft).testTag(tag), contentAlignment = Alignment.CenterEnd) {
+        Column(
+            Modifier.width(width.coerceAtMost(560).dp).fillMaxHeight().focusRequester(panel).tvFocusTrap()
+                .background(if (Tokens.IsTv) Tokens.PanelSlate else Tokens.Surface, if (Tokens.IsTv) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text(title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
             content()
         }
@@ -137,6 +152,8 @@ fun AddToGroupDialog(playlistId: Long, keys: List<String>, onDismiss: (() -> Uni
     var creating by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusSoon(first) }
+    // The editor replaced this list; cancelling it left nothing focused on TV.
+    LaunchedEffect(creating) { if (!creating && Tokens.IsTv) focusSoon(first) }
     if (creating) {
         TextInputDialog(t("New group"), t("Group name"), "", onSave = { name ->
             scope.launch {

@@ -2,6 +2,17 @@ package app.tiviate.ui.player
 
 import app.tiviate.ui.components.ListFocusRoom
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import kotlinx.coroutines.launch
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.background
@@ -10,11 +21,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,32 +66,75 @@ fun ChoiceDialog(
     onDismiss: (() -> Unit)? = null,
     /** The row focused when none is ticked (multi-view: the first channel, past its layout rows). */
     initial: Int = 0,
+    /** Something modal is over the picker (the error card): don't take the focus back until it goes. */
+    focusSuspended: Boolean = false,
 ) {
     val first = remember { FocusRequester() }
-    val start = choices.indexOfFirst { it.selected }.takeIf { it >= 0 } ?: initial.coerceIn(0, (choices.size - 1).coerceAtLeast(0))
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // TV: every row (and the toggle under them) has a handle, so the arrows can wrap round the
+    // ends of this single column instead of stopping there; Left/Right step like Up/Down.
+    val tvPicker = Tokens.IsTv && app.tiviate.ui.LocalFormFactor.current == app.tiviate.ui.FormFactor.TV
+    val rowFocus = remember(choices.size) { List(choices.size) { FocusRequester() } }
+    val toggleFocus = remember { FocusRequester() }
+    var focusedRow by remember { mutableIntStateOf(-1) }
+    val pickerScope = rememberCoroutineScope()
+    fun focusRow(index: Int) {
+        val total = choices.size + if (toggle != null) 1 else 0
+        if (total == 0) { first.tryFocus(); return }
+        val target = index.mod(total)
+        focusedRow = target
+        pickerScope.launch {
+            if (target < choices.size) listState.scrollToItem((target - 2).coerceAtLeast(0))
+            val requester = if (target < choices.size) rowFocus[target] else toggleFocus
+            repeat(30) { if (requester.tryFocus()) return@launch; delay(16) }
+        }
+    }
+    val start = choices.indexOfFirst { it.selected }.takeIf { it >= 0 } ?: initial.coerceIn(0, (choices.size - 1).coerceAtLeast(0))
     // Focus once the choices are there (multi-view's channels load after the list opens, GitHub #38; an "Empty" row
     // can be there before them), with the ticked row scrolled into the list first: a row far down isn't composed.
     LaunchedEffect(choices.size, start) {
+        if (tvPicker && focusSuspended) return@LaunchedEffect // recovery loop focuses us when it goes
         // Nothing to choose: the switch takes the remote, not the screen behind the dialog (Reddit, 5 Dec 2026).
-        if (choices.isEmpty()) { if (toggle != null) focusSoon(first); return@LaunchedEffect }
+        if (choices.isEmpty()) {
+            if (toggle != null || tvPicker) {
+                if (tvPicker) repeat(60) { if (first.tryFocus()) return@LaunchedEffect; delay(16) } else focusSoon(first)
+            }
+            return@LaunchedEffect
+        }
         listState.scrollToItem((start - 2).coerceAtLeast(0))
-        focusSoon(first)
+        if (tvPicker) repeat(60) { if (first.tryFocus()) return@LaunchedEffect; delay(16) } else focusSoon(first)
     }
     val body: @Composable (Modifier) -> Unit = { listModifier ->
             Text(title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
             message?.let { Text(it, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize)) }
             if (choices.isEmpty() && empty != null) Text(empty, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+            // TV, nothing to choose and no switch (Sources with one link): a focusable placeholder
+            // holds the remote here, so the arrows don't wander onto the screen behind; Back closes.
+            if (tvPicker && choices.isEmpty() && toggle == null) {
+                Spacer(Modifier.fillMaxWidth().height(1.dp).focusRequester(first)
+                    .onFocusChanged { if (it.isFocused) focusedRow = -1 }.focusable().testTag("picker_empty_focus"))
+            }
             LazyColumn(listModifier, state = listState, verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = ListFocusRoom) {
                 itemsIndexed(choices, key = { i, c -> "$i-${c.label}" }) { i, c ->
-                    ChoiceRow(c.label, c.selected, (if (i == start) Modifier.focusRequester(first) else Modifier).testTag("choice_${c.label}"), c.onClick, c.detail)
+                    ChoiceRow(
+                        c.label, c.selected,
+                        (if (i == start) Modifier.focusRequester(first) else Modifier)
+                            .focusRequester(rowFocus[i])
+                            .onFocusChanged { if (it.isFocused) focusedRow = i }
+                            .testTag("choice_${c.label}"),
+                        c.onClick, c.detail,
+                    )
                 }
             }
             toggle?.let { t ->
                 var checked by remember(t.checked) { mutableStateOf(t.checked) }
                 FocusSurface(
                     onClick = { checked = !checked; t.onToggle(checked) },
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp).then(if (choices.isEmpty()) Modifier.focusRequester(first) else Modifier).testTag("picker_toggle"),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                        .then(if (choices.isEmpty()) Modifier.focusRequester(first) else Modifier)
+                        .focusRequester(toggleFocus)
+                        .onFocusChanged { if (it.isFocused) focusedRow = choices.size }
+                        .testTag("picker_toggle"),
                     container = Tokens.Raised,
                     scale = 1.02f,
                 ) {
@@ -99,16 +154,37 @@ fun ChoiceDialog(
     // A slow TV's screen behind can take the focus after the dialog asked for it, leaving nothing highlighted and the
     // remote stuck (GitHub #67, the crash question over the guide): for its first seconds the dialog takes it back.
     var holdsFocus by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        repeat(20) {
+    LaunchedEffect(focusSuspended, choices.size, toggle != null) {
+        // TV: for as long as the picker is up — the error card over it can take the focus and
+        // hand it to nothing when it goes, which used to leave the arrows dead until Back.
+        var tries = 0
+        while (tvPicker || tries < 20) {
             delay(250)
-            if (!holdsFocus && (choices.isNotEmpty() || toggle != null)) runCatching { first.requestFocus() }
+            tries++
+            if (!holdsFocus && !focusSuspended && (choices.isNotEmpty() || toggle != null || tvPicker)) {
+                if (focusedRow >= 0) focusRow(focusedRow) else first.tryFocus()
+            }
         }
     }
-    Box(Modifier.fillMaxSize().background(Tokens.ScrimSoft).testTag(tag), contentAlignment = Alignment.Center) {
+    // TV choices are a single-column menu panel at the far right.
+    Box(Modifier.fillMaxSize().background(Tokens.ScrimSoft).testTag(tag), contentAlignment = Alignment.CenterEnd) {
         Column(
-            Modifier.width(560.dp).background(Tokens.Surface, Tokens.Shape).padding(24.dp)
+            Modifier.width(440.dp).fillMaxHeight()
+                .background(if (Tokens.IsTv) Tokens.PanelSlate else Tokens.Surface, if (Tokens.IsTv) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)).padding(24.dp)
                 .onFocusChanged { holdsFocus = it.hasFocus }
+                .onPreviewKeyEvent { e ->
+                    if (!tvPicker) return@onPreviewKeyEvent false
+                    val delta = when (e.key) {
+                        Key.DirectionDown, Key.DirectionRight -> 1
+                        Key.DirectionUp, Key.DirectionLeft -> -1
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    if (e.type == KeyEventType.KeyDown) {
+                        val from = if (focusedRow >= 0) focusedRow else start
+                        focusRow(from + delta)
+                    }
+                    true
+                }
                 // The arrows stay in the list (Reddit: Left took the focus out, onto the screen behind); OK and Back close it.
                 .focusProperties {
                     onExit = {
@@ -120,7 +196,7 @@ fun ChoiceDialog(
                 .focusGroup(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            body(Modifier.heightIn(max = 420.dp))
+            body(Modifier.weight(1f))
         }
     }
 }
@@ -167,6 +243,7 @@ fun statsLines(s: PlaybackStats): List<Pair<String, String>> = buildList {
         s.frameRate?.let { "%.2f fps".format(it) },
         s.videoBitrate?.let { "%.1f Mbps".format(it / 1_000_000f) },
     ).joinToString(" · ").ifEmpty { "—" })
+    s.hdrFormat?.let { add(t("HDR") to it) }
     add(t("Audio") to listOfNotNull(
         s.audioCodec,
         when (s.audioChannels) { 0 -> null; 1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "${s.audioChannels} ch" },

@@ -77,12 +77,17 @@ fun SeekBar(
     onUse: () -> Unit = {},
     span: Pair<Long, Long>? = null,
     onLive: (() -> Unit)? = null,
+    /** TV options: whether a focusable seek line is on screen right now (it comes and goes with the stream). */
+    onSeekable: ((Boolean) -> Unit)? = null,
 ) {
     var info by remember { mutableStateOf(engine.seekInfo()) }
     var dragged by remember { mutableStateOf<Float?>(null) }
     LaunchedEffect(engine) {
         while (true) { info = engine.seekInfo(); delay(500) }
     }
+    val seekable = info != null && interactive
+    LaunchedEffect(seekable) { onSeekable?.invoke(seekable) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onSeekable?.invoke(false) } }
     val i = info ?: return
     val haptics = LocalHapticFeedback.current
     val tv = LocalFormFactor.current == FormFactor.TV

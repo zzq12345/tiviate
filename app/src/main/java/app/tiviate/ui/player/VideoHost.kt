@@ -115,7 +115,12 @@ fun VideoHost(engine: PlaybackEngine) {
                 .offset { IntOffset(b.left.roundToInt(), b.top.roundToInt()) }
                 .size(with(density) { b.width.toDp() }, with(density) { b.height.toDp() }),
             blackOnSwitch = spec.blackOnSwitch,
-            textureView = settings.videoTextureView,
+            // TV: the native hardware decoder writes straight to a SurfaceView. Only the
+            // "system default view" decoder choice puts a TextureView in its way; a stored
+            // phone TextureView choice must not.
+            textureView = if (app.tiviate.ui.theme.Tokens.IsTv) {
+                settings.decoderMode == app.tiviate.data.DecoderMode.SYSTEM_VIEW
+            } else settings.videoTextureView,
         )
     }
 }

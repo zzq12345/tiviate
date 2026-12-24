@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -251,11 +253,16 @@ fun VodPlayerScreen(item: VodPlay) {
             playback.isBuffering && !playback.isPaused -> Box(Modifier.align(Alignment.Center)) { Spinner(48.dp) }
         }
         if (controls) {
+            // TV: controls are one column at the far right; touch keeps the bottom bar.
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Tokens.Scrim).padding(horizontal = Tokens.SafeMargin, vertical = 16.dp),
+                if (touch) Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Tokens.Scrim).padding(horizontal = Tokens.SafeMargin, vertical = 16.dp)
+                else Modifier.align(Alignment.CenterEnd).width(360.dp).fillMaxHeight().background(if (Tokens.IsTv) Tokens.PanelSlate else Tokens.Surface.copy(alpha = 0.97f)).padding(horizontal = 20.dp, vertical = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                // TV right-hand menu: Settings first, at the very top (Exit is last, below).
+                if (!touch && Tokens.IsTv) ActionButton(t("Settings"), { nav.push(Screen.Settings) }, Modifier.fillMaxWidth(), tag = "vod_settings")
                 Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
+                if (touch) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     ActionButton(if (playback.isPaused) t("Play") else t("Pause"), { engine.togglePause(); touched() }, Modifier.focusRequester(pause), primary = true, tag = "vod_pause")
                     ActionButton(t("Audio"), { picker = "audio" }, tag = "vod_audio")
@@ -272,7 +279,29 @@ fun VodPlayerScreen(item: VodPlay) {
                     }
                     if (touch) ActionButton(t("Close"), { nav.back() }, tag = "vod_close")
                 }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionButton(if (playback.isPaused) t("Play") else t("Pause"), { engine.togglePause(); touched() }, Modifier.focusRequester(pause).fillMaxWidth(), primary = true, tag = "vod_pause")
+                    ActionButton(t("Audio"), { picker = "audio" }, Modifier.fillMaxWidth(), tag = "vod_audio")
+                    ActionButton(t("Subtitles"), { picker = "subtitles" }, Modifier.fillMaxWidth(), tag = "vod_subtitles")
+                    ActionButton(t("Display"), { picker = "display" }, Modifier.fillMaxWidth(), tag = "vod_display")
+                    if (settings.filmSpeed) ActionButton(tf("Speed %s", speedLabel(engine.speed)), { picker = "speed" }, Modifier.fillMaxWidth(), tag = "vod_speed")
+                    // Any episode of the series, without leaving the player.
+                    if (item.seriesId != null) ActionButton(t("Episodes"), { picker = "episodes" }, Modifier.fillMaxWidth(), tag = "vod_episodes")
+                    if (item.seriesId != null) {
+                        ActionButton(t("Intro ends here"), {
+                            engine.seekInfo()?.positionMs?.let { at -> introEnd = at; rememberChoice { it.copy(introEndMs = at) } }
+                            touched()
+                        }, Modifier.fillMaxWidth(), tag = "vod_intro_set")
+                    }
+                    if (touch) ActionButton(t("Close"), { nav.back() }, tag = "vod_close")
+                    }
+                }
                 SeekBar(engine, onUse = ::touched)
+                if (!touch && Tokens.IsTv) {
+                    Box(Modifier.weight(1f))
+                    ActionButton(t("Exit Tiviate"), { (context as? Activity)?.finish() }, Modifier.fillMaxWidth(), tag = "vod_exit")
+                }
             }
         }
         if (inIntro) {

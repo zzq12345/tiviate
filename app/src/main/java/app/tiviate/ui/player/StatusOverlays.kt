@@ -24,7 +24,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -92,13 +101,37 @@ fun ErrorCard(
     onRetry: () -> Unit,
     onNext: () -> Unit,
     onExternal: () -> Unit,
+    /** A menu is open behind the card (TV): Up/Down move between the buttons instead of zapping. */
+    arrowsMoveFocus: Boolean = false,
 ) {
     val first = remember { FocusRequester() }
-    LaunchedEffect(issue, channel?.stableKey) { focusSoon(first) }
+    val tv = Tokens.IsTv && app.tiviate.ui.LocalFormFactor.current == app.tiviate.ui.FormFactor.TV
+    val buttons = remember { List(3) { FocusRequester() } }
+    var focusedButton by remember { mutableIntStateOf(0) }
+    LaunchedEffect(issue, channel?.stableKey) {
+        if (tv) repeat(60) { if (first.tryFocus()) return@LaunchedEffect; kotlinx.coroutines.delay(16) }
+        else focusSoon(first)
+    }
     Box(Modifier.fillMaxSize().background(Tokens.Scrim).testTag("error_card"), contentAlignment = Alignment.Center) {
         Column(
             Modifier
                 .width(640.dp)
+                .onPreviewKeyEvent { e ->
+                    // TV: the three buttons are a ring — Left/Right wrap at the ends instead of stopping.
+                    // Up/Down join the ring only with a menu behind; in fullscreen they still zap.
+                    if (!tv) return@onPreviewKeyEvent false
+                    val delta = when (e.key) {
+                        Key.DirectionLeft -> -1
+                        Key.DirectionRight -> 1
+                        Key.DirectionUp -> if (arrowsMoveFocus) -1 else return@onPreviewKeyEvent false
+                        Key.DirectionDown -> if (arrowsMoveFocus) 1 else return@onPreviewKeyEvent false
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    if (e.type == KeyEventType.KeyDown) {
+                        buttons[(focusedButton + delta).mod(buttons.size)].tryFocus()
+                    }
+                    true
+                }
                 // GitHub #100: Down moved the focus to the options behind the card.
                 .focusProperties { onExit = { cancelFocusChange() } }
                 .focusGroup()
@@ -123,9 +156,9 @@ fun ErrorCard(
             }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ActionButton(t("Try again"), onRetry, Modifier.focusRequester(first), primary = true, tag = "error_retry")
-                ActionButton(t("Next channel"), onNext, tag = "error_next")
-                ActionButton(t("Other player"), onExternal, tag = "error_external")
+                ActionButton(t("Try again"), onRetry, Modifier.focusRequester(first).focusRequester(buttons[0]).onFocusChanged { if (it.isFocused) focusedButton = 0 }, primary = true, tag = "error_retry")
+                ActionButton(t("Next channel"), onNext, Modifier.focusRequester(buttons[1]).onFocusChanged { if (it.isFocused) focusedButton = 1 }, tag = "error_next")
+                ActionButton(t("Other player"), onExternal, Modifier.focusRequester(buttons[2]).onFocusChanged { if (it.isFocused) focusedButton = 2 }, tag = "error_external")
             }
         }
     }

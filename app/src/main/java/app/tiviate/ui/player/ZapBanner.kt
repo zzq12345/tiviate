@@ -107,7 +107,10 @@ fun ChannelInfo(channel: ChannelEntity, info: NowNext?, playback: PlaybackState,
                 Text(t("No programme information"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
             }
         }
-        Clock(TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Medium))
+        // TV Settings → Playback → Player → Clock; phone keeps its clock as before.
+        if (!Tokens.IsTv || app.tiviate.ui.theme.ThemeState.showClock) {
+            Clock(TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Medium))
+        }
     }
 }
 

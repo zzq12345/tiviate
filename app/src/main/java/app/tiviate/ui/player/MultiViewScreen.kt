@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
@@ -50,7 +51,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -58,12 +61,17 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
 import app.tiviate.AppGraph
+import app.tiviate.BuildConfig
 import app.tiviate.data.Parental
 import app.tiviate.data.PlaylistChannel
 import app.tiviate.data.db.ChannelEntity
@@ -71,7 +79,10 @@ import app.tiviate.data.db.PlaylistEntity
 import app.tiviate.data.db.RecordingStatus
 import app.tiviate.data.db.accountKey
 import app.tiviate.data.sync.HttpClients
+import app.tiviate.player.FlvFixingExtractors
 import app.tiviate.player.StreamType
+import app.tiviate.player.SubtitleClockExtractorsFactory
+import app.tiviate.player.SubtitleClockHlsExtractorFactory
 import app.tiviate.ui.FormFactor
 import app.tiviate.ui.LocalFormFactor
 import app.tiviate.ui.LocalGraph
@@ -135,6 +146,30 @@ internal fun multiViewMove(selected: Int, move: TileMove, layout: MultiLayout): 
         TileMove.RIGHT -> if (selected % 2 == 0) selected + 1 else selected
         TileMove.UP -> if (selected >= 2) selected - 2 else selected
         TileMove.DOWN -> if (selected < 2) selected + 2 else selected
+    }
+}
+
+/** TV: [multiViewMove] with the edges wrapped round, so no arrow stops dead at a tile's side. */
+internal fun tvMultiViewMove(selected: Int, move: TileMove, layout: MultiLayout): Int {
+    val at = selected.coerceIn(0, layout.tiles - 1)
+    return when (layout) {
+        MultiLayout.GRID -> when (move) {
+            TileMove.LEFT, TileMove.RIGHT -> if (at % 2 == 0) at + 1 else at - 1
+            TileMove.UP, TileMove.DOWN -> if (at < 2) at + 2 else at - 2
+        }
+        MultiLayout.BIG -> when (move) {
+            TileMove.LEFT -> if (at == 0) 1 else 0
+            TileMove.RIGHT -> if (at == 0) 1 else 0
+            TileMove.UP -> when (at) { 0 -> 3; 1 -> 3; else -> at - 1 }
+            TileMove.DOWN -> when (at) { 0 -> 1; 3 -> 1; else -> at + 1 }
+        }
+        MultiLayout.BIG_TWO -> when (move) {
+            TileMove.LEFT -> if (at == 0) 1 else 0
+            TileMove.RIGHT -> if (at == 0) 1 else 0
+            TileMove.UP -> when (at) { 0 -> 2; 1 -> 2; else -> 1 }
+            TileMove.DOWN -> when (at) { 0 -> 1; 1 -> 2; else -> 1 }
+        }
+        MultiLayout.TWO, MultiLayout.PIP -> if (at == 0) 1 else 0
     }
 }
 
@@ -219,9 +254,17 @@ fun MultiViewScreen() {
         return true
     }
     val okPress = remember { app.tiviate.ui.components.LongPressDetector() }
+    val tvMulti = Tokens.IsTv && LocalFormFactor.current == FormFactor.TV
+    var rootHasFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(rootHasFocus, picking) {
+        if (!tvMulti || picking || rootHasFocus) return@LaunchedEffect
+        delay(400)
+        repeat(30) { if (root.tryFocus()) return@LaunchedEffect; delay(16) }
+    }
 
     Column(
         Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).testTag("multiview_screen")
+            .onFocusChanged { rootHasFocus = it.hasFocus }
             .focusRequester(root)
             .onKeyEvent { e ->
                 if (picking) return@onKeyEvent false
@@ -235,11 +278,15 @@ fun MultiViewScreen() {
                     return@onKeyEvent true
                 }
                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                fun move(tileMove: TileMove): Boolean {
+                    selected = if (tvMulti) tvMultiViewMove(selected, tileMove, layout) else multiViewMove(selected, tileMove, layout)
+                    return true
+                }
                 when (code) {
-                    AndroidKeyEvent.KEYCODE_DPAD_LEFT -> { selected = multiViewMove(selected, TileMove.LEFT, layout); true }
-                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> { selected = multiViewMove(selected, TileMove.RIGHT, layout); true }
-                    AndroidKeyEvent.KEYCODE_DPAD_UP -> { selected = multiViewMove(selected, TileMove.UP, layout); true }
-                    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> { selected = multiViewMove(selected, TileMove.DOWN, layout); true }
+                    AndroidKeyEvent.KEYCODE_DPAD_LEFT -> move(TileMove.LEFT)
+                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> move(TileMove.RIGHT)
+                    AndroidKeyEvent.KEYCODE_DPAD_UP -> move(TileMove.UP)
+                    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> move(TileMove.DOWN)
                     else -> false
                 }
             }
@@ -433,8 +480,9 @@ private fun Tile(choice: TileChoice?, index: Int, selected: Boolean, sound: Bool
     var failed by remember(stream?.channel?.id) { mutableStateOf(false) }
     // The device ran out of video decoders (a TV box often has one or two): no use blaming the provider (Reddit, JoaoMelo71).
     var noDecoder by remember(stream?.channel?.id) { mutableStateOf(false) }
-    val player = remember(stream?.channel?.id) {
-        stream?.let { tilePlayer(context, http, it.channel.userAgent ?: it.playlist.userAgent ?: app.tiviate.data.stalker.StalkerLinks.userAgent(it.channel.streamUrl) ?: HttpClients.defaultUserAgent, it.channel) }
+    val decoderMode = app.tiviate.ui.LocalGraph.current.settings.latest.decoderMode
+    val player = remember(stream?.channel?.id, decoderMode) {
+        stream?.let { tilePlayer(context, http, it.channel.userAgent ?: it.playlist.userAgent ?: app.tiviate.data.stalker.StalkerLinks.userAgent(it.channel.streamUrl) ?: HttpClients.defaultUserAgent, it.channel, decoderMode) }
     }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -493,23 +541,130 @@ private fun Tile(choice: TileChoice?, index: Int, selected: Boolean, sound: Bool
 
 /** A light player for one tile: at most 720p, FFmpeg sound for AC3/DTS, starts at once. */
 @OptIn(UnstableApi::class)
-private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, channel: ChannelEntity): ExoPlayer {
+private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, channel: ChannelEntity, decoderMode: app.tiviate.data.DecoderMode): ExoPlayer {
     val network = OkHttpDataSource.Factory(http).setUserAgent(userAgent)
         .setDefaultRequestProperties(channel.requestHeaders())
     val selector = DefaultTrackSelector(context).apply { setParameters(buildUponParameters().setMaxVideoSize(1280, 720)) }
-    val sources = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, network))
+    val tv = BuildConfig.FORM_FACTOR == "tv"
+    val dataSource = DefaultDataSource.Factory(context, network)
+    // TV tiles read the same streams as the main player: AVS pictures for the box's decoder,
+    // FLV through the TV extractor, hardware video decoders first. The phone build is unchanged.
+    val sources = if (tv) {
+        val flags = DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+            DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+        val subtitleFormats = listOf(Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_CEA608).build())
+        val extractors = SubtitleClockExtractorsFactory(
+            DefaultExtractorsFactory().setTsExtractorFlags(flags).setConstantBitrateSeekingEnabled(true)
+                .setTsSubtitleFormats(subtitleFormats),
+            flags, subtitleFormats, tvAvs = true, guardSubtitles = false,
+        )
+        DefaultMediaSourceFactory(dataSource, FlvFixingExtractors(extractors, tv = true))
+    } else {
+        DefaultMediaSourceFactory(dataSource)
+    }
     app.tiviate.player.DrmSupport.of(channel)?.let { spec -> val manager = app.tiviate.player.DrmSupport.sessionManager(spec, network); sources.setDrmSessionManagerProvider { manager } }
-    return ExoPlayer.Builder(context, DefaultRenderersFactory(context).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON).setEnableDecoderFallback(true))
+    val renderers = object : DefaultRenderersFactory(context) {
+        override fun buildAudioRenderers(
+            context: Context, extensionRendererMode: Int,
+            mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+            enableDecoderFallback: Boolean, audioSink: androidx.media3.exoplayer.audio.AudioSink,
+            eventHandler: android.os.Handler,
+            eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener,
+            out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>,
+        ) {
+            super.buildAudioRenderers(
+                context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
+                audioSink, eventHandler, eventListener, out,
+            )
+            // TV tiles: same DRA routing as the main player (hardware first, libdra behind).
+            if (tv) {
+                val dra = app.tiviate.player.TvDraSoftRenderer(
+                    eventHandler, eventListener, audioSink,
+                    decoderMode == app.tiviate.data.DecoderMode.SOFTWARE,
+                )
+                if (decoderMode == app.tiviate.data.DecoderMode.SOFTWARE) out.add(0, dra) else out.add(dra)
+            }
+        }
+
+        override fun buildVideoRenderers(
+            context: Context, extensionRendererMode: Int,
+            mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+            enableDecoderFallback: Boolean, eventHandler: android.os.Handler,
+            eventListener: androidx.media3.exoplayer.video.VideoRendererEventListener,
+            allowedVideoJoiningTimeMs: Long,
+            out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>,
+        ) {
+            super.buildVideoRenderers(
+                context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
+                eventHandler, eventListener, allowedVideoJoiningTimeMs, out,
+            )
+            if (tv) {
+                // Same AVS routing as the main player: FFmpeg AVS+ software
+                // behind the chip decoder, in front only when AVS+ was forced
+                // to software after a hardware failure, or under "always
+                // software". AVS2/AVS3 are hardware-only in tiles too.
+                val claimAll = decoderMode == app.tiviate.data.DecoderMode.SOFTWARE
+                val soft = listOf(
+                    app.tiviate.player.TvAvsSoftRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, 50, claimAll),
+                )
+                if (claimAll || app.tiviate.player.TvAvs.anySoftwareForced()) out.addAll(0, soft) else out.addAll(soft)
+            }
+            // Same as the main player: "always native hardware" never falls to FFmpeg software.
+            if (tv && decoderMode == app.tiviate.data.DecoderMode.HARDWARE) {
+                app.tiviate.player.TvAvs.stripSoftwareVideoRenderers(out)
+            }
+        }
+    }
+        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        .setEnableDecoderFallback(true)
+    if (tv) renderers.setMediaCodecSelector { mimeType, secure, tunneling ->
+        val all = MediaCodecUtil.getDecoderInfos(mimeType, secure, tunneling)
+        // AV3A: hardware decoder first (no bundled software AV3A decoder).
+        if (app.tiviate.player.TvAv3a.isAv3aMime(mimeType) || app.tiviate.player.TvDra.isDraMime(mimeType)) all.sortedBy { !it.hardwareAccelerated }
+        else if (!MimeTypes.isVideo(mimeType)) all else when (decoderMode) {
+            // Same choice as the main player: always native hardware / always software stay in kind.
+            app.tiviate.data.DecoderMode.HARDWARE -> all.filter { it.hardwareAccelerated }
+            app.tiviate.data.DecoderMode.SOFTWARE -> all.filter { !it.hardwareAccelerated }
+            else -> all
+        }
+    }
+    return ExoPlayer.Builder(context, renderers)
         .setMediaSourceFactory(sources)
         .setTrackSelector(selector)
         .build()
         .apply {
-            val mime = app.tiviate.player.DrmSupport.mime(channel.manifestType) ?: StreamType.mimeFromUrl(channel.streamUrl)
-            setMediaItem(MediaItem.Builder().setUri(channel.streamUrl).setMimeType(mime).build())
+            val mime = app.tiviate.player.DrmSupport.mime(channel.manifestType, tv) ?: StreamType.mimeFromUrl(channel.streamUrl, tv)
+            val item = MediaItem.Builder().setUri(channel.streamUrl).setMimeType(mime).build()
+            if (tv && mime == MimeTypes.APPLICATION_MPD) {
+                // Same sloppy-manifest repair as the main player (TvDashManifest.kt).
+                setMediaSource(
+                    androidx.media3.exoplayer.dash.DashMediaSource.Factory(dataSource)
+                        .setManifestParser(app.tiviate.player.TvDashManifestParser())
+                        .apply {
+                            app.tiviate.player.DrmSupport.of(channel)?.let { spec ->
+                                val manager = app.tiviate.player.DrmSupport.sessionManager(spec, network)
+                                setDrmSessionManagerProvider { manager }
+                            }
+                        }
+                        .createMediaSource(item),
+                )
+            } else if (tv && mime == MimeTypes.APPLICATION_M3U8 && app.tiviate.player.DrmSupport.of(channel) == null) {
+                setMediaSource(
+                    HlsMediaSource.Factory(dataSource)
+                        .setExtractorFactory(SubtitleClockHlsExtractorFactory(tvAvs = true, guardSubtitles = false))
+                        .createMediaSource(item),
+                )
+            } else {
+                setMediaItem(item)
+            }
             volume = 0f
             playWhenReady = true
             prepare()
         }
 }
 
-private fun FocusRequester.requestFocusSafely() { runCatching { requestFocus() } }
+private fun FocusRequester.requestFocusSafely() {
+    // The root is always composed, but a picker closing in the same frame could still win the
+    // race on a slow box; the TV recovery effect above is the backstop if this misses.
+    if (!tryFocus()) runCatching { requestFocus() }
+}
