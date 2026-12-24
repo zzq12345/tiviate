@@ -410,7 +410,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
             }
         }
         expanded?.let { open ->
-            Panel(open.label, if ((open == Section.PLAYLISTS || open == Section.GUIDE) && inSecond) 384.dp else 264.dp) {
+            Panel(open.label, if ((open == Section.PLAYLISTS || open == Section.GUIDE) && inSecond) 405.dp else 285.dp) {
                 Box(
                     Modifier.weight(1f).fillMaxWidth().padding(horizontal = 2.dp)
                         .then(if (inSecond) Modifier else Modifier.focusProperties { canFocus = false }),
