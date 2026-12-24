@@ -1,6 +1,10 @@
 package app.tiviate.ui.organise
 
+import app.tiviate.data.BOTTOM_MENU_SCALE_STEPS
+import app.tiviate.data.DEFAULT_HIDDEN_OPTION_CARDS
 import app.tiviate.data.DEFAULT_OPTION_CARDS
+import app.tiviate.data.PREVIOUS_TV_OPTION_CARDS
+import app.tiviate.data.migratedHiddenOptionCards
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -8,12 +12,86 @@ import org.junit.Test
 class OptionCardsTest {
     @Test
     fun everyOptionCardCanBeOrderedAndHidden() {
-        assertEquals(emptySet<String>(), OPTION_CARD_TITLES.keys - DEFAULT_OPTION_CARDS.toSet())
+        // TV titles also name the extra TV-only buttons, which the phone defaults do not list.
+        if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") {
+            assertEquals(emptySet<String>(), OPTION_CARD_TITLES.keys - DEFAULT_OPTION_CARDS.toSet())
+        }
+        assertEquals(emptySet<String>(), DEFAULT_OPTION_CARDS.toSet() - OPTION_CARD_TITLES.keys)
+    }
+
+    /** TV-only Clear channels is visible by default in the one row and can be hidden. */
+    @Test
+    fun clearChannelsButtonIsTvOnlyAndHideable() {
+        if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") {
+            assertEquals(5, DEFAULT_OPTION_CARDS.indexOf("option_clear_recent"))
+            assertEquals(false, "option_clear_recent" in DEFAULT_HIDDEN_OPTION_CARDS)
+            val (visible, hidden) = optionCardGroups(DEFAULT_OPTION_CARDS, setOf("option_clear_recent"))
+            assertEquals(false, "option_clear_recent" in visible)
+            assertEquals(true, "option_clear_recent" in hidden)
+        } else {
+            assertEquals(false, "option_clear_recent" in DEFAULT_OPTION_CARDS)
+        }
+        assertEquals("Clear channels", OPTION_CARD_TITLES["option_clear_recent"])
+    }
+
+    /** TV bottom menu size (Settings → Appearance): 100% (twice the old size) down to 50%. */
+    @Test
+    fun bottomMenuScaleSteps() {
+        assertEquals(listOf(100, 90, 80, 70, 60, 50), BOTTOM_MENU_SCALE_STEPS)
+    }
+
+    /** TV Menu buttons page: visible and hidden groups, each in the saved order. */
+    @Test
+    fun buttonsGroupVisibleThenHiddenInSavedOrder() {
+        val order = listOf("option_channels", "option_search", "option_audio", "option_history")
+        val (visible, hidden) = optionCardGroups(order, setOf("option_search", "option_history"))
+        assertEquals(listOf("option_channels", "option_audio"), visible)
+        assertEquals(listOf("option_search", "option_history"), hidden)
+    }
+
+    /** Left/Right on the TV Menu buttons page move a button one place; the ends stay put. */
+    @Test
+    fun movingAButtonSwapsWithItsNeighbour() {
+        val order = listOf("a", "b", "c")
+        assertEquals(listOf("b", "a", "c"), moveOptionCard(order, "b", -1))
+        assertEquals(listOf("a", "c", "b"), moveOptionCard(order, "b", 1))
+        assertEquals(order, moveOptionCard(order, "a", -1))
+        assertEquals(order, moveOptionCard(order, "c", 1))
+        assertEquals(order, moveOptionCard(order, "missing", 1))
     }
 
     /** Reddit (dberthia): "Previous" read as the channel above in the list; it is the one watched last. */
     @Test
     fun theChannelWatchedBeforeIsCalledLastChannel() {
         assertEquals("Last channel", OPTION_CARD_TITLES["option_previous"])
+    }
+
+    /** Screenshot defaults and migration: untouched old defaults move, custom choices stand. */
+    @Test
+    fun tvDefaultVisibleAndMigration() {
+        if (app.tiviate.BuildConfig.FORM_FACTOR != "tv") return
+        val (visible, hidden) = optionCardGroups(DEFAULT_OPTION_CARDS, DEFAULT_HIDDEN_OPTION_CARDS)
+        assertEquals(
+            listOf("option_channels", "option_quality", "option_audio", "option_subtitles", "option_settings", "option_clear_recent"),
+            visible,
+        )
+        assertEquals(
+            listOf(
+                "option_search", "option_history", "option_movies", "option_series", "option_recordings",
+                "option_my_list", "option_multiview", "option_pip", "option_audio_sync", "option_display",
+            ),
+            hidden.take(10),
+        )
+        // Untouched previous default: screenshot defaults.
+        assertEquals(DEFAULT_HIDDEN_OPTION_CARDS, migratedHiddenOptionCards(PREVIOUS_TV_OPTION_CARDS, emptySet()))
+        assertEquals(DEFAULT_HIDDEN_OPTION_CARDS, migratedHiddenOptionCards(null, null))
+        // A custom order/hidden set is kept; only brand-new default-hidden cards start hidden.
+        val custom = listOf("option_search", "option_channels", "option_settings")
+        assertEquals(
+            setOf("option_settings", "option_history", "option_movies", "option_series", "option_my_list"),
+            migratedHiddenOptionCards(custom, setOf("option_settings")).intersect(
+                setOf("option_settings", "option_history", "option_movies", "option_series", "option_my_list", "option_clear_recent"),
+            ),
+        )
     }
 }

@@ -1,0 +1,376 @@
+/* AVS+ software-decoder bridge (plus DRA audio below) to a minimal static
+ * FFmpeg (tools/build-avs-ffmpeg.sh: cavs patched for AVS+, libdra),
+ * linked into libavssoftbridge.so by CMake when the Actions-built prefix is
+ * present (-DAVS_FFMPEG_DIR). Without it this compiles to stubs reporting
+ * "unavailable", so local/phone builds are unaffected. AVS2/AVS3 software
+ * decoding is cancelled (2026-12-24): kind != 0 is refused here too, so no
+ * caller can route those kinds to software. */
+#include <jni.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+
+#ifdef HAVE_AVS_FFMPEG
+#include <libavcodec/avcodec.h>
+#include <libavutil/frame.h>
+#include <libavutil/error.h>
+#include <libavutil/imgutils.h>
+#include <libswscale/swscale.h>
+#include <libswresample/swresample.h>
+#include <libavutil/opt.h>
+#include <libavutil/channel_layout.h>
+
+typedef struct Frame {
+    long long pts;
+    int width, height;
+    unsigned char *y, *u, *v; /* tightly packed YUV420P, 8-bit */
+    struct Frame *next;
+} Frame;
+
+typedef struct AudioFrame {
+    int sample_rate, channels, bytes;
+    unsigned char *pcm; /* interleaved S16 */
+    struct AudioFrame *next;
+} AudioFrame;
+
+typedef struct {
+    AVCodecContext *ctx;
+    AVPacket *pkt;
+    AVFrame *frm, *out;
+    struct SwsContext *sws;
+    Frame *head, *tail;
+    /* DRA audio (libdra): decoded PCM waiting for the renderer. */
+    struct SwrContext *swr;
+    AudioFrame *ahead, *atail;
+} Bridge;
+
+static void free_frame(Frame *f) {
+    if (!f) return;
+    free(f->y); free(f->u); free(f->v); free(f);
+}
+static void clear_queue(Bridge *b) {
+    while (b->head) { Frame *n = b->head->next; free_frame(b->head); b->head = n; }
+    b->tail = NULL;
+}
+
+/* Convert one decoded frame (any AVS pixel format: yuv420p, yuv420p10le,
+ * interlaced field pictures already paired by the AU reader) to 8-bit
+ * YUV420P and queue it. */
+static void queue_decoded(Bridge *b) {
+    AVFrame *src = b->frm;
+    int w = src->width, h = src->height;
+    if (w <= 0 || h <= 0) return;
+    b->sws = sws_getCachedContext(b->sws, w, h, src->format, w, h,
+                                  AV_PIX_FMT_YUV420P, SWS_BILINEAR, NULL, NULL, NULL);
+    if (!b->sws) return;
+    av_frame_unref(b->out);
+    b->out->format = AV_PIX_FMT_YUV420P; b->out->width = w; b->out->height = h;
+    if (av_frame_get_buffer(b->out, 32) < 0) return;
+    if (sws_scale(b->sws, (const uint8_t *const *) src->data, src->linesize,
+                  0, h, b->out->data, b->out->linesize) < 0) return;
+    Frame *f = calloc(1, sizeof(Frame));
+    if (!f) return;
+    f->pts = src->pts; f->width = w; f->height = h;
+    int cw = (w + 1) / 2, ch = (h + 1) / 2;
+    f->y = malloc((size_t) w * h); f->u = malloc((size_t) cw * ch); f->v = malloc((size_t) cw * ch);
+    if (!f->y || !f->u || !f->v) { free_frame(f); return; }
+    unsigned char *dst[3] = {f->y, f->u, f->v};
+    int dw[3] = {w, cw, cw}, dh[3] = {h, ch, ch};
+    for (int p = 0; p < 3; p++)
+        for (int row = 0; row < dh[p]; row++)
+            memcpy(dst[p] + (size_t) row * dw[p],
+                   b->out->data[p] + (size_t) row * b->out->linesize[p], dw[p]);
+    f->next = NULL;
+    if (b->tail) b->tail->next = f; else b->head = f;
+    b->tail = f;
+}
+
+static void clear_audio_queue(Bridge *b) {
+    while (b->ahead) { AudioFrame *n = b->ahead->next; free(b->ahead->pcm); free(b->ahead); b->ahead = n; }
+    b->atail = NULL;
+}
+
+/* Convert one decoded audio frame to interleaved S16 and queue it. libdra
+ * already outputs S16; swresample covers any other layout a future decoder
+ * in this bridge might produce. */
+static void queue_audio(Bridge *b) {
+    AVFrame *src = b->frm;
+    int channels = src->ch_layout.nb_channels;
+    if (channels <= 0 || src->nb_samples <= 0 || src->sample_rate <= 0) return;
+    if (!b->swr) {
+        if (swr_alloc_set_opts2(&b->swr, &src->ch_layout, AV_SAMPLE_FMT_S16, src->sample_rate,
+                                &src->ch_layout, src->format, src->sample_rate, 0, NULL) < 0) return;
+        if (swr_init(b->swr) < 0) { swr_free(&b->swr); return; }
+    }
+    int out_samples = swr_get_out_samples(b->swr, src->nb_samples);
+    if (out_samples <= 0) return;
+    AudioFrame *f = calloc(1, sizeof(AudioFrame));
+    if (!f) return;
+    f->pcm = malloc((size_t) out_samples * channels * 2);
+    if (!f->pcm) { free(f); return; }
+    uint8_t *dst[1] = {f->pcm};
+    int got = swr_convert(b->swr, dst, out_samples, (const uint8_t **) src->data, src->nb_samples);
+    if (got <= 0) { free(f->pcm); free(f); return; }
+    f->sample_rate = src->sample_rate; f->channels = channels;
+    f->bytes = got * channels * 2;
+    f->next = NULL;
+    if (b->atail) b->atail->next = f; else b->ahead = f;
+    b->atail = f;
+}
+
+static void drain_audio(Bridge *b) {
+    while (avcodec_receive_frame(b->ctx, b->frm) == 0) {
+        queue_audio(b);
+        av_frame_unref(b->frm);
+    }
+}
+
+static void drain(Bridge *b) {
+    while (avcodec_receive_frame(b->ctx, b->frm) == 0) {
+        queue_decoded(b);
+        av_frame_unref(b->frm);
+    }
+}
+#endif /* HAVE_AVS_FFMPEG */
+
+JNIEXPORT jlong JNICALL
+Java_app_tiviate_player_TvAvsSoft_nativeCreate(JNIEnv *env, jclass clazz, jint kind, jint threads) {
+    (void) env; (void) clazz; (void) kind; (void) threads;
+#ifdef HAVE_AVS_FFMPEG
+    if (kind != 0) return 0; /* AVS+ only; AVS2/AVS3 are hardware-only */
+    const char *name = "cavs";
+    const AVCodec *codec = avcodec_find_decoder_by_name(name);
+    if (!codec) return 0;
+    Bridge *b = calloc(1, sizeof(Bridge));
+    if (!b) return 0;
+    b->ctx = avcodec_alloc_context3(codec);
+    b->pkt = av_packet_alloc(); b->frm = av_frame_alloc(); b->out = av_frame_alloc();
+    if (!b->ctx || !b->pkt || !b->frm || !b->out) goto fail;
+    b->ctx->thread_count = threads > 0 ? threads : 2;
+    b->ctx->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
+    if (avcodec_open2(b->ctx, codec, NULL) < 0) goto fail;
+    return (jlong) (intptr_t) b;
+fail:
+    if (b->ctx) avcodec_free_context(&b->ctx);
+    av_packet_free(&b->pkt); av_frame_free(&b->frm); av_frame_free(&b->out);
+    free(b);
+    return 0;
+#else
+    return 0;
+#endif
+}
+
+JNIEXPORT void JNICALL
+Java_app_tiviate_player_TvAvsSoft_nativeDecode(JNIEnv *env, jclass clazz, jlong handle,
+                                               jbyteArray data, jlong ptsUs) {
+    (void) clazz;
+#ifdef HAVE_AVS_FFMPEG
+    Bridge *b = (Bridge *) (intptr_t) handle;
+    if (!b || !data) return;
+    jsize len = (*env)->GetArrayLength(env, data);
+    if (av_new_packet(b->pkt, len + AV_INPUT_BUFFER_PADDING_SIZE) < 0) return;
+    (*env)->GetByteArrayRegion(env, data, 0, len, (jbyte *) b->pkt->data);
+    memset(b->pkt->data + len, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+    b->pkt->size = len; b->pkt->pts = ptsUs; b->pkt->dts = ptsUs;
+    /* Frame-threaded decoders answer EAGAIN until output is drained; the
+     * packet is not consumed then, so drain and resend instead of dropping
+     * the picture (a dropped keyframe is a black screen until the next GOP). */
+    for (int tries = 0; tries < 8; tries++) {
+        int ret = avcodec_send_packet(b->ctx, b->pkt);
+        if (ret == 0) break;
+        if (ret != AVERROR(EAGAIN)) break;
+        drain(b);
+    }
+    drain(b);
+    av_packet_unref(b->pkt);
+#else
+    (void) env; (void) handle; (void) data; (void) ptsUs;
+#endif
+}
+
+JNIEXPORT void JNICALL
+Java_app_tiviate_player_TvAvsSoft_nativeFlush(JNIEnv *env, jclass clazz, jlong handle) {
+    (void) env; (void) clazz;
+#ifdef HAVE_AVS_FFMPEG
+    Bridge *b = (Bridge *) (intptr_t) handle;
+    if (!b) return;
+    if (avcodec_send_packet(b->ctx, NULL) == 0) drain(b);
+#else
+    (void) handle;
+#endif
+}
+
+JNIEXPORT void JNICALL
+Java_app_tiviate_player_TvAvsSoft_nativeReset(JNIEnv *env, jclass clazz, jlong handle) {
+    (void) env; (void) clazz;
+#ifdef HAVE_AVS_FFMPEG
+    Bridge *b = (Bridge *) (intptr_t) handle;
+    if (!b) return;
+    avcodec_flush_buffers(b->ctx);
+    clear_queue(b);
+#else
+    (void) handle;
+#endif
+}
+
+JNIEXPORT jlong JNICALL
+Java_app_tiviate_player_TvAvsSoft_nativePeek(JNIEnv *env, jclass clazz, jlong handle, jintArray meta) {
+    (void) clazz;
+#ifdef HAVE_AVS_FFMPEG
+    Bridge *b = (Bridge *) (intptr_t) handle;
+    if (!b || !b->head) return -1;
+    jint dims[2] = {b->head->width, b->head->height};
+    (*env)->SetIntArrayRegion(env, meta, 0, 2, dims);
+    return b->head->pts;
+#else
+    (void) env; (void) handle; (void) meta;
+    return -1;
+#endif
+}
+
+JNIEXPORT jlong JNICALL
+Java_app_tiviate_player_TvAvsSoft_nativePoll(JNIEnv *env, jclass clazz, jlong handle,
+                                             jobject yPlane, jobject uPlane, jobject vPlane) {
+    (void) clazz;
+#ifdef HAVE_AVS_FFMPEG
+    Bridge *b = (Bridge *) (intptr_t) handle;
+    if (!b || !b->head) return -1;
+    Frame *f = b->head;
+    b->head = f->next; if (!b->head) b->tail = NULL;
+    jobject planes[3] = {yPlane, uPlane, vPlane};
+    unsigned char *src[3] = {f->y, f->u, f->v};
+    int cw = (f->width + 1) / 2, ch = (f->height + 1) / 2;
+    size_t sizes[3] = {(size_t) f->width * f->height, (size_t) cw * ch, (size_t) cw * ch};
+    for (int p = 0; p < 3; p++) {
+        void *dst = (*env)->GetDirectBufferAddress(env, planes[p]);
+        jlong cap = (*env)->GetDirectBufferCapacity(env, planes[p]);
+        if (dst && cap >= (jlong) sizes[p]) memcpy(dst, src[p], sizes[p]);
+    }
+    long long pts = f->pts;
+    free_frame(f);
+    return pts;
+#else
+    (void) env; (void) handle; (void) yPlane; (void) uPlane; (void) vPlane;
+    return -1;
+#endif
+}
+
+JNIEXPORT void JNICALL
+Java_app_tiviate_player_TvAvsSoft_nativeDelete(JNIEnv *env, jclass clazz, jlong handle) {
+    (void) env; (void) clazz;
+#ifdef HAVE_AVS_FFMPEG
+    Bridge *b = (Bridge *) (intptr_t) handle;
+    if (!b) return;
+    clear_queue(b);
+    if (b->sws) sws_freeContext(b->sws);
+    avcodec_free_context(&b->ctx);
+    av_packet_free(&b->pkt); av_frame_free(&b->frm); av_frame_free(&b->out);
+    free(b);
+#else
+    (void) handle;
+#endif
+}
+
+/* ---- DRA audio (TvDraSoft): FFmpeg libdra from the same community patch
+ * as AVS+. Without the prefix these are stubs and the renderer never
+ * claims DRA, exactly like the video bridge above. ---- */
+
+JNIEXPORT jlong JNICALL
+Java_app_tiviate_player_TvDraSoft_nativeCreate(JNIEnv *env, jclass clazz) {
+    (void) env; (void) clazz;
+#ifdef HAVE_AVS_FFMPEG
+    const AVCodec *codec = avcodec_find_decoder_by_name("libdra");
+    if (!codec) return 0;
+    Bridge *b = calloc(1, sizeof(Bridge));
+    if (!b) return 0;
+    b->ctx = avcodec_alloc_context3(codec);
+    b->pkt = av_packet_alloc(); b->frm = av_frame_alloc(); b->out = av_frame_alloc();
+    if (!b->ctx || !b->pkt || !b->frm || !b->out) goto fail;
+    b->ctx->thread_count = 1;
+    if (avcodec_open2(b->ctx, codec, NULL) < 0) goto fail;
+    return (jlong) (intptr_t) b;
+fail:
+    if (b->ctx) avcodec_free_context(&b->ctx);
+    av_packet_free(&b->pkt); av_frame_free(&b->frm); av_frame_free(&b->out);
+    free(b);
+    return 0;
+#else
+    return 0;
+#endif
+}
+
+JNIEXPORT jint JNICALL
+Java_app_tiviate_player_TvDraSoft_nativeDecode(JNIEnv *env, jclass clazz, jlong handle,
+                                               jbyteArray data, jlong ptsUs, jobject out,
+                                               jintArray meta) {
+    (void) clazz;
+#ifdef HAVE_AVS_FFMPEG
+    Bridge *b = (Bridge *) (intptr_t) handle;
+    if (!b) return 0;
+    if (data) {
+        jsize len = (*env)->GetArrayLength(env, data);
+        if (av_new_packet(b->pkt, len + AV_INPUT_BUFFER_PADDING_SIZE) == 0) {
+            (*env)->GetByteArrayRegion(env, data, 0, len, (jbyte *) b->pkt->data);
+            memset(b->pkt->data + len, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+            b->pkt->size = len; b->pkt->pts = ptsUs; b->pkt->dts = ptsUs;
+            /* libdra's decode callback may first return a frame buffered from
+             * the previous packet without consuming this one; drain and
+             * resend instead of dropping the frame. */
+            for (int tries = 0; tries < 8; tries++) {
+                int ret = avcodec_send_packet(b->ctx, b->pkt);
+                if (ret == 0) break;
+                if (ret != AVERROR(EAGAIN)) break;
+                drain_audio(b);
+            }
+            av_packet_unref(b->pkt);
+        }
+    } else {
+        avcodec_send_packet(b->ctx, NULL); /* flush */
+    }
+    drain_audio(b);
+    if (!b->ahead) return 0;
+    AudioFrame *f = b->ahead;
+    b->ahead = f->next; if (!b->ahead) b->atail = NULL;
+    void *dst = (*env)->GetDirectBufferAddress(env, out);
+    jlong cap = (*env)->GetDirectBufferCapacity(env, out);
+    int bytes = f->bytes;
+    if (!dst || cap < bytes) bytes = 0;
+    else memcpy(dst, f->pcm, bytes);
+    jint m[2] = {f->sample_rate, f->channels};
+    (*env)->SetIntArrayRegion(env, meta, 0, 2, m);
+    free(f->pcm); free(f);
+    return bytes;
+#else
+    (void) env; (void) handle; (void) data; (void) ptsUs; (void) out; (void) meta;
+    return 0;
+#endif
+}
+
+JNIEXPORT void JNICALL
+Java_app_tiviate_player_TvDraSoft_nativeReset(JNIEnv *env, jclass clazz, jlong handle) {
+    (void) env; (void) clazz;
+#ifdef HAVE_AVS_FFMPEG
+    Bridge *b = (Bridge *) (intptr_t) handle;
+    if (!b) return;
+    avcodec_flush_buffers(b->ctx);
+    clear_audio_queue(b);
+#else
+    (void) handle;
+#endif
+}
+
+JNIEXPORT void JNICALL
+Java_app_tiviate_player_TvDraSoft_nativeDelete(JNIEnv *env, jclass clazz, jlong handle) {
+    (void) env; (void) clazz;
+#ifdef HAVE_AVS_FFMPEG
+    Bridge *b = (Bridge *) (intptr_t) handle;
+    if (!b) return;
+    clear_audio_queue(b);
+    if (b->swr) swr_free(&b->swr);
+    avcodec_free_context(&b->ctx);
+    av_packet_free(&b->pkt); av_frame_free(&b->frm); av_frame_free(&b->out);
+    free(b);
+#else
+    (void) handle;
+#endif
+}

@@ -1,0 +1,641 @@
+package app.tiviate.player
+
+import android.media.MediaCodecList
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.ts.ElementaryStreamReader
+import androidx.media3.extractor.ts.TsPayloadReader
+import java.io.ByteArrayOutputStream
+
+/**
+ * AVS+ / AVS2 / AVS3 on the TV build.
+ *
+ * Android has no standard AVS MIME type and Media3's TS reader drops the AVS stream types, so a
+ * box whose chip decodes AVS in hardware never got the chance. The TV build therefore recognises
+ * the PMT stream types itself (0x42 AVS+, 0xD2 AVS2, 0xD4 AVS3), asks the box which MIME type its
+ * own decoder registered for that codec (Amlogic registers `video/avs` and `video/avs2`; other
+ * vendors differ), and hands the elementary stream to that decoder unchanged.
+ *
+ * With no hardware decoder registered the track is still emitted, under the canonical MIME type
+ * (`video/avs`, `video/avs2`, `video/avs3`). Only AVS+ has a bundled FFmpeg software decoder
+ * (patched cavs; see TvAvsSoft.kt -- Jellyfin's FFmpeg is audio-only and cannot take a
+ * picture); AVS2/AVS3 software decoding is cancelled (owner, 2026-12-24) and those kinds are
+ * hardware-only. Hardware stays first: the MediaCodec renderer is ordered before the software
+ * one. Only when the AVS+ box decoder is registered but fails to open (or opens and never
+ * produces a picture) is AVS+ forced to software for the rest of the run ([forceSoftware]):
+ * the player rebuilds with the software renderer in front and the track relabelled canonical,
+ * instead of reconnecting into the same failing decoder. An AVS2/AVS3 hardware failure has
+ * no software route and is logged as such ([noteNoSoftwareFallback]).
+ */
+@OptIn(UnstableApi::class)
+internal object TvAvs {
+
+    enum class Kind(
+        val streamType: Int,
+        val label: String,
+        /** Canonical MIME type, used when the box has no hardware decoder. */
+        val canonicalMime: String,
+        val candidates: List<String>,
+    ) {
+        AVS_PLUS(0x42, "AVS+", "video/avs", listOf("video/avs", "video/cavs", "video/x-cavs", "video/avs-plus", "video/avsplus")),
+        AVS2(0xD2, "AVS2", "video/avs2", listOf("video/avs2", "video/x-avs2", "video/avst")),
+        AVS3(0xD4, "AVS3", "video/avs3", listOf("video/avs3", "video/x-avs3")),
+    }
+
+    fun kindForStreamType(streamType: Int): Kind? = Kind.entries.firstOrNull { it.streamType == streamType }
+
+    /**
+     * Which AVS kind a PMT entry carries, from its stream_type and ES descriptors.
+     * The standard types (0x42/0xD2/0xD4) win. Some muxers instead carry AVS as
+     * private data (0x06, or a user-private 0x80-0xFF type) named only by a
+     * registration descriptor (tag 0x05) format_identifier -- "AVSV" is the
+     * SMPTE-registered identifier for AVS video, and "AVS2"/"AVS3"/"CAVS" are
+     * the spellings vendor muxers write. Without this those tracks were dropped
+     * as unknown private data: sound, black screen, on a box that decodes AVS.
+     * A registration identifier naming AVS is trusted even on a known non-AVS
+     * video stream_type (muxers that reuse 0x1B for AVS exist), but a standard
+     * AVS stream_type wins over it: some muxers write the generic "AVSV"
+     * identifier on AVS2/AVS3 entries too, and that must not relabel them AVS+.
+     */
+    fun kindForPmt(streamType: Int, descriptors: ByteArray?): Kind? =
+        kindForStreamType(streamType) ?: kindForDescriptors(descriptors)
+
+    /** The AVS kind a registration descriptor (tag 0x05) names, or null. */
+    internal fun kindForDescriptors(descriptors: ByteArray?): Kind? {
+        if (descriptors == null) return null
+        var i = 0
+        while (i + 2 <= descriptors.size) {
+            val tag = descriptors[i].toInt() and 0xFF
+            val length = descriptors[i + 1].toInt() and 0xFF
+            if (tag == 0x05 && length >= 4 && i + 6 <= descriptors.size) {
+                val id = descriptors.copyOfRange(i + 2, i + 6).toString(Charsets.US_ASCII).lowercase()
+                when (id) {
+                    "avs2" -> return Kind.AVS2
+                    "avs3" -> return Kind.AVS3
+                    // AVSV: SMPTE-registered AVS video identifier (AVS1/AVS+ broadcast).
+                    "avsv", "cavs", "avs ", "avs+", "avsp", "avs1" -> return Kind.AVS_PLUS
+                }
+            }
+            i += 2 + length
+        }
+        return null
+    }
+
+    /**
+     * Which AVS kind an emitted [Format] is, from its label (the TS/FLV readers
+     * label AVS tracks "AVS+"/"AVS2"/"AVS3", optionally " HDR Vivid") or MIME
+     * type (canonical or a vendor spelling). The label matters when the box
+     * registered one unified `video/avs` decoder for every kind: the MIME type
+     * alone cannot say whether this picture is AVS+ or AVS2.
+     */
+    fun kindForFormat(label: String?, mimeType: String?): Kind? {
+        val name = label?.trim()?.uppercase()
+        if (name != null) {
+            if (name.startsWith("AVS2")) return Kind.AVS2
+            if (name.startsWith("AVS3")) return Kind.AVS3
+            if (name.startsWith("AVS+") || name.startsWith("CAVS")) return Kind.AVS_PLUS
+        }
+        val mime = mimeType?.lowercase() ?: return null
+        if (!isAvsMime(mime)) return null
+        return when {
+            "avs2" in mime -> Kind.AVS2
+            "avs3" in mime -> Kind.AVS3
+            else -> Kind.AVS_PLUS
+        }
+    }
+
+    /**
+     * Kinds whose box decoder failed this run and which now route to the FFmpeg
+     * software renderer. Runtime only, never persisted: the next app start tries
+     * the hardware again, and changing the decoder mode clears it.
+     */
+    private val softwareForced = java.util.Collections.synchronizedSet(mutableSetOf<Kind>())
+
+    fun isSoftwareForced(kind: Kind): Boolean = kind in softwareForced
+
+    fun anySoftwareForced(): Boolean = softwareForced.isNotEmpty()
+
+    /** Route [kind] to software from now on; false when it already was, or
+     * when the kind has no software decoder (AVS2/AVS3 are hardware-only). */
+    fun forceSoftware(kind: Kind): Boolean =
+        kind == Kind.AVS_PLUS && softwareForced.add(kind)
+
+    fun clearSoftwareForced() {
+        softwareForced.clear()
+        noSoftwareNoted.clear()
+    }
+
+    private val noSoftwareNoted = java.util.Collections.synchronizedSet(mutableSetOf<Kind>())
+
+    /** Event-log, once per kind per run, that an AVS2/AVS3 picture has no
+     * software fallback: the box decoder is the only route. */
+    fun noteNoSoftwareFallback(kind: Kind, reason: String) {
+        if (kind == Kind.AVS_PLUS || !noSoftwareNoted.add(kind)) return
+        app.tiviate.data.EventLog.note(
+            "Player",
+            "${kind.label}: $reason; no software decoder for ${kind.label} (hardware-only), " +
+                "the box decoder is the only route",
+        )
+    }
+
+    fun isAvsMime(mimeType: String?): Boolean {
+        val mime = mimeType?.lowercase() ?: return false
+        return mime.startsWith("video/") && ("avs" in mime || "cavs" in mime)
+    }
+
+    private val probed = mutableMapOf<Kind, String?>()
+
+    /**
+     * The MIME type to label [kind] with: the one this box's hardware decoder registered when it
+     * has one, otherwise the canonical type so the FFmpeg software decoder can take it.
+     */
+    @Synchronized
+    fun mimeFor(kind: Kind): String {
+        // Forced to software after a hardware failure: label canonical so the
+        // software renderer claims it whatever spelling the box registered.
+        if (isSoftwareForced(kind)) return kind.canonicalMime
+        if (kind !in probed) {
+            val mime = probe(kind)
+            probed[kind] = mime
+            if (mime != null) {
+                val decoders = decodersFor(mime)
+                app.tiviate.data.EventLog.note(
+                    "Player",
+                    "${kind.label}: box decoder ${decoders.firstOrNull { it.hardwareAccelerated }?.name ?: decoders.firstOrNull()?.name} ($mime)",
+                )
+            } else if (kind == Kind.AVS_PLUS) {
+                app.tiviate.data.EventLog.note(
+                    "Player",
+                    "${kind.label}: no hardware decoder on this box, FFmpeg software fallback (${kind.canonicalMime})",
+                )
+            } else {
+                noteNoSoftwareFallback(kind, "no hardware decoder on this box")
+            }
+        }
+        return probed[kind] ?: kind.canonicalMime
+    }
+
+    /**
+     * Removes the software extension video renderers (FFmpeg, libdav1d, libvpx) from [out]. Used by
+     * the "always native hardware" choice: with them present the track selector would hand an AVS
+     * picture the chip cannot decode to FFmpeg instead of failing, which that choice forbids.
+     */
+    // The AVS+ software renderer (TvAvsSoftRenderer) is deliberately not
+    // stripped: it claims only when the box has no hardware AVS+ decoder,
+    // or after that decoder failed and AVS+ was forced to software --
+    // hardware is always tried first either way. AVS2/AVS3 have no
+    // software renderer at all.
+    fun stripSoftwareVideoRenderers(out: MutableList<*>) {
+        out.removeAll {
+            val name = it?.javaClass?.name.orEmpty()
+            name.endsWith("FfmpegVideoRenderer") || name.endsWith("Libdav1dVideoRenderer") ||
+                name.endsWith("LibvpxVideoRenderer")
+        }
+    }
+
+    private fun probe(kind: Kind): String? {
+        // Hardware decoders only: a software AVS decoder would not keep up with a TV picture.
+        val hardware = runCatching {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+                .filter { !it.isEncoder }
+                .map { it.name to it.supportedTypes.map { type -> type.lowercase() } }
+                .filter { (_, types) -> types.any { type -> decodersFor(type).any { it.hardwareAccelerated } } }
+        }.getOrDefault(emptyList())
+        return chooseMime(kind, hardware)
+    }
+
+    /**
+     * Which registered MIME type to label [kind] with, given the box's hardware decoders as
+     * (name, supported types). Exact spellings first. Then a decoder whose own name names the
+     * codec (several vendors register one unified AVS decoder under the generic `video/avs`
+     * while the component name still says avs2/avs3). Last, that generic unified decoder itself:
+     * labelling AVS2 `video/avs2` when the box only registered `video/avs` left the track with
+     * no decoder at all in native-hardware mode -- sound, no picture, on a chip that decodes
+     * AVS2 fine. The generic decoder is the chip's AVS engine either way; if it truly cannot
+     * take the stream it errors and the fallback chain reports it, instead of silence.
+     */
+    internal fun chooseMime(kind: Kind, hardware: List<Pair<String, List<String>>>): String? {
+        val types = hardware.flatMap { it.second }.distinct()
+        (kind.candidates + types.filter { namesCodec(it, kind) }).distinct()
+            .firstOrNull { it in types }?.let { return it }
+        val token = when (kind) {
+            Kind.AVS_PLUS -> listOf("avsplus", "avs_plus", "cavs")
+            Kind.AVS2 -> listOf("avs2")
+            Kind.AVS3 -> listOf("avs3")
+        }
+        hardware.firstOrNull { (name, _) -> token.any { it in name.lowercase() } }
+            ?.second?.firstOrNull { isAvsMime(it) }?.let { return it }
+        if (kind != Kind.AVS_PLUS) {
+            listOf("video/avs", "video/cavs", "video/avst", "video/x-cavs")
+                .firstOrNull { it in types }?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * Whether a registered MIME type itself names [kind] (vendor spellings beyond the exact
+     * candidates, e.g. `video/vnd.vendor.avs2`). The generic unified spellings (`video/avs`,
+     * `video/cavs`, `video/avst`) deliberately do not name AVS2/AVS3 here: [chooseMime] only
+     * falls back to those after a decoder whose component name names the codec.
+     */
+    private fun namesCodec(mime: String, kind: Kind): Boolean {
+        val type = mime.lowercase()
+        if (!isAvsMime(type)) return false
+        return when (kind) {
+            Kind.AVS_PLUS -> ("avsplus" in type || "avs_plus" in type || "avs-plus" in type ||
+                "cavs" in type) && "avs2" !in type && "avs3" !in type
+            Kind.AVS2 -> "avs2" in type
+            Kind.AVS3 -> "avs3" in type
+        }
+    }
+
+    /** The box hardware MIME for [kind], or null when it registered none. */
+    fun hardwareMime(kind: Kind): String? {
+        mimeFor(kind)
+        return probed[kind]
+    }
+
+    fun decodersFor(mime: String) = runCatching {
+        MediaCodecUtil.getDecoderInfos(mime, false, false)
+    }.getOrDefault(emptyList())
+
+    fun hasSoftwareDecoder(mime: String?): Boolean =
+        mime != null && decodersFor(mime).any { !it.hardwareAccelerated }
+}
+
+/** What an AVS sequence header says about the picture. */
+internal data class AvsSequence(
+    val profile: Int,
+    val level: Int,
+    val width: Int,
+    val height: Int,
+    val frameRate: Float,
+    /** sample_precision code from the sequence header (1 = 8-bit, 2 = 10-bit in AVS2/AVS3). */
+    val samplePrecision: Int = 0,
+    /** progressive_sequence: false for interlaced broadcast (AVS+ CAVS is usually 1080i). */
+    val progressive: Boolean = true,
+)
+
+/** Start codes shared by AVS+, AVS2 and AVS3. */
+internal object AvsStartCodes {
+    const val SEQUENCE_HEADER = 0xB0
+    const val INTRA_PICTURE = 0xB3
+    const val INTER_PICTURE = 0xB6
+    const val USER_DATA = 0xB2
+    const val EXTENSION = 0xB5
+
+    /** Every `00 00 01 xx` start code in [data], as (offset, code). */
+    fun scan(data: ByteArray): List<Pair<Int, Int>> {
+        val out = mutableListOf<Pair<Int, Int>>()
+        var i = 0
+        while (i + 4 <= data.size) {
+            if (data[i].toInt() == 0 && data[i + 1].toInt() == 0 && data[i + 2].toInt() == 1) {
+                out += i to (data[i + 3].toInt() and 0xFF)
+                i += 4
+            } else {
+                i++
+            }
+        }
+        return out
+    }
+
+    fun has(data: ByteArray, code: Int): Boolean = scan(data).any { it.second == code }
+
+    /** The sequence-header unit in [data] (start code included), for csd-0 / re-attachment. */
+    fun sequenceHeaderBytes(data: ByteArray): ByteArray? {
+        val codes = scan(data)
+        val index = codes.indexOfFirst { it.second == SEQUENCE_HEADER }
+        if (index < 0) return null
+        val end = codes.getOrNull(index + 1)?.first ?: data.size
+        return data.copyOfRange(codes[index].first, end)
+    }
+
+    /**
+     * Codec-specific data for csd-0: the sequence header plus the extension
+     * units (0xB5: sequence/display extension, HDR Vivid metadata) that
+     * immediately follow it, up to the first picture or user-data unit.
+     * Several vendor decoders initialise from csd-0 alone and never see the
+     * in-band extension units, so a header-only csd left them with the wrong
+     * profile/colour setup. (0xB5 is an extension, never a keyframe; 0xB6 is
+     * an inter picture, P or B, and is not flagged keyframe either.)
+     */
+    fun csdBytes(data: ByteArray): ByteArray? {
+        val codes = scan(data)
+        val index = codes.indexOfFirst { it.second == SEQUENCE_HEADER }
+        if (index < 0) return null
+        var end = data.size
+        for (i in index + 1 until codes.size) {
+            if (codes[i].second != EXTENSION) {
+                end = codes[i].first
+                break
+            }
+        }
+        return data.copyOfRange(codes[index].first, end)
+    }
+
+    /**
+     * The sequence header in [data], if any. AVS+, AVS2 and AVS3 all lay its head out the same:
+     * profile, level, progressive flag, width and height (14 bits each), chroma format, sample
+     * precision, aspect ratio, frame-rate code.
+     */
+    fun sequenceHeader(data: ByteArray): AvsSequence? {
+        val at = scan(data).firstOrNull { it.second == SEQUENCE_HEADER }?.first ?: return null
+        val start = at + 4
+        if (start + 8 > data.size) return null
+        val bits = BitReader(data, start)
+        val profile = bits.read(8)
+        val level = bits.read(8)
+        val progressive = bits.read(1) != 0 // progressive_sequence
+        val width = bits.read(14)
+        val height = bits.read(14)
+        if (width <= 0 || height <= 0) return null
+        bits.read(2) // chroma_format
+        val samplePrecision = bits.read(3)
+        bits.read(4) // aspect_ratio
+        val frameRate = FRAME_RATES.getOrElse(bits.read(4)) { 0f }
+        return AvsSequence(profile, level, width, height, frameRate, samplePrecision, progressive)
+    }
+
+    private val FRAME_RATES = floatArrayOf(
+        0f, 24000f / 1001f, 24f, 25f, 30000f / 1001f, 30f, 50f, 60000f / 1001f, 60f,
+        100f, 120f, 200f, 240f, 300f, 0f, 0f,
+    )
+
+    private class BitReader(private val data: ByteArray, start: Int) {
+        private var bit = start * 8
+
+        fun read(count: Int): Int {
+            var value = 0
+            repeat(count) {
+                val byte = data.getOrElse(bit / 8) { 0 }.toInt()
+                value = (value shl 1) or ((byte shr (7 - bit % 8)) and 1)
+                bit++
+            }
+            return value
+        }
+    }
+}
+
+/**
+ * One AVS elementary stream from MPEG-TS, reassembled into access units (one picture each)
+ * and handed to the box's decoder. A PES packet is *usually* one picture, but AVS2 broadcast
+ * muxers also split a large picture over several PES packets (same PTS, or none on the
+ * continuation) and pack several pictures into one PES; feeding either shape to a vendor
+ * decoder as-is gives sound and no picture. So pictures are split on their start codes,
+ * continuations are joined, and a picture is emitted when the next one starts (or the next
+ * PES carries a different PTS). Units are never reordered: a sequence/extension/user-data
+ * unit that follows picture data stays at the end of that picture's AU (the stream order a
+ * vendor decoder parses), instead of being moved to the head of the next AU, where an AU
+ * starting with an extension start code instead of a picture start code left AVS+ broadcast
+ * pictures green. An interlaced sequence (AVS+ CAVS 1080i) codes one frame as two field
+ * pictures, usually in one PES under one PTS; the pair is kept in one AU, as feeding a
+ * vendor decoder a lone field also came out green. The latest sequence header is kept: it goes into the format
+ * as csd-0 (several vendor AVS decoders only initialise from codec-specific data, not from
+ * an in-band header) and is prepended to any keyframe that arrives without one. The format
+ * waits for the first sequence header, so the decoder is configured with the real size;
+ * pictures before the first keyframe are dropped, as they cannot be decoded anyway.
+ */
+@OptIn(UnstableApi::class)
+internal class AvsElementaryReader(
+    private val kind: TvAvs.Kind,
+    private val mimeType: String,
+    /** The PMT registration descriptor named HDR Vivid ("cuvv") before any picture arrived. */
+    private val vividDeclared: Boolean = false,
+) : ElementaryStreamReader {
+
+    private var output: TrackOutput? = null
+    private var formatId: String? = null
+    private var sequence: AvsSequence? = null
+    private var sequenceBytes: ByteArray? = null
+    private var formatEmitted = false
+    private var seenKeyframe = false
+    private var packetTimeUs = C.TIME_UNSET
+    private val packet = ByteArrayOutputStream()
+    /** Sequence header / extension / user data waiting to ride with the next picture. */
+    private var prefix: ByteArray? = null
+    /** The picture being assembled, its PTS and whether it is a keyframe. */
+    private var pending: ByteArrayOutputStream? = null
+    private var pendingTimeUs = C.TIME_UNSET
+    private var pendingKeyframe = false
+    /** Picture headers in [pending] (2 for an interlaced field pair) and the PES it started in. */
+    private var pendingPictures = 0
+    private var pendingPacket = -1L
+    private var packetSerial = 0L
+    /** Last format actually emitted, so stuffing-only sequence repeats do not restart the decoder. */
+    private var emittedFormat: Triple<AvsSequence, Boolean, List<Byte>>? = null
+    /** PTS of the last picture started, for interpolating pictures packed into one PES. */
+    private var lastPictureTimeUs = C.TIME_UNSET
+    /** HDR Vivid dynamic metadata seen in this stream (extension data, or the PMT said so). */
+    private var hdrVivid: Boolean = vividDeclared
+
+    override fun createTracks(extractorOutput: ExtractorOutput, idGenerator: TsPayloadReader.TrackIdGenerator) {
+        idGenerator.generateNewId()
+        formatId = idGenerator.formatId
+        output = extractorOutput.track(idGenerator.trackId, C.TRACK_TYPE_VIDEO)
+    }
+
+    override fun seek() {
+        packet.reset()
+        prefix = null
+        pending = null
+        pendingTimeUs = C.TIME_UNSET
+        pendingPictures = 0
+        lastPictureTimeUs = C.TIME_UNSET
+        seenKeyframe = false
+        packetTimeUs = C.TIME_UNSET
+    }
+
+    override fun packetStarted(pesTimeUs: Long, flags: Int) {
+        packet.reset()
+        packetSerial++
+        packetTimeUs = pesTimeUs
+        // A new PTS means the picture being assembled is complete. A continuation PES repeats
+        // the PTS (or carries none), so it must not flush a half picture to the decoder.
+        if (pending != null && pesTimeUs != C.TIME_UNSET && pesTimeUs != pendingTimeUs) flushPending()
+    }
+
+    override fun consume(data: ParsableByteArray) {
+        val left = data.bytesLeft()
+        if (left <= 0) return
+        if (packet.size() > MAX_PACKET_BYTES) {
+            data.skipBytes(left)
+            return
+        }
+        val bytes = ByteArray(left)
+        data.readBytes(bytes, 0, left)
+        packet.write(bytes)
+    }
+
+    override fun packetFinished() {
+        val data = packet.toByteArray()
+        packet.reset()
+        if (data.isEmpty()) return
+        val codes = AvsStartCodes.scan(data)
+        if (!hdrVivid && TvHdrVivid.inAvs(data)) {
+            hdrVivid = true
+            app.tiviate.data.EventLog.note("Player", "${kind.label} HDR Vivid metadata: passed to the box decoder unchanged")
+            sequence?.let { emitFormat(it) } // re-label the track (and give it HDR colour info)
+        }
+        AvsStartCodes.sequenceHeader(data)?.let { seq ->
+            val bytes = AvsStartCodes.csdBytes(data)
+            // The unit runs to the next start code, so it can carry a varying amount of
+            // stuffing (0x80 / zero bytes) from one GOP to the next. That is not a format
+            // change: re-emitting the format for it restarted the vendor decoder every GOP
+            // and flashed green. Compare with the stuffing trimmed (the csd itself is kept
+            // as first seen, untrimmed, since a sequence header may legitimately end in 0x00).
+            if (seq != sequence || trimmed(bytes) != trimmed(sequenceBytes)) {
+                sequence = seq
+                if (bytes != null) sequenceBytes = bytes
+                emitFormat(seq)
+            }
+        }
+        if (codes.isEmpty()) {
+            // No start code at all: raw continuation of the picture being assembled.
+            pending?.write(data)
+            return
+        }
+        // Walk the units in stream order, never reordering them. A sequence/extension/
+        // user-data unit after picture data stays at the end of that picture's AU: moving it
+        // to the head of the next AU (the old prefix behaviour) made every AVS+ AU start
+        // with an extension start code instead of a picture start code, and the box decoder
+        // answered with a green picture. Only units seen with no picture being assembled
+        // (their own PES, or before the first picture) ride as prefix on the next picture.
+        // Bytes before the first start code continue the picture being assembled.
+        val lead = codes.first().first
+        if (lead > 0) pending?.write(data, 0, lead)
+        var firstPictureInPacket = true
+        for ((index, unit) in codes.withIndex()) {
+            val (offset, code) = unit
+            val end = codes.getOrNull(index + 1)?.first ?: data.size
+            val bytes = data.copyOfRange(offset, end)
+            when (code) {
+                AvsStartCodes.INTRA_PICTURE, AvsStartCodes.INTER_PICTURE -> {
+                    // Interlaced field pair: the second field of a frame arrives in the same
+                    // PES (or a PES repeating the frame PTS) and belongs in the same AU.
+                    // Splitting it out fed the decoder lone fields, which came out green.
+                    val current = pending
+                    val fieldPair = current != null && sequence?.progressive == false &&
+                        pendingPictures == 1 &&
+                        (pendingPacket == packetSerial ||
+                            (packetTimeUs != C.TIME_UNSET && packetTimeUs == pendingTimeUs))
+                    if (fieldPair) {
+                        prefix?.let { current.write(it) }
+                        prefix = null
+                        current.write(bytes)
+                        pendingPictures++
+                        if (code == AvsStartCodes.INTRA_PICTURE) pendingKeyframe = true
+                    } else {
+                        flushPending()
+                        val timeUs = when {
+                            firstPictureInPacket && packetTimeUs != C.TIME_UNSET -> packetTimeUs
+                            lastPictureTimeUs != C.TIME_UNSET -> lastPictureTimeUs + frameDurationUs()
+                            else -> packetTimeUs
+                        }
+                        lastPictureTimeUs = timeUs
+                        pending = ByteArrayOutputStream().apply {
+                            prefix?.let { write(it) }
+                            write(bytes)
+                        }
+                        prefix = null
+                        pendingTimeUs = timeUs
+                        pendingKeyframe = code == AvsStartCodes.INTRA_PICTURE
+                        pendingPictures = 1
+                        pendingPacket = packetSerial
+                    }
+                    firstPictureInPacket = false
+                }
+                else -> {
+                    val current = pending
+                    if (current != null) current.write(bytes)
+                    else prefix = (prefix ?: ByteArray(0)) + bytes
+                }
+            }
+        }
+    }
+
+    override fun endOfInputReached() {
+        packetFinished()
+        flushPending()
+    }
+
+    private fun frameDurationUs(): Long {
+        val rate = sequence?.frameRate ?: 0f
+        return if (rate > 0f) (1_000_000f / rate).toLong() else 40_000L
+    }
+
+    private fun flushPending() {
+        val current = pending ?: return
+        pending = null
+        pendingPictures = 0
+        if (!formatEmitted) return // No sequence header yet: the size is unknown, wait for a keyframe.
+        if (!pendingKeyframe && !seenKeyframe) return
+        if (pendingKeyframe) seenKeyframe = true
+        var sample = current.toByteArray()
+        // A keyframe without its sequence header cannot start a vendor decoder; the header
+        // may have ridden with an earlier (dropped) picture, so put the latest one back.
+        val header = sequenceBytes
+        if (pendingKeyframe && header != null && !AvsStartCodes.has(sample, AvsStartCodes.SEQUENCE_HEADER)) {
+            sample = header + sample
+        }
+        val track = output ?: return
+        // PesReader hands us PTS only (DTS just anchors its timestamp
+        // adjuster); AUs go out in decode order with their presentation
+        // times, B-pictures included, which is what MediaCodec expects.
+        // A picture whose PES carried no PTS steps from the last one.
+        val timeUs = if (pendingTimeUs != C.TIME_UNSET) pendingTimeUs
+            else if (lastPictureTimeUs != C.TIME_UNSET) lastPictureTimeUs + frameDurationUs()
+            else C.TIME_UNSET
+        track.sampleData(ParsableByteArray(sample), sample.size)
+        track.sampleMetadata(
+            timeUs,
+            if (pendingKeyframe) C.BUFFER_FLAG_KEY_FRAME else 0,
+            sample.size,
+            0,
+            null,
+        )
+    }
+
+    /** [bytes] without trailing stuffing (0x00 / 0x80), for change detection only. */
+    private fun trimmed(bytes: ByteArray?): List<Byte> =
+        bytes?.toList()?.dropLastWhile { it.toInt() == 0 || it.toInt() == -128 } ?: emptyList()
+
+    private fun emitFormat(seq: AvsSequence) {
+        // Never re-emit an unchanged format: ExoPlayer reconfigures (restarts) the decoder
+        // for it, which is a green flash on a vendor AVS decoder.
+        val key = Triple(seq, hdrVivid, trimmed(sequenceBytes))
+        if (key == emittedFormat) return
+        emittedFormat = key
+        formatEmitted = true
+        output?.format(
+            Format.Builder()
+                .setId(formatId)
+                .setLabel(if (hdrVivid) "${kind.label} HDR Vivid" else kind.label)
+                .setContainerMimeType(MimeTypes.VIDEO_MP2T)
+                .setSampleMimeType(mimeType)
+                .setWidth(seq.width)
+                .setHeight(seq.height)
+                .apply {
+                    if (seq.frameRate > 0) setFrameRate(seq.frameRate)
+                    // csd-0: several vendor AVS decoders initialise only from codec-specific
+                    // data and ignore an in-band sequence header, staying black without it.
+                    sequenceBytes?.let { setInitializationData(listOf(it)) }
+                    // Without colour info the decoder/display pipeline treats the picture as SDR
+                    // and the Vivid metadata has nothing to act on.
+                    if (hdrVivid) setColorInfo(TvHdrVivid.vividColorInfo)
+                }
+                .build(),
+        )
+    }
+
+    private companion object {
+        /** Past this a PES packet is broken (or not one picture); it is dropped, not buffered. */
+        const val MAX_PACKET_BYTES = 32 * 1024 * 1024
+    }
+}

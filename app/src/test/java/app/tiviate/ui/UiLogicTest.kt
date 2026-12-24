@@ -9,7 +9,9 @@ import app.tiviate.ui.components.OkPress
 import app.tiviate.ui.components.logoCandidates
 import app.tiviate.ui.components.logosToFetch
 import app.tiviate.ui.components.monogramInitials
+import app.tiviate.ui.player.OptionItem
 import app.tiviate.ui.player.optionOrder
+import app.tiviate.ui.player.tvBottomMenuOptions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -63,14 +65,48 @@ class UiLogicTest {
         )
     }
 
-    /** GitHub #48 on TV: the options open with Channels, TV guide and Exit in view, while the focused card is on screen. */
+    /** GitHub #48 on TV: Exit fullscreen is in the menu-button settings too, right after TV guide. */
     @Test
     fun theOptionsRowShowsItsFirstCardsOnTv() {
         val cards = app.tiviate.data.DEFAULT_OPTION_CARDS
-        assertEquals(cards.indexOf("option_guide") + 1, cards.indexOf("option_exit"))
+        if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") {
+            // Screenshot defaults: five visible buttons plus clear channels in the one
+            // bottom row; everything after them starts hidden.
+            assertEquals(
+                listOf("option_channels", "option_quality", "option_audio", "option_subtitles", "option_settings", "option_clear_recent"),
+                cards.take(6),
+            )
+            assertEquals(cards.drop(6).toSet(), app.tiviate.data.DEFAULT_HIDDEN_OPTION_CARDS)
+            assertEquals(cards.lastIndex, cards.indexOf("option_exit")) // Exit Tiviate at the very bottom
+        } else {
+            // Phone keeps the upstream order: Exit right after TV guide.
+            assertEquals(cards.indexOf("option_guide") + 1, cards.indexOf("option_exit"))
+        }
+        // ...and last on TV even when an older saved order put it near the front; every other
+        // button follows the viewer's saved order exactly, Settings included.
+        assertEquals(
+            listOf("option_channels", "option_guide", "option_settings", "option_exit"),
+            listOf("option_exit", "option_guide", "option_channels", "option_settings")
+                .sortedBy { optionOrder(listOf("option_exit", "option_channels", "option_guide", "option_settings"), it, exitLast = true) },
+        )
         assertEquals(0, app.tiviate.ui.player.firstCardShown(cards.indexOf("option_playpause")))
         assertEquals(0, app.tiviate.ui.player.firstCardShown(5))
         assertEquals(10, app.tiviate.ui.player.firstCardShown(12))
+    }
+
+    @Test
+    fun tvBottomMenuIsEveryVisibleButtonInOneRow() {
+        // Already in the viewer's saved order, hidden buttons filtered out by the caller:
+        // all of them stay in the one row, however many are switched on.
+        val tags = listOf(
+            "option_search", "option_channels", "option_quality", "option_audio", "option_subtitles",
+            "option_display", "option_guide", "option_settings", "option_playpause", "option_exit",
+        )
+        assertEquals(tags, tvBottomMenuOptions(tags.map { OptionItem(it, it, null) {} }).map { it.tag })
+        assertEquals(
+            tags - "option_search",
+            tvBottomMenuOptions(tags.filter { it != "option_search" }.map { OptionItem(it, it, null) {} }).map { it.tag },
+        )
     }
 
     @Test

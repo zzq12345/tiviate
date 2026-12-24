@@ -89,4 +89,28 @@ class TsSegmenterTest {
         assertTrue(segments.isNotEmpty())
         assertTrue(segments.all { it.second == 2_000_000L && pid(it.first, 0) == 0 })
     }
+
+    /** TV build: an AVS3 video stream (0xD4) is the stream segments are cut on, like AVS+/AVS2. */
+    @Test
+    fun avs3VideoIsCutOnTheTvBuild() {
+        val avs3 = stream.copyOf()
+        // The fixture's PMT names the video pid 256 as H.264 (0x1B); call it AVS3 instead.
+        var renamed = false
+        for (at in avs3.indices step 188) {
+            if (pid(avs3, at) != 4096) continue
+            for (i in at + 4 until at + 180) {
+                if (avs3[i].toInt() == 0x1B && (((avs3[i + 1].toInt() and 0x1F) shl 8) or (avs3[i + 2].toInt() and 0xFF)) == 256) {
+                    avs3[i] = 0xD4.toByte()
+                    renamed = true
+                }
+            }
+        }
+        assertTrue(renamed)
+        val out = ArrayList<Pair<ByteArray, Long>>()
+        val segmenter = TsSegmenter(targetUs = 2_000_000, tvAvs3 = true) { segment, durationUs ->
+            out += segment.toByteArray() to durationUs
+        }
+        segmenter.write(avs3, 0, avs3.size)
+        assertEquals(List(5) { 2_000_000L }, out.map { it.second })
+    }
 }

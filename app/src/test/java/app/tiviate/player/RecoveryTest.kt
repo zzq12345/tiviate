@@ -187,6 +187,9 @@ class StreamTypeTest {
         assertEquals(MimeTypes.APPLICATION_MPD, StreamType.mimeFromUrl("https://h/manifest.mpd"))
         assertNull(StreamType.mimeFromUrl("http://h/live/u/p/1.ts"))
         assertNull(StreamType.mimeFromUrl("http://h/stream"))
+        // FLV is named only on the TV build, whose extractor reads it; the phone build is unchanged.
+        assertNull(StreamType.mimeFromUrl("http://h/live/channel.flv"))
+        assertEquals("video/x-flv", StreamType.mimeFromUrl("http://h/live/channel.FLV?token=x", tv = true))
     }
 
     /** Report #234: live links are opened with no length; files keep theirs for seeking. */
@@ -200,6 +203,20 @@ class StreamTypeTest {
         assertFalse(StreamType.lengthIsMadeUp("https://h/films/a.mp4?sig=1"))
         assertFalse(StreamType.lengthIsMadeUp("file:///data/user/0/app.tiviate/files/rec/1.ts"))
         assertFalse(StreamType.lengthIsMadeUp("content://media/external/video/5"))
+    }
+
+    /** A .php resolver names no container; FLV stated in the query or mid-path still counts (TV). */
+    @Test
+    fun flvResolverLinks() {
+        assertNull(StreamType.mimeFromUrl("http://h/fenghuangshow.php?id=fhzw", tv = true))
+        assertEquals("video/x-flv", StreamType.mimeFromUrl("http://h/play.php?id=1&type=flv", tv = true))
+        assertEquals("video/x-flv", StreamType.mimeFromUrl("http://h/live.flv?token=x", tv = true))
+        assertNull(StreamType.mimeFromUrl("http://h/play.php?id=1&type=flv"))
+        assertTrue(StreamType.looksLikeFlv(byteArrayOf('F'.code.toByte(), 'L'.code.toByte(), 'V'.code.toByte(), 1)))
+        assertFalse(StreamType.looksLikeFlv("#EXTM3U".toByteArray()))
+        assertTrue(StreamType.responseIsFlv("video/x-flv; charset=binary", "http://h/play.php?id=1"))
+        assertTrue(StreamType.responseIsFlv("application/octet-stream", "https://cdn/live/0701.flv?tx=1"))
+        assertFalse(StreamType.responseIsFlv("application/vnd.apple.mpegurl", "http://h/index.m3u8"))
     }
 
     @Test
@@ -307,6 +324,26 @@ class FormatFallbackTest {
         assertEquals("http://h/a/42.m3u8?token=x", StreamFallback.otherFormat("http://h/a/42.ts?token=x"))
         assertNull("no known extension", StreamFallback.otherFormat("http://h/play/42"))
         assertNull(StreamFallback.otherFormat("http://h/movie.mp4"))
+    }
+
+    @Test
+    @Test
+    fun httpsLinkToPlainHttpPortRetriesOverHttp() {
+        assertEquals("http://h:8484/live/1.flv?token=x", StreamFallback.plainHttp("https://h:8484/live/1.flv?token=x"))
+        assertNull(StreamFallback.plainHttp("http://h/live/1.flv"))
+        assertTrue(StreamFallback.tlsFailed(RuntimeException(javax.net.ssl.SSLHandshakeException("wrong version"))))
+        assertFalse(StreamFallback.tlsFailed(RuntimeException(java.io.IOException("reset"))))
+    }
+
+    @Test
+    fun exoPlayerLibAgentRetriesPlain() {
+        // Fengshows' FLV dispatcher answers an ExoPlayerLib agent with a download page.
+        assertEquals(
+            "Tiviate/0.9.17-tv (Linux; Android 7.1.2)",
+            StreamFallback.plainAgent("Tiviate/0.9.17-tv (Linux; Android 7.1.2) ExoPlayerLib/1.11.1"),
+        )
+        assertEquals("okhttp/4.12.0", StreamFallback.plainAgent("ExoPlayerLib/1.11.1"))
+        assertNull(StreamFallback.plainAgent("okhttp/4.12.0"))
     }
 
     @Test

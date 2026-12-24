@@ -1,0 +1,205 @@
+package app.tiviate.player
+
+import android.os.Handler
+import android.view.Surface
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.decoder.CryptoConfig
+import androidx.media3.decoder.DecoderException
+import androidx.media3.decoder.DecoderInputBuffer
+import androidx.media3.decoder.DecoderOutputBuffer
+import androidx.media3.decoder.SimpleDecoder
+import androidx.media3.decoder.VideoDecoderOutputBuffer
+import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.RendererCapabilities
+import androidx.media3.exoplayer.video.DecoderVideoRenderer
+import androidx.media3.exoplayer.video.VideoRendererEventListener
+import java.nio.ByteBuffer
+
+/**
+ * AVS+ software fallback via a minimal static FFmpeg built in Actions
+ * (tools/build-avs-ffmpeg.sh: cavs patched for the AVS+ broadcast
+ * profile; DRA audio shares the bridge), statically linked into
+ * libavssoftbridge.so. AVS2/AVS3 software decoding is cancelled (owner,
+ * 2026-12-24): those kinds are hardware-only and this renderer never
+ * claims them. This replaces nothing: Jellyfin's
+ * media3-ffmpeg-decoder is audio-only (its video renderer is a stub), so it
+ * stays for AC3/DTS and this renderer carries AVS pictures the chip cannot.
+ *
+ * Hardware stays first: appended after
+ * the MediaCodec renderer, and claims only when the box registered no
+ * hardware decoder for that kind (the AVS+ canonical label `video/avs` is
+ * also a common vendor hardware spelling, hence the explicit hardware
+ * check) -- or when that decoder failed to open / produced no picture and
+ * the kind was forced to software ([TvAvs.forceSoftware]), in which case
+ * the engine rebuilds with this renderer in front. Builds without the
+ * FFmpeg prefix (local, phone) link stubs, [available] is false, and
+ * nothing is claimed.
+ */
+@OptIn(UnstableApi::class)
+internal object TvAvsSoft {
+
+    val available: Boolean by lazy {
+        runCatching {
+            System.loadLibrary("avssoftbridge")
+            val probe = nativeCreate(0, 1)
+            if (probe != 0L) nativeDelete(probe)
+            probe != 0L
+        }.getOrDefault(false)
+    }
+
+    /** A software decoder for [kind] is actually linked in: AVS+ only. */
+    fun availableFor(kind: TvAvs.Kind): Boolean =
+        available && kind == TvAvs.Kind.AVS_PLUS
+
+    fun kindIndex(kind: TvAvs.Kind): Int {
+        require(kind == TvAvs.Kind.AVS_PLUS) { "no software decoder for ${kind.label}" }
+        return 0
+    }
+
+    @JvmStatic external fun nativeCreate(kind: Int, threads: Int): Long
+    @JvmStatic external fun nativeDecode(handle: Long, data: ByteArray, ptsUs: Long)
+    @JvmStatic external fun nativeFlush(handle: Long)
+    @JvmStatic external fun nativeReset(handle: Long)
+    @JvmStatic external fun nativePeek(handle: Long, meta: IntArray): Long
+    @JvmStatic external fun nativePoll(
+        handle: Long, yPlane: ByteBuffer, uPlane: ByteBuffer, vPlane: ByteBuffer,
+    ): Long
+    @JvmStatic external fun nativeDelete(handle: Long)
+}
+
+@OptIn(UnstableApi::class)
+internal class TvAvsSoftRenderer(
+    allowedJoiningTimeMs: Long,
+    eventHandler: Handler?,
+    eventListener: VideoRendererEventListener?,
+    maxDroppedFramesToNotify: Int,
+    /** "Always software" decoder choice: claim AVS+ even with a hardware decoder. */
+    private val claimAllAvs: Boolean = false,
+) : DecoderVideoRenderer(allowedJoiningTimeMs, eventHandler, eventListener, maxDroppedFramesToNotify) {
+
+    override fun getName(): String = "TvAvsSoftRenderer"
+
+    override fun supportsFormat(format: Format): Int {
+        val kind = TvAvs.kindForFormat(format.label, format.sampleMimeType)
+        return if (TvAvsSoft.available && kind == TvAvs.Kind.AVS_PLUS &&
+            (claimAllAvs || TvAvs.isSoftwareForced(kind) || TvAvs.hardwareMime(kind) == null)
+        ) {
+            RendererCapabilities.create(C.FORMAT_HANDLED)
+        } else {
+            RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE)
+        }
+    }
+
+    override fun createDecoder(
+        format: Format,
+        cryptoConfig: CryptoConfig?,
+    ): TvAvsSoftDecoder {
+        val kind = checkNotNull(TvAvs.kindForFormat(format.label, format.sampleMimeType))
+        return TvAvsSoftDecoder(kind)
+    }
+
+    override fun renderOutputBufferToSurface(outputBuffer: VideoDecoderOutputBuffer, surface: Surface) = Unit
+
+    override fun setDecoderOutputMode(outputMode: Int) = Unit
+
+    override fun canReuseDecoder(
+        decoderName: String,
+        oldFormat: Format,
+        newFormat: Format,
+    ): DecoderReuseEvaluation =
+        DecoderReuseEvaluation(
+            decoderName, oldFormat, newFormat,
+            if (oldFormat.sampleMimeType == newFormat.sampleMimeType) {
+                DecoderReuseEvaluation.REUSE_RESULT_YES_WITHOUT_RECONFIGURATION
+            } else {
+                DecoderReuseEvaluation.REUSE_RESULT_NO
+            },
+            0,
+        )
+}
+
+@OptIn(UnstableApi::class)
+@Suppress("UNCHECKED_CAST")
+internal class TvAvsSoftDecoder(private val kind: TvAvs.Kind) :
+    SimpleDecoder<DecoderInputBuffer, VideoDecoderOutputBuffer, DecoderException>(
+        Array(INPUT_BUFFERS) { DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL) },
+        (arrayOfNulls<VideoDecoderOutputBuffer>(OUTPUT_BUFFERS) as Array<VideoDecoderOutputBuffer>),
+    ), DecoderOutputBuffer.Owner<VideoDecoderOutputBuffer> {
+
+    override fun releaseOutputBuffer(outputBuffer: VideoDecoderOutputBuffer) {
+        super.releaseOutputBuffer(outputBuffer)
+    }
+
+    private var handle: Long = TvAvsSoft.nativeCreate(TvAvsSoft.kindIndex(kind), THREADS)
+    private val meta = IntArray(2)
+
+    init {
+        setInitialInputBufferSize(INITIAL_INPUT_SIZE)
+    }
+
+    override fun getName(): String = "TvAvsSoftDecoder-${kind.label}"
+
+    override fun createInputBuffer(): DecoderInputBuffer =
+        DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
+
+    override fun createOutputBuffer(): VideoDecoderOutputBuffer = VideoDecoderOutputBuffer(this)
+
+    override fun createUnexpectedDecodeException(error: Throwable): DecoderException =
+        DecoderException("${kind.label} software decoder failed", error)
+
+    override fun decode(
+        inputBuffer: DecoderInputBuffer,
+        outputBuffer: VideoDecoderOutputBuffer,
+        reset: Boolean,
+    ): DecoderException? {
+        if (handle == 0L) return DecoderException("FFmpeg AVS decoder unavailable in this build")
+        if (reset) TvAvsSoft.nativeReset(handle)
+        if (inputBuffer.isEndOfStream) {
+            TvAvsSoft.nativeFlush(handle)
+        } else {
+            val data = inputBuffer.data
+            if (data != null && data.hasRemaining()) {
+                val bytes = ByteArray(data.remaining())
+                data.duplicate().get(bytes)
+                TvAvsSoft.nativeDecode(handle, bytes, inputBuffer.timeUs)
+            }
+        }
+        val pts = TvAvsSoft.nativePeek(handle, meta)
+        if (pts < 0) {
+            if (inputBuffer.isEndOfStream) {
+                outputBuffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM)
+            } else {
+                outputBuffer.shouldBeSkipped = true
+            }
+            return null
+        }
+        val width = meta[0]
+        val height = meta[1]
+        outputBuffer.initForYuvFrame(
+            width, height, width, (width + 1) / 2,
+            VideoDecoderOutputBuffer.COLORSPACE_BT709,
+        )
+        val planes = checkNotNull(outputBuffer.yuvPlanes) { "YUV planes not initialized" }
+        val framePts = TvAvsSoft.nativePoll(handle, planes[0], planes[1], planes[2])
+        outputBuffer.timeUs = if (framePts >= 0) framePts else pts
+        return null
+    }
+
+    override fun release() {
+        super.release()
+        if (handle != 0L) {
+            TvAvsSoft.nativeDelete(handle)
+            handle = 0
+        }
+    }
+
+    private companion object {
+        const val INPUT_BUFFERS = 4
+        const val OUTPUT_BUFFERS = 4
+        const val INITIAL_INPUT_SIZE = 1024 * 1024
+        const val THREADS = 2
+    }
+}

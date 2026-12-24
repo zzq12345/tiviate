@@ -231,6 +231,21 @@ class GuideStateTest {
     }
 
     @Test
+    fun wideningToMultiColumnWindowKeepsFocusInView() {
+        val s = state()
+        val row = listOf(p(t10, t10 + hour, "A"), p(t10 + hour, t10 + 2 * hour, "B"), p(t10 + 2 * hour, t10 + 3 * hour, "C"))
+        s.focusRow(0, row)
+        s.moveTime(+1, row); s.moveTime(+1, row) // C, view scrolled ahead at 2-hour window
+        s.setWindowMs(3 * hour)
+        assertEquals(3 * hour, s.windowMs)
+        assertEquals("C", s.focused?.programme?.title)
+        assertTrue(s.focused!!.startMs >= s.viewStartMs && s.focused!!.startMs < s.viewStartMs + s.windowMs)
+        s.setWindowMs(2 * hour)
+        assertEquals(2 * hour, s.windowMs)
+        assertTrue(s.focused!!.startMs >= s.viewStartMs && s.focused!!.startMs < s.viewStartMs + s.windowMs)
+    }
+
+    @Test
     fun pastWindowFollowsTheDaysKept() {
         val now = t10 + 40 * min
         val s = state(now)
