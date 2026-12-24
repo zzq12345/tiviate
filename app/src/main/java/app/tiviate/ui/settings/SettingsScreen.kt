@@ -471,9 +471,12 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
             inSecond = true
         } else {
             app.tiviate.ui.components.TvMenuFocus.lastTag = null
+            // The first level's focus requester sits on the selected section's row, and
+            // `section` can lag `expanded` (preview swaps only move the preview), so sync
+            // it first: Left/Back from the second level's topmost row lands back on the
+            // corresponding first-level item (e.g. General), not a stale one.
+            expanded?.let { section = it; SettingsMemory.section = it }
             inSecond = false
-            // Land back on this section's first-level item, even if focus was in the second
-            // level while the first was already showing (Left from its topmost row included).
             scope.launch { focusSoon(first) }
         }
     }
@@ -549,7 +552,9 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                 },
             ) {
                 SectionList(
-                    selectedSection = section,
+                    // The open section is the corresponding first-level item; `section`
+                    // alone can lag behind preview swaps.
+                    selectedSection = expanded ?: section,
                     first = first,
                     modifier = Modifier.weight(1f),
                     spacing = 0.dp,
