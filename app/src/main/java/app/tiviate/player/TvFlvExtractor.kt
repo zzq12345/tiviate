@@ -102,7 +102,10 @@ internal class TvFlvExtractor(
         val type = tagHeader[0].toInt() and 0x1F
         val size = u24(tagHeader, 1)
         val timestampMs = (u24(tagHeader, 4) or ((tagHeader[7].toInt() and 0xFF) shl 24)).toLong() and 0xFFFF_FFFFL
-        if (size > MAX_TAG_BYTES) return Extractor.RESULT_END_OF_INPUT
+        if (size > MAX_TAG_BYTES) {
+            endTracks()
+            return Extractor.RESULT_END_OF_INPUT
+        }
         val body = ByteArray(size)
         if (size > 0 && !input.readFully(body, 0, size, true)) {
             endTracks()
@@ -125,10 +128,17 @@ internal class TvFlvExtractor(
 
     override fun seek(position: Long, timeUs: Long) {
         started = false
+        // Without this, a seek back to the start (replay, archive restart) never called
+        // endTracks again and preparation hung waiting for the track list.
+        tracksEnded = false
         tagsSeen = 0
         firstTagMs = -1
         lastTagMs = -1
         sampleBaseMs = -1
+        durationUs = C.TIME_UNSET
+        metadataWidth = Format.NO_VALUE
+        metadataHeight = Format.NO_VALUE
+        metadataFrameRate = 0f
         videoFormat = null
         audioFormat = null
         video = null
@@ -556,9 +566,13 @@ internal class TvFlvExtractor(
             }
             else -> data
         }
-        if (videoFormat == null) {
+        // The codec kind changed mid-stream (or no format yet): the old format must not
+        // stay in front of the new codec's samples, or they are fed to the wrong decoder.
+        if (videoFormat?.label != state.kind.label || videoFormat?.sampleMimeType != state.mimeType) {
             if (state.configured || metadataWidth > 0) emitVideoFormat(state)
-            if (videoFormat == null) return // No size yet: drop until the config tag arrives.
+            if (videoFormat?.label != state.kind.label || videoFormat?.sampleMimeType != state.mimeType) {
+                return // No size yet: drop until the config tag arrives.
+            }
         }
         val track = videoTrack ?: return
         val keyframe = frameType == 1 ||

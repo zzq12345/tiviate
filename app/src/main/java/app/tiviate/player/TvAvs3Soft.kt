@@ -97,7 +97,10 @@ internal class TvAvs3SoftDecoder :
         super.releaseOutputBuffer(outputBuffer)
     }
 
-    private var handle: Long = TvAvs3Soft.nativeCreate(THREADS)
+    // Never created: the library is not loaded (available is always false and the
+    // renderer never claims a format), so calling nativeCreate here would throw
+    // UnsatisfiedLinkError if this dead class were ever instantiated.
+    private var handle: Long = 0
     private val meta = IntArray(2)
 
     init {
@@ -132,7 +135,7 @@ internal class TvAvs3SoftDecoder :
             }
         }
         val pts = TvAvs3Soft.nativePeek(handle, meta)
-        if (pts < 0) {
+        if (pts == Long.MIN_VALUE) {
             if (inputBuffer.isEndOfStream) {
                 outputBuffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM)
             } else {
@@ -148,7 +151,7 @@ internal class TvAvs3SoftDecoder :
         )
         val planes = checkNotNull(outputBuffer.yuvPlanes) { "YUV planes not initialized" }
         val framePts = TvAvs3Soft.nativePoll(handle, planes[0], planes[1], planes[2])
-        outputBuffer.timeUs = if (framePts >= 0) framePts else pts
+        outputBuffer.timeUs = if (framePts != Long.MIN_VALUE) framePts else pts
         return null
     }
 

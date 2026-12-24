@@ -47,6 +47,12 @@ internal object TvDra {
         CANONICAL_MIME, "audio/dra", "audio/x-dra", "audio/vnd.dra1", "audio/dra1",
     )
 
+    private val KNOWN_AUDIO_MIMES = setOf(
+        "audio/mp4a-latm", "audio/mpeg", "audio/ac3", "audio/eac3", "audio/eac3-joc",
+        "audio/vnd.dts", "audio/vnd.dts.hd", "audio/opus", "audio/flac", "audio/vorbis",
+        "audio/g711-alaw", "audio/g711-mlaw", "audio/amr-wb", "audio/3gpp", "audio/raw",
+    )
+
     fun isDraMime(mimeType: String?): Boolean {
         val mime = mimeType?.lowercase() ?: return false
         return mime.startsWith("audio/") && "dra" in mime
@@ -122,8 +128,11 @@ internal object TvDra {
         val types = hardware.flatMap { it.second }.distinct()
         (CANDIDATES + types.filter { isDraMime(it) }).distinct()
             .firstOrNull { it in types }?.let { return it }
+        // A component named for DRA that also lists a well-known audio type (AAC, AC-3…)
+        // must not have DRA labelled as that type: the AAC decoder would be fed DRA frames.
+        // Only an unrecognised/private audio spelling is taken as its DRA registration.
         return hardware.firstOrNull { (name, _) -> "dra" in name.lowercase() }
-            ?.second?.firstOrNull { it.startsWith("audio/") }
+            ?.second?.firstOrNull { it.startsWith("audio/") && it !in KNOWN_AUDIO_MIMES }
     }
 
     /** What a DRA frame header says: total frame bytes, sample rate, channels. */

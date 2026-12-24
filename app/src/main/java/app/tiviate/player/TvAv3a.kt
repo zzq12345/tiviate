@@ -45,6 +45,12 @@ internal object TvAv3a {
         "audio/audio-vivid", "audio/audiovivid", "audio/vnd.av3a",
     )
 
+    private val KNOWN_AUDIO_MIMES = setOf(
+        "audio/mp4a-latm", "audio/mpeg", "audio/ac3", "audio/eac3", "audio/eac3-joc",
+        "audio/vnd.dts", "audio/vnd.dts.hd", "audio/opus", "audio/flac", "audio/vorbis",
+        "audio/g711-alaw", "audio/g711-mlaw", "audio/amr-wb", "audio/3gpp", "audio/raw",
+    )
+
     fun isAv3aMime(mimeType: String?): Boolean {
         val mime = mimeType?.lowercase() ?: return false
         return mime.startsWith("audio/") &&
@@ -129,10 +135,12 @@ internal object TvAv3a {
             .firstOrNull { it in types }?.let { return it }
         // A decoder whose component name names AV3A/Audio Vivid but registered a
         // spelling we did not guess: use its own audio type.
+        // As with DRA: never label AV3A with a well-known other audio type the same
+        // component happens to list; only an unrecognised/private spelling counts.
         return hardware.firstOrNull { (name, _) ->
             val n = name.lowercase()
             "av3a" in n || "audiovivid" in n || "audio_vivid" in n
-        }?.second?.firstOrNull { it.startsWith("audio/") }
+        }?.second?.firstOrNull { it.startsWith("audio/") && it !in KNOWN_AUDIO_MIMES }
     }
 }
 

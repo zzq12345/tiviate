@@ -98,7 +98,7 @@ internal class TvAvsSoftRenderer(
         cryptoConfig: CryptoConfig?,
     ): TvAvsSoftDecoder {
         val kind = checkNotNull(TvAvs.kindForFormat(format.label, format.sampleMimeType))
-        return TvAvsSoftDecoder(kind)
+        return TvAvsSoftDecoder(kind, format)
     }
 
     override fun renderOutputBufferToSurface(outputBuffer: VideoDecoderOutputBuffer, surface: Surface) = Unit
@@ -123,7 +123,7 @@ internal class TvAvsSoftRenderer(
 
 @OptIn(UnstableApi::class)
 @Suppress("UNCHECKED_CAST")
-internal class TvAvsSoftDecoder(private val kind: TvAvs.Kind) :
+internal class TvAvsSoftDecoder(private val kind: TvAvs.Kind, format: Format? = null) :
     SimpleDecoder<DecoderInputBuffer, VideoDecoderOutputBuffer, DecoderException>(
         Array(INPUT_BUFFERS) { DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL) },
         (arrayOfNulls<VideoDecoderOutputBuffer>(OUTPUT_BUFFERS) as Array<VideoDecoderOutputBuffer>),
@@ -135,6 +135,13 @@ internal class TvAvsSoftDecoder(private val kind: TvAvs.Kind) :
 
     private var handle: Long = TvAvsSoft.nativeCreate(TvAvsSoft.kindIndex(kind), THREADS)
     private val meta = IntArray(2)
+    // The YUV the bridge hands back is 8-bit 4:2:0 in the stream's own primaries; telling
+    // the GL renderer BT.709 for a BT.2020 (HDR Vivid / UHD AVS+) picture washed it out.
+    private val colorSpace: Int = when (format?.colorInfo?.colorSpace) {
+        C.COLOR_SPACE_BT2020 -> VideoDecoderOutputBuffer.COLORSPACE_BT2020
+        C.COLOR_SPACE_BT601 -> VideoDecoderOutputBuffer.COLORSPACE_BT601
+        else -> VideoDecoderOutputBuffer.COLORSPACE_BT709
+    }
 
     init {
         setInitialInputBufferSize(INITIAL_INPUT_SIZE)
@@ -167,8 +174,12 @@ internal class TvAvsSoftDecoder(private val kind: TvAvs.Kind) :
                 TvAvsSoft.nativeDecode(handle, bytes, inputBuffer.timeUs)
             }
         }
+        // Long.MIN_VALUE is the bridge's "no frame queued" sentinel. A frame's own PTS
+        // may legitimately be negative (pre-roll before the stream clock's zero); treating
+        // any negative PTS as "no frame" left that frame at the head of the native queue
+        // forever -- frozen picture, and every later frame piling up behind it in memory.
         val pts = TvAvsSoft.nativePeek(handle, meta)
-        if (pts < 0) {
+        if (pts == Long.MIN_VALUE || meta[0] <= 0 || meta[1] <= 0) {
             if (inputBuffer.isEndOfStream) {
                 outputBuffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM)
             } else {
@@ -180,11 +191,11 @@ internal class TvAvsSoftDecoder(private val kind: TvAvs.Kind) :
         val height = meta[1]
         outputBuffer.initForYuvFrame(
             width, height, width, (width + 1) / 2,
-            VideoDecoderOutputBuffer.COLORSPACE_BT709,
+            colorSpace,
         )
         val planes = checkNotNull(outputBuffer.yuvPlanes) { "YUV planes not initialized" }
         val framePts = TvAvsSoft.nativePoll(handle, planes[0], planes[1], planes[2])
-        outputBuffer.timeUs = if (framePts >= 0) framePts else pts
+        outputBuffer.timeUs = if (framePts != Long.MIN_VALUE) framePts else pts
         return null
     }
 
