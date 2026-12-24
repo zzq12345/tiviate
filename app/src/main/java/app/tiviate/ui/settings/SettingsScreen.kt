@@ -7,6 +7,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import app.tiviate.data.SyncProgress
 import androidx.compose.material.icons.rounded.Restore
@@ -292,18 +293,39 @@ private fun menuWidthFor(
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val density = androidx.compose.ui.platform.LocalDensity.current
     return remember(labels, fontSize, fontWeight, extra, min, max, density) {
-        val widest = labels.maxOfOrNull { label ->
-            with(density) {
-                measurer.measure(
-                    androidx.compose.ui.text.AnnotatedString(label),
-                    TextStyle(fontSize = fontSize, fontWeight = fontWeight),
-                    maxLines = 1,
-                ).size.width.toDp()
+        // Cached across sections and re-entries too: swapping the preview used to re-measure
+        // every label of the incoming section on the frame the remote rested.
+        val key = MenuWidthKey(labels, fontSize, fontWeight, extra, min, max, density.density, density.fontScale)
+        MenuWidthCache[key] ?: run {
+            val widest = labels.maxOfOrNull { label ->
+                with(density) {
+                    measurer.measure(
+                        androidx.compose.ui.text.AnnotatedString(label),
+                        TextStyle(fontSize = fontSize, fontWeight = fontWeight),
+                        maxLines = 1,
+                    ).size.width.toDp()
+                }
+            } ?: 0.dp
+            (widest + extra).coerceIn(min, max).also { width ->
+                if (MenuWidthCache.size > 64) MenuWidthCache.clear()
+                MenuWidthCache[key] = width
             }
-        } ?: 0.dp
-        (widest + extra).coerceIn(min, max)
+        }
     }
 }
+
+private data class MenuWidthKey(
+    val labels: List<String>,
+    val fontSize: androidx.compose.ui.unit.TextUnit,
+    val fontWeight: FontWeight,
+    val extra: androidx.compose.ui.unit.Dp,
+    val min: androidx.compose.ui.unit.Dp,
+    val max: androidx.compose.ui.unit.Dp,
+    val density: Float,
+    val fontScale: Float,
+)
+
+private val MenuWidthCache = HashMap<MenuWidthKey, androidx.compose.ui.unit.Dp>()
 
 /** The same-level (second-level) item labels of a section, for [menuWidthFor]. */
 private fun sectionMenuLabels(section: Section): List<String> = when (section) {
@@ -371,12 +393,16 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     // the preview on every Up/Down step made the first level stutter. The focus moves at once;
     // the preview follows once the remote rests (~120 ms), skipping sections only passed over.
     // Right/OK still enter the focused section immediately (below).
-    var pendingPreview by remember { mutableStateOf<Section?>(null) }
-    LaunchedEffect(pendingPreview, inSecond) {
-        val target = pendingPreview ?: return@LaunchedEffect
-        if (inSecond || target == expanded) return@LaunchedEffect
-        kotlinx.coroutines.delay(120)
-        if (!inSecond && pendingPreview == target) expanded = target
+    // Not composition state: writing it on every first-level focus step recomposed the
+    // whole two-pane layout (preview column included) per D-pad press. A flow collected
+    // outside composition debounces the preview swap without invalidating anything.
+    val pendingPreview = remember { kotlinx.coroutines.flow.MutableStateFlow<Section?>(null) }
+    LaunchedEffect(Unit) {
+        pendingPreview.collectLatest { target ->
+            if (target == null || inSecond || target == expanded) return@collectLatest
+            kotlinx.coroutines.delay(120)
+            if (!inSecond && pendingPreview.value == target) expanded = target
+        }
     }
     SettingsMemory.jump = false
     val first = remember { FocusRequester() }
@@ -398,8 +424,12 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
             scope.launch { focusSoon(first) }
         }
     }
-    androidx.activity.compose.BackHandler(enabled = expanded != null || pendingPreview != null) {
-        if (inSecond) returnFromSecond() else { pendingPreview = null; expanded = null }
+    androidx.activity.compose.BackHandler(enabled = expanded != null || !inSecond) {
+        when {
+            inSecond -> returnFromSecond()
+            expanded != null || pendingPreview.value != null -> { pendingPreview.value = null; expanded = null }
+            else -> nav.back()
+        }
     }
 
     @Composable
@@ -418,16 +448,18 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
 
     // Frame widths follow the longest label at each level (see menuWidthFor); first + second
     // together never pass ~45% of a 960 dp TV screen (432 dp), however long the labels are.
+    val firstLabels = remember(app.tiviate.ui.I18n.current) { ClassicSections.map { it.label } + t("Settings") }
     val firstWidth = menuWidthFor(
-        ClassicSections.map { it.label } + t("Settings"),
+        firstLabels,
         fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
         extra = 41.dp, min = 92.dp, max = 148.dp,
     )
     val openSection = expanded
     val secondWidth = if (openSection == null) 0.dp else {
         val wide = (openSection == Section.PLAYLISTS || openSection == Section.GUIDE) && inSecond
+        val secondLabels = remember(openSection, app.tiviate.ui.I18n.current) { sectionMenuLabels(openSection) + openSection.label }
         val measured = menuWidthFor(
-            sectionMenuLabels(openSection) + openSection.label,
+            secondLabels,
             fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
             // Panel/row padding + expand icon; the minimum keeps third-level rows (label +
             // switch) comfortable inside the same frame, long rows wrap instead of truncating.
@@ -449,10 +481,10 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                 modifier = Modifier.onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) false
                     else when (e.key) {
-                        Key.DirectionRight -> if (expanded != null || pendingPreview != null) { app.tiviate.ui.components.TvMenuFocus.lastTag = null; pendingPreview?.let { expanded = it }; pendingPreview = null; inSecond = true; true } else false
+                        Key.DirectionRight -> if (expanded != null || pendingPreview.value != null) { app.tiviate.ui.components.TvMenuFocus.lastTag = null; pendingPreview.value?.let { expanded = it; section = it; SettingsMemory.section = it }; pendingPreview.value = null; inSecond = true; true } else false
                         // Left does exactly what Back does at this level: hide the second-level
                         // preview first; with none showing, leave Settings one step.
-                        Key.DirectionLeft -> if (expanded != null || pendingPreview != null) { pendingPreview = null; expanded = null; true }
+                        Key.DirectionLeft -> if (expanded != null || pendingPreview.value != null) { pendingPreview.value = null; expanded = null; true }
                             else if (Tokens.IsTv) { nav.back(); true } else false
                         else -> false
                     }
@@ -467,23 +499,25 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                         // The remote landing on a first-level item shows its second level beside it
                         // (after the short rest above, so passing over a section composes nothing).
                         if (!inSecond) {
-                            section = picked
+                            // No composition state written per focus step (see pendingPreview):
+                            // `section` only moves on enter/pick, so the preview column and
+                            // the first-level list do not recompose while the remote travels.
                             SettingsMemory.section = picked
-                            pendingPreview = picked
+                            pendingPreview.value = picked
                         }
                     },
                     onEnterSection = { picked ->
                         app.tiviate.ui.components.TvMenuFocus.lastTag = null
                         section = picked
                         SettingsMemory.section = picked
-                        pendingPreview = null
+                        pendingPreview.value = null
                         expanded = picked
                         inSecond = true
                     },
                 ) { picked ->
                     section = picked
                     SettingsMemory.section = picked
-                    pendingPreview = null
+                    pendingPreview.value = null
                     expanded = picked
                     inSecond = false
                 }
@@ -1941,8 +1975,9 @@ private fun TvPlaylistsSection(
     androidx.activity.compose.BackHandler(enabled = entered && inSecond) { backToList() }
 
     // Same-level list width from its longest label (playlist names included).
+    val playlistLabels = remember(playlists, app.tiviate.ui.I18n.current) { playlists.map { it.name } + listOf(t("Add another playlist"), t("Options")) }
     val listWidth = menuWidthFor(
-        playlists.map { it.name } + listOf(t("Add another playlist"), t("Options")),
+        playlistLabels,
         fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
         extra = 71.dp, min = 104.dp, max = 172.dp,
     )
@@ -2511,8 +2546,9 @@ private fun TvGuideSection(
     androidx.activity.compose.BackHandler(enabled = entered && inSecond) { backToList() }
 
     // Same-level list width from its longest label (guide source names included).
+    val sourceLabels = remember(sources, app.tiviate.ui.I18n.current) { sources.map { it.name } + listOf(t("Add a guide link"), t("Update guide now"), t("Options")) }
     val listWidth = menuWidthFor(
-        sources.map { it.name } + listOf(t("Add a guide link"), t("Update guide now"), t("Options")),
+        sourceLabels,
         fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
         extra = 71.dp, min = 104.dp, max = 172.dp,
     )

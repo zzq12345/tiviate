@@ -76,12 +76,24 @@ fun FocusSurface(
             contentColor = Tokens.Text,
             focusedContentColor = Tokens.Text,
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = if (app.tiviate.ui.theme.ThemeState.animations && !touch && !Tokens.IsTv) scale else 1f),
-        border = ClickableSurfaceDefaults.border(
+        // TV: the highlight lands instantly. tv-material's default focus animations keep
+        // redrawing for ~300 ms after every D-pad step, which reads as menu lag on the N1
+        // and queues up while holding an arrow. Phones keep the animated focus look.
+        scale = if (Tokens.IsTv) ClickableSurfaceDefaults.scale(
+            focusedScale = 1f,
+            animationSpec = androidx.compose.animation.core.snap(),
+        ) else ClickableSurfaceDefaults.scale(focusedScale = if (app.tiviate.ui.theme.ThemeState.animations && !touch) scale else 1f),
+        border = if (Tokens.IsTv) ClickableSurfaceDefaults.border(
+            focusedBorder = Border(BorderStroke(Tokens.FocusBorder, effectiveBorderColor), shape = shape),
+            animationSpec = androidx.compose.animation.core.snap(),
+        ) else ClickableSurfaceDefaults.border(
             focusedBorder = if (suppressFocusLook) Border.None else Border(BorderStroke(Tokens.FocusBorder, effectiveBorderColor), shape = shape),
         ),
         // No glow: it is drawn as a shadow, which is expensive on low-end TV GPUs. Border + scale read clearly.
-        glow = ClickableSurfaceDefaults.glow(glow = Glow.None, focusedGlow = Glow.None, pressedGlow = Glow.None),
+        glow = if (Tokens.IsTv) ClickableSurfaceDefaults.glow(
+            glow = Glow.None, focusedGlow = Glow.None, pressedGlow = Glow.None,
+            animationSpec = androidx.compose.animation.core.snap(),
+        ) else ClickableSurfaceDefaults.glow(glow = Glow.None, focusedGlow = Glow.None, pressedGlow = Glow.None),
         content = content,
     )
 }

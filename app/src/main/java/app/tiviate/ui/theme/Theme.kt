@@ -59,7 +59,10 @@ fun TiviateTheme(settings: AppSettings = AppSettings(), content: @Composable () 
         // the 960 dp canvas made sofa-sized type look oversized on real TVs. The viewer's own
         // font-size setting still multiplies on top; phones are unchanged.
         LocalDensity provides Density(designDensity, density.fontScale * settings.fontSize.scale * if (Tokens.IsTv) 0.85f else 1f),
-        LocalBringIntoViewSpec provides ComfortableScroll,
+        // TV menus: the focused row is brought into view at once. The default spec animates
+        // that scroll (~300 ms), so every D-pad step in a menu queued another scroll
+        // animation and the remote felt laggy on the N1. Phones keep the animated scroll.
+        LocalBringIntoViewSpec provides if (Tokens.IsTv) InstantComfortableScroll else ComfortableScroll,
     ) {
         MaterialTheme(colorScheme = colors, typography = typography, content = content)
     }
@@ -83,5 +86,13 @@ fun comfortScroll(offset: Float, size: Float, containerSize: Float): Float {
 
 @OptIn(ExperimentalFoundationApi::class)
 private val ComfortableScroll = object : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = comfortScroll(offset, size, containerSize)
+}
+
+/** Same resting place as [ComfortableScroll], reached instantly instead of animated (TV menus). */
+@OptIn(ExperimentalFoundationApi::class)
+private val InstantComfortableScroll = object : BringIntoViewSpec {
+    override val scrollAnimationSpec: androidx.compose.animation.core.AnimationSpec<Float> =
+        androidx.compose.animation.core.snap()
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = comfortScroll(offset, size, containerSize)
 }
