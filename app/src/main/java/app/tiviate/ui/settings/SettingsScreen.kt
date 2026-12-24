@@ -274,6 +274,66 @@ private val LocalSectionAutoFocus = androidx.compose.runtime.compositionLocalOf 
 /** How deep a [Folded] group sits inside another one; nested groups keep their own open state. */
 private val LocalFoldedDepth = androidx.compose.runtime.compositionLocalOf { 0 }
 
+/**
+ * TV menu width from the longest label at the same level: measure every label in its real
+ * type, add the row/panel padding and icons ([extra]), then clamp to [min]..[max]. Short
+ * labels make a narrow frame, long labels a wider one; nothing is truncated to fit a fixed
+ * width. Phones never call this (their settings are full width).
+ */
+@Composable
+private fun menuWidthFor(
+    labels: List<String>,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    fontWeight: FontWeight,
+    extra: androidx.compose.ui.unit.Dp,
+    min: androidx.compose.ui.unit.Dp,
+    max: androidx.compose.ui.unit.Dp,
+): androidx.compose.ui.unit.Dp {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    return remember(labels, fontSize, fontWeight, extra, min, max, density) {
+        val widest = labels.maxOfOrNull { label ->
+            with(density) {
+                measurer.measure(
+                    androidx.compose.ui.text.AnnotatedString(label),
+                    TextStyle(fontSize = fontSize, fontWeight = fontWeight),
+                    maxLines = 1,
+                ).size.width.toDp()
+            }
+        } ?: 0.dp
+        (widest + extra).coerceIn(min, max)
+    }
+}
+
+/** The same-level (second-level) item labels of a section, for [menuWidthFor]. */
+private fun sectionMenuLabels(section: Section): List<String> = when (section) {
+    Section.GENERAL -> listOf(t("When Tiviate starts"), t("Connection"), t("Backup"), t("Language"))
+    Section.PLAYLISTS -> listOf(t("Add another playlist"), t("Update all playlists"), t("Options"))
+    Section.GUIDE -> listOf(t("Add a guide link"), t("Update guide now"), t("Options"))
+    Section.APPEARANCE -> listOf(
+        t("Appearance"), t("Channels"), t("Groups list"), t("TV guide"), t("Screens"),
+        t("Search"), t("Info bar"), t("Bottom menu size"), t("Button hide switches"),
+        t("History / current channel"), t("Panel timeout (seconds)"),
+    )
+    Section.PLAYER -> listOf(
+        t("Player"), t("Decoder"), t("Buffer size"), t("Picture and sound"),
+        t("Live TV and the archive"), t("Films and series"), t("More"), t("For all channels"),
+    )
+    Section.RECORDING -> listOf(t("Recording settings"), t("Downloads"))
+    Section.REMOTE -> listOf(t("Remote control"), t("Bottom menu"), t("Remote buttons"), t("Fixed code"))
+    Section.PARENTAL -> listOf(t("Parental control"))
+    Section.OTHER -> listOf(t("Backup"), t("Recent channels"))
+    Section.ABOUT -> listOf(
+        t("More"), t("About"), t("Updates"), t("Help and feedback"), t("Legal"),
+        t("Profiles"), t("Sports"), t("AI assistant"), t("API keys"), t("Sync between devices"),
+    )
+    Section.AI -> listOf(t("AI assistant"))
+    Section.SPORTS -> listOf(t("Sports"), t("Leagues"), t("Teams you follow"))
+    Section.PROFILES -> listOf(t("Profiles"))
+    Section.API_KEYS -> listOf(t("API keys"))
+    Section.SYNC -> listOf(t("Sync between devices"))
+}
+
 @Composable
 private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     val nav = LocalNavigator.current
@@ -356,6 +416,26 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
         )
     }
 
+    // Frame widths follow the longest label at each level (see menuWidthFor); first + second
+    // together never pass ~45% of a 960 dp TV screen (432 dp), however long the labels are.
+    val firstWidth = menuWidthFor(
+        ClassicSections.map { it.label } + t("Settings"),
+        fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+        extra = 41.dp, min = 92.dp, max = 148.dp,
+    )
+    val openSection = expanded
+    val secondWidth = if (openSection == null) 0.dp else {
+        val wide = (openSection == Section.PLAYLISTS || openSection == Section.GUIDE) && inSecond
+        val measured = menuWidthFor(
+            sectionMenuLabels(openSection) + openSection.label,
+            fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+            // Panel/row padding + expand icon; the minimum keeps third-level rows (label +
+            // switch) comfortable inside the same frame, long rows wrap instead of truncating.
+            extra = 65.dp, min = if (wide) 340.dp else 235.dp, max = if (wide) 405.dp else 320.dp,
+        )
+        if (inSecond) measured else minOf(measured, 432.dp - firstWidth)
+    }
+
     Row(Modifier.fillMaxSize().testTag("settings_screen")) {
         // Left: the picture (or guide behind) stays, full height, like the classic right-panel menu.
         Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -364,7 +444,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
         if (!inSecond) {
             Panel(
                 t("Settings"),
-                if (expanded == null && pendingPreview == null) 185.dp else 120.dp,
+                firstWidth,
                 titleSize = 15.sp,
                 modifier = Modifier.onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) false
@@ -410,7 +490,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
             }
         }
         expanded?.let { open ->
-            Panel(open.label, if ((open == Section.PLAYLISTS || open == Section.GUIDE) && inSecond) 405.dp else 285.dp) {
+            Panel(open.label, secondWidth) {
                 Box(
                     Modifier.weight(1f).fillMaxWidth().padding(horizontal = 2.dp)
                         .then(if (inSecond) Modifier else Modifier.focusProperties { canFocus = false }),
@@ -1860,9 +1940,15 @@ private fun TvPlaylistsSection(
     }
     androidx.activity.compose.BackHandler(enabled = entered && inSecond) { backToList() }
 
+    // Same-level list width from its longest label (playlist names included).
+    val listWidth = menuWidthFor(
+        playlists.map { it.name } + listOf(t("Add another playlist"), t("Options")),
+        fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
+        extra = 71.dp, min = 104.dp, max = 172.dp,
+    )
     Row(Modifier.fillMaxSize()) {
         Column(
-            (if (inSecond) Modifier.width(124.dp) else Modifier.weight(1f))
+            (if (inSecond) Modifier.width(listWidth) else Modifier.weight(1f))
                 .fillMaxHeight()
                 .tvCycleFocus(leftExit)
                 .verticalScroll(rememberScrollState())
@@ -2424,9 +2510,15 @@ private fun TvGuideSection(
     }
     androidx.activity.compose.BackHandler(enabled = entered && inSecond) { backToList() }
 
+    // Same-level list width from its longest label (guide source names included).
+    val listWidth = menuWidthFor(
+        sources.map { it.name } + listOf(t("Add a guide link"), t("Update guide now"), t("Options")),
+        fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
+        extra = 71.dp, min = 104.dp, max = 172.dp,
+    )
     Row(Modifier.fillMaxSize()) {
         Column(
-            (if (inSecond) Modifier.width(124.dp) else Modifier.weight(1f))
+            (if (inSecond) Modifier.width(listWidth) else Modifier.weight(1f))
                 .fillMaxHeight()
                 .tvCycleFocus(leftExit)
                 .verticalScroll(rememberScrollState())
