@@ -440,19 +440,27 @@ fun NavRail(
     expandedContent: (@Composable () -> Unit)? = null,
     /** Lets the expanded submenu hand the focus back to the Movies & Series entry when it collapses. */
     libraryFocusRequester: FocusRequester? = null,
+    /** The viewer's order of the entries and the hidden ones (Settings → Side menu, GitHub #198). */
+    order: List<String> = app.tiviate.data.DEFAULT_MENU_ENTRIES,
+    hidden: Set<String> = emptySet(),
 ) {
     val context = LocalContext.current
+    val movable = buildMap {
+        put("rail_search", RailEntryRow(Icons.Rounded.Search, t("Search"), "rail_search", onSearch))
+        onAssistant?.let { put("rail_assistant", RailEntryRow(Icons.Rounded.AutoAwesome, t("Ask Tiviate"), "rail_assistant", it)) }
+        put("rail_tv", RailEntryRow(Icons.Rounded.LiveTv, "TV", "rail_tv", onTv, selected = here == RailItem.TV))
+        onSports?.let { put("rail_sports", RailEntryRow(Icons.Rounded.SportsSoccer, t("Sports"), "rail_sports", it)) }
+        onRadar?.let { put("rail_radar", RailEntryRow(Icons.Rounded.Radar, t("Radar"), "rail_radar", it)) }
+        onLibrary?.let { put("rail_library", RailEntryRow(Icons.Rounded.Movie, t("Movies & Series"), "rail_library", it, selected = here == RailItem.LIBRARY)) }
+        put("rail_recordings", RailEntryRow(Icons.Rounded.FiberManualRecord, t("Recordings"), "rail_recordings", onRecordings))
+    }
+    // TV and the screen the menu is on never hide: the menu would lose its way back.
+    val kept = setOf("rail_tv", if (here == RailItem.LIBRARY) "rail_library" else "rail_tv")
     val top = buildList {
         // TV: Settings is the first menu entry, at the very top.
         if (Tokens.IsTv) add(RailEntryRow(Icons.Rounded.Settings, t("Settings"), "rail_settings", onSettings))
         onPlaylists?.let { add(RailEntryRow(Icons.Rounded.PlaylistPlay, playlistName ?: t("Playlists"), "rail_playlists", it)) }
-        add(RailEntryRow(Icons.Rounded.Search, t("Search"), "rail_search", onSearch))
-        onAssistant?.let { add(RailEntryRow(Icons.Rounded.AutoAwesome, t("Ask Tiviate"), "rail_assistant", it)) }
-        add(RailEntryRow(Icons.Rounded.LiveTv, "TV", "rail_tv", onTv, selected = here == RailItem.TV))
-        onSports?.let { add(RailEntryRow(Icons.Rounded.SportsSoccer, t("Sports"), "rail_sports", it)) }
-        onRadar?.let { add(RailEntryRow(Icons.Rounded.Radar, t("Radar"), "rail_radar", it)) }
-        onLibrary?.let { add(RailEntryRow(Icons.Rounded.Movie, t("Movies & Series"), "rail_library", it, selected = here == RailItem.LIBRARY)) }
-        add(RailEntryRow(Icons.Rounded.FiberManualRecord, t("Recordings"), "rail_recordings", onRecordings))
+        order.filter { it in kept || it !in hidden }.mapNotNullTo(this) { movable[it] }
     }
     val bottom = buildList {
         profileName?.let { add(RailEntryRow(Icons.Rounded.Person, it, "rail_profile", onProfile)) }
@@ -552,17 +560,21 @@ fun TvGuideLeftMenu(
     onSettings: () -> Unit,
     onRight: () -> Unit,
     onLeft: () -> Unit = {},
+    /** Settings → Side menu (GitHub #198): the viewer's order/hidden entries; TV and Settings always show. */
+    order: List<String> = app.tiviate.data.DEFAULT_MENU_ENTRIES,
+    hidden: Set<String> = emptySet(),
     initialIndex: Int = 1,
     onFocusedIndex: (Int) -> Unit = {},
 ) {
-    val entries = listOf(
-        Triple(Icons.Rounded.Search, t("Search"), "guide_menu_search") to onSearch,
-        Triple(Icons.Rounded.LiveTv, "TV", "guide_menu_tv") to onTv,
-        Triple(Icons.Rounded.FiberManualRecord, t("Recordings"), "guide_menu_recordings") to onRecordings,
-        Triple(Icons.Rounded.Bookmark, t("My list"), "guide_menu_my_list") to onMyList,
-        Triple(Icons.Rounded.Settings, t("Settings"), "guide_menu_settings") to onSettings,
+    val movable = mapOf(
+        "rail_search" to (Triple(Icons.Rounded.Search, t("Search"), "guide_menu_search") to onSearch),
+        "rail_tv" to (Triple(Icons.Rounded.LiveTv, "TV", "guide_menu_tv") to onTv),
+        "rail_recordings" to (Triple(Icons.Rounded.FiberManualRecord, t("Recordings"), "guide_menu_recordings") to onRecordings),
+        "rail_library" to (Triple(Icons.Rounded.Bookmark, t("My list"), "guide_menu_my_list") to onMyList),
     )
-    val focus = remember { entries.map { FocusRequester() } }
+    val entries = order.filter { it == "rail_tv" || it !in hidden }.mapNotNull { movable[it] } +
+        listOf(Triple(Icons.Rounded.Settings, t("Settings"), "guide_menu_settings") to onSettings)
+    val focus = remember(entries.map { it.first.third }) { entries.map { FocusRequester() } }
     // Land on the item last operated on (TV on a fresh open, Settings after returning from it).
     LaunchedEffect(active) { if (active) focusSoon(focus[initialIndex.coerceIn(0, focus.lastIndex)]) }
     Column(
@@ -588,7 +600,7 @@ fun TvGuideLeftMenu(
         entries.forEachIndexed { i, (entry, onClick) ->
             val (icon, label, tag) = entry
             var focused by remember { androidx.compose.runtime.mutableStateOf(false) }
-            val isTv = i == 1
+            val isTv = entry.third == "guide_menu_tv"
             FocusSurface(
                 onClick = onClick,
                 modifier = Modifier.fillMaxWidth().focusRequester(focus[i])
