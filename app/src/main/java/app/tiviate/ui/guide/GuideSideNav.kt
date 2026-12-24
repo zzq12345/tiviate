@@ -551,6 +551,9 @@ fun TvGuideLeftMenu(
     onMyList: () -> Unit,
     onSettings: () -> Unit,
     onRight: () -> Unit,
+    onLeft: () -> Unit = {},
+    initialIndex: Int = 1,
+    onFocusedIndex: (Int) -> Unit = {},
 ) {
     val entries = listOf(
         Triple(Icons.Rounded.Search, t("Search"), "guide_menu_search") to onSearch,
@@ -560,7 +563,8 @@ fun TvGuideLeftMenu(
         Triple(Icons.Rounded.Settings, t("Settings"), "guide_menu_settings") to onSettings,
     )
     val focus = remember { entries.map { FocusRequester() } }
-    LaunchedEffect(active) { if (active) focusSoon(focus[1]) } // TV, as in the screenshot
+    // Land on the item last operated on (TV on a fresh open, Settings after returning from it).
+    LaunchedEffect(active) { if (active) focusSoon(focus[initialIndex.coerceIn(0, focus.lastIndex)]) }
     Column(
         Modifier.fillMaxWidth().fillMaxHeight().padding(12.dp)
             .background(Color(0xFF24262B), RoundedCornerShape(18.dp))
@@ -569,7 +573,8 @@ fun TvGuideLeftMenu(
                 if (!active || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (e.key) {
                     Key.DirectionRight -> { onRight(); true }
-                    Key.DirectionLeft -> true // far left already: stay in the menu
+                    // Left does exactly what Back does in this menu: one step back to the groups.
+                    Key.DirectionLeft -> { onLeft(); true }
                     else -> false
                 }
             }
@@ -594,7 +599,7 @@ fun TvGuideLeftMenu(
                         left = FocusRequester.Cancel
                         right = FocusRequester.Cancel
                     }
-                    .onFocusChanged { focused = it.isFocused }
+                    .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocusedIndex(i) }
                     .testTag(tag),
                 container = if (isTv) Color.White.copy(alpha = 0.16f) else Color.Transparent,
                 focusedContainer = Color.White,

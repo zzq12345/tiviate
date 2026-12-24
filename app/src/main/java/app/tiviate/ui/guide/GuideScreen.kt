@@ -121,7 +121,11 @@ private fun GuideScreenBody() {
     val backToVideo = remember { GuideLaunch.fromVideo }
     LaunchedEffect(Unit) { GuideLaunch.fromVideo = false }
     // Back from Movies & Series (opened from the menu) comes back to the menu, on Movies & Series (a viewer's email).
-    var side by remember { mutableStateOf(if (GuideLaunch.menuOnLibrary && !Tokens.IsTv) SideNav.RAIL else SideNav.GRID) }
+    var side by remember { mutableStateOf(when {
+        Tokens.IsTv && GuideMemory.restore -> GuideMemory.side
+        GuideLaunch.menuOnLibrary && !Tokens.IsTv -> SideNav.RAIL
+        else -> SideNav.GRID
+    }) }
     var railStart by remember { mutableStateOf(if (GuideLaunch.menuOnLibrary) RailItem.LIBRARY else RailItem.TV) }
     LaunchedEffect(Unit) { GuideLaunch.menuOnLibrary = false }
     LaunchedEffect(side) { if (side == SideNav.GRID) railStart = RailItem.TV }
@@ -144,9 +148,9 @@ private fun GuideScreenBody() {
     // Phone: "This channel" is a tab above the guide. TV has no such tab (owner 24 Dec):
     // OK on a channel in the multi-column guide opens that channel (preview + EPG), Back returns.
     var tabsFocused by remember { mutableStateOf(false) }
-    var listView by remember { mutableStateOf(false) }
-    var listChannel by remember { mutableStateOf<app.tiviate.data.db.ChannelEntity?>(null) }
-    var listIndex by remember { mutableIntStateOf(-1) }
+    var listView by remember { mutableStateOf(Tokens.IsTv && GuideMemory.restore && GuideMemory.listView) }
+    var listChannel by remember { mutableStateOf(if (Tokens.IsTv && GuideMemory.restore) GuideMemory.listChannel else null) }
+    var listIndex by remember { mutableIntStateOf(if (Tokens.IsTv && GuideMemory.restore) GuideMemory.listIndex else -1) }
     // The programme OK was pressed on in the grid, selected once This channel's list loads.
     var listStartMs by remember { mutableStateOf<Long?>(null) }
     var archiveStart by remember { mutableStateOf(false) }
@@ -167,6 +171,20 @@ private fun GuideScreenBody() {
     // Bumped when a sheet/dialog over the groups column closes, so its focus comes back (the grid's does below).
     var groupRefocus by remember { mutableIntStateOf(0) }
     var browsing by remember { mutableStateOf<Category?>(null) }
+    // Keep the last operation synced; leaving for a pushed screen arms the restore above,
+    // leaving for the video (guide no longer on the stack) clears it.
+    if (Tokens.IsTv) {
+        androidx.compose.runtime.SideEffect {
+            GuideMemory.side = side
+            GuideMemory.listView = listView
+            GuideMemory.listChannel = listChannel
+            GuideMemory.listIndex = listIndex
+            GuideMemory.row = state.row
+        }
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            onDispose { GuideMemory.restore = nav.entries.contains(Screen.Guide) }
+        }
+    }
     // TV groups list defaults hide All/Favorites/Recent: opening on a remembered one of
     // those (now hidden) lands on the first group that is shown instead. Once per open,
     // so My List can still open Favorites explicitly while its group is hidden.
@@ -245,12 +263,12 @@ private fun GuideScreenBody() {
     // Open on the playing channel with the programme on air focused.
     LaunchedEffect(ready, items.itemCount, category) {
         if (!ready || items.itemCount == 0 || initialised) return@LaunchedEffect
-        val row = vm.initialRow.coerceIn(0, items.itemCount - 1)
+        val row = (if (Tokens.IsTv && GuideMemory.restore) GuideMemory.row else vm.initialRow).coerceIn(0, items.itemCount - 1)
         state.focusRow(row, rowProgrammes(row))
         listState.scrollToItem((row - 2).coerceAtLeast(0))
         initialised = true
         tick++
-        if (side == SideNav.GRID) focusSoon(gridFocus) // while browsing groups the focus stays there
+        if (side == SideNav.GRID) focusSoon(gridFocus) // also This channel: its keys arrive here // while browsing groups the focus stays there
     }
 
     // Load programmes for the rows on screen and the window being shown. Keyed on the rows' guide
@@ -621,16 +639,20 @@ private fun GuideScreenBody() {
       Column(Modifier.width(200.dp).fillMaxHeight().background(Tokens.PanelSlate)) {
         TvGuideLeftMenu(
             active = true,
-            onSearch = { side = SideNav.GRID; nav.push(Screen.Search) },
+            // Pushing a screen keeps this level as the last operation: Back from there
+            // returns to this menu item, the next Back/Left steps to the groups.
+            onSearch = { nav.push(Screen.Search) },
             onTv = { commitBrowse(); side = SideNav.GRID },
-            onRecordings = { side = SideNav.GRID; nav.push(Screen.Recordings) },
+            onRecordings = { nav.push(Screen.Recordings) },
             onMyList = {
-                side = SideNav.GRID
                 if (libraryCount > 0 && !kids) { GuideLaunch.menuOnLibrary = true; nav.push(Screen.Library) }
-                else { browsing = null; vm.selectCategory(app.tiviate.data.Category.Favorites); state.focusRow(0, emptyList()); scope.launch { listState.scrollToItem(0) }; tick++ }
+                else { side = SideNav.GRID; browsing = null; vm.selectCategory(app.tiviate.data.Category.Favorites); state.focusRow(0, emptyList()); scope.launch { listState.scrollToItem(0) }; tick++ }
             },
-            onSettings = { side = SideNav.GRID; nav.push(Screen.Settings) },
+            onSettings = { nav.push(Screen.Settings) },
             onRight = { side = SideNav.GROUPS },
+            onLeft = { side = SideNav.GROUPS },
+            initialIndex = GuideMemory.railIndex,
+            onFocusedIndex = { GuideMemory.railIndex = it },
         )
       }
     }
@@ -1145,6 +1167,23 @@ internal fun ProgrammeDetailsDialog(p: app.tiviate.data.db.ProgrammeEntity?, sta
 }
 
 /** A one-shot request from the player: open the guide on this channel's archive ("This channel", what aired last). */
+/**
+ * TV: where the remote was when the guide was left for a pushed screen (Settings, Search,
+ * Recordings, My list…). Back from there returns to that exact place — the menu level, This
+ * channel or the grid row — and only the next Back (or Left in a menu, which does the same)
+ * steps up a level. Leaving the guide for the video clears it, so opening the guide afresh
+ * starts on the playing channel as before.
+ */
+private object GuideMemory {
+    var restore = false
+    var side: SideNav = SideNav.GRID
+    var railIndex = 1
+    var listView = false
+    var listChannel: app.tiviate.data.db.ChannelEntity? = null
+    var listIndex = -1
+    var row = 0
+}
+
 object GuideLaunch {
     var archiveOf: String? = null
     /** The guide was opened from the playing video (not by backing out of it): Back returns there. */
