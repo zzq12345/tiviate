@@ -135,7 +135,7 @@ fun OptionsPanel(
     source: String? = null,
     /** TV master switch (Settings → Remote control): off hides the bottom menu row, info and seek bar stay. */
     showBottomMenu: Boolean = true,
-    /** TV bottom menu scale (Settings → Appearance): 100% is twice the old compact size, 50% is that size. */
+    /** TV bottom menu scale (Settings → Appearance): 100% is 1.5× the old compact size. */
     bottomMenuScalePercent: Int = 100,
     /** TV info box (short OK): focus starts on the one bottom row; Left/Right select in it and
      *  Up/Down stay there (no channel change) until the box closes. */
@@ -311,10 +311,20 @@ fun OptionsPanel(
                 Modifier.fillMaxWidth().padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // Bottom menu scale (Settings → Appearance): 100% is twice the old compact
-                // size, 50% is that old size. Icon, text and button width scale with it.
-                val menuScale = bottomMenuScalePercent.coerceIn(50, 100) / 100f * 2f
-                val menuRowHeight = (panelMaxHeight * 0.10f).coerceIn(44.dp, 58.dp) * menuScale
+                // Bottom menu scale (Settings → Appearance): 100% is now 75% of the former
+                // doubled size (1.5× the old compact size); the setting still steps 50–100%.
+                // If every visible button would not fit the screen width at that size, the
+                // whole row shrinks proportionally so no button is cut off at the edge.
+                val menuScale = bottomMenuScalePercent.coerceIn(50, 100) / 100f * 1.5f
+                val menuGap = 4.dp * menuScale
+                val desiredButtonWidth = 112.dp * menuScale
+                val availableRowWidth = maxWidth - Tokens.SafeMargin * 2 - 4.dp
+                val fitButtonWidth = if (bottomOptions.isEmpty()) desiredButtonWidth else
+                    (availableRowWidth - menuGap * (bottomOptions.size - 1)) / bottomOptions.size
+                val buttonWidth = minOf(desiredButtonWidth, fitButtonWidth).coerceAtLeast(48.dp)
+                val fitScale = (buttonWidth / desiredButtonWidth).coerceIn(0.55f, 1f)
+                val contentScale = menuScale * fitScale
+                val menuRowHeight = (panelMaxHeight * 0.10f).coerceIn(44.dp, 58.dp) * contentScale
                 channel?.let { ChannelInfo(it, info, playback, showNumber, now, source = source, catchup = catchup, number = number) }
                 Box(
                     Modifier.focusRequester(seekFocus).focusGroup()
@@ -324,7 +334,7 @@ fun OptionsPanel(
                 // are switched on than fit. A compact icon and label, focused in a circle.
                 if (showBottomMenu) LazyRow(
                     state = bottomState,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp * menuScale),
+                    horizontalArrangement = Arrangement.spacedBy(menuGap),
                     contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
                     modifier = Modifier.fillMaxWidth().testTag("options_bottom_row"),
                 ) {
@@ -335,7 +345,7 @@ fun OptionsPanel(
                             modifier = (if (o.tag == focusTag || (bottomOptions.none { it.tag == focusTag } && i == 0)) Modifier.focusRequester(focus) else Modifier)
                                 .focusRequester(cardFocus.getValue(o.tag))
                                 .onFocusChanged { if (it.isFocused) { focusedCard = i; focusedTag = o.tag; bottomIndex = i; zone = 0 } }
-                                .width(112.dp * menuScale).height(menuRowHeight).testTag(o.tag),
+                                .width(buttonWidth).height(menuRowHeight).testTag(o.tag),
                             container = Color.Transparent,
                             focusedContainer = Color.Transparent,
                             focusedBorderColor = Color.Transparent,
@@ -347,7 +357,7 @@ fun OptionsPanel(
                                 label = tvBottomLabel(o),
                                 focused = focused,
                                 compact = false,
-                                scale = menuScale,
+                                scale = contentScale,
                             )
                         }
                     }
@@ -427,9 +437,9 @@ fun OptionsPanel(
     }
 }
 
-/** Compact TV menu item: icon beside one label line. [scale] 2 = the 100% size, 1 = the old compact size. */
+/** Compact TV menu item: icon beside one label line. [scale] 1.5 = the 100% size, 1 = the old compact size. */
 @Composable
-private fun TvCompactOptionContent(icon: ImageVector, label: String, focused: Boolean, compact: Boolean, scale: Float = 2f) {
+private fun TvCompactOptionContent(icon: ImageVector, label: String, focused: Boolean, compact: Boolean, scale: Float = 1.5f) {
     Row(
         Modifier.fillMaxSize().padding(horizontal = 3.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
