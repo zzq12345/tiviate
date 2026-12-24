@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.SettingsInputAntenna
@@ -143,6 +144,7 @@ fun WelcomeScreen() {
             // TV start screen: centred list-plus mark, title, note, and the two pill buttons side by side.
             // "Add playlist" expands its source types below; "Settings" opens Settings.
             var expanded by remember { mutableStateOf(false) }
+            var addFocused by remember { mutableStateOf(false) }
             Box(
                 Modifier.fillMaxSize().background(Color(0xFF101114)),
                 contentAlignment = Alignment.Center,
@@ -152,7 +154,13 @@ fun WelcomeScreen() {
                         .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(104.dp))
+                    // The big mark lights up with the "Add playlist" button: accent while it holds the focus.
+                    Icon(
+                        Icons.Rounded.PlaylistAdd,
+                        contentDescription = null,
+                        tint = if (addFocused) Tokens.SwitchBlue else Color(0xFFC9CCD1),
+                        modifier = Modifier.size(if (addFocused) 112.dp else 104.dp),
+                    )
                     Text(
                         t("Start by adding your playlist"),
                         Modifier.padding(top = 28.dp),
@@ -168,8 +176,8 @@ fun WelcomeScreen() {
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        PillButton(t("Add playlist"), Modifier.focusRequester(first).testTag("welcome_sources_menu")) { expanded = !expanded }
-                        PillButton(t("Settings"), Modifier.testTag("welcome_settings")) { nav.push(Screen.Settings) }
+                        PillButton(t("Add playlist"), Icons.Rounded.PlaylistAdd, Modifier.focusRequester(first).testTag("welcome_sources_menu"), onFocused = { addFocused = it }) { expanded = !expanded }
+                        PillButton(t("Settings"), Icons.Rounded.Settings, Modifier.testTag("welcome_settings")) { nav.push(Screen.Settings) }
                     }
                     if (expanded) {
                         Column(Modifier.fillMaxWidth().widthIn(max = 480.dp).padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -248,44 +256,58 @@ private fun SourceCard(icon: ImageVector, title: String, subtitle: String, modif
     }
 }
 
-/** One of the two TV welcome pill buttons: dark grey, white with black text when focused. */
+/**
+ * One of the two TV welcome pill buttons: grey with white icon and text, and clearly lit when
+ * focused — white fill, black icon and text. The fill follows [focused] directly instead of
+ * relying on the surface's focused colour, which touch input mode suppresses (that left black
+ * text on the grey pill, looking switched off).
+ */
 @Composable
-private fun PillButton(title: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun PillButton(title: String, icon: ImageVector, modifier: Modifier = Modifier, onFocused: (Boolean) -> Unit = {}, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
+    val content = if (focused) Color.Black else Color.White
     FocusSurface(
         onClick = onClick,
-        modifier = modifier.onFocusChanged { focused = it.isFocused },
+        modifier = modifier.onFocusChanged { focused = it.isFocused; onFocused(it.isFocused) },
         shape = CircleShape,
-        container = Color(0xFF2A2C30),
+        container = if (focused) Color.White else Color(0xFF2A2C30),
         focusedContainer = Color.White,
         focusedBorderColor = Color.White,
         scale = 1f,
     ) {
-        Text(
-            title,
-            Modifier.padding(horizontal = 30.dp, vertical = 14.dp),
-            style = TextStyle(color = if (focused) Color.Black else Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium),
-            maxLines = 1,
-        )
+        Row(
+            Modifier.padding(horizontal = 28.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(22.dp))
+            Text(
+                title,
+                style = TextStyle(color = content, fontSize = 16.sp, fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium),
+                maxLines = 1,
+            )
+        }
     }
 }
 
 /** One hidden sub-menu row under the TV welcome top menu: simple slate list row. */
 @Composable
 private fun SourceRow(icon: ImageVector, title: String, subtitle: String, tag: String? = null, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
     FocusSurface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.then(if (tag != null) Modifier.testTag(tag) else Modifier),
         shape = Tokens.RowShape,
-        container = Color(0xFF24262B),
-        focusedContainer = Color(0xFF3A3D42),
+        container = if (focused) Color.White else Color(0xFF24262B),
+        focusedContainer = Color.White,
+        focusedBorderColor = Color.White,
         scale = 1f,
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = Tokens.SwitchBlue, modifier = Modifier.size(28.dp))
+            Icon(icon, contentDescription = null, tint = if (focused) Color.Black else Tokens.SwitchBlue, modifier = Modifier.size(28.dp))
             Column(Modifier.padding(start = 20.dp)) {
-                Text(title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Bold))
-                Text(subtitle, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                Text(title, style = TextStyle(color = if (focused) Color.Black else Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Bold))
+                Text(subtitle, style = TextStyle(color = if (focused) Color(0xFF44474D) else Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
             }
         }
     }
