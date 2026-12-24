@@ -490,4 +490,29 @@ class EpgSyncerTest {
         assertEquals(h.now + hour, h.db.epg().programmesFor(listOf(news), 0, Long.MAX_VALUE).single().startMs)
         assertEquals(h.now, h.db.epg().programmesFor(listOf(sport), 0, Long.MAX_VALUE).single().startMs)
     }
+
+    /** Three guide downloads at once (never more), and one source failing doesn't stop the others. */
+    @Test
+    fun guideDownloadsRunThreeAtATimeAndFailuresAreIsolated() = runBlocking {
+        val id = setUpPlaylist()
+        val active = java.util.concurrent.atomic.AtomicInteger(0)
+        val peak = java.util.concurrent.atomic.AtomicInteger(0)
+        for (n in 1..4) {
+            h.routes["/guide$n.xml.gz"] = {
+                val nowActive = active.incrementAndGet()
+                peak.updateAndGet { maxOf(it, nowActive) }
+                Thread.sleep(400)
+                active.decrementAndGet()
+                if (n == 4) text("gone", 404) else gzipOctet(epg("Guide$n"))
+            }
+            h.db.epg().insertSource(EpgSourceEntity(url = h.url("/guide$n.xml.gz"), name = "G$n", origin = EpgOrigin.MANUAL, priority = n))
+        }
+        // The playlist's own guide answers at once; the four added ones queue behind the three slots.
+        h.routes["/epg.xml.gz"] = { gzipOctet(epg("Own")) }
+        val result = h.epgSyncer().syncForPlaylist(id)
+        assertTrue("peak concurrency was ${peak.get()}", peak.get() in 2..3)
+        assertEquals("four sources loaded, the 404 one failed alone", 4, result.okSources)
+        assertEquals(1, result.failedSources)
+        assertTrue(result.programmes > 0)
+    }
 }

@@ -8,6 +8,7 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import coil3.svg.SvgDecoder
+import kotlinx.coroutines.asCoroutineDispatcher
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -27,6 +28,19 @@ fun imageHttpClient(http: OkHttpClient): OkHttpClient = http.newBuilder()
     .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", IMAGE_USER_AGENT).build()) }
     .build()
 
+/**
+ * TV logo fetch/decode: two background-priority threads of their own (not the sync threads, so a
+ * guide parse never queues logos and logos never queue a parse).
+ */
+private val tvImageDispatcher by lazy {
+    java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
+        Thread({
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+            r.run()
+        }, "tiviate-images").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+}
+
 fun buildImageLoader(context: Context, http: OkHttpClient): ImageLoader {
     val imageHttp = imageHttpClient(http)
     return ImageLoader.Builder(context)
@@ -34,7 +48,20 @@ fun buildImageLoader(context: Context, http: OkHttpClient): ImageLoader {
             add(OkHttpNetworkFetcherFactory(callFactory = { imageHttp }))
             add(SvgDecoder.Factory())
         }
-        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+        // TV (low-end boxes): logos fetch/decode two at a time at background priority, so a fast
+        // scroll's worth of logo decodes never competes with focus movement; a smaller memory
+        // cache leaves RAM for the guide. Phones keep Coil's defaults.
+        .apply {
+            if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") {
+                fetcherDispatcher(tvImageDispatcher)
+                decoderDispatcher(tvImageDispatcher)
+            }
+        }
+        .memoryCache {
+            MemoryCache.Builder()
+                .maxSizePercent(context, if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") 0.15 else 0.25)
+                .build()
+        }
         .diskCache {
             DiskCache.Builder()
                 .directory(context.cacheDir.resolve("images").toOkioPath())

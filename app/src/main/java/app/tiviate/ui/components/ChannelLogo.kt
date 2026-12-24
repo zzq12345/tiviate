@@ -229,8 +229,9 @@ suspend fun prefetchLogos(context: android.content.Context, channels: List<Chann
         val disk = loader.diskCache
         val missing = logosToFetch(channels) { url -> disk?.openSnapshot(url)?.use { true } ?: false }
         if (missing.isEmpty()) return@withContext
-        kotlinx.coroutines.delay(5_000)
-        for (batch in missing.chunked(4)) {
+        // TV: later and two at a time — prefetching must never compete with the remote.
+        kotlinx.coroutines.delay(if (Tokens.IsTv) 10_000 else 5_000)
+        for (batch in missing.chunked(if (Tokens.IsTv) 2 else 4)) {
             batch.map { url ->
                 async {
                     val ok = loader.execute(
