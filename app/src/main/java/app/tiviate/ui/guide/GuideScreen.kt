@@ -1082,7 +1082,7 @@ internal fun dayLabel(ms: Long, now: Long): String = when {
     DateUtils.isToday(ms) -> t("Today")
     DateUtils.isToday(ms - DateUtils.DAY_IN_MILLIS) -> t("Tomorrow")
     DateUtils.isToday(ms + DateUtils.DAY_IN_MILLIS) -> t("Yesterday")
-    else -> java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date(ms))
+    else -> java.text.SimpleDateFormat("EEE d MMM", app.tiviate.ui.I18n.locale).format(java.util.Date(ms))
 }
 
 @Composable

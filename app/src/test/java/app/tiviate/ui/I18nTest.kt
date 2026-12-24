@@ -51,6 +51,28 @@ class I18nTest {
         }
     }
 
+    /** Traditional Chinese is offered, loads, and a Taiwan/Hong Kong device gets it by itself. */
+    @Test
+    fun traditionalChineseIsOfferedAndLoads() {
+        assertTrue(I18n.LANGUAGES.any { it.first == "zh-Hant" && it.second == "繁體中文" })
+        assertEquals("zh-Hant", I18n.tagFor(Locale.TAIWAN))
+        assertEquals("zh-Hant", I18n.tagFor(Locale("zh", "HK")))
+        assertEquals("zh-Hant", I18n.tagFor(Locale.forLanguageTag("zh-Hant")))
+        assertEquals("zh", I18n.tagFor(Locale.SIMPLIFIED_CHINESE))
+        assertEquals("zh", I18n.tagFor(Locale("zh")))
+        I18n.use(context, "zh-Hant")
+        assertEquals("設定", t("Settings"))
+        assertEquals("一般", t("General"))
+        assertEquals("播放清單", t("Playlists"))
+        assertEquals("新增其他播放清單", t("Add another playlist"))
+        assertEquals("無節目資訊", t("No programme information"))
+        assertEquals("錄影", t("Recording settings"))
+        assertEquals("音軌", t("Audio track"))
+        I18n.use(context, "zh-TW")
+        assertEquals("zh-Hant", I18n.current)
+        assertEquals("設定", t("Settings"))
+    }
+
     @Test
     fun europeanPortugueseIsOfferedAndLoads() {
         assertTrue(I18n.LANGUAGES.any { it.first == "pt-PT" })

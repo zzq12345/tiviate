@@ -77,8 +77,10 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
             "You translate TV subtitles into $language. Reply with only the translation of the text the user sends, keeping its line breaks, " +
                 "with no notes, quotes or explanations. If it is already in $language, reply with it unchanged."
 
-        /** "pt-BR" → "Portuguese (Brazil)", "de" → "German". */
+        /** "pt-BR" → "Portuguese (Brazil)", "de" → "German", "zh-Hant" → "Traditional Chinese". */
         internal fun languageName(tag: String): String {
+            if (tag == "zh-Hant") return "Traditional Chinese"
+            if (tag == "zh") return "Simplified Chinese"
             val l = Locale.forLanguageTag(tag)
             val name = l.getDisplayLanguage(Locale.ENGLISH).ifBlank { tag }
             return if (l.country.isNotEmpty()) "$name (${l.getDisplayCountry(Locale.ENGLISH)})" else name
