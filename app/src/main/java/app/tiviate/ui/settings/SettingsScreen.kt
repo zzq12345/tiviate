@@ -285,13 +285,13 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     }
 
     @Composable
-    fun Panel(title: String, width: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    fun Panel(title: String, width: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, titleSize: androidx.compose.ui.unit.TextUnit = 22.sp, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
         Column(
             modifier.width(width).fillMaxHeight().padding(start = 8.dp, top = 14.dp, end = 14.dp, bottom = 14.dp)
                 .background(Color(0xFF24262B), RoundedCornerShape(24.dp)).padding(vertical = 10.dp),
             content = {
                 Box(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp)) {
-                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 22.sp, fontWeight = FontWeight.Bold))
+                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = titleSize, fontWeight = FontWeight.Bold))
                 }
                 content()
             },
@@ -307,7 +307,8 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
             Panel(
                 t("Settings"),
                 if (expanded == null) Tokens.TvPanelWidth else 240.dp,
-                Modifier.onPreviewKeyEvent { e ->
+                titleSize = 24.sp,
+                modifier = Modifier.onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) false
                     else when (e.key) {
                         Key.DirectionRight -> if (expanded != null) { inSecond = true; true } else false
@@ -351,6 +352,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                 ) {
                     // Left from a section's rows returns to the first level, as Back does.
                     androidx.compose.runtime.CompositionLocalProvider(
+                        app.tiviate.ui.components.LocalSettingsMenuLevel provides 2,
                         LocalSectionsFocus provides null,
                         LocalSectionLeftExit provides { returnFromSecond() },
                         LocalSectionAutoFocus provides inSecond,
@@ -471,7 +473,7 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
                     focusedBorderColor = Color.Transparent,
                 ) {
                     Row(Modifier.padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(s.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Normal))
+                        Text(s.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) 20.sp else Tokens.BodySize, lineHeight = if (Tokens.IsTv) 25.sp else Tokens.BodySize * 1.25f, fontWeight = if (Tokens.IsTv) FontWeight.SemiBold else FontWeight.Normal))
                     }
                 }
             }
@@ -1130,7 +1132,10 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
 }
 
 @Composable
-internal fun Caption(text: String) = Text(text, Modifier.padding(horizontal = 16.dp), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize, lineHeight = 17.sp))
+internal fun Caption(text: String) {
+    val size = if (!Tokens.IsTv) Tokens.CaptionSize else if (LocalFoldedDepth.current > 0) 12.sp else 13.sp
+    Text(text, Modifier.padding(horizontal = 16.dp), style = TextStyle(color = Tokens.TextSecondary, fontSize = size, lineHeight = size * 1.35f))
+}
 
 /** A setting showing its current value in a pill; OK moves to the next choice. Its help line, if any, sits under the name. */
 @Composable
@@ -1206,7 +1211,7 @@ private fun StepperRow(label: String, labelTag: String, minus: String, minusTag:
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SideOrUnder(Modifier.weight(1f), { Text(label, Modifier.testTag(labelTag), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Medium)) }) {
+        SideOrUnder(Modifier.weight(1f), { Text(label, Modifier.testTag(labelTag), style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv && LocalFoldedDepth.current > 0) 15.sp else Tokens.BodySize, fontWeight = FontWeight.Medium)) }) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ActionButton(minus, onMinus, Modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current), tag = minusTag)
                 ActionButton(plus, onPlus, tag = plusTag)
@@ -1601,7 +1606,7 @@ private fun ParentalSection() {
 }
 
 @Composable
-internal fun Heading(text: String) = Text(text, Modifier.padding(start = if (Tokens.IsTv) 14.dp else 4.dp, top = 14.dp, bottom = 2.dp), style = if (Tokens.IsTv) TextStyle(color = Color(0xFF8AB4F8), fontSize = 14.sp, fontWeight = FontWeight.Medium) else TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
+internal fun Heading(text: String) = Text(text, Modifier.padding(start = if (Tokens.IsTv) 14.dp else 4.dp, top = 14.dp, bottom = 2.dp), style = if (Tokens.IsTv) TextStyle(color = Color(0xFF8AB4F8), fontSize = if (LocalFoldedDepth.current > 0) 13.sp else 15.sp, fontWeight = FontWeight.Medium) else TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
 
 @Composable
 private fun PlaylistsSection() {
@@ -1814,7 +1819,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(p.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold))
+                    Text(p.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) 17.sp else 19.sp, fontWeight = FontWeight.Bold))
                     if (active) Text(t("Active"), style = TextStyle(color = Tokens.Background, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold), modifier = Modifier.background(Tokens.Cyan, Tokens.PillShape).padding(horizontal = 10.dp, vertical = 2.dp))
                     if (!p.enabled) Text(t("Off"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold), modifier = Modifier.background(Tokens.TextSecondary.copy(alpha = 0.35f), Tokens.PillShape).padding(horizontal = 10.dp, vertical = 2.dp).testTag("playlist_off_$index"))
                 }
@@ -2397,11 +2402,12 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
         container = Color.Transparent, shape = Tokens.RowShape,
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, modifier = Modifier.weight(1f), style = TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
+            Text(title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv && depth > 0) 15.sp else 17.sp, lineHeight = if (Tokens.IsTv && depth > 0) 19.sp else 21.sp, fontWeight = FontWeight.Bold))
             Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = Tokens.TextSecondary)
         }
     }
     if (open) androidx.compose.runtime.CompositionLocalProvider(
+        app.tiviate.ui.components.LocalSettingsMenuLevel provides 3,
         app.tiviate.ui.components.LocalRowLeft provides if (Tokens.IsTv) header else app.tiviate.ui.components.LocalRowLeft.current,
         LocalFoldedDepth provides depth + 1,
     ) {

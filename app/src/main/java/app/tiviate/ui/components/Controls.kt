@@ -356,12 +356,21 @@ fun RowIcon(icon: ImageVector, danger: Boolean = false) {
     }
 }
 
+/**
+ * TV settings menu depth (1 = section list, 2 = a section's rows, 3 = a folded group's rows):
+ * type steps down a level at a time, so the hierarchy reads at a glance. Phones ignore it.
+ */
+val LocalSettingsMenuLevel = androidx.compose.runtime.compositionLocalOf { 2 }
+
 /** A setting's name, with its help line under it in the same row. */
 @Composable
 fun RowText(label: String, caption: String?, modifier: Modifier = Modifier, color: Color = Tokens.Text) {
+    val level = LocalSettingsMenuLevel.current
+    val labelSize = if (!Tokens.IsTv) Tokens.BodySize else when (level) { 1 -> 20.sp; 3 -> 15.sp; else -> 17.sp }
+    val captionSize = if (!Tokens.IsTv) Tokens.CaptionSize else when (level) { 1 -> 15.sp; 3 -> 12.5.sp; else -> 14.sp }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(label, style = TextStyle(color = color, fontSize = Tokens.BodySize, fontWeight = FontWeight.Medium))
-        caption?.let { Text(it, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize, lineHeight = 17.sp)) }
+        Text(label, style = TextStyle(color = color, fontSize = labelSize, lineHeight = labelSize * 1.25f, fontWeight = FontWeight.Medium))
+        caption?.let { Text(it, style = TextStyle(color = Tokens.TextSecondary, fontSize = captionSize, lineHeight = captionSize * 1.3f)) }
     }
 }
 
