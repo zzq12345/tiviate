@@ -257,8 +257,11 @@ private fun GuideScreenBody() {
     // links too: after login the guide opens before its data arrives, and channels get linked later.
     val firstRow = listState.firstVisibleItemIndex
     val visibleRefs = (firstRow until minOf(firstRow + 12, items.itemCount)).mapNotNull { channelAt(it)?.epgRef }
-    LaunchedEffect(tick, visibleRefs) {
-        vm.ensureProgrammes(visibleRefs, state.viewStartMs, state.viewStartMs + state.windowMs)
+    // Not keyed on tick: Up/Down inside the same window and rows must not re-ask for programmes
+    // on every step (remote smoothness on the N1); scrolling or moving in time still does.
+    val viewStartKey = withTick(tick) { state.viewStartMs }
+    LaunchedEffect(visibleRefs, viewStartKey, state.windowMs) {
+        vm.ensureProgrammes(visibleRefs, viewStartKey, viewStartKey + state.windowMs)
     }
 
     // When the focused row's programmes arrive after the focus was set, snap onto the real programme.
@@ -383,7 +386,23 @@ private fun GuideScreenBody() {
             listIndex = wanted ?: if (archiveStart) (onAir - 1).coerceAtLeast(0) else onAir // the archive opens on what aired last
         }
     }
-    LaunchedEffect(listIndex, listView) { if (listView && listIndex >= 0) runCatching { if (Tokens.IsTv) programmeList.scrollToItem((listIndex - 2).coerceAtLeast(0)) else programmeList.animateScrollToItem((listIndex - 2).coerceAtLeast(0)) } /* report #156 */ }
+    LaunchedEffect(listIndex, listView) {
+        if (listView && listIndex >= 0) runCatching {
+            if (Tokens.IsTv) {
+                // Only scroll when the selected programme leaves the screen: scrollToItem on
+                // every Up/Down pinned it to the third row and made the list jump each step.
+                val info = programmeList.layoutInfo
+                val visible = info.visibleItemsInfo.filter { it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset }
+                if (visible.none { it.index == listIndex }) {
+                    val target = when {
+                        visible.isEmpty() || listIndex < visible.first().index -> (listIndex - 2).coerceAtLeast(0)
+                        else -> (listIndex - visible.size + 1).coerceAtLeast(0)
+                    }
+                    programmeList.scrollToItem(target)
+                }
+            } else programmeList.animateScrollToItem((listIndex - 2).coerceAtLeast(0))
+        } /* report #156 */
+    }
 
     // This channel opened without a channel (the Guide key): its EPG is the playing channel's (or the focused row's).
     LaunchedEffect(listView, current?.stableKey, initialised) {

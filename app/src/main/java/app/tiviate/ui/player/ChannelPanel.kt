@@ -243,6 +243,11 @@ fun ChannelPanel(
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (initialIndex - 3).coerceAtLeast(0))
     val rowFocus = remember { FocusRequester() }
     var focused by remember { mutableStateOf<ChannelEntity?>(current) }
+    // TV remote smoothness (N1): the programmes column and details beside the list follow the
+    // channel the focus rests on (~160 ms), not every channel passed over — recomposing the
+    // timetable per Up/Down step made the list stutter. Right into the programmes (below)
+    // settles it at once, so it always opens the focused channel's programmes.
+    var settled by remember { mutableStateOf<ChannelEntity?>(current) }
     // Each row's focus handle, to give the focus back to the row the channel menu was opened on.
     val rowHandles = remember(category) { HashMap<Long, FocusRequester>() }
     LaunchedEffect(refocus) { if (refocus > 0) focusSoon(focused?.let { rowHandles[it.id] } ?: rowFocus) }
@@ -273,6 +278,11 @@ fun ChannelPanel(
         }
         delay(waitMs)
         onAutoplay(f)
+    }
+    LaunchedEffect(focused?.id, tvAccordion) {
+        if (!tvAccordion) { settled = focused; return@LaunchedEffect }
+        delay(160)
+        settled = focused
     }
     fun pageRows() = (listState.layoutInfo.visibleItemsInfo.size - 1).coerceAtLeast(1)
 
@@ -374,6 +384,7 @@ fun ChannelPanel(
     // Right from the channels: into the programmes when there are any, else the far-right menu.
     fun openRightFromChannels() {
         if (programmes && focused?.epgRef != null) {
+            settled = focused // Right opens this channel's programmes, not the last rested one
             holdScope.launch { repeat(60) { if (programmeFocus.tryFocus()) return@launch; delay(16) } }
         } else openMenu("channels")
     }
@@ -570,7 +581,7 @@ fun ChannelPanel(
                     onLeftMenu = { openMenu("groups") }, refocus = railRefocus,
                 )
                 ChannelColumn(Modifier.width(layout.channels).fillMaxHeight())
-                val ch = focused ?: current
+                val ch = settled ?: current
                 if (programmes) {
                     if (ch != null && ch.epgRef != null) {
                         // The timetable keeps the middle column; its focused programme is the

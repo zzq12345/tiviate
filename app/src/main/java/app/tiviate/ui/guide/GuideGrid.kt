@@ -387,16 +387,19 @@ internal fun timeLeft(minutes: Int): String = when {
 /** The playing channel: three green bars bouncing like a sound meter; read only while drawing, so the row isn't recomposed. */
 @Composable
 internal fun PlayingBars(tag: String = "guide_playing") {
-    val bounce = rememberInfiniteTransition(label = "playing")
+    // TV: static bars. Three infinite animations redrew every frame forever, stealing frames
+    // from remote focus moves on the N1; the phone keeps the bounce.
+    val bounce = if (Tokens.IsTv) null else rememberInfiniteTransition(label = "playing")
     val bars = listOf(Triple(0.3f, 1f, 520), Triple(1f, 0.35f, 410), Triple(0.45f, 0.9f, 630)).map { (from, to, ms) ->
-        bounce.animateFloat(from, to, infiniteRepeatable(tween(ms), RepeatMode.Reverse), label = "bar")
+        bounce?.animateFloat(from, to, infiniteRepeatable(tween(ms), RepeatMode.Reverse), label = "bar")
     }
+    val heights = listOf(0.55f, 1f, 0.7f)
     val color = Tokens.Live
     val playing = t("Playing")
     Canvas(Modifier.size(16.dp).testTag(tag).semantics { contentDescription = playing }) {
         val w = size.width / 5
         bars.forEachIndexed { i, bar ->
-            val h = size.height * bar.value
+            val h = size.height * (bar?.value ?: heights[i])
             drawRoundRect(color, topLeft = androidx.compose.ui.geometry.Offset(i * 2 * w, size.height - h), size = androidx.compose.ui.geometry.Size(w, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(w / 2))
         }
     }

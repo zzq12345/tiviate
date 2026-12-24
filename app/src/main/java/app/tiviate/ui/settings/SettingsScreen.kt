@@ -267,6 +267,17 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     // and the first hides; Left or Back returns a level and hides the deeper one.
     var expanded by remember { mutableStateOf(if (SettingsMemory.jump) SettingsMemory.section else null) }
     var inSecond by remember { mutableStateOf(SettingsMemory.jump) }
+    // TV remote smoothness (N1): a section's content is one tall non-lazy column, so composing
+    // the preview on every Up/Down step made the first level stutter. The focus moves at once;
+    // the preview follows once the remote rests (~120 ms), skipping sections only passed over.
+    // Right/OK still enter the focused section immediately (below).
+    var pendingPreview by remember { mutableStateOf<Section?>(null) }
+    LaunchedEffect(pendingPreview, inSecond) {
+        val target = pendingPreview ?: return@LaunchedEffect
+        if (inSecond || target == expanded) return@LaunchedEffect
+        kotlinx.coroutines.delay(120)
+        if (!inSecond && pendingPreview == target) expanded = target
+    }
     SettingsMemory.jump = false
     val first = remember { FocusRequester() }
     // Focus the first level on entry and on returning from the second; not on every preview swap,
@@ -280,8 +291,8 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
             inSecond = true
         } else inSecond = false
     }
-    androidx.activity.compose.BackHandler(enabled = expanded != null) {
-        if (inSecond) returnFromSecond() else expanded = null
+    androidx.activity.compose.BackHandler(enabled = expanded != null || pendingPreview != null) {
+        if (inSecond) returnFromSecond() else { pendingPreview = null; expanded = null }
     }
 
     @Composable
@@ -306,13 +317,13 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
         if (!inSecond) {
             Panel(
                 t("Settings"),
-                if (expanded == null) Tokens.TvPanelWidth else 240.dp,
+                if (expanded == null && pendingPreview == null) Tokens.TvPanelWidth else 240.dp,
                 titleSize = 24.sp,
                 modifier = Modifier.onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) false
                     else when (e.key) {
-                        Key.DirectionRight -> if (expanded != null) { inSecond = true; true } else false
-                        Key.DirectionLeft -> if (expanded != null) { expanded = null; true } else false
+                        Key.DirectionRight -> if (expanded != null || pendingPreview != null) { pendingPreview?.let { expanded = it }; pendingPreview = null; inSecond = true; true } else false
+                        Key.DirectionLeft -> if (expanded != null || pendingPreview != null) { pendingPreview = null; expanded = null; true } else false
                         else -> false
                     }
                 },
@@ -323,22 +334,25 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                     modifier = Modifier.weight(1f),
                     spacing = 0.dp,
                     onFocusSection = { picked ->
-                        // The remote landing on a first-level item shows its second level beside it.
+                        // The remote landing on a first-level item shows its second level beside it
+                        // (after the short rest above, so passing over a section composes nothing).
                         if (!inSecond) {
                             section = picked
                             SettingsMemory.section = picked
-                            expanded = picked
+                            pendingPreview = picked
                         }
                     },
                     onEnterSection = { picked ->
                         section = picked
                         SettingsMemory.section = picked
+                        pendingPreview = null
                         expanded = picked
                         inSecond = true
                     },
                 ) { picked ->
                     section = picked
                     SettingsMemory.section = picked
+                    pendingPreview = null
                     expanded = picked
                     inSecond = false
                 }
