@@ -168,34 +168,35 @@ fun categoryLabel(c: Category) = when (c) {
  * preview box at the top right with the programme's detailed introduction under it. The widths
  * shrink together on a 960 dp TV so all four columns stay on screen; PlayerScreen sizes the
  * preview window from the same numbers (including whether the groups are showing). Focus on
- * the channels (second level) or the timetable (third) hides the groups (first level): almost
- * all of their width goes to the preview column, so the channel list stays narrow and the
- * picture gets properly big instead of a thumbnail in the corner.
+ * the channels (second level) or the timetable (third) hides the groups (first level), and
+ * the three remaining columns split the screen 25 / 35 / 40 (channels / timetable / preview).
  */
 internal object TvChannelPanelLayout {
     data class Widths(val groups: androidx.compose.ui.unit.Dp, val channels: androidx.compose.ui.unit.Dp, val programmes: androidx.compose.ui.unit.Dp, val right: androidx.compose.ui.unit.Dp)
 
     fun widths(screenWidth: androidx.compose.ui.unit.Dp, programmes: Boolean, groupsVisible: Boolean = true): Widths {
-        // The channel list is deliberately the narrow column: logo tile, name and the programme
-        // on now ellipsise fine, and every dp saved here is picture. On a 960 dp TV with the
-        // groups hidden this is channels 280 / timetable 240 / preview column 440 (the video
-        // itself 408x230), against 380 / 340 / 240 before.
-        val (groups, channels, timetable) = when {
-            !programmes -> Triple(240.dp, 340.dp, 0.dp)
-            screenWidth >= 1400.dp -> Triple(240.dp, 320.dp, 340.dp)
-            screenWidth >= 1100.dp -> Triple(216.dp, 288.dp, 288.dp)
-            else -> Triple(200.dp, 256.dp, 216.dp)
+        if (!programmes) {
+            val groups = if (groupsVisible) 240.dp else 0.dp
+            val channels = if (groupsVisible) 340.dp else 380.dp
+            return Widths(groups, channels, 0.dp, (screenWidth - groups - channels).coerceAtLeast(240.dp))
         }
-        val right = (screenWidth - groups - channels - timetable).coerceAtLeast(240.dp)
-        if (groupsVisible) return Widths(groups, channels, timetable, right)
-        val extraChannels = if (programmes) 24.dp else 40.dp
-        val extraTimetable = if (programmes) 24.dp else 0.dp
-        return Widths(
-            0.dp,
-            channels + extraChannels,
-            timetable + extraTimetable,
-            right + (groups - extraChannels - extraTimetable),
-        )
+        // The three columns the user sees (groups hidden, second/third level) split the screen
+        // 25 / 35 / 40: channels / EPG timetable / preview. On a 960 dp TV that is
+        // 240 / 336 / 384, and PlayerScreen fills the preview column with a 16:9 video
+        // (352x198 after its 16 dp padding each side). With the groups showing (first level)
+        // they keep their tier width and the remaining width splits in the same 25:35:40 ratio,
+        // so the proportions hold at every screen width instead of fixed dp per tier.
+        val groups = if (!groupsVisible) 0.dp else when {
+            screenWidth >= 1400.dp -> 240.dp
+            screenWidth >= 1100.dp -> 216.dp
+            else -> 200.dp
+        }
+        val rest = (screenWidth - groups).coerceAtLeast(0.dp)
+        val channels = rest * 0.25f
+        val timetable = rest * 0.35f
+        // Remainder, so the three columns always add up to the full width (no rounding gap).
+        val right = rest - channels - timetable
+        return Widths(groups, channels, timetable, right)
     }
 }
 
