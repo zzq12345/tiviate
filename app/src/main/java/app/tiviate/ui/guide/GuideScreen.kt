@@ -628,16 +628,16 @@ private fun GuideScreenBody() {
         if (side != SideNav.GRID) playlist?.id?.let { pid -> graph.channels.warmSportsAndRadar(pid, settings.showSports && hasGuide, settings.showRadar && hasGuide && !kids) }
     }
     // TV layout, cascade columns side by side: [left menu | groups | channels+EPG | preview].
-    // Wherever the remote is, the level above hides (OTT style): focus in the left menu
-    // shows everything behind it too (groups+channels/EPG+preview, columns narrow to fit);
-    // focus on the groups hides the menu; focus on the channels/EPG hides the groups too.
+    // Focus on the first level (left menu) shows the second (groups) and hides the third
+    // (channels/EPG and preview); focus on the groups shows the third and hides the menu;
+    // focus on the channels/EPG hides the groups too.
     // Left walks back up a level at a time (grid -> groups -> menu), Right/OK walks down
     // (menu -> groups -> grid), and Back closes one level at a time (menu -> groups -> grid).
     val tvLayout = Tokens.IsTv
     Row(
         Modifier.fillMaxSize().then(
             if (settings.guideOverlay) Modifier.background(Tokens.Background.copy(alpha = 0.82f * (1f - app.tiviate.ui.theme.ThemeState.transparency / 100f)))
-            else Modifier.backgroundWithHole(Tokens.Background, { if (tvLayout && !listView) null else previewRect }, cornerRadius = 10.dp),
+            else Modifier.backgroundWithHole(Tokens.Background, { if (tvLayout && (!listView || side == SideNav.RAIL)) null else previewRect }, cornerRadius = 10.dp),
         ),
     ) {
     if (tvLayout && side == SideNav.RAIL) {
@@ -703,7 +703,7 @@ private fun GuideScreenBody() {
         )
       }
     }
-    Column(
+    if (!tvLayout || side != SideNav.RAIL) Column(
         Modifier.weight(1f).fillMaxHeight()
             .onGloballyPositioned { guideOrigin = it.positionInRoot() }
             .testTag("guide_screen"),
@@ -871,8 +871,9 @@ private fun GuideScreenBody() {
             }
         }
     }
-    if (tvLayout && listView) {
-        // This channel: top-right preview box, EPG introduction under it; stays visible behind the left menu.
+    if (tvLayout && listView && side != SideNav.RAIL) {
+        // This channel: top-right preview box, EPG introduction under it; hidden while the
+        // left menu (first level) holds the focus, like the rest of the third level.
         // Preview takes ~44% of the screen width (the picture was too small at a fixed dp width
         // on wide-density TVs); behind the left menu+groups it takes ~34% so the programme
         // list (weight 1f) keeps time + title readable. Details below follow the column.

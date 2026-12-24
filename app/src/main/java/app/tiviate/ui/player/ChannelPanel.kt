@@ -594,7 +594,9 @@ fun ChannelPanel(
                 )
                 ChannelColumn(Modifier.width(layout.channels).fillMaxHeight())
                 val ch = settled ?: current
-                if (programmes) {
+                // Focus on the groups (first level) shows the channels (second) only: the
+                // programmes and details (third) stay hidden until the remote is on the channels.
+                if (programmes && !categoriesFocused) {
                     if (ch != null && ch.epgRef != null) {
                         // The timetable keeps the middle column; its focused programme is the
                         // one described in detail under the preview on the right.
@@ -617,7 +619,7 @@ fun ChannelPanel(
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     // The preview window (PlayerScreen, top-right) shows through here.
                     Spacer(Modifier.height(previewHeight))
-                    if (ch != null) {
+                    if (ch != null && !categoriesFocused) {
                         ProgrammeDetailsUnderPreview(
                             ch,
                             about?.takeIf { it.epgRef == ch.epgRef },
