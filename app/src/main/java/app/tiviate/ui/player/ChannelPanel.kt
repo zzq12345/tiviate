@@ -307,7 +307,7 @@ fun ChannelPanel(
     LaunchedEffect(tvAccordion) {
         snapshotFlow { focused }.collectLatest { f ->
             if (!tvAccordion) { settled = f; return@collectLatest }
-            delay(160)
+            delay(100)
             settled = f
         }
     }
@@ -1447,7 +1447,7 @@ private fun CategoriesRail(
 
 /** The panels over the video: the app's background, nearly solid (Settings → transparency still applies), so busy pictures don't show through the text. */
 @Composable
-private fun panelBackground() = Tokens.Background.copy(alpha = 0.95f * (1f - app.tiviate.ui.theme.ThemeState.transparency / 100f))
+private fun panelBackground() = if (Tokens.IsTv && app.tiviate.ui.theme.ThemeState.transparency == 0) Tokens.Background else Tokens.Background.copy(alpha = 0.95f * (1f - app.tiviate.ui.theme.ThemeState.transparency / 100f)) // TV opaque: no blend pass over the video
 
 /** A clock after the name of a channel with an archive (catch-up), as on the guide's past programmes (report #149). */
 /** Settings → Appearance → "Channel counts beside the groups" (Reddit, flchamp89: some want them gone). */

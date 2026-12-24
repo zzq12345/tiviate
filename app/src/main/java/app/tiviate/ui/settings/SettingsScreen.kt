@@ -460,7 +460,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     LaunchedEffect(Unit) {
         pendingPreview.collectLatest { target ->
             if (target == null || inSecond || target == expanded) return@collectLatest
-            kotlinx.coroutines.delay(120)
+            kotlinx.coroutines.delay(70)
             if (!inSecond && pendingPreview.value == target) expanded = target
         }
     }
@@ -1350,8 +1350,7 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
     }
     LaunchedEffect(autoFocus, enterGeneration) {
         if (Tokens.IsTv && autoFocus && app.tiviate.ui.components.TvMenuFocus.lastTag == null) {
-            kotlinx.coroutines.delay(50)
-            focusSoon(firstRow)
+            focusSoon(firstRow) // tries at once, retries per frame only while unlaid-out
         }
     }
     val panel = Tokens.Surface
@@ -1482,9 +1481,9 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                 LaunchedEffect(entry.entered, slot.enterTick) {
                     if (!entry.entered || !isTop) return@LaunchedEffect
                     if (!entry.autoFocus && slot.enterTag != entry.tag) return@LaunchedEffect
-                    repeat(10) {
-                        kotlinx.coroutines.delay(50)
+                    repeat(30) {
                         if (runCatching { panelFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+                        kotlinx.coroutines.delay(16)
                     }
                 }
                 // Fresh composition per Right/OK entry: scroll and focus memory restart,

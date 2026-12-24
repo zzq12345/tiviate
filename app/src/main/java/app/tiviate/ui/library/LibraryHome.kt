@@ -158,7 +158,7 @@ fun LibraryScreen() {
     Box(Modifier.fillMaxSize().testTag("library_screen")) {
         // The highlighted title's picture, behind the top of the screen, fading into the background.
         if (!phone && search.isEmpty()) {
-            Crossfade(heroImage, animationSpec = if (ThemeState.animations) tween(450) else snap(), label = "hero") { image ->
+            Crossfade(heroImage, animationSpec = if (ThemeState.animations && !Tokens.IsTv) tween(450) else snap(), label = "hero") { image ->
                 if (image != null) {
                     Box(Modifier.fillMaxWidth().fillMaxHeight(0.62f)) {
                         RemoteImage(image, Modifier.fillMaxSize().testTag("library_hero_image"))
