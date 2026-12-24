@@ -1,0 +1,136 @@
+name: Build Xivimate APK (phone/tv 32/64-bit)v2
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      # APK icon (Xivimate TV/play art, text and watermark cropped out).
+      # push-files only carries UTF-8, so the PNGs live base64-encoded
+      # under icons/ mirroring their res paths; decode over the checkout
+      # so the built APK (phone and tv) carries this icon and banner.
+      - name: Decode APK icon
+        run: |
+          find icons -name '*.png.b64' | while read -r f; do
+            out="${f#icons/}"; out="${out%.b64}"
+            mkdir -p "$(dirname "$out")"
+            base64 -d "$f" > "$out"
+            test -s "$out" || { echo "MISSING $out"; exit 1; }
+          done
+          ls -lh app/src/main/res/mipmap-xxxhdpi/ic_launcher*.png app/src/main/res/drawable-xhdpi/banner.png
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install SDK 36
+        run: |
+          SDKMANAGER="$(ls $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | head -1)"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+
+      # Minimal static FFmpeg with AVS+ (cavs) + DRA software decoders only
+      # (AVS2/AVS3 software cancelled 2026-12-24, hardware-only), cached
+      # by the build script's hash (first run ~15-30 min, then reused).
+      - uses: actions/cache@v4
+        id: avs-ffmpeg-cache
+        with:
+          path: avs-ffmpeg
+          key: avs-ffmpeg-${{ hashFiles('tools/build-avs-ffmpeg.sh') }}
+      - name: Build AVS FFmpeg (both ABIs)
+        if: steps.avs-ffmpeg-cache.outputs.cache-hit != 'true'
+        run: |
+          set -o pipefail
+          # No apt/ninja/pkg-config: the script needs only curl/patch/make
+          # (preinstalled) and no external libraries. Pin the NDK installed
+          # above instead of "latest in the image" (that silently picked
+          # NDK 30 over the installed 26 in the 2026-12-24 log).
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.1.10909125"
+          test -x "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" 
+          for abi in armeabi-v7a arm64-v8a; do
+            bash tools/build-avs-ffmpeg.sh "$abi" "$PWD/avs-ffmpeg/$abi" 2>&1 | tee -a avs-ffmpeg.log
+          done
+      # Fail here, not in CMake, if the prefix is incomplete (e.g. a cache
+      # saved from a failed FFmpeg build). Runs on cache hits too.
+      - name: Verify AVS FFmpeg prefix
+        run: |
+          for abi in armeabi-v7a arm64-v8a; do
+            for lib in libavcodec.a libavutil.a libswscale.a libswresample.a; do
+              test -s "avs-ffmpeg/$abi/lib/$lib" || { echo "MISSING avs-ffmpeg/$abi/lib/$lib"; exit 1; }
+            done
+          done
+          ls -lh avs-ffmpeg/*/lib
+
+      # Fixed signing so new builds overwrite-install over old ones.
+      # Priority: repo secrets (private) > signing/release.keystore.b64 in
+      # this repo (personal use; anyone with repo access can sign with the
+      # same key, so only install APKs from your own Actions runs) > random.
+      - name: Prepare signing keystore (fixed)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+        run: |
+          STORE_TYPE=""
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            PASS="${STORE_PASSWORD:-$(openssl rand -hex 16)}"
+            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+          elif [ -f signing/release.keystore.b64 ]; then
+            PASS="xivimate-custom-fixed"
+            STORE_TYPE="PKCS12"
+            base64 -d signing/release.keystore.b64 > release.keystore
+          else
+            PASS="$(openssl rand -hex 16)"
+            keytool -genkeypair -v -keystore release.keystore -alias release \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" \
+              -dname "CN=Xivimate Custom, OU=Custom, O=Custom, L=Custom, S=Custom, C=TW"
+          fi
+          {
+            echo "storeFile=release.keystore"
+            echo "storePassword=$PASS"
+            if [ -n "$STORE_TYPE" ]; then echo "storeType=$STORE_TYPE"; fi
+            echo "keyAlias=release"
+            echo "keyPassword=$PASS"
+          } > keystore.properties
+          keytool -list -keystore release.keystore -storepass "$PASS" ${STORE_TYPE:+-storetype "$STORE_TYPE"} | grep -iE "release|SHA256" || true
+
+      - name: Build release APKs
+        run: |
+          chmod +x gradlew
+          for i in 1 2 3; do
+            ./gradlew :app:assemblePhoneRelease :app:assembleTvRelease -PavsFfmpegDir=$PWD/avs-ffmpeg --stacktrace 2>&1 | tee build.log
+            if [ ${PIPESTATUS[0]} -eq 0 ]; then break; fi
+            if grep -qiE "429|Too Many Requests|Could not GET|Could not resolve" build.log && [ $i -lt 3 ]; then
+              sleep $((i * 60)); continue
+            fi
+            exit 1
+          done
+          find app/build/outputs/apk -name "*.apk" -exec ls -lh {} \;
+
+      - name: Rename APKs
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/phone/release/*armeabi-v7a*.apk out/xivimate-phone-armeabi-v7a.apk
+          cp app/build/outputs/apk/phone/release/*arm64-v8a*.apk out/xivimate-phone-arm64-v8a.apk
+          cp app/build/outputs/apk/tv/release/*armeabi-v7a*.apk out/xivimate-tv-armeabi-v7a.apk
+          cp app/build/outputs/apk/tv/release/*arm64-v8a*.apk out/xivimate-tv-arm64-v8a.apk
+          ls -lh out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xivimate-apks
+          path: out/*.apk
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: |
+            build.log
+            avs-ffmpeg.log
