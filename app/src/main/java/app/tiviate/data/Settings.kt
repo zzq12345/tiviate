@@ -120,7 +120,7 @@ enum class LogoStyle(override val english: String) : Labelled { ROUNDED("Rounded
  * The fullscreen options cards, in their default order. On TV every visible card sits in the
  * one bottom menu row (there is no second row or Playback sub-menu) and Exit stays last; a new
  * installation shows only channel list, video track, audio track, subtitles, settings and clear
- * channels, with everything else hidden until switched on in Settings → Playback → Player → Menu.
+ * channels, with everything else hidden until switched on in Settings → Appearance → Button hide switches.
  * Phone keeps the upstream order and shows everything by default.
  */
 val DEFAULT_OPTION_CARDS = if (BuildConfig.FORM_FACTOR == "tv") listOf(

@@ -516,7 +516,7 @@ fun optionIcon(tag: String): ImageVector = when (tag) {
 
 /**
  * The TV bottom menu: every visible option, already in the viewer's saved order
- * (Settings → Playback → Player → Menu), in the one bottom row. Hidden buttons are
+ * (Settings → Appearance → Button hide switches), in the one bottom row. Hidden buttons are
  * filtered out by the caller and never appear; there is no second row to spill into.
  */
 internal fun tvBottomMenuOptions(options: List<OptionItem>): List<OptionItem> = options

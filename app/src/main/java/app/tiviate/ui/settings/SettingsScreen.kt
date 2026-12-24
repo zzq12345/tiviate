@@ -98,6 +98,11 @@ import app.tiviate.ui.components.leftTo
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -246,30 +251,63 @@ private val LocalSectionsFocus = androidx.compose.runtime.compositionLocalOf<Foc
 /** TV: Left at a section's left edge returns to the section list, as Back does; null on phones. */
 private val LocalSectionLeftExit = androidx.compose.runtime.compositionLocalOf<(() -> Unit)?> { null }
 
+/** TV: a section shown behind the first level does not take focus until Right enters it. */
+private val LocalSectionAutoFocus = androidx.compose.runtime.compositionLocalOf { true }
+
 @Composable
 private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     var section by remember { mutableStateOf(SettingsMemory.section) }
-    // TV menu logic: the right panel lists the first level; picking one opens its second level in the
-    // same panel (left picture stays), and Back returns to the first level.
+    // TV channel-layout logic: the first level alone; clicking it shows its second level behind
+    // (beside) it, Right enters the second level and the first hides, Left or Back returns a level.
     var expanded by remember { mutableStateOf(if (SettingsMemory.jump) SettingsMemory.section else null) }
+    var inSecond by remember { mutableStateOf(SettingsMemory.jump) }
     SettingsMemory.jump = false
     val first = remember { FocusRequester() }
-    LaunchedEffect(expanded) { if (expanded == null) focusSoon(first) }
-    androidx.activity.compose.BackHandler(enabled = expanded != null) { expanded = if (expanded !in ClassicSections) Section.ABOUT else null }
+    LaunchedEffect(expanded, inSecond) { if (!inSecond) focusSoon(first) }
+    fun returnFromSecond() {
+        if (expanded !in ClassicSections) {
+            section = Section.ABOUT
+            SettingsMemory.section = Section.ABOUT
+            expanded = Section.ABOUT
+            inSecond = true
+        } else inSecond = false
+    }
+    androidx.activity.compose.BackHandler(enabled = expanded != null) {
+        if (inSecond) returnFromSecond() else expanded = null
+    }
+
+    @Composable
+    fun Panel(title: String, width: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+        Column(
+            modifier.width(width).fillMaxHeight().padding(start = 8.dp, top = 14.dp, end = 14.dp, bottom = 14.dp)
+                .background(Color(0xFF24262B), RoundedCornerShape(24.dp)).padding(vertical = 10.dp),
+            content = {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp)) {
+                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 22.sp, fontWeight = FontWeight.Bold))
+                }
+                content()
+            },
+        )
+    }
 
     Row(Modifier.fillMaxSize().testTag("settings_screen")) {
         // Left: the picture (or guide behind) stays, full height, like the classic right-panel menu.
         Box(Modifier.weight(1f).fillMaxHeight()) {
             if (video != null) video.invoke(Modifier.fillMaxSize())
         }
-        Column(
-            Modifier.width(Tokens.TvPanelWidth).fillMaxHeight().padding(start = 8.dp, top = 14.dp, end = 14.dp, bottom = 14.dp)
-                .background(Color(0xFF24262B), RoundedCornerShape(24.dp)).padding(vertical = 10.dp),
-        ) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp)) {
-                Text(expanded?.label ?: t("Settings"), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 22.sp, fontWeight = FontWeight.Bold))
-            }
-            if (expanded == null) {
+        if (!inSecond) {
+            Panel(
+                t("Settings"),
+                if (expanded == null) Tokens.TvPanelWidth else 240.dp,
+                Modifier.onPreviewKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown) false
+                    else when (e.key) {
+                        Key.DirectionRight -> if (expanded != null) { inSecond = true; true } else false
+                        Key.DirectionLeft -> if (expanded != null) { expanded = null; true } else false
+                        else -> false
+                    }
+                },
+            ) {
                 SectionList(
                     selectedSection = section,
                     first = first,
@@ -279,15 +317,29 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                     section = picked
                     SettingsMemory.section = picked
                     expanded = picked
+                    inSecond = false
                 }
-            } else {
-                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 4.dp)) {
-                    // Left from a section's rows went nowhere (full-width rows, the picture beside
-                    // them): it returns to the first level now, as Back does.
+            }
+        }
+        expanded?.let { open ->
+            Panel(open.label, Tokens.TvPanelWidth) {
+                Box(
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 4.dp)
+                        .then(if (inSecond) Modifier else Modifier.focusProperties { canFocus = false }),
+                ) {
+                    // Left from a section's rows returns to the first level, as Back does.
                     androidx.compose.runtime.CompositionLocalProvider(
                         LocalSectionsFocus provides null,
-                        LocalSectionLeftExit provides { expanded = if (expanded !in ClassicSections) Section.ABOUT else null },
-                    ) { SectionContent(expanded!!) { section = it; SettingsMemory.section = it; expanded = it } }
+                        LocalSectionLeftExit provides { returnFromSecond() },
+                        LocalSectionAutoFocus provides inSecond,
+                    ) {
+                        SectionContent(open) {
+                            section = it
+                            SettingsMemory.section = it
+                            expanded = it
+                            inSecond = true
+                        }
+                    }
                 }
             }
         }
@@ -947,7 +999,8 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
     // trap the panel's edges (Left returns to the section list) so focus can't escape behind it.
     val firstRow = remember { FocusRequester() }
     val leftExit = LocalSectionLeftExit.current
-    LaunchedEffect(Unit) { if (Tokens.IsTv) focusSoon(firstRow) }
+    val autoFocus = LocalSectionAutoFocus.current
+    LaunchedEffect(autoFocus) { if (Tokens.IsTv && autoFocus) focusSoon(firstRow) }
     val panel = if (Tokens.IsTv) Color(0xFF303239) else Tokens.Surface
     val line = if (Tokens.IsTv) Color(0xFF24262B) else Tokens.Background
     val top = LocalSectionTop.current
@@ -1987,8 +2040,8 @@ private fun PlayerSection() {
     SectionColumn {
         if (Tokens.IsTv) {
             // TV player page, as in the viewer's screenshot: channel list / info panel /
-            // history-current channel / menu / clock / panel timeout / black on switch.
-            val nav = LocalNavigator.current
+            // black on switch. History/current channel, the button hide switches, clock and
+            // panel timeout live under Appearance now.
             Heading(t("Player"))
             Folded(t("Channel list"), "setting_player_channel_list") {
                 ToggleRow(t("Channel list with a small video window"), settings.listPreview, { update { it.copy(listPreview = !it.listPreview) } }, tag = "setting_player_list_preview")
@@ -2006,33 +2059,6 @@ private fun PlayerSection() {
                 ToggleRow(t("Show playlist and group name in the info bar"), settings.showPlaylistAndGroup, { update { it.copy(showPlaylistAndGroup = !it.showPlaylistAndGroup) } }, tag = "setting_player_show_source")
                 ValueRow(t("Info bar stays for"), "${settings.bannerTimeoutMs / 1000} s", "setting_player_banner_timeout") { update { it.copy(bannerTimeoutMs = nextBanner(it.bannerTimeoutMs)) } }
             }
-            Folded(t("History / current channel"), "setting_player_history") {
-                ToggleRow(t("Show \"Recent\""), settings.showRecentGroup, { update { it.copy(showRecentGroup = !it.showRecentGroup) } }, tag = "setting_player_show_recent")
-                ValueRow(t("Channels to keep"), "${settings.recentCount}", "setting_player_recent_count") {
-                    update { it.copy(recentCount = listOf(20, 50, 100).after(it.recentCount)) }
-                }
-                ValueRow(t("Add a channel after watching for"), "${settings.recentDelaySec} s", "setting_player_recent_delay") {
-                    update { it.copy(recentDelaySec = listOf(3, 5, 10, 30).after(it.recentDelaySec)) }
-                }
-                NavRow(t("Clear history"), {
-                    scope.launch { graph.playlists.clearAllHistory(); graph.player.clearPrevious() }
-                }, tag = "setting_player_clear_history")
-            }
-            NavRow(
-                t("Menu"),
-                { nav.push(Screen.OptionCards) },
-                tag = "setting_player_menu",
-                caption = t("Visible buttons show in the one bottom menu row; hidden buttons do not show."),
-            )
-            ValueRow(t("Clock"), if (settings.showClock) t("On") else t("Off"), "setting_player_clock") {
-                update { it.copy(showClock = !it.showClock) }
-            }
-            ValueRow(
-                t("Panel timeout (seconds)"),
-                if (settings.panelTimeoutSec == 0) t("Never") else "${settings.panelTimeoutSec}",
-                "setting_player_panel_timeout",
-                caption = t("The info box and bottom menu close by themselves after this many idle seconds."),
-            ) { update { it.copy(panelTimeoutSec = listOf(5, 10, 20, 30, 0).after(it.panelTimeoutSec)) } }
             ToggleRow(t("Black screen while switching channels"), settings.blackOnSwitch, { update { it.copy(blackOnSwitch = !it.blackOnSwitch) } }, tag = "setting_player_black")
         }
         // TV: decoder choice always visible (not folded in Advanced). The default
@@ -2365,11 +2391,11 @@ private fun AppearanceSection() {
             // Discussion #131 (baloo2): with both off, the Channels action shows the list alone.
             ToggleRow(t("The channel's details beside the list"), settings.detailsBesideList, { update { it.copy(detailsBesideList = !it.detailsBesideList) } }, tag = "setting_details_beside_list", caption = t("What's on and next beside the list when its programmes aren't shown. With both off, only the channel list opens."))
         }
-        ValueRow(
+        if (!Tokens.IsTv) ValueRow(
             t("Close the channel list and options after"),
             if (settings.panelTimeoutSec == 0) t("Never") else "${settings.panelTimeoutSec} s",
             "setting_panel_timeout",
-        ) { update { it.copy(panelTimeoutSec = (if (Tokens.IsTv) listOf(5, 10, 20, 30, 0) else listOf(0, 10, 20, 30)).after(it.panelTimeoutSec)) } }
+        ) { update { it.copy(panelTimeoutSec = listOf(0, 10, 20, 30).after(it.panelTimeoutSec)) } }
         Heading(t("Search"))
         ToggleRow(t("Favorites first in search"), settings.searchFavoritesFirst, { update { it.copy(searchFavoritesFirst = !it.searchFavoritesFirst) } }, tag = "setting_search_favorites_first")
         ToggleRow(t("Remember recent searches"), settings.searchHistoryOn, {
@@ -2396,13 +2422,31 @@ private fun AppearanceSection() {
             }
             val nav = LocalNavigator.current
             NavRow(
-                t("Button menu hide"),
+                t("Button hide switches"),
                 { nav.push(Screen.OptionCards) },
                 tag = "setting_button_menu_hide",
-                caption = t("Choose which buttons show in the one bottom menu row. Same setting as Playback → Player → Menu."),
+                caption = t("Choose which buttons show in the one bottom menu row. Same setting as Remote control → Menu buttons."),
             )
+            Folded(t("History / current channel"), "setting_player_history") {
+                ToggleRow(t("Show \"Recent\""), settings.showRecentGroup, { update { it.copy(showRecentGroup = !it.showRecentGroup) } }, tag = "setting_player_show_recent")
+                ValueRow(t("Channels to keep"), "${settings.recentCount}", "setting_player_recent_count") {
+                    update { it.copy(recentCount = listOf(20, 50, 100).after(it.recentCount)) }
+                }
+                ValueRow(t("Add a channel after watching for"), "${settings.recentDelaySec} s", "setting_player_recent_delay") {
+                    update { it.copy(recentDelaySec = listOf(3, 5, 10, 30).after(it.recentDelaySec)) }
+                }
+                NavRow(t("Clear history"), {
+                    scope.launch { graph.playlists.clearAllHistory(); graph.player.clearPrevious() }
+                }, tag = "setting_player_clear_history")
+            }
+            ValueRow(
+                t("Panel timeout (seconds)"),
+                if (settings.panelTimeoutSec == 0) t("Never") else "${settings.panelTimeoutSec}",
+                "setting_player_panel_timeout",
+                caption = t("The info box and bottom menu close by themselves after this many idle seconds."),
+            ) { update { it.copy(panelTimeoutSec = listOf(5, 10, 20, 30, 0).after(it.panelTimeoutSec)) } }
         }
-        ToggleRow(t("Show clock"), settings.showClock, { update { it.copy(showClock = !it.showClock) } })
+        ToggleRow(if (Tokens.IsTv) t("Clock") else t("Show clock"), settings.showClock, { update { it.copy(showClock = !it.showClock) } }, tag = "setting_appearance_clock", caption = if (Tokens.IsTv) (if (settings.showClock) t("On") else t("Off")) else null)
         Folded(t("Clock"), "setting_clock_group") {
             ValueRow(t("Clock size"), settings.clockSize.label, "setting_clock_size") { update { it.copy(clockSize = app.tiviate.data.ClockSize.entries.after(it.clockSize)) } }
             if (Tokens.IsTv) ValueRow(t("Clock format"), settings.clockFormat.label, "setting_clock_format") { update { it.copy(clockFormat = app.tiviate.data.ClockFormat.entries.after(it.clockFormat)) } }
