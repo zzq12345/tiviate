@@ -95,7 +95,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import app.tiviate.ui.components.GroupedRow
 import app.tiviate.ui.components.leftTo
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -147,7 +149,6 @@ import app.tiviate.ui.components.ActionButton
 import app.tiviate.ui.components.FocusSurface
 import app.tiviate.ui.components.ToggleRow
 import app.tiviate.ui.components.TvTextField
-import app.tiviate.ui.components.tvFocusTrap
 import app.tiviate.ui.player.focusSoon
 import app.tiviate.ui.player.withMultiLayout
 import app.tiviate.ui.theme.Tokens
@@ -319,6 +320,12 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                     first = first,
                     modifier = Modifier.weight(1f),
                     spacing = 0.dp,
+                    onEnter = { picked ->
+                        section = picked
+                        SettingsMemory.section = picked
+                        expanded = picked
+                        inSecond = true
+                    },
                 ) { picked ->
                     section = picked
                     SettingsMemory.section = picked
@@ -422,14 +429,14 @@ private fun PhoneSettings() {
 
 /** The sections; the list scrolls, so on a short screen (a TV, larger text) the last ones come into view too. */
 @Composable
-private fun SectionList(selectedSection: Section?, first: FocusRequester, modifier: Modifier, spacing: androidx.compose.ui.unit.Dp, expandedSection: Section? = null, expandedContent: (@Composable (Section) -> Unit)? = null, onPick: (Section) -> Unit) {
+private fun SectionList(selectedSection: Section?, first: FocusRequester, modifier: Modifier, spacing: androidx.compose.ui.unit.Dp, expandedSection: Section? = null, expandedContent: (@Composable (Section) -> Unit)? = null, onEnter: (Section) -> Unit = {}, onPick: (Section) -> Unit) {
     Column(
         modifier
             // Back from a section's settings, focus returns to that section, not the one beside the row it left (Reddit,
             // Cool_Preference4053, 7 Dec 2026: Left from General's settings landed on Profiles).
             .then(if (selectedSection == null) Modifier else Modifier.focusProperties { onEnter = { first.requestFocus() } }.focusGroup())
             // TV: at the list's edges the arrows stay here instead of escaping behind the panel.
-            .tvFocusTrap()
+            .tvCycleFocus()
             .verticalScroll(androidx.compose.foundation.rememberScrollState())
             // Inside the scroll: room for the focused row's zoom and ring, which the scroll's clip would cut flat (and for the gesture bar).
             .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -441,7 +448,12 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
                 FocusSurface(
                     onClick = { onPick(s) },
                     // Focus lands on the section in use, so re-entering Settings keeps the viewer's place.
-                    modifier = (if (s == selectedSection || (selectedSection == null && i == 0)) Modifier.focusRequester(first) else Modifier).fillMaxWidth().testTag(s.tag),
+                    modifier = (if (s == selectedSection || (selectedSection == null && i == 0)) Modifier.focusRequester(first) else Modifier)
+                        .onPreviewKeyEvent { e ->
+                            // TV: Right enters the focused section's second level, as OK beside it only shows it.
+                            if (Tokens.IsTv && e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight) { onEnter(s); true } else false
+                        }
+                        .fillMaxWidth().testTag(s.tag),
                     container = Color.Transparent,
                     focusedContainer = Color(0xFF454854),
                     shape = RoundedCornerShape(12.dp),
@@ -993,6 +1005,44 @@ private class PanelGeometry {
 }
 
 /**
+ * TV settings focus: Up/Down move through the rows and wrap at the ends, Right moves on to the
+ * next row (a folded header intercepts Right first to expand and enter its submenu, and rows
+ * with a right-hand control are reached by the normal search), and Left at the left edge
+ * returns to the previous level. No arrow is a dead end. Phones are untouched.
+ */
+@Composable
+private fun Modifier.tvCycleFocus(onLeftExit: (() -> Unit)? = null): Modifier {
+    if (!Tokens.IsTv) return this
+    val focusManager = LocalFocusManager.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // While a wrap is walking focus to the far end, the exit it hits there must not wrap back.
+    val wrapping = androidx.compose.runtime.remember { mutableStateOf(false) }
+    fun wrap(block: () -> Unit) {
+        scope.launch {
+            wrapping.value = true
+            try { block() } finally { wrapping.value = false }
+        }
+    }
+    return focusProperties {
+        onExit = {
+            cancelFocusChange()
+            if (!wrapping.value) when (requestedFocusDirection) {
+                FocusDirection.Left -> onLeftExit?.invoke()
+                // At the top row Up wraps to the bottom row; at the bottom Down wraps to the top.
+                FocusDirection.Up -> wrap { while (focusManager.moveFocus(FocusDirection.Down)) { /* to the last row */ } }
+                FocusDirection.Down -> wrap { while (focusManager.moveFocus(FocusDirection.Up)) { /* to the first row */ } }
+                FocusDirection.Right -> wrap {
+                    if (!focusManager.moveFocus(FocusDirection.Down)) {
+                        while (focusManager.moveFocus(FocusDirection.Up)) { /* wrap to the first row */ }
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }.focusGroup()
+}
+
+/**
  * A section's content, scrolling. Rows next to each other (ToggleRow, ValueRow, NavRow: marked [GroupedRow]) share one
  * rounded panel with thin lines between them (design A); headings, help lines and buttons sit between panels.
  * Padding is inside the scroll: the top room keeps the first focused row's ring whole (a scroll clips at its edge),
@@ -1018,7 +1068,7 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
         LocalFoldedOpen provides if (Tokens.IsTv) foldedOpen else null,
     ) { Layout(
         { top?.invoke(); content() },
-        Modifier.fillMaxSize().focusRequester(firstRow).tvFocusTrap(leftExit)
+        Modifier.fillMaxSize().focusRequester(firstRow).tvCycleFocus(leftExit)
             .verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 48.dp).drawBehind {
             val corner = CornerRadius(if (Tokens.IsTv) 18.dp.toPx() else 24.dp.toPx())
             geometry.panels.forEach { (top, bottom) -> drawRoundRect(panel, Offset(0f, top), Size(size.width, bottom - top), corner) }
@@ -2277,7 +2327,8 @@ private fun PlayerSection() {
 /**
  * A group of options folded away until opened (discussion #83: the rarely needed ones out of the way).
  * TV: every group starts hidden, one top-level group opens at a time, OK on its header opens or
- * closes it, Left from its rows returns to the header and Left there (or Back anywhere inside)
+ * closes it, Right on its header expands it and enters its topmost row, Left from its rows
+ * returns to the header and Left there (or Back anywhere inside)
  * folds it again. Phones keep the old saved open state.
  */
 @Composable
@@ -2301,6 +2352,7 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
     }
     val header = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     val inSecond = LocalSectionAutoFocus.current
     androidx.activity.compose.BackHandler(enabled = Tokens.IsTv && open && inSecond) {
         setOpen(false)
@@ -2310,7 +2362,21 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
         onClick = { setOpen(!open) },
         modifier = Modifier.focusRequester(header).leftTo(app.tiviate.ui.components.LocalRowLeft.current)
             .onPreviewKeyEvent { e ->
-                if (Tokens.IsTv && open && e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft) { setOpen(false); true } else false
+                if (!Tokens.IsTv || e.type != KeyEventType.KeyDown) false
+                else when (e.key) {
+                    // Left returns a level: an open group folds back to its header.
+                    Key.DirectionLeft -> if (open) { setOpen(false); true } else false
+                    // Right enters the next level: expand the group and land on its topmost row.
+                    Key.DirectionRight -> {
+                        if (!open) setOpen(true)
+                        scope.launch {
+                            kotlinx.coroutines.delay(60)
+                            focusManager.moveFocus(FocusDirection.Down)
+                        }
+                        true
+                    }
+                    else -> false
+                }
             }
             .fillMaxWidth().padding(top = 8.dp).heightIn(min = 56.dp).testTag(tag),
         container = Color.Transparent, shape = Tokens.RowShape,
