@@ -222,6 +222,8 @@ fun ChannelPanel(
     onOpenRail: () -> Unit,
     onCloseRail: () -> Unit,
     onBrowse: (Category) -> Unit = {},
+    /** GitHub #198: Left past the groups (and the other playlists) opens the side menu; null: Left stops there. */
+    onMenu: (() -> Unit)? = null,
     /** Raised by one when the channel menu closes: the row highlighted last (the one held) gets the focus back. */
     refocus: Int = 0,
     /** "Loop lists": a single Down on the last row goes to the first, Up on the first to the last. */
@@ -786,7 +788,7 @@ fun ChannelPanel(
     }
     // Phone (upstream layout): groups rail on the left when open, then channels, then programmes/details.
     Row(Modifier.fillMaxSize()) {
-        if (categoriesFocused) CategoriesRail(railEntries, category, onRail, onCloseRail, onBrowse, onGroupMenu)
+        if (categoriesFocused) CategoriesRail(railEntries, category, onRail, onCloseRail, onBrowse, onGroupMenu, onMenu = onMenu)
         ChannelColumn(
             Modifier.width(if (descriptionUnderVideo) screenWidth * PreviewLayout.CHANNELS else 400.dp).fillMaxHeight(),
         )
@@ -1278,6 +1280,8 @@ private fun CategoriesRail(
     onLeftMenu: () -> Unit = {},
     /** Raised when the panel lost the focus entirely and the groups should take it back (TV). */
     refocus: Int = 0,
+    /** GitHub #198: Left past the groups opens the side menu (non-TV rail; TV uses [onLeftMenu]). */
+    onMenu: (() -> Unit)? = null,
 ) {
     val counts = groupCountsShown()
     // Playlists as sections ([railTree]): OK on the open one closes it, and opens it again.
@@ -1300,6 +1304,7 @@ private fun CategoriesRail(
     // Left keeps going (Reddit, Tokyotree): channel list, groups, then the other playlists at the end of the rail.
     val playlistsAt = shown.indexOfFirst { it is RailEntry.SwitchPlaylist }
     val playlistFocus = remember { FocusRequester() }
+    var focusedAt by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val browse = rememberSettledBrowse(onBrowse)
     // TV: per-row handles + the focused row, so Up/Down wrap round the ends of the groups.
@@ -1377,6 +1382,8 @@ private fun CategoriesRail(
                             else -> false
                         }
                     }
+                    // GitHub #198: one more Left (from the playlists, or the groups without them) opens the side menu.
+                    !leftSide && e.key == Key.DirectionLeft && onMenu != null && e.nativeKeyEvent.repeatCount == 0 -> { browse.flush(); onMenu(); true }
                     else -> false
                 }
             },
@@ -1454,6 +1461,7 @@ private fun CategoriesRail(
                     .onFocusChanged {
                         if (it.isFocused) {
                             focusedRailIndex = i
+                            focusedAt = i
                             focusedRailEntry = entry
                             if (entry is RailEntry.Pick) browse.focus(entry.category)
                         }

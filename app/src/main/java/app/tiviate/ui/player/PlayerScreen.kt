@@ -336,7 +336,7 @@ fun PlayerScreen() {
                 "option_quality", t(if (Tokens.IsTv) "Video track" else "Quality"),
                 if (playback.videoHeight > 0) "${playback.videoWidth} × ${playback.videoHeight}" else t("Automatic"),
             ) { pick("option_quality", PickerKind.QUALITY) },
-            if (catchup == null && settings.repeatsAsSources) OptionItem("option_sources", t("Sources"), sourceCount.takeIf { it > 1 }?.let { tf("Link %d / %d", vm.currentLine(), it) } ?: tf("Link %d", vm.currentLine())) {
+            if (catchup == null && (settings.repeatsAsSources || playlists.count { it.enabled } > 1)) OptionItem("option_sources", t("Sources"), sourceCount.takeIf { it > 1 }?.let { tf("Link %d / %d", vm.currentLine(), it) } ?: tf("Link %d", vm.currentLine())) {
                 pick("option_sources", PickerKind.SOURCES)
             } else null,
             OptionItem("option_stats", t("Stats"), if (showStats) t("On") else t("Off")) { vm.lastOptionTag = "option_stats"; vm.toggleStats() },
@@ -407,7 +407,17 @@ fun PlayerScreen() {
                     ?: vm.showToast(t("There is no other playlist"))
             }
             "option_guide" -> openGuide() // the channel list when the guide is turned off
-            else -> optionItems(subtitle = "").firstOrNull { it.tag == action }?.onClick?.invoke()
+            else -> RemoteButtons.favoritePlace(action)?.let { place ->
+                // GitHub #172: the channel in that place of Favorites, in the order Favorites shows.
+                keyScope.launch {
+                    val pid = settings.activePlaylistId ?: return@launch
+                    val channel = graph.channels.channelAt(pid, Category.Favorites, place)
+                    // The lookup comes back on a database thread; the player is only ever touched on the main one.
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        if (channel != null) vm.tune(channel) else vm.showToast(tf("Favorites has no channel %d", place))
+                    }
+                }
+            } ?: optionItems(subtitle = "").firstOrNull { it.tag == action }?.onClick?.invoke()
         }
     }
 
@@ -787,6 +797,8 @@ fun PlayerScreen() {
                         }
                     },
                     onOpenRail = { vm.open(Overlay.Panel(categoriesFocused = true)) },
+                    // GitHub #198: Left past the groups opens the guide's side menu (Movies & Series, Recordings…) in one step.
+                    onMenu = if (formFactor == app.tiviate.ui.FormFactor.TV) ({ vm.close(); app.tiviate.ui.guide.GuideLaunch.openMenu = true; showGuide() }) else null,
                     onCloseRail = {
                         // Right straight after moving to a group: show that group (the debounce hadn't fired yet).
                         val c = browsing
@@ -1193,7 +1205,8 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                         val height = vm.seenHeights[src.channel.stableKey] ?: vm.seenHeights["${src.channel.playlistId}:${src.channel.stableKey}"]
                         Choice(
                             src.channel.name.ifBlank { tf("Link %d", i + 1) },
-                            playback.channelKey == src.channel.stableKey || playback.channelKey == "${src.channel.playlistId}:${src.channel.stableKey}",
+                            // A bare key is the channel's own playlist playing: another playlist's same channel has the same key (Reddit).
+                            (src.channel.playlistId == current?.playlistId && playback.channelKey == src.channel.stableKey) || playback.channelKey == "${src.channel.playlistId}:${src.channel.stableKey}",
                             detail = listOfNotNull(tf("Link %d", i + 1), src.playlist.name, height?.let(::resolutionLabel)).joinToString("  ·  "),
                         ) { vm.playSource(src); done() }
                     },

@@ -81,6 +81,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import app.tiviate.data.withPhoneKeys
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.mutableIntStateOf
@@ -1069,7 +1070,8 @@ private fun AiSection() {
             // Long keys are easier to paste on a phone.
             if (LocalFormFactor.current == FormFactor.TV) {
                 app.tiviate.ui.components.PhonePanel(app.tiviate.data.PhoneLink.Form.KEYS, { f ->
-                    f["ai"]?.trim()?.ifEmpty { null }?.let { v -> key = v; graph.settings.update { it.copy(aiKey = v) }; check() }
+                    graph.settings.update { it.withPhoneKeys(f) }
+                f["ai"]?.trim()?.ifEmpty { null }?.let { v -> key = v; check() }
                 }, Modifier.fillMaxWidth())
             }
             if (!service.isClaude || settings.aiAddress != null) {
@@ -1220,8 +1222,7 @@ private fun ApiKeysSection() {
         // Long keys are easier to paste on a phone.
         if (LocalFormFactor.current == FormFactor.TV) {
             app.tiviate.ui.components.PhonePanel(app.tiviate.data.PhoneLink.Form.KEYS, { f ->
-                fun given(name: String) = f[name]?.trim()?.ifEmpty { null }
-                graph.settings.update { it.copy(tmdbKey = given("tmdb") ?: it.tmdbKey, omdbKey = given("omdb") ?: it.omdbKey, openSubtitlesKey = given("opensubtitles") ?: it.openSubtitlesKey, aiKey = given("ai") ?: it.aiKey) }
+                graph.settings.update { it.withPhoneKeys(f) }
                 checking = true
                 results = app.tiviate.data.MetaRepository.Service.entries.associateWith { graph.meta.check(it) }
                 checking = false
@@ -1812,6 +1813,8 @@ private fun GeneralSection() {
         }
         Heading(t("Back"))
         ToggleRow(t("Back in the TV guide returns to the channel"), settings.guideBackToVideo, { update { it.copy(guideBackToVideo = !it.guideBackToVideo) } }, tag = "setting_guide_back_to_video", caption = t("Back then goes between the channel and the TV guide; leave Tiviate with Exit Tiviate in the options."))
+        // GitHub #198: Back walks out the way Left goes in: the guide, its groups, the side menu, then out.
+        ToggleRow(t("Back opens the menus"), settings.backThroughMenus, { update { it.copy(backThroughMenus = !it.backThroughMenus) } }, tag = "setting_back_through_menus", caption = t("In the TV guide, Back opens the groups, then the side menu, then leaves Tiviate."))
         ToggleRow(t("Confirm exit with a second Back"), settings.confirmExit, { update { it.copy(confirmExit = !it.confirmExit) } }, tag = "setting_confirm_exit")
         ToggleRow(t("Keep the channel playing in Settings"), settings.playInSettings, { update { it.copy(playInSettings = !it.playInSettings) } }, tag = "setting_play_in_settings", caption = t("To lock Settings with a PIN: Parental control \u2192 Lock Settings too."))
         Heading(t("Connection"))
@@ -1878,6 +1881,8 @@ private fun RemoteSection() {
         if (Tokens.IsTv) NavRow(t("Menu buttons"), { nav.push(Screen.OptionCards) }, tag = "setting_option_cards", caption = t("Visible buttons show in the one bottom menu row; hidden buttons do not show. OK while watching shows the info box, Left and Right select in the row and Up and Down do not change channel; Menu or a long press of OK opens the full menu.")) else NavRow(t("Option cards (show, hide, order)"), { nav.push(Screen.OptionCards) }, tag = "setting_option_cards")
         }
         SettingsGroup(t("Remote buttons"), "setting_remote_buttons_group", phoneHeading = false) {
+            // GitHub #198: hide Ask Tiviate, Recordings… from the TV side menu, and order it.
+            if (Tokens.IsTv) NavRow(t("Side menu (show, hide, order)"), { nav.push(Screen.SideMenu) }, tag = "setting_side_menu")
             NavRow(t("Remote buttons"), { nav.push(Screen.RemoteButtonSettings) }, tag = "setting_remote_buttons")
         }
         SettingsGroup(t("Fixed code"), "setting_remote_fixed_code_group", phoneHeading = false) {
@@ -3239,6 +3244,8 @@ private fun SportsSection() {
             ToggleRow(t("Goal alerts for my teams"), settings.goalAlerts, { update { it.copy(goalAlerts = !it.goalAlerts) } }, tag = "setting_goal_alerts", caption = t("While Tiviate is open, a goal of a team you follow (football, hockey) shows for a few seconds over any screen."))
             ToggleRow(t("Preview a game while choosing"), settings.sportsPreview, { update { it.copy(sportsPreview = !it.sportsPreview) } }, tag = "setting_sports_preview", caption = t("Resting on a live game for a moment plays its channel beside the scores."))
             SettingsGroup(t("Leagues"), "setting_sports_leagues_group") {
+            val nav = LocalNavigator.current
+            NavRow(t("Order of the leagues"), { nav.push(Screen.LeagueOrder) }, tag = "setting_league_order", caption = t("Leagues with a game on now still come first."))
             val picked = app.tiviate.data.SportsScores.leagues(settings, country)
             app.tiviate.core.sports.Leagues.ALL.groupBy { it.group }.forEach { (group, leagues) ->
                 Caption(t(group))
