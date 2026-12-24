@@ -253,6 +253,7 @@ fun statsLines(s: PlaybackStats): List<Pair<String, String>> = buildList {
         s.videoBitrate?.let { "%.1f Mbps".format(it / 1_000_000f) },
     ).joinToString(" · ").ifEmpty { "—" })
     s.hdrFormat?.let { add(t("HDR") to it) }
+    s.colorFormat?.let { add(t("Colour") to it) }
     add(t("Audio") to listOfNotNull(
         s.audioCodec,
         when (s.audioChannels) { 0 -> null; 1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "${s.audioChannels} ch" },

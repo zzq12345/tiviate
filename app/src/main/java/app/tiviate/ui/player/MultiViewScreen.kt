@@ -480,9 +480,10 @@ private fun Tile(choice: TileChoice?, index: Int, selected: Boolean, sound: Bool
     var failed by remember(stream?.channel?.id) { mutableStateOf(false) }
     // The device ran out of video decoders (a TV box often has one or two): no use blaming the provider (Reddit, JoaoMelo71).
     var noDecoder by remember(stream?.channel?.id) { mutableStateOf(false) }
-    val decoderMode = app.tiviate.ui.LocalGraph.current.settings.latest.decoderMode
-    val player = remember(stream?.channel?.id, decoderMode) {
-        stream?.let { tilePlayer(context, http, it.channel.userAgent ?: it.playlist.userAgent ?: app.tiviate.data.stalker.StalkerLinks.userAgent(it.channel.streamUrl) ?: HttpClients.defaultUserAgent, it.channel, decoderMode) }
+    val latestSettings = app.tiviate.ui.LocalGraph.current.settings.latest
+    val decoderMode = latestSettings.decoderMode
+    val player = remember(stream?.channel?.id, decoderMode, latestSettings.dolbyVisionPolicy, latestSettings.preferredVideoDecoder, latestSettings.preferredAudioDecoder) {
+        stream?.let { tilePlayer(context, http, it.channel.userAgent ?: it.playlist.userAgent ?: app.tiviate.data.stalker.StalkerLinks.userAgent(it.channel.streamUrl) ?: HttpClients.defaultUserAgent, it.channel, latestSettings) }
     }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -541,7 +542,8 @@ private fun Tile(choice: TileChoice?, index: Int, selected: Boolean, sound: Bool
 
 /** A light player for one tile: at most 720p, FFmpeg sound for AC3/DTS, starts at once. */
 @OptIn(UnstableApi::class)
-private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, channel: ChannelEntity, decoderMode: app.tiviate.data.DecoderMode): ExoPlayer {
+private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, channel: ChannelEntity, settings: app.tiviate.data.AppSettings): ExoPlayer {
+    val decoderMode = settings.decoderMode
     val network = OkHttpDataSource.Factory(http).setUserAgent(userAgent)
         .setDefaultRequestProperties(channel.requestHeaders())
     val selector = DefaultTrackSelector(context).apply { setParameters(buildUponParameters().setMaxVideoSize(1280, 720)) }
@@ -617,16 +619,31 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
     }
         .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         .setEnableDecoderFallback(true)
-    if (tv) renderers.setMediaCodecSelector { mimeType, secure, tunneling ->
+    renderers.setMediaCodecSelector { mimeType, secure, tunneling ->
+        // Same Dolby Vision policy and decoder-by-name choice as the main player.
+        if (app.tiviate.player.TvHdr.isDolbyVisionMime(mimeType)) {
+            val dv = app.tiviate.player.TvHdr.dolbyVisionDecoders(settings.dolbyVisionPolicy, secure, tunneling)
+            if (dv.isNotEmpty()) return@setMediaCodecSelector app.tiviate.player.TvHdr.preferredFirst(dv, settings.preferredVideoDecoder)
+            val base = listOf(MimeTypes.VIDEO_H265, MimeTypes.VIDEO_AV1).flatMap { baseMime ->
+                runCatching { MediaCodecUtil.getDecoderInfos(baseMime, secure, tunneling) }.getOrDefault(emptyList())
+            }.distinctBy { it.name }
+            val hardwareBase = if (tv && decoderMode == app.tiviate.data.DecoderMode.SOFTWARE) base.filterNot { it.hardwareAccelerated }
+                else base.filter { it.hardwareAccelerated }.ifEmpty { base }
+            return@setMediaCodecSelector app.tiviate.player.TvHdr.preferredFirst(hardwareBase, settings.preferredVideoDecoder)
+        }
         val all = MediaCodecUtil.getDecoderInfos(mimeType, secure, tunneling)
         // AV3A: hardware decoder first (no bundled software AV3A decoder).
-        if (app.tiviate.player.TvAv3a.isAv3aMime(mimeType) || app.tiviate.player.TvDra.isDraMime(mimeType)) all.sortedBy { !it.hardwareAccelerated }
-        else if (!MimeTypes.isVideo(mimeType)) all else when (decoderMode) {
+        val ordered = if (app.tiviate.player.TvAv3a.isAv3aMime(mimeType) || app.tiviate.player.TvDra.isDraMime(mimeType)) all.sortedBy { !it.hardwareAccelerated }
+        else if (!MimeTypes.isVideo(mimeType)) all else when {
             // Same choice as the main player: always native hardware / always software stay in kind.
-            app.tiviate.data.DecoderMode.HARDWARE -> all.filter { it.hardwareAccelerated }
-            app.tiviate.data.DecoderMode.SOFTWARE -> all.filter { !it.hardwareAccelerated }
+            tv && decoderMode == app.tiviate.data.DecoderMode.HARDWARE -> all.filter { it.hardwareAccelerated }
+            tv && decoderMode == app.tiviate.data.DecoderMode.SOFTWARE -> all.filter { !it.hardwareAccelerated }
             else -> all
         }
+        app.tiviate.player.TvHdr.preferredFirst(
+            ordered,
+            if (MimeTypes.isVideo(mimeType)) settings.preferredVideoDecoder else settings.preferredAudioDecoder,
+        )
     }
     return ExoPlayer.Builder(context, renderers)
         .setMediaSourceFactory(sources)

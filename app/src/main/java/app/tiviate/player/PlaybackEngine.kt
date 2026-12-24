@@ -26,8 +26,10 @@ data class PlaybackStats(
     val bufferedMs: Long = 0,
     val droppedFrames: Int = 0,
     val bandwidthKbps: Long = 0,
-    /** "HDR Vivid", "HDR10/PQ" or "HLG" when the playing picture is HDR; null for SDR. */
+    /** "Dolby Vision P8", "HDR10+", "HDR Vivid", "HDR10" or "HLG" when the playing picture is HDR; null for SDR. */
     val hdrFormat: String? = null,
+    /** Colour description as the stream declares it: "BT.2020 PQ limited"; null when it says nothing. */
+    val colorFormat: String? = null,
 )
 
 data class PlaybackState(

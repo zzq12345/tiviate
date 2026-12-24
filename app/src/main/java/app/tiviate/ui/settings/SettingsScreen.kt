@@ -3341,6 +3341,24 @@ private fun PlayerSection() {
             }
             }
         }
+        // HDR / Dolby Vision and decoder-by-name, phone and TV (the FongMi decoder panel's
+        // choices, self-written on public Media3; no DV-to-HDR10+ conversion exists there).
+        SettingsGroup(t("HDR and decoder names"), "setting_hdr_decoder_group", phoneHeading = false) {
+            ValueRow(
+                t("Dolby Vision"), settings.dolbyVisionPolicy.label, "setting_dolby_vision_policy",
+                caption = t("Automatic: the box's Dolby Vision decoder when it has one, else the HDR10 base layer. Display has none: prefer the HDR10/HLG rendition. No conversion to HDR10+ is done."),
+            ) { update { it.copy(dolbyVisionPolicy = app.tiviate.data.DolbyVisionPolicy.entries.after(it.dolbyVisionPolicy)) } }
+            val videoDecoders = remember { listOf<String?>(null) + app.tiviate.player.TvHdr.decoderNames(video = true) }
+            ValueRow(
+                t("Preferred video decoder"), settings.preferredVideoDecoder ?: t("Platform order"), "setting_preferred_video_decoder",
+                caption = t("Tried first when it can take the stream; an incompatible name changes nothing."),
+            ) { update { it.copy(preferredVideoDecoder = videoDecoders.after(it.preferredVideoDecoder)) } }
+            val audioDecoders = remember { listOf<String?>(null) + app.tiviate.player.TvHdr.decoderNames(video = false) }
+            ValueRow(
+                t("Preferred audio decoder"), settings.preferredAudioDecoder ?: t("Platform order"), "setting_preferred_audio_decoder",
+                caption = t("Tried first when it can take the stream; an incompatible name changes nothing."),
+            ) { update { it.copy(preferredAudioDecoder = audioDecoders.after(it.preferredAudioDecoder)) } }
+        }
         // Discussion #83: related options together, the rarely needed ones folded away (Advanced, at the end).
         SettingsGroup(t("Buffer size"), "setting_buffer_group", phoneHeading = false) {
         val label = settings.bufferPreset.label
@@ -3358,6 +3376,7 @@ private fun PlayerSection() {
         SettingsGroup(t("Picture and sound"), "setting_picture_sound_group") {
         ToggleRow(t("Match TV refresh rate to video"), settings.matchRefreshRate, { update { it.copy(matchRefreshRate = !it.matchRefreshRate) } }, tag = "setting_afr", caption = t("Switches the TV to each channel's frame rate (50 Hz for 25 or 50 fps, 60 Hz for 30 or 60 fps), which removes judder; the screen may blink when it switches."))
         ToggleRow(t("Prefer surround sound (5.1/7.1) when a channel has it"), settings.preferSurround, { update { it.copy(preferSurround = !it.preferSurround) } }, tag = "setting_surround")
+        ToggleRow(t("Prefer AAC sound when a channel has it"), settings.preferAac, { update { it.copy(preferAac = !it.preferAac) } }, tag = "setting_prefer_aac")
         ValueRow(
             t("Volume boost"), if (settings.volumeBoostDb == 0) t("Off") else "+${settings.volumeBoostDb} dB", "setting_volume_boost",
             caption = t("Louder than the TV's own maximum, for quiet channels. Passthrough skips it; tunneling is suspended while it's on."),
