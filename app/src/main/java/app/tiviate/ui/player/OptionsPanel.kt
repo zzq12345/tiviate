@@ -312,6 +312,7 @@ fun OptionsPanel(
             contentAlignment = Alignment.BottomStart,
         ) {
             val panelMaxHeight = maxHeight
+            val panelMaxWidth = maxWidth
             Column(
                 Modifier.fillMaxWidth().padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -323,7 +324,7 @@ fun OptionsPanel(
                 val menuScale = bottomMenuScalePercent.coerceIn(50, 100) / 100f * 1.5f
                 val menuGap = 4.dp * menuScale
                 val desiredButtonWidth = 112.dp * menuScale
-                val availableRowWidth = maxWidth - Tokens.SafeMargin * 2 - 4.dp
+                val availableRowWidth = panelMaxWidth - Tokens.SafeMargin * 2 - 4.dp
                 val fitButtonWidth = if (bottomOptions.isEmpty()) desiredButtonWidth else
                     (availableRowWidth - menuGap * (bottomOptions.size - 1)) / bottomOptions.size
                 val buttonWidth = minOf(desiredButtonWidth, fitButtonWidth).coerceAtLeast(48.dp)

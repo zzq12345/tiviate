@@ -2468,8 +2468,8 @@ private fun GuideSection() {
             Box(Modifier) // ends this guide's panel: the next guide gets its own
         }
         if (manualSources > 1) Caption(t("When two guide links have the same channel, the higher one wins (from the next guide update)."))
-        AddGuideLinkRows(url) { url = it }
-        UpdateGuideRows(settings, url, { url = it }, unguided, { unguided = it }) { assigning = it }
+        AddGuideLinkRows(url, onUrl = { url = it })
+        UpdateGuideRows(settings, url, { url = it }, unguided, { unguided = it }, onAssign = { assigning = it })
         Heading(t("Updates"))
         GuideOptionRows(settings)
     }
