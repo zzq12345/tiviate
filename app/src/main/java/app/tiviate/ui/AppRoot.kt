@@ -173,7 +173,9 @@ fun AppRoot() {
     // The screen as drawn: read again inside the effect, the list could be empty by then (a restore), and that closed Tiviate.
     val shown = nav.current
     LaunchedEffect(shown) {
-        fadeInScreen(fade, app.tiviate.ui.theme.ThemeState.animations && !(shown == Screen.Settings && graph.settings.latest.playInSettings))
+        // TV: screens appear at once — fading the whole screen forces an offscreen layer
+        // per frame and menus feel late on the N1. Phones keep the fade.
+        fadeInScreen(fade, !Tokens.IsTv && app.tiviate.ui.theme.ThemeState.animations && !(shown == Screen.Settings && graph.settings.latest.playInSettings))
     }
     CompositionLocalProvider(LocalNavigator provides nav, app.tiviate.ui.player.LocalVideoLayout provides videoLayout, LocalFormFactor provides formFactor) {
         Box(Modifier.fillMaxSize().background(Tokens.Background)) {

@@ -334,7 +334,7 @@ private fun NoGuideRow(focused: Boolean, hint: Boolean, framed: Boolean = true) 
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Text(if (hint) t("No guide") + " · " + t("OK opens this channel") else t("No guide"), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = if (focused) Tokens.Text else Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal))
+        Text(if (hint) t("No guide") + " · " + t(if (Tokens.IsTv) "OK plays fullscreen" else "OK opens this channel") else t("No guide"), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = if (focused) Tokens.Text else Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal))
     }
 }
 
