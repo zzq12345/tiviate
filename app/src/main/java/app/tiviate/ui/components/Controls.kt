@@ -325,6 +325,30 @@ fun Modifier.leftTo(row: FocusRequester?): Modifier =
     if (row == null || !Tokens.IsTv) this else focusProperties { left = row }
 
 /**
+ * TV menus: the last row the remote operated on, by test tag. Leaving a settings section for a
+ * sub-screen (Menu buttons, Remote buttons, Manage groups…) and pressing Back once lands back on
+ * that exact row — the last operation — and only the next Back (or Left, which does the same)
+ * steps up a menu level. Cleared when focus returns to the first level, so a fresh entry into
+ * Settings starts at the first level as before. Phones never record or restore.
+ */
+object TvMenuFocus {
+    var lastTag: String? = null
+    private val requesters = mutableMapOf<String, FocusRequester>()
+
+    fun requester(tag: String): FocusRequester = requesters.getOrPut(tag) { FocusRequester() }
+
+    /** Put the focus back on the last operated row; false when there is none or it is not composed. */
+    fun focusLast(): Boolean =
+        lastTag?.let { runCatching { requesters[it]?.requestFocus() }.getOrDefault(false) } ?: false
+}
+
+/** Marks a TV menu row as the last operation while it holds focus, and makes it restorable by tag. */
+fun Modifier.tvMenuRow(tag: String?): Modifier =
+    if (tag == null || !Tokens.IsTv) this
+    else focusRequester(TvMenuFocus.requester(tag))
+        .onFocusChanged { if (it.isFocused) TvMenuFocus.lastTag = tag }
+
+/**
  * TV menu panels (a settings section, a dialog, the options sheet): directional focus stays inside
  * the panel instead of escaping to the screen behind it, where the highlight is invisible and the
  * arrows move things the viewer cannot see. [onLeftExit], when given, is the one way out: Left at
@@ -342,7 +366,7 @@ fun Modifier.tvFocusTrap(onLeftExit: (() -> Unit)? = null): Modifier =
 @Composable
 fun ToggleRow(label: String, checked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, tag: String? = null, caption: String? = null, icon: ImageVector? = null) {
     val badge = if (Tokens.IsTv) null else icon ?: LocalRowIcon.current(tag)
-    FocusSurface(onClick = onToggle, modifier = modifier.leftTo(LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 36.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
+    FocusSurface(onClick = onToggle, modifier = modifier.tvMenuRow(tag).leftTo(LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 36.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
         Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 10.dp else 16.dp, vertical = if (Tokens.IsTv) 6.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (Tokens.IsTv) 7.dp else 14.dp)) {
             badge?.let { RowIcon(it) }
             RowText(label, caption, Modifier.weight(1f))

@@ -96,6 +96,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import app.tiviate.ui.components.GroupedRow
 import app.tiviate.ui.components.leftTo
+import app.tiviate.ui.components.tvMenuRow
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
@@ -231,6 +232,20 @@ private object SettingsMemory {
      * playlist came back to the Settings list, not to Playlists). Back from the section clears it.
      */
     var phoneOpen: Section? = null
+    /**
+     * TV: where the remote was when Settings was left for a sub-screen (Menu buttons, Remote
+     * buttons, Manage groups, Edit playlist…). Back from there returns to that exact place —
+     * the level, the entered groups and the last row (TvMenuFocus) — and only the next Back
+     * or Left steps up a level. Synced continuously by TwoPaneSettings, so backing up to the
+     * first level and leaving from there reopens at the first level, not deep inside.
+     */
+    var tvExpanded: Section? = null
+    var tvInSecond = false
+    val tvEnteredGroups = mutableSetOf<String>()
+    var tvPlaylistKey: String? = null
+    var tvPlaylistEntered = false
+    var tvGuideKey: String? = null
+    var tvGuideEntered = false
 }
 
 /** Settings opens on the section named [english] (as the section list says it): the assistant's "Open it". */
@@ -261,13 +276,37 @@ private val LocalFoldedDepth = androidx.compose.runtime.compositionLocalOf { 0 }
 
 @Composable
 private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
+    val nav = LocalNavigator.current
     var section by remember { mutableStateOf(SettingsMemory.section) }
     // TV focus logic: only the first level is kept; the second level is hidden until the remote
     // lands on a first-level item, when that item's second level shows beside it (a preview, not
     // focusable). Moving along the first level swaps the preview. Right enters the second level
     // and the first hides; Left or Back returns a level and hides the deeper one.
-    var expanded by remember { mutableStateOf(if (SettingsMemory.jump) SettingsMemory.section else null) }
-    var inSecond by remember { mutableStateOf(SettingsMemory.jump) }
+    var expanded by remember { mutableStateOf(if (SettingsMemory.jump) SettingsMemory.section else if (Tokens.IsTv) SettingsMemory.tvExpanded else null) }
+    var inSecond by remember { mutableStateOf(SettingsMemory.jump || (Tokens.IsTv && SettingsMemory.tvInSecond && SettingsMemory.tvExpanded != null)) }
+    // Keep the place synced: leaving for a sub-screen from deep inside returns here exactly.
+    androidx.compose.runtime.SideEffect {
+        if (!Tokens.IsTv) return@SideEffect
+        SettingsMemory.tvExpanded = expanded
+        SettingsMemory.tvInSecond = inSecond
+        if (!inSecond) {
+            // Back at the first level: the last operation is this level now, so a later
+            // re-entry must not jump back into a row or an entered group.
+            app.tiviate.ui.components.TvMenuFocus.lastTag = null
+            SettingsMemory.tvEnteredGroups.clear()
+            SettingsMemory.tvPlaylistEntered = false
+            SettingsMemory.tvGuideEntered = false
+        }
+    }
+    // Returning from a sub-screen: land on the last operated row, not the section's first row.
+    LaunchedEffect(Unit) {
+        if (inSecond && app.tiviate.ui.components.TvMenuFocus.lastTag != null) {
+            repeat(60) {
+                if (app.tiviate.ui.components.TvMenuFocus.focusLast()) return@LaunchedEffect
+                kotlinx.coroutines.delay(16)
+            }
+        }
+    }
     // TV remote smoothness (N1): a section's content is one tall non-lazy column, so composing
     // the preview on every Up/Down step made the first level stutter. The focus moves at once;
     // the preview follows once the remote rests (~120 ms), skipping sections only passed over.
@@ -292,6 +331,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
             expanded = Section.ABOUT
             inSecond = true
         } else {
+            app.tiviate.ui.components.TvMenuFocus.lastTag = null
             inSecond = false
             // Land back on this section's first-level item, even if focus was in the second
             // level while the first was already showing (Left from its topmost row included).
@@ -329,8 +369,11 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                 modifier = Modifier.onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) false
                     else when (e.key) {
-                        Key.DirectionRight -> if (expanded != null || pendingPreview != null) { pendingPreview?.let { expanded = it }; pendingPreview = null; inSecond = true; true } else false
-                        Key.DirectionLeft -> if (expanded != null || pendingPreview != null) { pendingPreview = null; expanded = null; true } else false
+                        Key.DirectionRight -> if (expanded != null || pendingPreview != null) { app.tiviate.ui.components.TvMenuFocus.lastTag = null; pendingPreview?.let { expanded = it }; pendingPreview = null; inSecond = true; true } else false
+                        // Left does exactly what Back does at this level: hide the second-level
+                        // preview first; with none showing, leave Settings one step.
+                        Key.DirectionLeft -> if (expanded != null || pendingPreview != null) { pendingPreview = null; expanded = null; true }
+                            else if (Tokens.IsTv) { nav.back(); true } else false
                         else -> false
                     }
                 },
@@ -350,6 +393,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                         }
                     },
                     onEnterSection = { picked ->
+                        app.tiviate.ui.components.TvMenuFocus.lastTag = null
                         section = picked
                         SettingsMemory.section = picked
                         pendingPreview = null
@@ -1100,7 +1144,9 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
     // row (a toggle, a folded header) search could land on a control or wrap instead of leaving.
     // An entered folded group or a text field being edited raises the guard and keeps Left.
     val leftGuard = remember { mutableStateOf(0) }
-    LaunchedEffect(autoFocus) { if (Tokens.IsTv && autoFocus) focusSoon(firstRow) }
+    // Returning from a sub-screen restores the last operated row instead (TwoPaneSettings);
+    // autofocusing the first row here would race it and land on the wrong row.
+    LaunchedEffect(autoFocus) { if (Tokens.IsTv && autoFocus && app.tiviate.ui.components.TvMenuFocus.lastTag == null) focusSoon(firstRow) }
     val panel = if (Tokens.IsTv) Color(0xFF303239) else Tokens.Surface
     val line = if (Tokens.IsTv) Color(0xFF24262B) else Tokens.Background
     val top = LocalSectionTop.current
@@ -1180,7 +1226,7 @@ internal fun Caption(text: String) {
 @Composable
 internal fun ValueRow(label: String, value: String, tag: String, caption: String? = null, swatch: androidx.compose.ui.graphics.Color? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val badge = if (Tokens.IsTv) null else app.tiviate.ui.components.LocalRowIcon.current(tag)
-    FocusSurface(onClick = onClick, modifier = modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 36.dp else 56.dp).layoutId(GroupedRow).testTag(tag), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
+    FocusSurface(onClick = onClick, modifier = modifier.tvMenuRow(tag).leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 36.dp else 56.dp).layoutId(GroupedRow).testTag(tag), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
         Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 10.dp else 16.dp, vertical = if (Tokens.IsTv) 6.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (Tokens.IsTv) 8.dp else 14.dp)) {
             badge?.let { app.tiviate.ui.components.RowIcon(it) }
             if (Tokens.IsTv) app.tiviate.ui.components.RowText(label, caption ?: value, Modifier.weight(1f)) else SideOrUnder(Modifier.weight(1f), { app.tiviate.ui.components.RowText(label, caption) }) {
@@ -1227,7 +1273,7 @@ private fun SideOrUnder(modifier: Modifier, text: @Composable () -> Unit, minTex
 internal fun NavRow(label: String, onClick: () -> Unit, tag: String? = null, caption: String? = null, danger: Boolean = false, icon: ImageVector? = null, modifier: Modifier = Modifier) {
     FocusSurface(
         onClick = onClick,
-        modifier = modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 36.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        modifier = modifier.tvMenuRow(tag).leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 36.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier),
         shape = Tokens.RowShape,
         scale = if (Tokens.IsTv) 1f else 1.01f,
         container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface,
@@ -1763,9 +1809,14 @@ private fun TvPlaylistsSection(
     val inSecond = LocalSectionAutoFocus.current
     val leftExit = LocalSectionLeftExit.current
     val keys = playlists.map { "playlist:${it.id}" } + listOf("add", "options")
-    var focusedKey by remember { mutableStateOf(keys.first()) }
+    // Back from a sub-screen (Edit playlist…) returns to this exact item/submenu.
+    var focusedKey by remember { mutableStateOf(SettingsMemory.tvPlaylistKey?.takeIf { it in keys } ?: keys.first()) }
     var shownKey by remember { mutableStateOf(focusedKey) }
-    var entered by remember { mutableStateOf(false) }
+    var entered by remember { mutableStateOf(SettingsMemory.tvPlaylistEntered && inSecond) }
+    androidx.compose.runtime.SideEffect {
+        SettingsMemory.tvPlaylistKey = focusedKey
+        SettingsMemory.tvPlaylistEntered = entered
+    }
     val rowRequesters = remember { mutableMapOf<String, FocusRequester>() }
     fun rowRequester(key: String) = rowRequesters.getOrPut(key) { FocusRequester() }
     val submenuFirst = remember { FocusRequester() }
@@ -1787,9 +1838,13 @@ private fun TvPlaylistsSection(
         }
     }
     LaunchedEffect(inSecond) {
-        if (inSecond) focusSoon(rowRequester(focusedKey)) else entered = false
+        // Restoring the last row inside the submenu: TwoPaneSettings focuses it; don't pull
+        // the focus back to this list row.
+        if (inSecond && !(entered && app.tiviate.ui.components.TvMenuFocus.lastTag != null)) focusSoon(rowRequester(focusedKey))
+        else if (!inSecond) entered = false
     }
     fun enter(key: String) {
+        app.tiviate.ui.components.TvMenuFocus.lastTag = null
         focusedKey = key
         shownKey = key
         entered = true
@@ -1799,6 +1854,7 @@ private fun TvPlaylistsSection(
         }
     }
     fun backToList() {
+        // Left and Back do the same here: one step back to the item that was operated on.
         entered = false
         scope.launch { focusSoon(rowRequester(focusedKey)) }
     }
@@ -1954,7 +2010,7 @@ private fun TvSettingsLevelRow(
 ) {
     FocusSurface(
         onClick = onEnter,
-        modifier = modifier
+        modifier = modifier.tvMenuRow(tag)
             .onFocusChanged { if (it.isFocused) onFocused() }
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) false
@@ -2322,9 +2378,13 @@ private fun TvGuideSection(
     val leftExit = LocalSectionLeftExit.current
     val manualSources = sources.count { it.origin == EpgOrigin.MANUAL }
     val keys = sources.map { "source:${it.id}" } + listOf("add", "update", "options")
-    var focusedKey by remember { mutableStateOf(keys.first()) }
+    var focusedKey by remember { mutableStateOf(SettingsMemory.tvGuideKey?.takeIf { it in keys } ?: keys.first()) }
     var shownKey by remember { mutableStateOf(focusedKey) }
-    var entered by remember { mutableStateOf(false) }
+    var entered by remember { mutableStateOf(SettingsMemory.tvGuideEntered && inSecond) }
+    androidx.compose.runtime.SideEffect {
+        SettingsMemory.tvGuideKey = focusedKey
+        SettingsMemory.tvGuideEntered = entered
+    }
     val rowRequesters = remember { mutableMapOf<String, FocusRequester>() }
     fun rowRequester(key: String) = rowRequesters.getOrPut(key) { FocusRequester() }
     val submenuFirst = remember { FocusRequester() }
@@ -2345,9 +2405,11 @@ private fun TvGuideSection(
         }
     }
     LaunchedEffect(inSecond) {
-        if (inSecond) focusSoon(rowRequester(focusedKey)) else entered = false
+        if (inSecond && !(entered && app.tiviate.ui.components.TvMenuFocus.lastTag != null)) focusSoon(rowRequester(focusedKey))
+        else if (!inSecond) entered = false
     }
     fun enter(key: String) {
+        app.tiviate.ui.components.TvMenuFocus.lastTag = null
         focusedKey = key
         shownKey = key
         entered = true
@@ -2987,10 +3049,21 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
     // TV: [preview] while the header holds focus, [entered] while focus is inside the group.
     // [suppressed] is Left on the header: hide the preview until focus leaves and lands again.
     var preview by remember { mutableStateOf(false) }
-    var entered by remember { mutableStateOf(false) }
+    // Returning from a sub-screen opened inside this group: the group is entered again and
+    // TwoPaneSettings lands the focus on the last operated row inside it.
+    val inSecondAtEntry = LocalSectionAutoFocus.current
+    var entered by remember { mutableStateOf(Tokens.IsTv && inSecondAtEntry && tag in SettingsMemory.tvEnteredGroups) }
     var suppressed by remember { mutableStateOf(false) }
     var wasInside by remember { mutableStateOf(false) }
     var insideFocus by remember { mutableStateOf(false) }
+    // Until the restored focus actually lands inside, don't let the enter-retry or the
+    // focus-loss close below shut the group again.
+    var restorePending by remember { mutableStateOf(entered) }
+    androidx.compose.runtime.SideEffect {
+        if (Tokens.IsTv) {
+            if (entered) SettingsMemory.tvEnteredGroups += tag else SettingsMemory.tvEnteredGroups -= tag
+        }
+    }
     val open = if (Tokens.IsTv) entered || (preview && !suppressed) else savedOpen.value
     val header = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
@@ -3008,7 +3081,7 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
     // while the header still holds focus and nothing inside has taken it; if focus lands
     // elsewhere instead, close again rather than leaving an entered group behind.
     LaunchedEffect(entered) {
-        if (!Tokens.IsTv || !entered) return@LaunchedEffect
+        if (!Tokens.IsTv || !entered || restorePending) return@LaunchedEffect
         repeat(6) {
             kotlinx.coroutines.delay(70)
             if (!entered || insideFocus) return@LaunchedEffect
@@ -3017,7 +3090,10 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
         }
         if (entered && !insideFocus && !preview) entered = false
     }
+    // Back and Left inside do the same one step: back to this group's header (the item that
+    // was operated on); the next Back/Left steps up another level.
     androidx.activity.compose.BackHandler(enabled = Tokens.IsTv && entered && inSecond) {
+        restorePending = false
         entered = false
         scope.launch { focusSoon(header) }
     }
@@ -3029,7 +3105,7 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
     }
     FocusSurface(
         onClick = { if (Tokens.IsTv) enter() else savedOpen.value = !savedOpen.value },
-        modifier = Modifier.focusRequester(header).leftTo(app.tiviate.ui.components.LocalRowLeft.current)
+        modifier = Modifier.focusRequester(header).tvMenuRow(tag).leftTo(app.tiviate.ui.components.LocalRowLeft.current)
             .onFocusChanged {
                 if (Tokens.IsTv) {
                     preview = it.isFocused
@@ -3078,6 +3154,7 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
                         if (Tokens.IsTv && entered && (leftGuard?.value ?: 0) == depth + 1 &&
                             e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft
                         ) {
+                            restorePending = false
                             entered = false
                             scope.launch { focusSoon(header) }
                             true
@@ -3085,7 +3162,7 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
                     }
                     .onFocusChanged {
                         insideFocus = it.hasFocus
-                        if (it.hasFocus) wasInside = true
+                        if (it.hasFocus) { wasInside = true; restorePending = false }
                         else if (wasInside) { wasInside = false; entered = false }
                     }
                     .then(if (entered) Modifier else Modifier.focusProperties { canFocus = false })
