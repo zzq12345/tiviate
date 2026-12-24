@@ -73,6 +73,24 @@ class I18nTest {
         assertEquals("設定", t("Settings"))
     }
 
+    /** A stored or restored tag means the offered language it names, and sync errors translate. */
+    @Test
+    fun storedTagsNormalizeAndSyncErrorsTranslate() {
+        assertEquals("zh-Hant", I18n.normalize("zh-TW"))
+        assertEquals("zh-Hant", I18n.normalize("zh_HK"))
+        assertEquals("zh", I18n.normalize("zh-CN"))
+        assertEquals("zh", I18n.normalize("zh-Hans-CN"))
+        assertEquals("pt-PT", I18n.normalize("pt"))
+        assertEquals("en", I18n.normalize("en-GB"))
+        assertEquals("zh-Hant", I18n.normalize("ZH-hant"))
+        I18n.use(context, "zh-Hant")
+        assertEquals("節目指南下載失敗：HTTP 404", t("Guide download failed: HTTP 404"))
+        assertEquals("播放清單下載失敗：逾時", t("Playlist download failed: timeout"))
+        assertEquals("節目指南裡沒有頻道 — 這是 XMLTV 檔案嗎？", t("Guide has no channels — is this an XMLTV file?"))
+        I18n.use(context, "zh")
+        assertEquals("节目指南下载失败：HTTP 404", t("Guide download failed: HTTP 404"))
+    }
+
     @Test
     fun europeanPortugueseIsOfferedAndLoads() {
         assertTrue(I18n.LANGUAGES.any { it.first == "pt-PT" })

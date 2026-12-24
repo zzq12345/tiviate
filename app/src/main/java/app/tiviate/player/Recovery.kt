@@ -186,8 +186,9 @@ class OutOfOrderWatch(private val limit: Int = 20, private val windowUs: Long = 
 object StreamType {
     /**
      * Picks the media type from the URL path; null lets ExoPlayer detect progressive formats
-     * (e.g. MPEG-TS). The TV build also names FLV, so its extractor is chosen first instead of
-     * the stream being guessed at (and, on failure, retried as HLS).
+     * (e.g. MPEG-TS). FLV is named on phone and TV alike, so its extractor is chosen first
+     * instead of the stream being guessed at (and, on failure, retried as HLS). The [tv]
+     * parameter is kept for callers that still pass it; it no longer gates FLV.
      */
     const val FLV_MIME = "video/x-flv"
 
@@ -197,7 +198,7 @@ object StreamType {
             // A resolver link (fenghuangshow.php?id=fhzw) names no container at all, and some
             // state it in the query instead (?type=flv); the redirect target is only known once
             // the stream is opened, so the engine also retries by sniffing (see Media3Engine).
-            tv && isFlvUrl(url) -> FLV_MIME
+            isFlvUrl(url) -> FLV_MIME
             path.endsWith(".m3u8") || path.endsWith(".m3u") -> MimeTypes.APPLICATION_M3U8
             path.endsWith(".mpd") -> MimeTypes.APPLICATION_MPD
             else -> null

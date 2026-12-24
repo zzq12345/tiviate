@@ -553,15 +553,17 @@ class Media3Engine(
                     context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
                     eventHandler, eventListener, allowedVideoJoiningTimeMs, out,
                 )
-                if (BuildConfig.FORM_FACTOR == "tv") {
-                    // FFmpeg AVS+ software (Actions-built) only; AVS2/AVS3 have
-                    // no software renderer. Normally behind the MediaCodec
-                    // renderer, so the chip decoder
-                    // wins whenever the box has one. In front only when a kind was
-                    // forced to software after its hardware decoder failed, or the
-                    // viewer chose "always software": renderer order is what routes
-                    // the track, and supportsFormat stays kind-precise either way.
-                    val claimAll = s.tvDecoderMode == DecoderMode.SOFTWARE
+                // Phone and TV: FFmpeg AVS+ software (Actions-built) only; AVS2/AVS3 have
+                // no software renderer. Normally behind the MediaCodec renderer, so the
+                // chip decoder wins whenever the device has one. In front only when AVS+
+                // was forced to software after its hardware decoder failed, or the viewer
+                // chose software (TV "always software", phone "prefer software decoder"):
+                // renderer order is what routes the track, and supportsFormat stays
+                // kind-precise either way. The phone build used to have no AVS entry at
+                // all -- TS AVS tracks were dropped and FLV AVS had no renderer.
+                run {
+                    val claimAll = s.tvDecoderMode == DecoderMode.SOFTWARE ||
+                        (BuildConfig.FORM_FACTOR != "tv" && s.preferSoftwareDecoder)
                     val soft = listOf(
                         TvAvsSoftRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, 50, claimAll),
                     )
@@ -581,12 +583,14 @@ class Media3Engine(
                     context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
                     audioSink, eventHandler, eventListener, out,
                 )
-                // TV: DRA audio software fallback (FFmpeg libdra) behind the MediaCodec
-                // renderer; it claims only when the box has no hardware DRA decoder,
-                // or under "always software" (then in front).
-                if (BuildConfig.FORM_FACTOR == "tv") {
-                    val dra = TvDraSoftRenderer(eventHandler, eventListener, audioSink, s.tvDecoderMode == DecoderMode.SOFTWARE)
-                    if (s.tvDecoderMode == DecoderMode.SOFTWARE) out.add(0, dra) else out.add(dra)
+                // Phone and TV: DRA audio software fallback (FFmpeg libdra) behind the
+                // MediaCodec renderer; it claims only when the device has no hardware DRA
+                // decoder, or under a software preference (then in front).
+                run {
+                    val claimAll = s.tvDecoderMode == DecoderMode.SOFTWARE ||
+                        (BuildConfig.FORM_FACTOR != "tv" && s.preferSoftwareAudio)
+                    val dra = TvDraSoftRenderer(eventHandler, eventListener, audioSink, claimAll)
+                    if (claimAll) out.add(0, dra) else out.add(dra)
                 }
                 // The software-audio preference moves only the FFmpeg audio renderer forward.
                 if (s.preferSoftwareAudio || softwareAudio) {
@@ -623,16 +627,37 @@ class Media3Engine(
             // selector prefers a non-DV rendition when the manifest offers one.
             if (TvHdr.isDolbyVisionMime(mimeType)) {
                 val dv = TvHdr.dolbyVisionDecoders(s.dolbyVisionPolicy, secure, tunneling)
-                if (dv.isNotEmpty()) {
-                    val usable = dv.filterNot { it.name in avoidedDecoders }.ifEmpty { dv }
-                    return@setMediaCodecSelector TvHdr.preferredFirst(usable, s.preferredVideoDecoder)
+                // The six decoder modes apply to Dolby Vision too: "always software" used
+                // to be handed the chip's DV decoder, and "always native hardware" a
+                // software one, because this branch returned before the mode filter below.
+                val dvInMode = when (tvMode) {
+                    DecoderMode.HARDWARE -> dv.filter { it.hardwareAccelerated }
+                    DecoderMode.SOFTWARE -> dv.filterNot { it.hardwareAccelerated }
+                    else -> if (softwareFirst) dv.sortedBy { it.hardwareAccelerated } else dv
+                }
+                if (dvInMode.isNotEmpty()) {
+                    val usable = dvInMode.filterNot { it.name in avoidedDecoders }
+                        .ifEmpty { if (tvMode == DecoderMode.HARDWARE || tvMode == DecoderMode.SOFTWARE) emptyList() else dvInMode }
+                    if (usable.isNotEmpty()) {
+                        return@setMediaCodecSelector TvHdr.preferredFirst(usable, s.preferredVideoDecoder)
+                    }
                 }
                 val base = listOf(MimeTypes.VIDEO_H265, MimeTypes.VIDEO_AV1).flatMap { baseMime ->
                     runCatching { MediaCodecUtil.getDecoderInfos(baseMime, secure, tunneling) }.getOrDefault(emptyList())
                 }.distinctBy { it.name }
-                val hardwareBase = if (tvMode == DecoderMode.SOFTWARE) base.filterNot { it.hardwareAccelerated }
-                    else base.filter { it.hardwareAccelerated }.ifEmpty { base }
-                val usable = hardwareBase.filterNot { it.name in avoidedDecoders }.ifEmpty { hardwareBase }
+                // Base layer in the mode's kind only for the "always" modes; other modes
+                // prefer hardware (or software, when that preference is on) with fallback.
+                // Note the selector sees only the mime, not the DV profile: a profile 5
+                // stream (no compatible base) may be refused by the base decoder or show
+                // wrong colours -- it cannot be told apart here, and is not claimed fixed.
+                val hardwareBase = when (tvMode) {
+                    DecoderMode.HARDWARE -> base.filter { it.hardwareAccelerated }
+                    DecoderMode.SOFTWARE -> base.filterNot { it.hardwareAccelerated }
+                    else -> if (softwareFirst) base.sortedBy { it.hardwareAccelerated }
+                        else base.filter { it.hardwareAccelerated }.ifEmpty { base }
+                }
+                val usable = hardwareBase.filterNot { it.name in avoidedDecoders }
+                    .ifEmpty { if (tvMode == DecoderMode.HARDWARE || tvMode == DecoderMode.SOFTWARE) emptyList() else hardwareBase }
                 return@setMediaCodecSelector TvHdr.preferredFirst(usable, s.preferredVideoDecoder)
             }
             val all = MediaCodecUtil.getDecoderInfos(mimeType, secure, tunneling)
@@ -922,11 +947,14 @@ class Media3Engine(
         // The TV build always reads TS through that factory too, for AVS+/AVS2/AVS3 pictures the
         // box decodes itself (TvAvs.kt), and FLV through its own extractor (TvFlvExtractor.kt).
         val syncSubtitleClock = settings.syncDvbSubtitles
-        val extractors = FlvFixingExtractors(when {
-            tv -> SubtitleClockExtractorsFactory(EXTRACTORS, TS_PAYLOAD_READER_FLAGS, TS_SUBTITLE_FORMATS, tvAvs = true, guardSubtitles = syncSubtitleClock)
-            syncSubtitleClock -> GUARDED_EXTRACTORS
-            else -> EXTRACTORS
-        }, tv)
+        // Phone and TV alike: TS AVS+/AVS2/AVS3, DRA and AV3A tracks are read for the
+        // device's own decoder (or the AVS+/DRA software fallback), and FLV through the
+        // extractor that knows HEVC/AV1/VVC/AVS tags. The phone build previously dropped
+        // those TS tracks and read FLV as H.264/AAC only.
+        val extractors = FlvFixingExtractors(
+            SubtitleClockExtractorsFactory(EXTRACTORS, TS_PAYLOAD_READER_FLAGS, TS_SUBTITLE_FORMATS, tvAvs = true, guardSubtitles = syncSubtitleClock),
+            tv = true,
+        )
         val factory = DefaultMediaSourceFactory(if (live) androidx.media3.datasource.DataSource.Factory { LengthUnknown(dataSource.createDataSource()) } else dataSource, extractors)
         r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network); factory.setDrmSessionManagerProvider { manager } }
         // A kind of link this build has no player part for (rtsp://, Smooth Streaming): the error card, not a crash (report #132).
@@ -951,13 +979,13 @@ class Media3Engine(
             } else if (hlsReadStream == r.url && r.drm == null && isHls) {
                 // Second try without trusting the playlist's CODECS; the subtitle clock guard when the setting is on.
                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource).setAllowChunklessPreparation(false)
-                    .setExtractorFactory(if (tv || syncSubtitleClock) SubtitleClockHlsExtractorFactory(ignorePlaylistCodecs = true, tvAvs = tv, guardSubtitles = syncSubtitleClock) else HlsIgnoringPlaylistCodecs)
+                    .setExtractorFactory(SubtitleClockHlsExtractorFactory(ignorePlaylistCodecs = true, tvAvs = true, guardSubtitles = syncSubtitleClock))
                     .createMediaSource(item)
-            } else if ((tv || syncSubtitleClock) && isHls && r.drm == null) {
-                // HLS segments get the subtitle clock guard (see SubtitleClock.kt) and, on TV,
-                // AVS pictures for the box's decoder; DRM keeps the default path.
+            } else if (isHls && r.drm == null) {
+                // HLS segments get the subtitle clock guard (see SubtitleClock.kt) and AVS
+                // pictures for the device's decoder, phone and TV; DRM keeps the default path.
                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource)
-                    .setExtractorFactory(SubtitleClockHlsExtractorFactory(tvAvs = tv, guardSubtitles = syncSubtitleClock)).createMediaSource(item)
+                    .setExtractorFactory(SubtitleClockHlsExtractorFactory(tvAvs = true, guardSubtitles = syncSubtitleClock)).createMediaSource(item)
             } else factory.createMediaSource(item)
         } catch (e: IllegalStateException) {
             val kind = android.net.Uri.parse(r.url).scheme ?: "?"
@@ -975,7 +1003,7 @@ class Media3Engine(
         r.manifestMime != androidx.media3.common.MimeTypes.APPLICATION_MPD && (r.url.startsWith("http://") || r.url.startsWith("https://")) &&
         !r.url.substringBefore('?').endsWith(".mpd") && UdpProxy.rewrite(r.url, settings.udpProxy) == r.url &&
         // The rewind buffer only understands HLS/MPEG-TS; a TV FLV link plays directly instead.
-        !(BuildConfig.FORM_FACTOR == "tv" && (StreamType.isFlvUrl(r.url) || r.forcedMime == StreamType.FLV_MIME))
+        !(StreamType.isFlvUrl(r.url) || r.forcedMime == StreamType.FLV_MIME)
 
     /** The rewind buffer stops downloading and forgets what it kept: one-connection accounts need the connection back. */
     private fun dropBuffer() {
@@ -1084,8 +1112,8 @@ class Media3Engine(
      * is already on software (its failure is then the ordinary error path).
      */
     private fun avsSoftwareFallback(format: Format?, reason: String): Boolean {
-        if (BuildConfig.FORM_FACTOR != "tv") return false
         if (settings.tvDecoderMode == DecoderMode.SOFTWARE || settings.tvDecoderMode == DecoderMode.EXTERNAL) return false
+        if (BuildConfig.FORM_FACTOR != "tv" && settings.alwaysExternalPlayer) return false
         val kind = TvAvs.kindForFormat(format?.label, format?.sampleMimeType) ?: return false
         if (!TvAvsSoft.availableFor(kind)) {
             // AVS2/AVS3 (or AVS+ in a build without the FFmpeg prefix):
@@ -1187,7 +1215,7 @@ class Media3Engine(
             // TV: an https link to a plain-HTTP port (live FLV dispatchers do this) fails the TLS
             // handshake before any stream arrives; the same link over http plays. Once only: the
             // retried link is http, so this cannot loop.
-            BuildConfig.FORM_FACTOR == "tv" && !r.played && StreamFallback.tlsFailed(error) &&
+            !r.played && StreamFallback.tlsFailed(error) &&
                 StreamFallback.plainHttp(r.url) != null -> {
                 val plain = StreamFallback.plainHttp(r.url)!!
                 app.tiviate.data.EventLog.note("Player", "TLS failed on an https link: retrying over plain http")
@@ -1234,7 +1262,7 @@ class Media3Engine(
                 return
             }
             error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && r.forcedMime == null && !r.played &&
-                !(BuildConfig.FORM_FACTOR == "tv" && StreamType.isFlvUrl(r.url)) -> {
+                !StreamType.isFlvUrl(r.url) -> {
                 // URL without an extension that is actually HLS: retry once as HLS. Logged: when the HLS try failed too, only
                 // "does not start with #EXTM3U" was left in the log, not why the stream itself wasn't read (GitHub #174).
                 app.tiviate.data.EventLog.note("Player", "${app.tiviate.data.Logs.archiveForm(r.url)}: not a stream the player reads (${generateSequence<Throwable>(error) { it.cause }.last().message?.take(160)}); trying it as an HLS list")
@@ -1248,7 +1276,7 @@ class Media3Engine(
             // never got a chance because the HLS parser claimed the stream first. Retry once as
             // progressive FLV: the extractor sniffs the FLV header itself, so a genuinely broken
             // playlist fails as container-unsupported instead of looping.
-            BuildConfig.FORM_FACTOR == "tv" && !r.played && !r.triedFlv && r.drm == null &&
+            !r.played && !r.triedFlv && r.drm == null &&
                 error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED &&
                 player.currentMediaItem?.localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8 -> {
                 app.tiviate.data.EventLog.note("Player", "Not an HLS playlist after all: retrying as FLV")
@@ -1262,7 +1290,7 @@ class Media3Engine(
             // naming ExoPlayerLib with a download web page (HTML sniffs as neither HLS nor FLV),
             // while the same link under a plain agent is the FLV stream. Retry once stripped,
             // guessing the format afresh.
-            BuildConfig.FORM_FACTOR == "tv" && !r.played && !r.triedPlainAgent && r.drm == null &&
+            !r.played && !r.triedPlainAgent && r.drm == null &&
                 (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED) &&
                 (StreamFallback.plainAgent(r.userAgent) != null ||
@@ -1869,9 +1897,6 @@ class Media3Engine(
             .setTsExtractorFlags(TS_PAYLOAD_READER_FLAGS)
             .setConstantBitrateSeekingEnabled(true)
             .setTsSubtitleFormats(TS_SUBTITLE_FORMATS)
-
-        /** Plain MPEG-TS links get the same subtitle clock guard as HLS (see SubtitleClock.kt). */
-        private val GUARDED_EXTRACTORS = SubtitleClockExtractorsFactory(EXTRACTORS, TS_PAYLOAD_READER_FLAGS, TS_SUBTITLE_FORMATS)
 
         fun audioBadge(f: Format): String? = listOfNotNull(audioCodec(f), audioChannels(f)).joinToString(" ").ifEmpty { null }
 

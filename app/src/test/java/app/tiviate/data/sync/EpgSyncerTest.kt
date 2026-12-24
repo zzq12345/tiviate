@@ -575,6 +575,45 @@ class EpgSyncerTest {
         assertEquals("the added guide takes over", listOf("Added A", "Added B"), titlesForChannel(id, "News One HD"))
     }
 
+    /** Two sources listing the same link (one of them among several) download it once between them. */
+    @Test
+    fun overlappingGuideLinksDownloadOnce() = runBlocking {
+        var sharedDownloads = 0
+        h.routes["/epg.xml.gz"] = { sharedDownloads++; gzipOctet(epg("Own")) }
+        h.routes["/manual.xml"] = { text(epg("Added")) }
+        val id = setUpPlaylist()
+        // The added source lists the playlist's own link first, then its own.
+        h.db.epg().insertSource(
+            EpgSourceEntity(url = h.url("/epg.xml.gz") + ", " + h.url("/manual.xml"), name = "Both", origin = EpgOrigin.MANUAL),
+        )
+        h.epgSyncer().syncForPlaylist(id)
+        assertEquals("the shared link downloads once", 1, sharedDownloads)
+        assertEquals(listOf("Own A", "Own B"), titlesForChannel(id, "News One HD"))
+    }
+
+    /** A hand-assigned guide counts only while the playlist uses that source; the assignment is kept. */
+    @Test
+    fun handAssignedGuideFollowsThePlaylistChoice() = runBlocking {
+        h.routes["/epg.xml.gz"] = { gzipOctet(epg("Own")) }
+        h.routes["/manual.xml"] = { text(epg("Added")) }
+        val id = setUpPlaylist()
+        val manual = addManualSource()
+        h.epgSyncer().syncForPlaylist(id)
+        val channel = h.db.channels().allInPlaylist(id).first { it.name == "News One HD" }
+        h.db.channels().setEpgOverride(channel.id, "$manual:news.one", null)
+        EpgLinker(h.db).relink(id)
+        assertEquals(listOf("Added A", "Added B"), titlesForChannel(id, "News One HD"))
+
+        // No EPG: the hand-assigned link goes too, but the assignment stays stored.
+        h.repo().setPlaylistEpgChoice(id, -1L)
+        assertTrue(titlesForChannel(id, "News One HD").isEmpty())
+        assertEquals("$manual:news.one", h.db.channels().allInPlaylist(id).first { it.name == "News One HD" }.epgOverride)
+
+        // Automatic again: the assignment counts again.
+        h.repo().setPlaylistEpgChoice(id, null)
+        assertEquals(listOf("Added A", "Added B"), titlesForChannel(id, "News One HD"))
+    }
+
     private suspend fun titlesForChannel(playlistId: Long, name: String): List<String> {
         val ref = h.db.channels().allInPlaylist(playlistId).first { it.name == name }.epgRef ?: return emptyList()
         return h.db.epg().programmesFor(listOf(ref), 0, Long.MAX_VALUE).map { it.title }
