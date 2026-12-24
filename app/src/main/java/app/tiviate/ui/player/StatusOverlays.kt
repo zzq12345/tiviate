@@ -74,7 +74,7 @@ fun BufferingIndicator(retrying: Int, notice: String? = null) {
 @Composable
 fun PausedBadge() {
     Box(Modifier.fillMaxSize().padding(Tokens.SafeMargin).testTag("paused_badge"), contentAlignment = Alignment.TopStart) {
-        Text("❚❚  Paused", style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold), modifier = Modifier.background(Tokens.Scrim, Tokens.Shape).padding(horizontal = 18.dp, vertical = 10.dp))
+        Text("❚❚  " + app.tiviate.ui.t("Paused"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold), modifier = Modifier.background(Tokens.Scrim, Tokens.Shape).padding(horizontal = 18.dp, vertical = 10.dp))
     }
 }
 

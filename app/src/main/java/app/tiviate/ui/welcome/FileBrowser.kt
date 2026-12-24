@@ -123,7 +123,7 @@ fun FileBrowser(
             val up = dir != root && dir.parentFile != null
             val shownDrives = drives.filter { it != dir }
             if (up) {
-                item(key = "..") { Entry("⬆  Up one folder", entryModifier.focusRequester(firstEntry)) { dir.parentFile?.let { dir = it } } } // two quick presses reached the top (crash report #261)
+                item(key = "..") { Entry("⬆  " + app.tiviate.ui.t("Up one folder"), entryModifier.focusRequester(firstEntry)) { dir.parentFile?.let { dir = it } } } // two quick presses reached the top (crash report #261)
             }
             items(shownDrives, key = { "drive:" + it.absolutePath }) { d ->
                 Entry("💾  ${d.name}", if (!up && d == shownDrives.first()) entryModifier.focusRequester(firstEntry) else entryModifier) { dir = d }

@@ -20,7 +20,8 @@ object I18n {
         "kn" to "ಕನ್ನಡ", "lt" to "Lietuvių", "lv" to "Latviešu", "ml" to "മലയാളം", "mr" to "मराठी", "nb" to "Norsk",
         "nl" to "Nederlands", "pa" to "ਪੰਜਾਬੀ", "pl" to "Polski", "pt-BR" to "Português (Brasil)", "pt-PT" to "Português (Portugal)", "ro" to "Română",
         "ru" to "Русский", "sk" to "Slovenčina", "sl" to "Slovenščina", "sr" to "Српски", "sv" to "Svenska",
-        "ta" to "தமிழ்", "te" to "తెలుగు", "tr" to "Türkçe", "uk" to "Українська", "vi" to "Tiếng Việt", "zh" to "中文",
+        "ta" to "தமிழ்", "te" to "తెలుగు", "tr" to "Türkçe", "uk" to "Українська", "vi" to "Tiếng Việt",
+        "zh" to "简体中文", "zh-Hant" to "繁體中文",
     )
 
     private var table by mutableStateOf<Map<String, String>>(emptyMap())
@@ -29,18 +30,34 @@ object I18n {
 
     /**
      * The language file for a device language: Brazilian Portuguese in Brazil, European Portuguese elsewhere; American
-     * spelling ("program", "favorite") in the US (Reddit), the British one elsewhere.
+     * spelling ("program", "favorite") in the US (Reddit), the British one elsewhere; Traditional Chinese for a
+     * Hant script or a Taiwan/Hong Kong/Macau device, Simplified Chinese otherwise.
      */
     fun tagFor(locale: Locale): String = when {
         locale.language == "pt" -> if (locale.country == "BR") "pt-BR" else "pt-PT"
         locale.language == "en" && locale.country == "US" -> "en-US"
+        locale.language == "zh" ->
+            if (locale.script.equals("Hant", ignoreCase = true) || locale.country in setOf("TW", "HK", "MO")) "zh-Hant" else "zh"
         else -> locale.language
     }
+
+    /** The locale dates and times are written in: the chosen language, not the device's. */
+    val locale: Locale
+        get() = when (current) {
+            "zh-Hant" -> Locale.TAIWAN
+            "zh" -> Locale.SIMPLIFIED_CHINESE
+            else -> Locale.forLanguageTag(current)
+        }
 
     /** Loads [tag], or the TV's language when null. */
     fun use(context: Context, tag: String?) {
         val wanted = tag ?: tagFor(Locale.getDefault())
-        val resolved = when (wanted) { "iw" -> "he"; "in" -> "id"; else -> wanted }
+        val resolved = when (wanted) {
+            "iw" -> "he"; "in" -> "id"
+            "zh-TW", "zh-HK", "zh-MO", "zh-Hant-TW", "zh-Hant-HK", "zh-Hant-MO" -> "zh-Hant"
+            "zh-CN", "zh-SG", "zh-Hans", "zh-Hans-CN", "zh-Hans-SG" -> "zh"
+            else -> wanted
+        }
         if (resolved == current && table.isNotEmpty()) return
         current = resolved
         table = if (resolved == "en") emptyMap() else load(context, resolved)
