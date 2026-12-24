@@ -157,8 +157,6 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     var day by remember { mutableStateOf(SportsDay.TODAY) }
     // TVs: the league the left column picks (null: all of them, MY_TEAMS: the followed teams').
     var leagueFilter by remember { mutableStateOf<String?>(null) }
-    // Discussion #199 (DonRQ): the sport picked above the guide's games (null: all of them).
-    var sportFilter by remember { mutableStateOf<String?>(null) }
     var board by remember { mutableStateOf<SportsBoard?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     // Where the focus starts is decided once: a refresh never takes it back, nor does a board that arrives after a key press.
@@ -401,10 +399,10 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
         }
     }
 
-    // A TV's Sports (the owner's mix of three designs): a left column with the day, Live events only and the leagues; the
+    // A TV's Sports: a far-right column with the day, Live events only and the leagues; the
     // big game beside the preview on top; the cards below.
     val tvSports = sports && !phone
-    // A TV's Radar: the kinds on the left, the timeline in the middle, the show with the focus (and the preview) on the right.
+    // A TV's Radar: details and preview on the left, the timeline in the middle, the kinds menu at the far right.
     val tvRadar = radar && !phone
 
     @Composable
@@ -412,7 +410,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
         val withBoard = showBoard && scoresOn == true
         Column(
             Modifier.width(290.dp).fillMaxHeight().verticalScroll(androidx.compose.foundation.rememberScrollState())
-                .padding(start = Tokens.SafeMargin, top = Tokens.SafeMargin, bottom = Tokens.SafeMargin),
+                .padding(end = Tokens.SafeMargin, top = Tokens.SafeMargin, bottom = Tokens.SafeMargin),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -448,11 +446,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
                 ?: bb.mine.firstOrNull { it.game.state == GameState.PRE } ?: all.firstOrNull { it.game.state == GameState.PRE } ?: all.firstOrNull()
         }
         // No game from the scores (still loading, none that day): the guide's first sport on now, so the top is never empty.
-        // With a sport picked (discussion #199): that sport's game on now, else its next one; never another sport's.
-        val ofSport = { g: app.tiviate.data.SportsGame -> sportFilter.let { it == null || (g.sport ?: OTHER_SPORTS) == it } }
-        val hit = focusedHit ?: if (big == null) (games?.onNow?.firstOrNull(ofSport)
-            ?: games?.later?.takeIf { sportFilter != null && !searchSettings.sportsLiveOnly }?.firstOrNull(ofSport))
-            ?.let { ProgrammeHit(it.programme, it.channels.first()) } else null
+        val hit = focusedHit ?: if (big == null) games?.onNow?.firstOrNull()?.let { ProgrammeHit(it.programme, it.channels.first()) } else null
         if (big == null && hit == null && current == null) return
         Row(Modifier.fillMaxWidth().padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, top = Tokens.SafeMargin).height(166.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             when {
@@ -489,7 +483,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
         Modifier.fillMaxSize().backgroundWithHole(Tokens.Background, { videoRect.takeIf { current != null } }).imePadding().testTag(if (sports) "sports_screen" else if (radar) "radar_screen" else "search_screen")
             .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) moved = true; false }
             // While a dialog is open, the cards behind it can't take the focus.
-            .focusProperties { onEnter = { if (choosing != null || menu != null || upcoming != null) cancelFocusChange() } }.focusGroup(),
+            .focusProperties { onEnter = { if (choosing != null || menu != null || upcoming != null || detailsFor != null) cancelFocusChange() } }.focusGroup(),
     ) {
     if (phone && current != null) {
         VideoSlot(app.tiviate.data.DisplayMode.FIT, 100, Modifier.fillMaxWidth().heightIn(max = 280.dp).aspectRatio(16f / 9f).testTag("search_video"), onBounds = { videoRect = it })
@@ -563,9 +557,12 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
         if (!sports && !radar && text.isBlank() && searchSettings.searchHistoryOn && searchSettings.recentSearches.isNotEmpty()) {
             Section(t("Recent searches")) {
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    searchSettings.recentSearches.forEachIndexed { i, q -> app.tiviate.ui.components.ActionButton(q, { text = q }, tag = "recent_search_$i", icon = androidx.compose.material.icons.Icons.Rounded.History) }
+                    // Picking/clearing removes this whole section, focused button included: on a TV the
+                    // focus goes back to the field instead of nowhere.
+                    searchSettings.recentSearches.forEachIndexed { i, q -> app.tiviate.ui.components.ActionButton(q, { text = q; if (!phone) scope.launch { focusSoon(field) } }, tag = "recent_search_$i", icon = androidx.compose.material.icons.Icons.Rounded.History) }
                     app.tiviate.ui.components.ActionButton(t("Clear searches"), {
                         graph.appScope.launch { graph.settings.update { it.copy(recentSearches = emptyList()) } }
+                        if (!phone) scope.launch { focusSoon(field) }
                     }, tag = "recent_search_clear", icon = androidx.compose.material.icons.Icons.Rounded.Close)
                 }
             }
@@ -615,26 +612,8 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
                     sports && !withBoard && found.onNow.isEmpty() && found.events.isEmpty() && (found.later.isEmpty() || liveOnly) ->
                         Text(t("No sports in your TV guide right now. Games show here when the guide lists them."), style = secondary)
                     else -> {
-                        val shownNow = found.onNow.filter { it.programme.id !in seen }
-                        val shownLater = if (liveOnly) emptyList() else found.later.filter { it.programme.id !in seen }
-                        // Discussion #199 (DonRQ): a chip per sport, the most games first, to see one sport's games only;
-                        // they show with two sports or more. Games no sport is named for go under "Other sports", last.
-                        fun kindOf(g: app.tiviate.data.SportsGame) = g.sport ?: OTHER_SPORTS
-                        val kinds = (shownNow + shownLater).groupingBy(::kindOf).eachCount().entries
-                            .sortedWith(compareBy({ it.key == OTHER_SPORTS }, { -it.value })).map { it.key }
-                        val pick = sportFilter?.takeIf { sports && it in kinds }
-                        // On the Sports screen only: the phone's empty Search lists a few games without them.
-                        if (sports && kinds.size > 1) androidx.compose.foundation.lazy.LazyRow(
-                            Modifier.roomForFocus().testTag("sports_kinds"), contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            // The card above showed the game focused before; it may not be in the new list.
-                            item { app.tiviate.ui.library.Chip(t("All"), pick == null, "sports_kind_all") { sportFilter = null; focusedHit = null } }
-                            itemsIndexed(kinds, key = { _, k -> k }) { _, k ->
-                                app.tiviate.ui.library.Chip(t(k), pick == k, "sports_kind_" + k.lowercase().replace(' ', '_')) { sportFilter = k; focusedHit = null }
-                            }
-                        }
-                        val onNow = if (pick == null) shownNow else shownNow.filter { kindOf(it) == pick }
-                        val later = if (pick == null) shownLater else shownLater.filter { kindOf(it) == pick }
+                        val onNow = found.onNow.filter { it.programme.id !in seen }
+                        val later = if (liveOnly) emptyList() else found.later.filter { it.programme.id !in seen }
                         ProgrammeSection(t("Sports on now"), hits(onNow), "sports_now", withDay = false, first = firstGame, onFocus = { focusedHit = it; focusedGame = null }) { hit ->
                             watch(onNow.first { it.programme.id == hit.programme.id })
                         }
@@ -765,17 +744,16 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     }
     when {
         tvSports -> Row(Modifier.weight(1f).fillMaxWidth()) {
-            SportsSide()
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 SportsTop()
                 bodyColumn()
             }
+            SportsSide()
         }
         tvRadar -> Row(Modifier.weight(1f).fillMaxWidth()) {
-            RadarSide(radarKind, radarNow, radarFirst) { radarKind = it }
             timeline(Modifier.padding(start = 20.dp, top = Tokens.SafeMargin - 8.dp).width(380.dp).fillMaxHeight())
             Column(
-                Modifier.weight(1f).fillMaxHeight().padding(start = 24.dp, top = Tokens.SafeMargin, end = Tokens.SafeMargin, bottom = Tokens.SafeMargin),
+                Modifier.weight(1f).fillMaxHeight().padding(start = Tokens.SafeMargin, top = Tokens.SafeMargin, end = 24.dp, bottom = Tokens.SafeMargin),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 if (current != null) androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) { Preview(maxWidth) }
@@ -789,6 +767,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
                     searchSettings.recordingAllowed && !kids, Modifier.fillMaxWidth().weight(1f),
                 )
             }
+            RadarSide(radarKind, radarNow, radarFirst) { radarKind = it }
         }
         radar -> Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = Tokens.SafeMargin), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             RadarKindChips(radarKind, radarNow, radarFirst) { radarKind = it }
@@ -938,6 +917,3 @@ internal fun Section(title: String, count: Int? = null, content: @Composable () 
         androidx.compose.foundation.layout.Spacer(Modifier.height(4.dp))
     }
 }
-
-/** Sports' chip for the guide's games no sport is named for (discussion #199). */
-private const val OTHER_SPORTS = "Other sports"

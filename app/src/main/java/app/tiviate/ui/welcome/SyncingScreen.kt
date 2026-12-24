@@ -1,10 +1,15 @@
 package app.tiviate.ui.welcome
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,6 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -41,6 +48,9 @@ fun SyncingScreen(playlistId: Long, isEdit: Boolean = false) {
     var channels by remember { mutableIntStateOf(0) }
     var failure by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
+    val firstButton = remember { FocusRequester() }
+    // The failure buttons are the only way out; on TV they must take the focus when they appear.
+    LaunchedEffect(failure) { if (failure != null && Tokens.IsTv) app.tiviate.ui.player.focusSoon(firstButton) }
 
     LaunchedEffect(attempt) {
         failure = null
@@ -63,11 +73,7 @@ fun SyncingScreen(playlistId: Long, isEdit: Boolean = false) {
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().padding(Tokens.SafeMargin).testTag("syncing_screen"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
+    val status: @Composable () -> Unit = {
         val f = failure
         if (f == null) {
             Text(t("Loading your channels…"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold))
@@ -76,7 +82,7 @@ fun SyncingScreen(playlistId: Long, isEdit: Boolean = false) {
             Text(t("Couldn't load the playlist"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold))
             Text(f, style = TextStyle(color = Tokens.Danger, fontSize = Tokens.BodySize), modifier = Modifier.padding(top = 10.dp, bottom = 24.dp).testTag("sync_error"))
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                ActionButton(t("Try again"), onClick = { attempt++ }, primary = true)
+                ActionButton(t("Try again"), onClick = { attempt++ }, modifier = Modifier.focusRequester(firstButton), primary = true)
                 ActionButton(t("Change details"), onClick = {
                     // Only a playlist just being added is removed; an edited one keeps its channels and set-up.
                     if (!isEdit) graph.appScope.launch { graph.playlists.delete(playlistId) }
@@ -84,5 +90,22 @@ fun SyncingScreen(playlistId: Long, isEdit: Boolean = false) {
                 })
             }
         }
+    }
+    if (Tokens.IsTv) {
+        // TV widescreen: left picture/information area, status and actions in the right panel.
+        Row(Modifier.fillMaxSize().background(Tokens.Background).testTag("syncing_screen")) {
+            Box(Modifier.weight(1f).fillMaxHeight())
+            Column(
+                Modifier.width(Tokens.TvPanelWidth).fillMaxHeight().background(Tokens.PanelSlate)
+                    .padding(horizontal = 28.dp, vertical = 40.dp),
+                verticalArrangement = Arrangement.Center,
+            ) { status() }
+        }
+    } else {
+        Column(
+            Modifier.fillMaxSize().padding(Tokens.SafeMargin).testTag("syncing_screen"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) { status() }
     }
 }

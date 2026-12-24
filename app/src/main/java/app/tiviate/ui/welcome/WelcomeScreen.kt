@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -25,9 +26,11 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.SettingsInputAntenna
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
@@ -117,7 +121,7 @@ fun WelcomeScreen() {
     // Scrolls when the screen is short (a phone held sideways); otherwise fills it.
     BoxWithConstraints(Modifier.fillMaxHeight().fillMaxWidth().testTag("welcome_screen")) {
         val minHeight = maxHeight
-        if (LocalConfiguration.current.screenWidthDp < 720) {
+        if (app.tiviate.ui.flavorFormFactor == app.tiviate.ui.FormFactor.PHONE) {
             // Phones: one column, Restore at the bottom.
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = minHeight).padding(horizontal = 24.dp, vertical = 28.dp),
@@ -136,26 +140,52 @@ fun WelcomeScreen() {
                 }
             }
         } else {
-            // TV and tablets: the welcome on the left, the four sources on the right.
-            Row(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = minHeight).padding(horizontal = 56.dp, vertical = 32.dp),
-                horizontalArrangement = Arrangement.spacedBy(48.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            // TV start screen: centred list-plus mark, title, note, and the two pill buttons side by side.
+            // "Add playlist" expands its source types below; "Settings" opens Settings.
+            var expanded by remember { mutableStateOf(false) }
+            Box(
+                Modifier.fillMaxSize().background(Color(0xFF101114)),
+                contentAlignment = Alignment.Center,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Logo(76.dp)
-                    Headline(46.sp, Modifier.padding(top = 14.dp))
-                    Text(t("Add the playlist from your TV provider to start watching. Tiviate is a player only and includes no channels."), Modifier.padding(top = 16.dp).widthIn(max = 330.dp), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize, lineHeight = 22.sp))
-                    // Wraps: with "Sync from another device" beside Restore, one row cut the last button's words.
-                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                    androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 28.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { restore() }
-                    Text(caption, Modifier.padding(top = 10.dp, start = 4.dp).widthIn(max = 320.dp), style = TextStyle(color = Tokens.TextSecondary, fontSize = 12.5.sp, lineHeight = 18.sp))
+                Column(
+                    Modifier.fillMaxWidth().widthIn(max = 640.dp).heightIn(max = minHeight)
+                        .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(104.dp))
+                    Text(
+                        t("Start by adding your playlist"),
+                        Modifier.padding(top = 28.dp),
+                        style = TextStyle(color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+                    )
+                    Text(
+                        t("Tiviate does not provide any content"),
+                        Modifier.padding(top = 10.dp),
+                        style = TextStyle(color = Color(0xFF9A9DA3), fontSize = 15.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+                    )
+                    Row(
+                        Modifier.padding(top = 36.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PillButton(t("Add playlist"), Modifier.focusRequester(first).testTag("welcome_sources_menu")) { expanded = !expanded }
+                        PillButton(t("Settings"), Modifier.testTag("welcome_settings")) { nav.push(Screen.Settings) }
+                    }
+                    if (expanded) {
+                        Column(Modifier.fillMaxWidth().widthIn(max = 480.dp).padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SourceRow(Icons.Rounded.Link, t("M3U link"), t("Paste a playlist web address")) { nav.push(Screen.AddPlaylist(PlaylistType.M3U_URL)) }
+                            SourceRow(Icons.Rounded.Key, t("Xtream Codes"), t("Server, username and password")) { nav.push(Screen.AddPlaylist(PlaylistType.XTREAM)) }
+                            SourceRow(Icons.Rounded.Router, t("Stalker portal"), t("Portal address and MAC"), tag = "welcome_stalker") { nav.push(Screen.AddPlaylist(PlaylistType.STALKER)) }
+                            SourceRow(Icons.Rounded.SettingsInputAntenna, t("Tvheadend"), t("Server address and login (password optional)"), tag = "welcome_tvheadend") { nav.push(Screen.AddPlaylist(PlaylistType.TVHEADEND)) }
+                            SourceRow(Icons.Rounded.Description, t("Local file"), t("An .m3u file on this device")) { nav.push(Screen.AddPlaylist(PlaylistType.M3U_FILE)) }
+                        }
+                    }
                 }
-                Box(Modifier.weight(1.3f)) { sources(160.dp, false) }
             }
         }
     }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    // Retried on TV: a single request could fire before the button was attached, leaving no focus.
+    LaunchedEffect(Unit) { if (Tokens.IsTv) app.tiviate.ui.player.focusSoon(first) else runCatching { first.requestFocus() } }
 }
 
 @Composable
@@ -213,6 +243,49 @@ private fun SourceCard(icon: ImageVector, title: String, subtitle: String, modif
             Column(verticalArrangement = Arrangement.spacedBy(if (phone) 3.dp else 4.dp)) {
                 Text(title, maxLines = 2, style = TextStyle(color = Tokens.Text, fontSize = if (phone) 17.sp else 20.sp, fontWeight = FontWeight.Bold))
                 Text(subtitle, maxLines = 2, style = TextStyle(color = if (lit) Tokens.Text.copy(alpha = 0.85f) else Tokens.TextSecondary, fontSize = if (phone) 12.5.sp else 13.sp, lineHeight = if (phone) 17.sp else 18.sp))
+            }
+        }
+    }
+}
+
+/** One of the two TV welcome pill buttons: dark grey, white with black text when focused. */
+@Composable
+private fun PillButton(title: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    FocusSurface(
+        onClick = onClick,
+        modifier = modifier.onFocusChanged { focused = it.isFocused },
+        shape = CircleShape,
+        container = Color(0xFF2A2C30),
+        focusedContainer = Color.White,
+        focusedBorderColor = Color.White,
+        scale = 1f,
+    ) {
+        Text(
+            title,
+            Modifier.padding(horizontal = 30.dp, vertical = 14.dp),
+            style = TextStyle(color = if (focused) Color.Black else Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium),
+            maxLines = 1,
+        )
+    }
+}
+
+/** One hidden sub-menu row under the TV welcome top menu: simple slate list row. */
+@Composable
+private fun SourceRow(icon: ImageVector, title: String, subtitle: String, tag: String? = null, onClick: () -> Unit) {
+    FocusSurface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        shape = Tokens.RowShape,
+        container = Color(0xFF24262B),
+        focusedContainer = Color(0xFF3A3D42),
+        scale = 1f,
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = Tokens.SwitchBlue, modifier = Modifier.size(28.dp))
+            Column(Modifier.padding(start = 20.dp)) {
+                Text(title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Bold))
+                Text(subtitle, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
             }
         }
     }

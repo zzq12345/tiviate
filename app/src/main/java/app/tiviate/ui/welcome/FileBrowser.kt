@@ -9,7 +9,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -22,6 +26,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -69,24 +76,75 @@ fun FileBrowser(
             .sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
     }
 
-    Column(Modifier.fillMaxSize().padding(Tokens.SafeMargin), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Focus on TV: the first entry (or Cancel in an empty folder, where it is the only way out).
+    // Entering a folder replaces the list, so this runs again for the new folder instead of
+    // leaving the focus on an entry that no longer exists.
+    val firstEntry = remember { FocusRequester() }
+    val cancelButton = remember { FocusRequester() }
+    val hasEntries = (dir != root && dir.parentFile != null) || drives.any { it != dir } || entries.isNotEmpty()
+    LaunchedEffect(dir, granted) {
+        if (Tokens.IsTv) app.tiviate.ui.player.focusSoon(if (hasEntries) firstEntry else cancelButton)
+    }
+    // Left from any entry goes to Cancel (spatial search from a top entry often found nothing,
+    // Cancel sitting at the bottom of the other panel); Right from Cancel returns to the list.
+    val entryModifier = if (Tokens.IsTv) Modifier.focusProperties { left = cancelButton } else Modifier
+    val heading: @Composable () -> Unit = {
         Text(title ?: t("Choose a playlist file"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold))
         Text(dir.absolutePath, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
         if (!granted) Text(t("Allow storage access to browse files."), style = TextStyle(color = Tokens.Danger, fontSize = Tokens.BodySize))
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = ListFocusRoom) {
-            if (dir != root && dir.parentFile != null) {
-                item(key = "..") { Entry("⬆  Up one folder") { dir.parentFile?.let { dir = it } } } // two quick presses reached the top (crash report #261)
+    }
+    val actions: @Composable () -> Unit = {
+        androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ActionButton(
+                t("Cancel"), onClick = onCancel,
+                modifier = Modifier.focusRequester(cancelButton)
+                    .then(if (Tokens.IsTv && hasEntries) Modifier.focusProperties { right = firstEntry } else Modifier),
+            )
+            systemPicker?.let { ActionButton(t("Choose a file…"), onClick = it, tag = "browser_system_picker") }
+        }
+    }
+    val files: @Composable (Modifier) -> Unit = { modifier ->
+        LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = ListFocusRoom) {
+            val up = dir != root && dir.parentFile != null
+            val shownDrives = drives.filter { it != dir }
+            if (up) {
+                item(key = "..") { Entry("⬆  Up one folder", entryModifier.focusRequester(firstEntry)) { dir.parentFile?.let { dir = it } } } // two quick presses reached the top (crash report #261)
             }
-            items(drives.filter { it != dir }, key = { "drive:" + it.absolutePath }) { d -> Entry("💾  ${d.name}") { dir = d } }
+            items(shownDrives, key = { "drive:" + it.absolutePath }) { d ->
+                Entry("💾  ${d.name}", if (!up && d == shownDrives.first()) entryModifier.focusRequester(firstEntry) else entryModifier) { dir = d }
+            }
             items(entries, key = { it.absolutePath }) { f ->
-                Entry(if (f.isDirectory) "📁  ${f.name}" else "📄  ${f.name}") {
+                Entry(
+                    if (f.isDirectory) "📁  ${f.name}" else "📄  ${f.name}",
+                    if (!up && shownDrives.isEmpty() && f == entries.first()) entryModifier.focusRequester(firstEntry) else entryModifier,
+                ) {
                     if (f.isDirectory) dir = f else onPicked(f.absolutePath)
                 }
             }
         }
-        androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ActionButton(t("Cancel"), onClick = onCancel)
-            systemPicker?.let { ActionButton(t("Choose a file…"), onClick = it, tag = "browser_system_picker") }
+    }
+    if (Tokens.IsTv) {
+        // TV widescreen: folder information/actions on the left, files in the right-hand panel.
+        Row(Modifier.fillMaxSize().background(Tokens.Background)) {
+            Column(
+                Modifier.weight(1f).fillMaxHeight().padding(horizontal = 48.dp, vertical = 40.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                heading()
+                Box(Modifier.weight(1f))
+                actions()
+            }
+            Column(
+                Modifier.width(520.dp).fillMaxHeight().background(Tokens.PanelSlate)
+                    .padding(horizontal = 20.dp, vertical = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) { files(Modifier.weight(1f)) }
+        }
+    } else {
+        Column(Modifier.fillMaxSize().padding(Tokens.SafeMargin), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            heading()
+            files(Modifier.weight(1f))
+            actions()
         }
     }
 }
@@ -112,8 +170,8 @@ internal fun storageRoots(bases: List<File>): List<File> =
         .sortedBy { it.name.lowercase() }
 
 @Composable
-private fun Entry(label: String, onClick: () -> Unit) {
-    FocusSurface(onClick = onClick, modifier = Modifier.fillMaxWidth(), scale = 1.01f) {
+private fun Entry(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    FocusSurface(onClick = onClick, modifier = modifier.fillMaxWidth(), scale = 1.01f) {
         Text(label, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize))
     }
 }

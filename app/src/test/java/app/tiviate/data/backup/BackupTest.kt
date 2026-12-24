@@ -67,7 +67,7 @@ class BackupTest {
         settings.update { it.copy(activePlaylistId = pid, channelSort = ChannelSort.NAME, zoomPercent = 120, hiddenOptionCards = setOf("option_stats")) }
 
         val json = Backup(source, settings, "0.1.0").toJson(nowMs = 42)
-        assertEquals("Tiviate", JSONObject(json).getString("app"))
+        assertEquals("Xivimate", JSONObject(json).getString("app"))
 
         val restored = newSettings()
         var reloaded = emptyList<Long>()
@@ -199,7 +199,7 @@ class BackupTest {
     @Test
     fun aBackupFromTheAppsOtherNamesRestores() = runBlocking {
         val pid = source.playlists().insert(PlaylistEntity(name = "From Play", type = PlaylistType.M3U_URL, url = "http://x/list.m3u"))
-        for (name in listOf("TVphile", "Couchwave", "Tiviate")) {
+        for (name in listOf("TVphile", "Couchwave", "Tiviate", "Xivimate")) {
             val json = JSONObject(Backup(source, newSettings(), "1.0.0").toJson()).put("app", name).toString()
             val into = newDb()
             Backup(into, newSettings(), "0.8.6").restore(json) {}

@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import app.tiviate.data.SyncProgress
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.SettingsInputAntenna
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
@@ -120,6 +121,7 @@ import app.tiviate.core.xtream.XtreamUrls
 import app.tiviate.data.AppSettings
 import app.tiviate.data.BufferPreset
 import app.tiviate.data.ChannelSort
+import app.tiviate.data.DecoderMode
 import app.tiviate.data.DisplayMode
 import app.tiviate.data.OpenOn
 import app.tiviate.data.REAR_PERCENT_RANGE
@@ -140,6 +142,7 @@ import app.tiviate.ui.components.ActionButton
 import app.tiviate.ui.components.FocusSurface
 import app.tiviate.ui.components.ToggleRow
 import app.tiviate.ui.components.TvTextField
+import app.tiviate.ui.components.tvFocusTrap
 import app.tiviate.ui.player.focusSoon
 import app.tiviate.ui.player.withMultiLayout
 import app.tiviate.ui.theme.Tokens
@@ -169,8 +172,22 @@ private enum class Section(val tag: String, val english: String, val icon: Image
     ABOUT("section_about", "About", Icons.Rounded.Info);
 
     /** Looked up each time, so a language change shows at once. */
-    val label: String get() = t(english)
+    val label: String get() = if (Tokens.IsTv) when (english) {
+        // Screenshot first level (part 1): General / Playlists / EPG / Appearance / Playback /
+        // Recording / Remote control / Parental controls / Other / About.
+        "TV guide" -> "EPG"
+        "Parental control" -> t("Parental controls")
+        "Recording" -> t("Recording settings")
+        else -> t(english)
+    } else t(english)
 }
+
+/** The TV first level, in screenshot order; everything else is under About → More. */
+private val ClassicSections = listOf(
+    Section.GENERAL, Section.PLAYLISTS, Section.GUIDE, Section.APPEARANCE,
+    Section.PLAYER, Section.RECORDING, Section.REMOTE, Section.PARENTAL,
+    Section.OTHER, Section.ABOUT,
+)
 
 /**
  * Two-pane settings: sections on the left drive the content on the right. On a phone (narrower than
@@ -183,15 +200,17 @@ fun SettingsScreen(playInSettings: Boolean) {
     // stopped drawing the background, so the video showed through Settings for a moment (Reddit, Cool_Preference4053).
     val current by graph.player.current.collectAsStateWithLifecycle()
     var videoRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    val withVideo = playInSettings && current != null
+    val isTv = app.tiviate.ui.flavorFormFactor == app.tiviate.ui.FormFactor.TV
+    // TV: settings is only the rightmost panel over the picture, never a fullscreen card page.
+    val withVideo = (isTv || playInSettings) && current != null
     androidx.compose.foundation.layout.BoxWithConstraints(
         // With the channel playing, Settings paints its own background around the picture (AppRoot leaves it see-through).
-        Modifier.fillMaxSize().then(if (playInSettings) Modifier.backgroundWithHole(Tokens.Background, { videoRect.takeIf { withVideo } }) else Modifier),
+        Modifier.fillMaxSize().then(if (!isTv && playInSettings) Modifier.backgroundWithHole(Tokens.Background, { videoRect.takeIf { withVideo } }) else Modifier),
     ) {
         val video: (@Composable (Modifier) -> Unit)? = if (!withVideo) null else { m ->
             app.tiviate.ui.player.VideoSlot(app.tiviate.data.DisplayMode.FIT, 100, m.testTag("settings_video"), onBounds = { videoRect = it })
         }
-        if (maxWidth < 600.dp) PhoneSettings() else TwoPaneSettings(video)
+        if (app.tiviate.ui.flavorFormFactor == app.tiviate.ui.FormFactor.PHONE) PhoneSettings() else TwoPaneSettings(video)
     }
 }
 
@@ -224,23 +243,52 @@ fun settingsOnApiKeys() {
 /** The open section's place in the TV settings' list, for Left from its rows (see LocalRowLeft). */
 private val LocalSectionsFocus = androidx.compose.runtime.compositionLocalOf<FocusRequester?> { null }
 
+/** TV: Left at a section's left edge returns to the section list, as Back does; null on phones. */
+private val LocalSectionLeftExit = androidx.compose.runtime.compositionLocalOf<(() -> Unit)?> { null }
+
 @Composable
 private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     var section by remember { mutableStateOf(SettingsMemory.section) }
+    // TV menu logic: the right panel lists the first level; picking one opens its second level in the
+    // same panel (left picture stays), and Back returns to the first level.
+    var expanded by remember { mutableStateOf(if (SettingsMemory.jump) SettingsMemory.section else null) }
+    SettingsMemory.jump = false
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focusSoon(first) }
+    LaunchedEffect(expanded) { if (expanded == null) focusSoon(first) }
+    androidx.activity.compose.BackHandler(enabled = expanded != null) { expanded = if (expanded !in ClassicSections) Section.ABOUT else null }
 
-    // Scrolling lists reach the screen's bottom edge; a padding around them would slice rows off part-way up (see SectionColumn).
-    Row(Modifier.fillMaxSize().padding(horizontal = Tokens.SafeMargin).testTag("settings_screen"), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-        Column(Modifier.width(232.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(t("Settings"), style = BigTitle, modifier = Modifier.padding(start = 10.dp, top = 20.dp, bottom = 14.dp))
-            SectionList(section, first, Modifier.weight(1f), spacing = 4.dp) { section = it; SettingsMemory.section = it }
-            video?.invoke(Modifier.padding(bottom = 20.dp).fillMaxWidth().aspectRatio(16f / 9f))
+    Row(Modifier.fillMaxSize().testTag("settings_screen")) {
+        // Left: the picture (or guide behind) stays, full height, like the classic right-panel menu.
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            if (video != null) video.invoke(Modifier.fillMaxSize())
         }
-        Column(Modifier.weight(1f).fillMaxHeight()) {
-            Text(section.label, style = BigTitle, modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 12.dp))
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                androidx.compose.runtime.CompositionLocalProvider(LocalSectionsFocus provides first) { SectionContent(section) }
+        Column(
+            Modifier.width(Tokens.TvPanelWidth).fillMaxHeight().padding(start = 8.dp, top = 14.dp, end = 14.dp, bottom = 14.dp)
+                .background(Color(0xFF24262B), RoundedCornerShape(24.dp)).padding(vertical = 10.dp),
+        ) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp)) {
+                Text(expanded?.label ?: t("Settings"), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 22.sp, fontWeight = FontWeight.Bold))
+            }
+            if (expanded == null) {
+                SectionList(
+                    selectedSection = section,
+                    first = first,
+                    modifier = Modifier.weight(1f),
+                    spacing = 0.dp,
+                ) { picked ->
+                    section = picked
+                    SettingsMemory.section = picked
+                    expanded = picked
+                }
+            } else {
+                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 4.dp)) {
+                    // Left from a section's rows went nowhere (full-width rows, the picture beside
+                    // them): it returns to the first level now, as Back does.
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalSectionsFocus provides null,
+                        LocalSectionLeftExit provides { expanded = if (expanded !in ClassicSections) Section.ABOUT else null },
+                    ) { SectionContent(expanded!!) { section = it; SettingsMemory.section = it; expanded = it } }
+                }
             }
         }
     }
@@ -315,33 +363,38 @@ private fun PhoneSettings() {
 
 /** The sections; the list scrolls, so on a short screen (a TV, larger text) the last ones come into view too. */
 @Composable
-private fun SectionList(selectedSection: Section?, first: FocusRequester, modifier: Modifier, spacing: androidx.compose.ui.unit.Dp, onPick: (Section) -> Unit) {
+private fun SectionList(selectedSection: Section?, first: FocusRequester, modifier: Modifier, spacing: androidx.compose.ui.unit.Dp, expandedSection: Section? = null, expandedContent: (@Composable (Section) -> Unit)? = null, onPick: (Section) -> Unit) {
     Column(
         modifier
             // Back from a section's settings, focus returns to that section, not the one beside the row it left (Reddit,
             // Cool_Preference4053, 7 Dec 2026: Left from General's settings landed on Profiles).
             .then(if (selectedSection == null) Modifier else Modifier.focusProperties { onEnter = { first.requestFocus() } }.focusGroup())
+            // TV: at the list's edges the arrows stay here instead of escaping behind the panel.
+            .tvFocusTrap()
             .verticalScroll(androidx.compose.foundation.rememberScrollState())
             // Inside the scroll: room for the focused row's zoom and ring, which the scroll's clip would cut flat (and for the gesture bar).
-            .padding(top = 6.dp, bottom = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
-            Section.entries.forEachIndexed { i, s ->
+        Column(Modifier.fillMaxWidth().background(Color(0xFF303239), RoundedCornerShape(18.dp)).padding(vertical = 6.dp)) {
+            ClassicSections.forEachIndexed { i, s ->
                 val selected = s == selectedSection
                 FocusSurface(
                     onClick = { onPick(s) },
                     // Focus lands on the section in use, so re-entering Settings keeps the viewer's place.
                     modifier = (if (s == selectedSection || (selectedSection == null && i == 0)) Modifier.focusRequester(first) else Modifier).fillMaxWidth().testTag(s.tag),
-                    container = if (selected) Tokens.Selected else Color.Transparent,
-                    shape = Tokens.PillShape,
-                    scale = 1.02f,
+                    container = Color.Transparent,
+                    focusedContainer = Color(0xFF454854),
+                    shape = RoundedCornerShape(12.dp),
+                    scale = 1f,
+                    focusedBorderColor = Color.Transparent,
                 ) {
-                    Row(Modifier.padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SectionBadge(s, selected, 28.dp)
-                        Text(s.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = if (selected) Tokens.Cyan else Tokens.Text, fontSize = Tokens.BodySize, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium))
+                    Row(Modifier.padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(s.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Normal))
                     }
                 }
             }
+        }
     }
 }
 
@@ -399,7 +452,7 @@ private fun sectionSummary(s: Section, settings: AppSettings): String? = when (s
 }
 
 @Composable
-private fun SectionContent(section: Section) {
+private fun SectionContent(section: Section, onOpenSection: (Section) -> Unit = {}) {
             when (section) {
                 Section.GENERAL -> GeneralSection()
                 Section.AI -> AiSection()
@@ -415,7 +468,7 @@ private fun SectionContent(section: Section) {
                 Section.API_KEYS -> ApiKeysSection()
                 Section.SYNC -> SyncSection()
                 Section.OTHER -> OtherSection()
-                Section.ABOUT -> AboutSection()
+                Section.ABOUT -> AboutSection(onOpenSection)
             }
 }
 
@@ -889,23 +942,30 @@ private class PanelGeometry {
 @Composable
 internal fun SectionColumn(content: @Composable () -> Unit) {
     val geometry = remember { PanelGeometry() }
-    val panel = Tokens.Surface
-    val line = Tokens.Background
+    // TV: opening a section used to leave nothing focused (the section list that had the focus is
+    // replaced by this content), so the first arrows did nothing visible. Focus the first row, and
+    // trap the panel's edges (Left returns to the section list) so focus can't escape behind it.
+    val firstRow = remember { FocusRequester() }
+    val leftExit = LocalSectionLeftExit.current
+    LaunchedEffect(Unit) { if (Tokens.IsTv) focusSoon(firstRow) }
+    val panel = if (Tokens.IsTv) Color(0xFF303239) else Tokens.Surface
+    val line = if (Tokens.IsTv) Color(0xFF24262B) else Tokens.Background
     val top = LocalSectionTop.current
     androidx.compose.runtime.CompositionLocalProvider(
         app.tiviate.ui.components.LocalRowIcon provides ::settingIcon,
         app.tiviate.ui.components.LocalRowLeft provides LocalSectionsFocus.current,
     ) { Layout(
         { top?.invoke(); content() },
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 48.dp).drawBehind {
-            val corner = CornerRadius(24.dp.toPx())
+        Modifier.fillMaxSize().focusRequester(firstRow).tvFocusTrap(leftExit)
+            .verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 48.dp).drawBehind {
+            val corner = CornerRadius(if (Tokens.IsTv) 18.dp.toPx() else 24.dp.toPx())
             geometry.panels.forEach { (top, bottom) -> drawRoundRect(panel, Offset(0f, top), Size(size.width, bottom - top), corner) }
             val inset = 22.dp.toPx()
             geometry.lines.forEach { y -> drawLine(line, Offset(inset, y), Offset(size.width - inset, y), 1.dp.toPx()) }
         },
     ) { measurables, constraints ->
-        val pad = 6.dp.roundToPx()
-        val gap = 6.dp.roundToPx()
+        val pad = if (Tokens.IsTv) 12.dp.roundToPx() else 6.dp.roundToPx()
+        val gap = if (Tokens.IsTv) 10.dp.roundToPx() else 6.dp.roundToPx()
         val seam = 1.dp.roundToPx().coerceAtLeast(1)
         val width = constraints.maxWidth
         val grouped = measurables.map { it.layoutId == GroupedRow }
@@ -954,12 +1014,12 @@ internal fun Caption(text: String) = Text(text, Modifier.padding(horizontal = 16
 
 /** A setting showing its current value in a pill; OK moves to the next choice. Its help line, if any, sits under the name. */
 @Composable
-internal fun ValueRow(label: String, value: String, tag: String, caption: String? = null, swatch: androidx.compose.ui.graphics.Color? = null, onClick: () -> Unit) {
-    val badge = app.tiviate.ui.components.LocalRowIcon.current(tag)
-    FocusSurface(onClick = onClick, modifier = Modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = 56.dp).layoutId(GroupedRow).testTag(tag), shape = Tokens.RowShape, scale = 1.01f) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+internal fun ValueRow(label: String, value: String, tag: String, caption: String? = null, swatch: androidx.compose.ui.graphics.Color? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val badge = if (Tokens.IsTv) null else app.tiviate.ui.components.LocalRowIcon.current(tag)
+    FocusSurface(onClick = onClick, modifier = modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = 56.dp).layoutId(GroupedRow).testTag(tag), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 20.dp else 16.dp, vertical = if (Tokens.IsTv) 14.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             badge?.let { app.tiviate.ui.components.RowIcon(it) }
-            SideOrUnder(Modifier.weight(1f), { app.tiviate.ui.components.RowText(label, caption) }) {
+            if (Tokens.IsTv) app.tiviate.ui.components.RowText(label, caption ?: value, Modifier.weight(1f)) else SideOrUnder(Modifier.weight(1f), { app.tiviate.ui.components.RowText(label, caption) }) {
                 Row(
                     Modifier.widthIn(max = 280.dp).background(Tokens.Cyan.copy(alpha = 0.16f).compositeOver(Tokens.Surface), Tokens.PillShape).padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1000,17 +1060,20 @@ private fun SideOrUnder(modifier: Modifier, text: @Composable () -> Unit, minTex
  * any setting, instead of a small button found with Left/Right.
  */
 @Composable
-internal fun NavRow(label: String, onClick: () -> Unit, tag: String? = null, caption: String? = null, danger: Boolean = false, icon: ImageVector? = null) {
+internal fun NavRow(label: String, onClick: () -> Unit, tag: String? = null, caption: String? = null, danger: Boolean = false, icon: ImageVector? = null, modifier: Modifier = Modifier) {
     FocusSurface(
         onClick = onClick,
-        modifier = Modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        modifier = modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier),
         shape = Tokens.RowShape,
-        scale = 1.01f,
+        scale = if (Tokens.IsTv) 1f else 1.01f,
+        container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface,
+        focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused,
+        focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan,
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            (icon ?: app.tiviate.ui.components.LocalRowIcon.current(tag))?.let { app.tiviate.ui.components.RowIcon(it, danger) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 20.dp else 16.dp, vertical = if (Tokens.IsTv) 14.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (!Tokens.IsTv) (icon ?: app.tiviate.ui.components.LocalRowIcon.current(tag))?.let { app.tiviate.ui.components.RowIcon(it, danger) }
             app.tiviate.ui.components.RowText(label, caption, Modifier.weight(1f), color = if (danger) Tokens.Danger else Tokens.Text)
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Tokens.TextSecondary, modifier = Modifier.size(22.dp))
+            if (!Tokens.IsTv) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Tokens.TextSecondary, modifier = Modifier.size(22.dp))
         }
     }
 }
@@ -1080,11 +1143,85 @@ private fun GeneralSection() {
         )
         return
     }
+    var udpProxy by remember(settings.udpProxy) { mutableStateOf(settings.udpProxy.orEmpty()) }
+    var editingUa by remember { mutableStateOf(false) }
+    var editingUdp by remember { mutableStateOf(false) }
+    // Saving removes the field and button that had the focus; put it back on the row (TV).
+    val uaRow = remember { FocusRequester() }
+    val udpRow = remember { FocusRequester() }
+    var wasEditingUa by remember { mutableStateOf(false) }
+    var wasEditingUdp by remember { mutableStateOf(false) }
+    LaunchedEffect(editingUa) { if (!editingUa && wasEditingUa && Tokens.IsTv) focusSoon(uaRow); wasEditingUa = editingUa }
+    LaunchedEffect(editingUdp) { if (!editingUdp && wasEditingUdp && Tokens.IsTv) focusSoon(udpRow); wasEditingUdp = editingUdp }
     SectionColumn {
+        if (Tokens.IsTv) {
+        // Classic TV General, in the reference order: wake, last channel, PiP, double Back,
+        // User-Agent, UDP proxy, back up / restore. The rest of General follows below.
+        val context = androidx.compose.ui.platform.LocalContext.current
+        // Google Play builds leave out starting with the TV: it needs "Display over other apps", which Play restricts.
+        if (!BuildConfig.PLAY) {
+            ToggleRow(
+                if (Tokens.IsTv) t("Start after waking from sleep") else t("Start Tiviate when the TV turns on"),
+                settings.autoStartOnBoot, {
+                    val turningOn = !settings.autoStartOnBoot
+                    update { it.copy(autoStartOnBoot = turningOn) }
+                    if (turningOn) AutoStart.askPermissionIfNeeded(context)
+                }, tag = "setting_autostart",
+                caption = if (Tokens.IsTv) t("May not work on all devices") else t("On Android 10 and newer, allow \"Display over other apps\" for Tiviate when asked \u2014 the TV needs it to open Tiviate at start-up."),
+            )
+        }
+        ToggleRow(
+            if (Tokens.IsTv) t("Open the last watched channel after starting") else t("Open last channel fullscreen on start"),
+            settings.startFullscreen, { update { it.copy(startFullscreen = !it.startFullscreen) } }, tag = "setting_start_fullscreen",
+            caption = if (Tokens.IsTv) null else t("When off, Tiviate starts on the TV guide; OK on a channel plays it."),
+        )
+        // Phones upright (GitHub discussion #42): the last channel plays below the list; a TV always resumes it.
+        if (LocalFormFactor.current != FormFactor.TV) {
+            ToggleRow(t("Play the last channel when Tiviate opens"), settings.resumeOnPhone, { update { it.copy(resumeOnPhone = !it.resumeOnPhone) } }, tag = "setting_resume_phone")
+        }
+        if (Tokens.IsTv) {
+            ToggleRow(t("Switch to picture-in-picture with the Home button"), settings.pipOnHome, { update { it.copy(pipOnHome = !it.pipOnHome) } }, tag = "setting_pip_home")
+        }
+        ToggleRow(
+            if (Tokens.IsTv) t("Double-press Back to exit") else t("Confirm exit with a second Back"),
+            settings.confirmExit, { update { it.copy(confirmExit = !it.confirmExit) } }, tag = "setting_confirm_exit",
+        )
+        if (Tokens.IsTv) {
+            ValueRow("User-Agent", settings.defaultUserAgent ?: t("Not set"), "setting_ua", modifier = Modifier.focusRequester(uaRow)) { editingUa = !editingUa }
+            if (editingUa) {
+                TvTextField(t("Default User-Agent (optional)"), ua, { ua = it }, tag = "setting_ua_field", hint = t("Leave empty to use Tiviate's"))
+                ActionButton(t("Save User-Agent"), { update { it.copy(defaultUserAgent = ua.trim().ifEmpty { null }) }; editingUa = false })
+            }
+            ValueRow(t("UDP proxy (address:port)"), settings.udpProxy ?: t("Not set"), "setting_udp_proxy", modifier = Modifier.focusRequester(udpRow)) { editingUdp = !editingUdp }
+            if (editingUdp) {
+                TvTextField(t("UDP proxy (optional)"), udpProxy, { udpProxy = it }, tag = "setting_udp_proxy_field", hint = "192.168.1.1:4022")
+                Caption(t("For udp:// and rtp:// multicast channels: the address of a udpxy proxy on your network."))
+                ActionButton(t("Save proxy"), { update { it.copy(udpProxy = udpProxy.trim().ifEmpty { null }) }; editingUdp = false }, tag = "setting_udp_proxy_save")
+            }
+            BackupRows(classic = true)
+        }
+        ValueRow(t("Language"), settings.language?.let { tag -> app.tiviate.ui.I18n.LANGUAGES.firstOrNull { it.first == tag }?.second } ?: t("TV's language"), "setting_language") { pickLanguage = true }
+        ToggleRow(
+            t("Show the TV guide"), settings.guideScreen, { update { it.copy(guideScreen = !it.guideScreen) } }, tag = "setting_guide_screen",
+            caption = t("When off, Tiviate opens fullscreen, Right opens the channel list and Back leaves the app.") +
+                (if (!settings.guideScreen) " " + t("The TV guide is still in the player's options when your playlist has one.") else ""),
+        )
+        // GitHub #63 (trmdi): Back from the guide back to the channel, not out of Tiviate.
+        ToggleRow(t("Back in the TV guide returns to the channel"), settings.guideBackToVideo, { update { it.copy(guideBackToVideo = !it.guideBackToVideo) } }, tag = "setting_guide_back_to_video", caption = t("Back then goes between the channel and the TV guide; leave Tiviate with Exit Tiviate in the options."))
+        ToggleRow(t("Keep the channel playing in Settings"), settings.playInSettings, { update { it.copy(playInSettings = !it.playInSettings) } }, tag = "setting_play_in_settings", caption = t("To lock Settings with a PIN: Parental control \u2192 Lock Settings too."))
+        if (!Tokens.IsTv) {
+            Heading(t("Connection"))
+            TvTextField(t("Default User-Agent (optional)"), ua, { ua = it }, tag = "setting_ua", hint = t("Leave empty to use Tiviate's"))
+            ActionButton(t("Save User-Agent"), { update { it.copy(defaultUserAgent = ua.trim().ifEmpty { null }) } })
+            TvTextField(t("UDP proxy (optional)"), udpProxy, { udpProxy = it }, tag = "setting_udp_proxy", hint = "192.168.1.1:4022")
+            Caption(t("For udp:// and rtp:// multicast channels: the address of a udpxy proxy on your network."))
+            ActionButton(t("Save proxy"), { update { it.copy(udpProxy = udpProxy.trim().ifEmpty { null }) } }, tag = "setting_udp_proxy_save")
+        }
+        } else {
+        // Phone: upstream General order and headings, unchanged.
         ValueRow(t("Language"), settings.language?.let { tag -> app.tiviate.ui.I18n.LANGUAGES.firstOrNull { it.first == tag }?.second } ?: t("TV's language"), "setting_language") { pickLanguage = true }
         Heading(t("When Tiviate starts"))
         ToggleRow(t("Open last channel fullscreen on start"), settings.startFullscreen, { update { it.copy(startFullscreen = !it.startFullscreen) } }, tag = "setting_start_fullscreen", caption = t("When off, Tiviate starts on the TV guide; OK on a channel plays it."))
-        // Phones upright (GitHub discussion #42): the last channel plays below the list; a TV always resumes it.
         if (LocalFormFactor.current != FormFactor.TV) {
             ToggleRow(t("Play the last channel when Tiviate opens"), settings.resumeOnPhone, { update { it.copy(resumeOnPhone = !it.resumeOnPhone) } }, tag = "setting_resume_phone")
         }
@@ -1094,31 +1231,26 @@ private fun GeneralSection() {
                 (if (!settings.guideScreen) " " + t("The TV guide is still in the player's options when your playlist has one.") else ""),
         )
         val context = androidx.compose.ui.platform.LocalContext.current
-        // Google Play builds leave out starting with the TV: it needs "Display over other apps", which Play restricts.
         if (!BuildConfig.PLAY) {
             ToggleRow(t("Start Tiviate when the TV turns on"), settings.autoStartOnBoot, {
                 val turningOn = !settings.autoStartOnBoot
                 update { it.copy(autoStartOnBoot = turningOn) }
                 if (turningOn) AutoStart.askPermissionIfNeeded(context)
-            }, tag = "setting_autostart", caption = t("On Android 10 and newer, allow \"Display over other apps\" for Tiviate when asked — the TV needs it to open Tiviate at start-up."))
+            }, tag = "setting_autostart", caption = t("On Android 10 and newer, allow \"Display over other apps\" for Tiviate when asked \u2014 the TV needs it to open Tiviate at start-up."))
         }
         Heading(t("Back"))
-        // GitHub #63 (trmdi): Back from the guide back to the channel, not out of Tiviate.
         ToggleRow(t("Back in the TV guide returns to the channel"), settings.guideBackToVideo, { update { it.copy(guideBackToVideo = !it.guideBackToVideo) } }, tag = "setting_guide_back_to_video", caption = t("Back then goes between the channel and the TV guide; leave Tiviate with Exit Tiviate in the options."))
-        // GitHub #198: Back walks out the way Left goes in: the guide, its groups, the side menu, then out.
-        ToggleRow(t("Back opens the menus"), settings.backThroughMenus, { update { it.copy(backThroughMenus = !it.backThroughMenus) } }, tag = "setting_back_through_menus", caption = t("In the TV guide, Back opens the groups, then the side menu, then leaves Tiviate."))
         ToggleRow(t("Confirm exit with a second Back"), settings.confirmExit, { update { it.copy(confirmExit = !it.confirmExit) } }, tag = "setting_confirm_exit")
-        ToggleRow(t("Keep the channel playing in Settings"), settings.playInSettings, { update { it.copy(playInSettings = !it.playInSettings) } }, tag = "setting_play_in_settings", caption = t("To lock Settings with a PIN: Parental control → Lock Settings too."))
+        ToggleRow(t("Keep the channel playing in Settings"), settings.playInSettings, { update { it.copy(playInSettings = !it.playInSettings) } }, tag = "setting_play_in_settings", caption = t("To lock Settings with a PIN: Parental control \u2192 Lock Settings too."))
         Heading(t("Connection"))
         TvTextField(t("Default User-Agent (optional)"), ua, { ua = it }, tag = "setting_ua", hint = t("Leave empty to use Tiviate's"))
         ActionButton(t("Save User-Agent"), { update { it.copy(defaultUserAgent = ua.trim().ifEmpty { null }) } })
-        var udpProxy by remember(settings.udpProxy) { mutableStateOf(settings.udpProxy.orEmpty()) }
         TvTextField(t("UDP proxy (optional)"), udpProxy, { udpProxy = it }, tag = "setting_udp_proxy", hint = "192.168.1.1:4022")
         Caption(t("For udp:// and rtp:// multicast channels: the address of a udpxy proxy on your network."))
         ActionButton(t("Save proxy"), { update { it.copy(udpProxy = udpProxy.trim().ifEmpty { null }) } }, tag = "setting_udp_proxy_save")
+        }
     }
 }
-
 @Composable
 private fun RemoteSection() {
     val graph = LocalGraph.current
@@ -1144,13 +1276,17 @@ private fun RemoteSection() {
         ToggleRow(t("Left / Right change channel"), settings.leftRightZap, {
             scope.launch { graph.settings.update { it.copy(leftRightZap = !it.leftRightZap) } }
         }, tag = "setting_left_right_zap", caption = t("When on, the channel list and groups are on OK → Channels."))
-        ToggleRow(t("OK opens the channel list"), settings.okOpensChannelList, {
-            scope.launch { graph.settings.update { it.copy(okOpensChannelList = !it.okOpensChannelList, okShowsInfo = false) } }
-        }, tag = "setting_ok_list")
-        // A viewer's email: OK shows what's on, and it goes away by itself.
-        ToggleRow(t("OK shows the info bar"), settings.okShowsInfo, {
-            scope.launch { graph.settings.update { it.copy(okShowsInfo = !it.okShowsInfo, okOpensChannelList = false) } }
-        }, tag = "setting_ok_info", caption = t("Hold OK or press Menu for the player options."))
+        // TV: OK always brings up the info box while watching (Menu or a long press of OK opens
+        // the full menu), so these two choices are phone-only.
+        if (!Tokens.IsTv) {
+            ToggleRow(t("OK opens the channel list"), settings.okOpensChannelList, {
+                scope.launch { graph.settings.update { it.copy(okOpensChannelList = !it.okOpensChannelList, okShowsInfo = false) } }
+            }, tag = "setting_ok_list")
+            // A viewer's email: OK shows what's on, and it goes away by itself.
+            ToggleRow(t("OK shows the info bar"), settings.okShowsInfo, {
+                scope.launch { graph.settings.update { it.copy(okShowsInfo = !it.okShowsInfo, okOpensChannelList = false) } }
+            }, tag = "setting_ok_info", caption = t("Hold OK or press Menu for the player options."))
+        }
         ToggleRow(t("Loop lists"), settings.wrapLists, {
             scope.launch { graph.settings.update { it.copy(wrapLists = !it.wrapLists) } }
         }, tag = "setting_wrap_lists", caption = t("Down on the last channel or TV guide row goes back to the first. The channel list and the option cards also go round the other way."))
@@ -1161,9 +1297,10 @@ private fun RemoteSection() {
             scope.launch { graph.settings.update { it.copy(leftToArchive = !it.leftToArchive) } }
         }, tag = "setting_left_archive", caption = t("Channels with an archive, in the TV guide and the channel list: Left goes to the programmes you can watch again. Hold Left for the groups."))
         val nav = LocalNavigator.current
-        NavRow(t("Option cards (show, hide, order)"), { nav.push(Screen.OptionCards) }, tag = "setting_option_cards")
-        // GitHub #198: hide Ask Tiviate, Recordings… from the TV side menu, and order it.
-        if (app.tiviate.ui.LocalFormFactor.current == app.tiviate.ui.FormFactor.TV) NavRow(t("Side menu (show, hide, order)"), { nav.push(Screen.SideMenu) }, tag = "setting_side_menu")
+        if (Tokens.IsTv) ToggleRow(t("Show bottom menu"), settings.showBottomMenu, {
+            scope.launch { graph.settings.update { it.copy(showBottomMenu = !it.showBottomMenu) } }
+        }, tag = "setting_show_bottom_menu", caption = t("Off hides the whole bottom menu while watching; only the channel info and seek bar show. Turn it back on here."))
+        if (Tokens.IsTv) NavRow(t("Menu buttons"), { nav.push(Screen.OptionCards) }, tag = "setting_option_cards", caption = t("Visible buttons show in the one bottom menu row; hidden buttons do not show. OK while watching shows the info box, Left and Right select in the row and Up and Down do not change channel; Menu or a long press of OK opens the full menu.")) else NavRow(t("Option cards (show, hide, order)"), { nav.push(Screen.OptionCards) }, tag = "setting_option_cards")
         NavRow(t("Remote buttons"), { nav.push(Screen.RemoteButtonSettings) }, tag = "setting_remote_buttons")
         // Fixed code (GitHub #140, the issue's first part): unset, the TV shows a new random code each time.
         ValueRow(
@@ -1344,7 +1481,7 @@ private fun ParentalSection() {
 }
 
 @Composable
-internal fun Heading(text: String) = Text(text, Modifier.padding(start = 4.dp, top = 14.dp, bottom = 2.dp), style = TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
+internal fun Heading(text: String) = Text(text, Modifier.padding(start = if (Tokens.IsTv) 14.dp else 4.dp, top = 14.dp, bottom = 2.dp), style = if (Tokens.IsTv) TextStyle(color = Color(0xFF8AB4F8), fontSize = 14.sp, fontWeight = FontWeight.Medium) else TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
 
 @Composable
 private fun PlaylistsSection() {
@@ -1409,6 +1546,10 @@ private fun PlaylistsSection() {
         NavRow(t("M3U link"), { nav.push(Screen.AddPlaylist(PlaylistType.M3U_URL)) }, caption = t("Paste a playlist web address"), icon = Icons.Rounded.Link)
         NavRow(t("Xtream Codes"), { nav.push(Screen.AddPlaylist(PlaylistType.XTREAM)) }, caption = t("Server, username and password"), icon = Icons.Rounded.Key)
         NavRow(t("Stalker portal"), { nav.push(Screen.AddPlaylist(PlaylistType.STALKER)) }, tag = "add_stalker", caption = t("Portal address and MAC"))
+        // Tvheadend is a TV-flavour source only; the phone build keeps its four rows.
+        if (app.tiviate.ui.flavorFormFactor == FormFactor.TV) {
+            NavRow(t("Tvheadend"), { nav.push(Screen.AddPlaylist(PlaylistType.TVHEADEND)) }, tag = "add_tvheadend", caption = t("Server address and login (password optional)"), icon = Icons.Rounded.SettingsInputAntenna)
+        }
         NavRow(t("Local file"), { nav.push(Screen.AddPlaylist(PlaylistType.M3U_FILE)) }, caption = t("An .m3u file on this device"), icon = Icons.Rounded.FolderOpen)
         // Organise from your phone (0.7.4): the page is served only while this panel is open.
         val active = settings.activePlaylistId
@@ -1475,6 +1616,12 @@ private fun PlaylistsSection() {
         }
         ToggleRow(t("Number favorites 1, 2, 3…"), settings.numberFavorites, { scope.launch { graph.settings.update { it.copy(numberFavorites = !it.numberFavorites) } } }, tag = "setting_number_favorites", caption = t("In Favorites the list counts from 1, and the number keys pick from it."))
         Heading(t("Updates"))
+        if (Tokens.IsTv) ToggleRow(
+            t("Update sources and EPG on start"), settings.updateOnStart,
+            { scope.launch { graph.settings.update { it.copy(updateOnStart = !it.updateOnStart) } } },
+            tag = "setting_update_on_start",
+            caption = t("Every start, all programme sources and the EPG update in the background. Playback is not held up."),
+        )
         ValueRow(t("Update playlists"), settings.playlistUpdate.label, "setting_playlist_update") {
             scope.launch { graph.settings.update { it.copy(playlistUpdate = app.tiviate.data.PlaylistUpdate.entries.after(it.playlistUpdate)) } }
         }
@@ -1497,8 +1644,15 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
     var account by remember(p.id) { mutableStateOf<XtreamAccount?>(null) }
     var syncing by remember(p.id) { mutableStateOf(false) }
     var namesEditor by remember(p.id) { mutableStateOf(false) }
+    // Closing these dialogs left nothing focused on TV; return to the row that opened them.
+    val namesRow = remember { FocusRequester() }
+    val countriesRow = remember { FocusRequester() }
+    var wasNames by remember { mutableStateOf(false) }
+    LaunchedEffect(namesEditor) { if (!namesEditor && wasNames && Tokens.IsTv) focusSoon(namesRow); wasNames = namesEditor }
     // Choose countries (an imd-tv idea, 0.7.4): offered when the groups name two countries or more.
     var choosingCountries by remember { mutableStateOf(false) }
+    var wasCountries by remember { mutableStateOf(false) }
+    LaunchedEffect(choosingCountries) { if (!choosingCountries && wasCountries && Tokens.IsTv) focusSoon(countriesRow); wasCountries = choosingCountries }
     // Read again each time the list opens: films and series load after the channels, and the choice changes what is hidden.
     val countries by produceState(emptyMap<String, CountryGroups>(), p.id, p.lastSyncAt, choosingCountries) {
         value = countryGroups(graph, p.id)
@@ -1529,6 +1683,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
         PlaylistType.M3U_FILE -> Icons.Rounded.FolderOpen
         PlaylistType.XTREAM -> Icons.Rounded.Dns
         PlaylistType.STALKER -> Icons.Rounded.Router
+        PlaylistType.TVHEADEND -> Icons.Rounded.SettingsInputAntenna
     }
     // Design A: the playlist is one panel of rows in the Settings list (they group by themselves): what it is first,
     // then each action as a row with a › that Down reaches, instead of a block of small buttons.
@@ -1549,6 +1704,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
                         PlaylistType.M3U_FILE -> t("Local file")
                         PlaylistType.XTREAM -> t("Xtream Codes")
                         PlaylistType.STALKER -> t("Stalker portal")
+                        PlaylistType.TVHEADEND -> t("Tvheadend")
                     },
                     style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize),
                 )
@@ -1579,7 +1735,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
         }
     }, tag = "playlist_refresh_$index", icon = Icons.Rounded.Refresh)
     NavRow(t("Edit"), { nav.push(Screen.AddPlaylist(p.type, editId = p.id)) }, tag = "playlist_edit_$index", icon = Icons.Rounded.Edit)
-    NavRow(t("Names editor"), { namesEditor = true }, tag = "playlist_names_$index", icon = Icons.Rounded.TextFields)
+    NavRow(t("Names editor"), { namesEditor = true }, tag = "playlist_names_$index", icon = Icons.Rounded.TextFields, modifier = Modifier.focusRequester(namesRow))
     // Reddit (ariadri): in the scrolling list the remote couldn't get from the fields to Apply. Its own window, as
     // "Choose countries": the fields and the buttons together, Back cancels.
     if (namesEditor) androidx.compose.ui.window.Dialog(
@@ -1616,7 +1772,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
             ToggleRow(t("Series"), p.loadSeries, { setLoad(series = !p.loadSeries) }, tag = "playlist_load_series_$index")
         }
     }
-    if (countries.size > 1) NavRow(t("Choose countries"), { choosingCountries = true }, tag = "playlist_countries_$index", icon = Icons.Rounded.Public)
+    if (countries.size > 1) NavRow(t("Choose countries"), { choosingCountries = true }, tag = "playlist_countries_$index", icon = Icons.Rounded.Public, modifier = Modifier.focusRequester(countriesRow))
     if (!active) NavRow(if (p.enabled) t("Turn off") else t("Turn on"), { scope.launch { graph.playlists.setEnabled(p.id, !p.enabled) } }, tag = "playlist_enabled_$index", icon = Icons.Rounded.PowerSettingsNew)
     if (movable) {
         // Always shown (a no-op at the ends) so the focused row never vanishes on TV.
@@ -1674,11 +1830,21 @@ private fun GuideSection() {
             )
             var renaming by remember(s.id) { mutableStateOf(false) }
             var newName by remember(s.id, s.name) { mutableStateOf(s.name) }
+            // Renaming replaces the focused Rename row with the field, and Save replaces it back:
+            // without this the focus was lost both ways on TV.
+            val renameField = remember { FocusRequester() }
+            val renameRow = remember { FocusRequester() }
+            var wasRenaming by remember(s.id) { mutableStateOf(false) }
+            LaunchedEffect(renaming) {
+                if (Tokens.IsTv && renaming) focusSoon(renameField)
+                else if (Tokens.IsTv && wasRenaming) focusSoon(renameRow)
+                wasRenaming = renaming
+            }
             if (renaming) {
-                TvTextField(t("Source name"), newName, { newName = it }, tag = "epg_name_${s.id}")
+                TvTextField(t("Source name"), newName, { newName = it }, Modifier.focusRequester(renameField), tag = "epg_name_${s.id}")
                 ActionButton(t("Save name"), { renaming = false; scope.launch { graph.playlists.renameEpgSource(s.id, newName) } }, tag = "epg_name_save_${s.id}")
             } else {
-                NavRow(t("Rename"), { renaming = true }, tag = "epg_rename_${s.id}")
+                NavRow(t("Rename"), { renaming = true }, tag = "epg_rename_${s.id}", modifier = Modifier.focusRequester(renameRow))
             }
             if (s.origin == EpgOrigin.MANUAL) NavRow(t("Remove"), { scope.launch { graph.playlists.deleteEpgSource(s.id) } }, tag = "epg_remove_${s.id}", danger = true)
             if (s.origin == EpgOrigin.MANUAL && manualSources > 1) {
@@ -1753,9 +1919,10 @@ private fun GuideSection() {
                 }, tag = "reminder_row_${r.startMs}")
             }
         }
-        ToggleRow(t("Update the guide when Tiviate starts"), settings.updateOnStart, { scope.launch { graph.settings.update { it.copy(updateOnStart = !it.updateOnStart) } } }, tag = "setting_update_on_start")
+        ToggleRow(if (Tokens.IsTv) t("Update sources and EPG on start") else t("Update the guide when Tiviate starts"), settings.updateOnStart, { scope.launch { graph.settings.update { it.copy(updateOnStart = !it.updateOnStart) } } }, tag = "setting_update_on_start")
         ValueRow(t("Update the guide every"), tf("%d hours", settings.updateIntervalHours), "setting_update_interval") {
-            val next = listOf(6, 12, 24).after(settings.updateIntervalHours)
+            // TV also offers every hour / every two hours; the phone keeps 6/12/24.
+            val next = (if (Tokens.IsTv) listOf(1, 2, 6, 12, 24) else listOf(6, 12, 24)).after(settings.updateIntervalHours)
             scope.launch { graph.settings.update { it.copy(updateIntervalHours = next) } }
             graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { SyncScheduler.schedulePeriodic(context, next) }
         }
@@ -1816,14 +1983,101 @@ private fun PlayerSection() {
     val scope = rememberCoroutineScope()
     val settings by graph.settings.settings.collectAsStateWithLifecycle(graph.settings.latest)
     fun update(transform: (AppSettings) -> AppSettings) = scope.launch { graph.settings.update(transform) }
+    val externalDecoderContext = androidx.compose.ui.platform.LocalContext.current
     SectionColumn {
+        if (Tokens.IsTv) {
+            // TV player page, as in the viewer's screenshot: channel list / info panel /
+            // history-current channel / menu / clock / panel timeout / black on switch.
+            val nav = LocalNavigator.current
+            Heading(t("Player"))
+            Folded(t("Channel list"), "setting_player_channel_list") {
+                ToggleRow(t("Channel list with a small video window"), settings.listPreview, { update { it.copy(listPreview = !it.listPreview) } }, tag = "setting_player_list_preview")
+                ToggleRow(t("Stay on the channel list after switching"), settings.stayOnList, { update { it.copy(stayOnList = !it.stayOnList) } }, tag = "setting_player_stay_on_list")
+                ToggleRow(t("Show what's on in the channel list"), settings.listShowProgramme, { update { it.copy(listShowProgramme = !it.listShowProgramme) } }, tag = "setting_player_list_programme")
+                ToggleRow(t("Show programme descriptions"), settings.listShowDescription, { update { it.copy(listShowDescription = !it.listShowDescription) } }, tag = "setting_player_list_description")
+                ToggleRow(t("The channel's programmes beside the list"), settings.programmesBesideList, { update { it.copy(programmesBesideList = !it.programmesBesideList) } }, tag = "setting_player_programmes_beside_list")
+                ToggleRow(t("The channel's details beside the list"), settings.detailsBesideList, { update { it.copy(detailsBesideList = !it.detailsBesideList) } }, tag = "setting_player_details_beside_list")
+                ToggleRow(t("Show channel numbers"), settings.showChannelNumbers, { update { it.copy(showChannelNumbers = !it.showChannelNumbers) } }, tag = "setting_player_show_numbers")
+            }
+            Folded(t("Info panel"), "setting_player_info_panel") {
+                ToggleRow(t("Solid black info bar"), settings.solidInfoBar, { update { it.copy(solidInfoBar = !it.solidInfoBar) } }, tag = "setting_player_solid_info_bar")
+                if (!settings.solidInfoBar) ValueRow(t("Info bar transparency"), "${settings.infoBarTransparency} %", "setting_player_info_bar_transparency") { update { it.copy(infoBarTransparency = listOf(0, 20, 40, 60).after(it.infoBarTransparency)) } }
+                ToggleRow(t("Show video and sound details"), settings.showStreamBadges, { update { it.copy(showStreamBadges = !it.showStreamBadges) } }, tag = "setting_player_stream_badges")
+                ToggleRow(t("Show playlist and group name in the info bar"), settings.showPlaylistAndGroup, { update { it.copy(showPlaylistAndGroup = !it.showPlaylistAndGroup) } }, tag = "setting_player_show_source")
+                ValueRow(t("Info bar stays for"), "${settings.bannerTimeoutMs / 1000} s", "setting_player_banner_timeout") { update { it.copy(bannerTimeoutMs = nextBanner(it.bannerTimeoutMs)) } }
+            }
+            Folded(t("History / current channel"), "setting_player_history") {
+                ToggleRow(t("Show \"Recent\""), settings.showRecentGroup, { update { it.copy(showRecentGroup = !it.showRecentGroup) } }, tag = "setting_player_show_recent")
+                ValueRow(t("Channels to keep"), "${settings.recentCount}", "setting_player_recent_count") {
+                    update { it.copy(recentCount = listOf(20, 50, 100).after(it.recentCount)) }
+                }
+                ValueRow(t("Add a channel after watching for"), "${settings.recentDelaySec} s", "setting_player_recent_delay") {
+                    update { it.copy(recentDelaySec = listOf(3, 5, 10, 30).after(it.recentDelaySec)) }
+                }
+                NavRow(t("Clear history"), {
+                    scope.launch { graph.playlists.clearAllHistory(); graph.player.clearPrevious() }
+                }, tag = "setting_player_clear_history")
+            }
+            NavRow(
+                t("Menu"),
+                { nav.push(Screen.OptionCards) },
+                tag = "setting_player_menu",
+                caption = t("Visible buttons show in the one bottom menu row; hidden buttons do not show."),
+            )
+            ValueRow(t("Clock"), if (settings.showClock) t("On") else t("Off"), "setting_player_clock") {
+                update { it.copy(showClock = !it.showClock) }
+            }
+            ValueRow(
+                t("Panel timeout (seconds)"),
+                if (settings.panelTimeoutSec == 0) t("Never") else "${settings.panelTimeoutSec}",
+                "setting_player_panel_timeout",
+                caption = t("The info box and bottom menu close by themselves after this many idle seconds."),
+            ) { update { it.copy(panelTimeoutSec = listOf(5, 10, 20, 30, 0).after(it.panelTimeoutSec)) } }
+            ToggleRow(t("Black screen while switching channels"), settings.blackOnSwitch, { update { it.copy(blackOnSwitch = !it.blackOnSwitch) } }, tag = "setting_player_black")
+        }
+        // TV: decoder choice always visible (not folded in Advanced). The default
+        // is the native hardware decoder: only the box chip's own MediaCodec decoders play.
+        if (Tokens.IsTv) {
+            Heading(t("Decoder"))
+            DecoderMode.entries.forEach { mode ->
+                val selected = settings.decoderMode == mode
+                FocusSurface(
+                    onClick = {
+                        if (mode == DecoderMode.EXTERNAL) app.tiviate.player.ExternalPlayer.forget(externalDecoderContext)
+                        update { it.copy(decoderMode = mode, alwaysExternalPlayer = mode == DecoderMode.EXTERNAL) }
+                    },
+                    modifier = Modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = 56.dp)
+                        .layoutId(app.tiviate.ui.components.GroupedRow).testTag("setting_decoder_${mode.name.lowercase()}"),
+                    shape = Tokens.RowShape, scale = 1f, container = Color.Transparent,
+                    focusedContainer = Tokens.PanelFocus, focusedBorderColor = Color.Transparent,
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Box(
+                            Modifier.size(22.dp).border(2.dp, if (selected) Tokens.Selector else Tokens.TextSecondary, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) Box(Modifier.size(11.dp).background(Tokens.Selector, CircleShape))
+                        }
+                        app.tiviate.ui.components.RowText(mode.label, t(when (mode) {
+                            DecoderMode.DEFAULT -> "The platform's own decoder order."
+                            DecoderMode.HARDWARE -> "Only the TV box chip's own decoder is called; no software decoder is substituted. HDR Vivid metadata goes to the box and display unchanged."
+                            DecoderMode.EXO -> "Media3 ExoPlayer with the platform's decoder order and decoder fallback."
+                            DecoderMode.SYSTEM_VIEW -> "The picture goes through a TextureView instead of straight to the display hardware."
+                            DecoderMode.SOFTWARE -> "Only software video decoders are called; the chip decoder is not used."
+                            DecoderMode.EXTERNAL -> "Channels always open in another player app."
+                        }), Modifier.weight(1f))
+                    }
+                }
+            }
+        }
         // Discussion #83: related options together, the rarely needed ones folded away (Advanced, at the end).
         val label = settings.bufferPreset.label
         ValueRow(t("Buffer size"), label, "setting_buffer", caption = t("A bigger buffer helps if channels often pause to load; a smaller one changes channels faster on a good connection.")) {
             update { it.copy(bufferPreset = nextPreset(it.bufferPreset)) }
         }
-        ToggleRow(t("Always highest quality"), settings.highestQuality, { update { it.copy(highestQuality = !it.highestQuality) } }, tag = "setting_highest_quality", caption = t("Off: automatic — the quality follows your connection."))
-        ToggleRow(t("Black screen while switching channels"), settings.blackOnSwitch, { update { it.copy(blackOnSwitch = !it.blackOnSwitch) } }, tag = "setting_black")
+        // TV automatic quality always prefers the highest quality; the toggle stays on there.
+        ToggleRow(t("Always highest quality"), Tokens.IsTv || settings.highestQuality, { if (!Tokens.IsTv) update { it.copy(highestQuality = !it.highestQuality) } }, tag = "setting_highest_quality", caption = if (Tokens.IsTv) t("Automatic quality plays the highest quality first.") else t("Off: automatic — the quality follows your connection."))
+        if (!Tokens.IsTv) ToggleRow(t("Black screen while switching channels"), settings.blackOnSwitch, { update { it.copy(blackOnSwitch = !it.blackOnSwitch) } }, tag = "setting_black")
         // Reddit (azione1992): another player restarts a stream stuck loading after 5–30 s, the viewer's choice.
         ValueRow(t("Restart a channel stuck loading after"), tf("%d s", settings.stuckRestartSec), "setting_stuck_restart") {
             update { it.copy(stuckRestartSec = listOf(5, 10, 15, 20, 30).after(it.stuckRestartSec)) }
@@ -1895,8 +2149,8 @@ private fun PlayerSection() {
         }
         // Sofiane: channels go straight to the player picked the first time; turning this off forgets it (the next pick asks again).
         val externalContext = androidx.compose.ui.platform.LocalContext.current
-        ToggleRow(t("Always open channels in another player"), settings.alwaysExternalPlayer, { app.tiviate.player.ExternalPlayer.forget(externalContext); update { it.copy(alwaysExternalPlayer = !it.alwaysExternalPlayer) } }, tag = "setting_external")
-        ToggleRow(t("Picture-in-picture when Home is pressed"), settings.pipOnHome, { update { it.copy(pipOnHome = !it.pipOnHome) } }, tag = "setting_pip_home")
+        if (!Tokens.IsTv) ToggleRow(t("Always open channels in another player"), settings.alwaysExternalPlayer, { app.tiviate.player.ExternalPlayer.forget(externalContext); update { it.copy(alwaysExternalPlayer = !it.alwaysExternalPlayer) } }, tag = "setting_external")
+        if (!Tokens.IsTv) ToggleRow(t("Picture-in-picture when Home is pressed"), settings.pipOnHome, { update { it.copy(pipOnHome = !it.pipOnHome) } }, tag = "setting_pip_home")
         // Swipes need a touch screen; a TV remote has none (review of PR #60).
         if (app.tiviate.ui.LocalFormFactor.current != app.tiviate.ui.FormFactor.TV) {
             ToggleRow(t("Brightness and volume gestures"), settings.touchSideGestures, { update { it.copy(touchSideGestures = !it.touchSideGestures) } }, tag = "setting_touch_gestures", caption = t("Phones and tablets: swipe up/down in the left quarter of the screen to change brightness and in the right quarter for volume; the middle of the screen still changes channels."))
@@ -1956,10 +2210,10 @@ private fun PlayerSection() {
         ValueRow(t("Zoom"), "${settings.zoomPercent}%", "setting_zoom") { update { it.copy(zoomPercent = listOf(100, 110, 120, 130, 140, 150).after(it.zoomPercent)) } }
         // For a channel that plays without sound or a picture that turns green: most never need these.
         Folded(t("Advanced"), "setting_playback_advanced") {
-            ToggleRow(t("Prefer software video decoder"), settings.preferSoftwareDecoder, { update { it.copy(preferSoftwareDecoder = !it.preferSoftwareDecoder) } }, tag = "setting_software")
+            if (!Tokens.IsTv) ToggleRow(t("Prefer software video decoder"), settings.preferSoftwareDecoder, { update { it.copy(preferSoftwareDecoder = !it.preferSoftwareDecoder) } }, tag = "setting_software")
             ToggleRow(t("Prefer software audio decoder"), settings.preferSoftwareAudio, { update { it.copy(preferSoftwareAudio = !it.preferSoftwareAudio) } }, tag = "setting_software_audio", caption = t("Turn on if a channel plays without sound or the sound stutters."))
             ToggleRow(t("Tunneled playback"), settings.tunneling, { update { it.copy(tunneling = !it.tunneling) } }, tag = "setting_tunneling")
-            ToggleRow(t("Use TextureView for the video"), settings.videoTextureView, { update { it.copy(videoTextureView = !it.videoTextureView) } }, tag = "setting_texture_view", caption = t("Keeps the last picture on screen while switching (some TVs turn green without it); may cost HDR or overlays on others."))
+            if (!Tokens.IsTv) ToggleRow(t("Use TextureView for the video"), settings.videoTextureView, { update { it.copy(videoTextureView = !it.videoTextureView) } }, tag = "setting_texture_view", caption = t("Keeps the last picture on screen while switching (some TVs turn green without it); may cost HDR or overlays on others."))
             ToggleRow(
                 t("Sync DVB subtitles to the picture (beta)"), settings.syncDvbSubtitles,
                 { update { it.copy(syncDvbSubtitles = !it.syncDvbSubtitles) } },
@@ -2100,7 +2354,8 @@ private fun AppearanceSection() {
         Heading(t("Screens"))
         ToggleRow(t("Channel list with a small video window"), settings.listPreview, { update { it.copy(listPreview = !it.listPreview) } }, tag = "setting_list_preview")
         ToggleRow(t("Stay on the channel list after switching"), settings.stayOnList, { update { it.copy(stayOnList = !it.stayOnList) } }, tag = "setting_stay_on_list")
-        ValueRow(t("Play the channel you stop on in the list"), if (settings.autoplayDelaySec == 0) t("Off") else "after ${settings.autoplayDelaySec} s", "setting_autoplay") {
+        // TV: the cursor landing on a channel always plays it, so there is no delay to set.
+        if (!Tokens.IsTv) ValueRow(t("Play the channel you stop on in the list"), if (settings.autoplayDelaySec == 0) t("Off") else "after ${settings.autoplayDelaySec} s", "setting_autoplay") {
             update { it.copy(autoplayDelaySec = listOf(0, 1, 2, 3).after(it.autoplayDelaySec)) }
         }
         ToggleRow(t("Show what's on in the channel list"), settings.listShowProgramme, { update { it.copy(listShowProgramme = !it.listShowProgramme) } }, tag = "setting_list_programme")
@@ -2114,7 +2369,7 @@ private fun AppearanceSection() {
             t("Close the channel list and options after"),
             if (settings.panelTimeoutSec == 0) t("Never") else "${settings.panelTimeoutSec} s",
             "setting_panel_timeout",
-        ) { update { it.copy(panelTimeoutSec = listOf(0, 10, 20, 30).after(it.panelTimeoutSec)) } }
+        ) { update { it.copy(panelTimeoutSec = (if (Tokens.IsTv) listOf(5, 10, 20, 30, 0) else listOf(0, 10, 20, 30)).after(it.panelTimeoutSec)) } }
         Heading(t("Search"))
         ToggleRow(t("Favorites first in search"), settings.searchFavoritesFirst, { update { it.copy(searchFavoritesFirst = !it.searchFavoritesFirst) } }, tag = "setting_search_favorites_first")
         ToggleRow(t("Remember recent searches"), settings.searchHistoryOn, {
@@ -2133,9 +2388,25 @@ private fun AppearanceSection() {
         ToggleRow(t("Show playlist and group name in the info bar"), settings.showPlaylistAndGroup, { update { it.copy(showPlaylistAndGroup = !it.showPlaylistAndGroup) } }, tag = "setting_show_source")
         val seconds = settings.bannerTimeoutMs / 1000
         ValueRow(t("Info bar stays for"), "$seconds s", "setting_banner_timeout") { update { it.copy(bannerTimeoutMs = nextBanner(it.bannerTimeoutMs)) } }
+        if (Tokens.IsTv) {
+            Heading(t("Bottom menu"))
+            // 100% is twice the old compact size; each press steps down to 50% (that old size), then back to 100%.
+            ValueRow(t("Bottom menu size"), "${settings.bottomMenuScalePercent} %", "setting_bottom_menu_scale") {
+                update { it.copy(bottomMenuScalePercent = app.tiviate.data.BOTTOM_MENU_SCALE_STEPS.after(it.bottomMenuScalePercent)) }
+            }
+            val nav = LocalNavigator.current
+            NavRow(
+                t("Button menu hide"),
+                { nav.push(Screen.OptionCards) },
+                tag = "setting_button_menu_hide",
+                caption = t("Choose which buttons show in the one bottom menu row. Same setting as Playback → Player → Menu."),
+            )
+        }
         ToggleRow(t("Show clock"), settings.showClock, { update { it.copy(showClock = !it.showClock) } })
         Folded(t("Clock"), "setting_clock_group") {
             ValueRow(t("Clock size"), settings.clockSize.label, "setting_clock_size") { update { it.copy(clockSize = app.tiviate.data.ClockSize.entries.after(it.clockSize)) } }
+            if (Tokens.IsTv) ValueRow(t("Clock format"), settings.clockFormat.label, "setting_clock_format") { update { it.copy(clockFormat = app.tiviate.data.ClockFormat.entries.after(it.clockFormat)) } }
+            if (Tokens.IsTv) ValueRow(t("Clock background"), settings.clockBackground.label, "setting_clock_background") { update { it.copy(clockBackground = app.tiviate.data.ClockBackground.entries.after(it.clockBackground)) } }
             ToggleRow(t("Show the date"), settings.clockShowDate, { update { it.copy(clockShowDate = !it.clockShowDate) } }, tag = "setting_clock_date")
             ValueRow(t("Clock on the video"), settings.clockCorner.label, "setting_clock_corner") { update { it.copy(clockCorner = app.tiviate.data.ClockCorner.entries.after(it.clockCorner)) } }
         }
@@ -2171,9 +2442,16 @@ private fun OtherSection() {
 }
 
 @Composable
-private fun AboutSection() {
+private fun AboutSection(onOpenSection: (Section) -> Unit = {}) {
     var reporting by remember { mutableStateOf(false) }
     SectionColumn {
+        if (Tokens.IsTv) {
+            // Advanced sections live here so the first level stays the screenshot ten.
+            Heading(t("More"))
+            Section.entries.filter { it !in ClassicSections }.forEach { s ->
+                NavRow(s.label, { onOpenSection(s) }, tag = s.tag)
+            }
+        }
         AboutHero()
         if (BuildConfig.SELF_UPDATE) {
             Heading(t("Updates"))
@@ -2400,6 +2678,8 @@ internal fun RestoreBackupDialog(uri: android.net.Uri, onClose: () -> Unit) {
     var failed by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusSoon(first) }
+    // While restoring the buttons go away; if it fails they return and need the focus back (TV).
+    LaunchedEffect(busy, failed) { if (!busy && failed && Tokens.IsTv) focusSoon(first) }
     // Back closes it, also while restoring (that goes on, and the screens restart when it's done): on a TV the dialog
     // had no way out (GitHub #45).
     androidx.activity.compose.BackHandler { onClose() }
@@ -2435,7 +2715,10 @@ private fun ReportDialog(onClose: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var sent by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
+    val closeButton = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusSoon(first) }
+    // Sent removes the Send button that had the focus; Close takes it (TV).
+    LaunchedEffect(sent) { if (sent && Tokens.IsTv) focusSoon(closeButton) }
     androidx.activity.compose.BackHandler { onClose() }
     app.tiviate.ui.organise.DialogFrame(t("Send a report to the developer"), "report_dialog", onDismiss = { onClose() }) {
         if (!sent) {
@@ -2456,13 +2739,13 @@ private fun ReportDialog(onClose: () -> Unit) {
                     busy = false
                 }
             }, primary = true, tag = "report_send")
-            ActionButton(if (sent) t("Close") else t("Cancel"), onClose, tag = "report_close")
+            ActionButton(if (sent) t("Close") else t("Cancel"), onClose, Modifier.focusRequester(closeButton), tag = "report_close")
         }
     }
 }
 
 @Composable
-private fun BackupRows() {
+private fun BackupRows(classic: Boolean = false) {
     val graph = LocalGraph.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val activity = context as? android.app.Activity
@@ -2471,6 +2754,16 @@ private fun BackupRows() {
     var busy by remember { mutableStateOf(false) }
     var backups by remember { mutableStateOf(emptyList<app.tiviate.data.backup.BackupFile>()) }
     var confirm by remember { mutableStateOf<android.net.Uri?>(null) }
+    // TV: the confirm panel takes the focus when it appears, and gives it back to the restore
+    // row when it closes (its buttons are removed with it).
+    val confirmFirst = remember { FocusRequester() }
+    val restoreRow = remember { FocusRequester() }
+    var wasConfirm by remember { mutableStateOf(false) }
+    LaunchedEffect(confirm) {
+        if (Tokens.IsTv && confirm != null) focusSoon(confirmFirst)
+        else if (Tokens.IsTv && wasConfirm) focusSoon(restoreRow)
+        wasConfirm = confirm != null
+    }
     val backup = remember { app.tiviate.data.backup.Backup(graph.db, graph.settings, BuildConfig.VERSION_NAME) }
     LaunchedEffect(Unit) { backups = app.tiviate.data.backup.BackupFiles.list(context) }
 
@@ -2484,10 +2777,12 @@ private fun BackupRows() {
     }
     val writePermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
 
-    Heading(t("Backup"))
-    Caption(t("Backups include your playlist logins — keep the file private."))
+    if (!classic) {
+        Heading(t("Backup"))
+        Caption(t("Backups include your playlist logins — keep the file private."))
+    }
     // Design A: one panel of rows (back up, restore from a file, each saved backup, move), not a line of buttons.
-    NavRow(t("Back up now"), {
+    NavRow(if (classic) t("Back up data") else t("Back up now"), {
             if (busy) return@NavRow
             if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q &&
                 androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -2513,13 +2808,13 @@ private fun BackupRows() {
     var browsing by remember { mutableStateOf(false) }
     val onTv = LocalFormFactor.current == FormFactor.TV
     // TVs: Tiviate's own folders, which the remote can use (Reddit, Sir-3842: Fire TV's picker showed the file but couldn't select it).
-    NavRow(t("Restore a backup"), { if (onTv) browsing = true else openPicker() }, tag = "backup_pick", caption = t("Choose a file…"))
+    NavRow(if (classic) t("Restore data") else t("Restore a backup"), { if (onTv) browsing = true else openPicker() }, tag = "backup_pick", caption = if (classic) null else t("Choose a file…"), modifier = Modifier.focusRequester(restoreRow))
     if (browsing) app.tiviate.ui.welcome.BackupBrowserDialog({ browsing = false; confirm = it }, { browsing = false }) { browsing = false; openPicker() }
     backups.take(5).forEach { f ->
         NavRow(t("Restore") + ": " + f.name.substringAfter("-backup-").removeSuffix(".json"), { confirm = f.uri }, tag = "backup_restore_${f.name}")
     }
     // Moving to the renamed app on Google Play (owner, 8 Dec 2026): the whole backup handed straight to it.
-    app.tiviate.data.backup.AppMove.newPackage?.let { pkg ->
+    if (!classic) app.tiviate.data.backup.AppMove.newPackage?.let { pkg ->
         val name = app.tiviate.data.backup.AppMove.newName ?: pkg
         NavRow(tf("Move everything to %s", name), {
             if (busy) return@NavRow
@@ -2535,7 +2830,7 @@ private fun BackupRows() {
             Text(t("Restore this backup?"), style = TextStyle(color = Tokens.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold))
             Caption(t("It replaces the playlists, favourites and settings on this TV."))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ActionButton(t("Restore"), { confirm = null; restore(uri) }, primary = true, tag = "backup_confirm")
+                ActionButton(t("Restore"), { confirm = null; restore(uri) }, Modifier.focusRequester(confirmFirst), primary = true, tag = "backup_confirm")
                 // One of the backups listed here (not a file picked elsewhere): it can be deleted too (Reddit).
                 if (backups.any { it.uri == uri }) ActionButton(t("Delete"), {
                     confirm = null

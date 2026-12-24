@@ -106,6 +106,24 @@ class PlaylistRepositoryTest {
         assertFalse("updated just now: nothing to do at start", repo.needsStartSync(PlaylistUpdate.ON_START, guideOnStart = true))
     }
 
+    @Test
+    fun tvStartForceUpdatesSourcesAndGuide() = runBlocking {
+        val playlistHits = AtomicInteger()
+        val guideHits = AtomicInteger()
+        h.routes["/list.m3u"] = {
+            playlistHits.incrementAndGet()
+            text("#EXTM3U url-tvg=\"${h.url("/epg.xml")}\"\n#EXTINF:-1 tvg-id=\"a\",A\nhttp://h/a.m3u8\n")
+        }
+        h.routes["/epg.xml"] = { guideHits.incrementAndGet(); text("<tv><channel id=\"a\"><display-name>A</display-name></channel></tv>") }
+        // Updated just now and on a weekly schedule: only the TV start force reloads both.
+        h.db.playlists().insert(
+            PlaylistEntity(name = "P", type = PlaylistType.M3U_URL, url = h.url("/list.m3u"), epgUrl = h.url("/epg.xml"), lastSyncAt = h.now),
+        )
+        repo().scheduledUpdate(PlaylistUpdate.WEEKLY, atStart = true, guideOnStart = false, forceStart = true)
+        assertEquals(1, playlistHits.get())
+        assertEquals(1, guideHits.get())
+    }
+
     /**
      * Fire TV reports 280–295: a playlist whose server is gone and a guide link that always fails (HTTP 512) made every start,
      * and every return from the home screen, download all the guides again, 170,000 programmes each time.

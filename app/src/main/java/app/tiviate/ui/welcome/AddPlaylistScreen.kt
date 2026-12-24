@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.SettingsInputAntenna
 import androidx.compose.material.icons.rounded.Stream
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.foundation.layout.Box
@@ -117,7 +118,7 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
         name = p.name
         epgUrl = p.epgUrl.orEmpty()
         userAgent = p.userAgent.orEmpty()
-        server = p.xtreamServer.orEmpty()
+        server = if (type == PlaylistType.TVHEADEND) p.url.orEmpty() else p.xtreamServer.orEmpty()
         backups = p.xtreamBackupServers.orEmpty()
         username = p.xtreamUser.orEmpty()
         if (type == PlaylistType.STALKER) {
@@ -154,6 +155,7 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                     PlaylistType.M3U_FILE -> repo.updateM3uFile(editId, name, fileUri!!, epgUrl)
                     PlaylistType.XTREAM -> repo.updateXtream(editId, name, XtreamCredentials(server, username, password), preferHls, userAgent, backups)
                     PlaylistType.STALKER -> repo.updateStalker(editId, name, url, StalkerUrls.mac(username)!!, userAgent, StalkerBox.encode(serial, deviceId, stalkerLogin, stalkerPassword))
+                    PlaylistType.TVHEADEND -> repo.updateTvheadend(editId, name, server, username, password)
                 }
                 nav.push(Screen.Syncing(editId, isEdit = true)) // reload with the new details
                 return@launch
@@ -163,6 +165,7 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                 PlaylistType.M3U_FILE -> repo.addM3uFile(name.ifBlank { t("Local playlist") }, fileUri!!, epgUrl)
                 PlaylistType.XTREAM -> repo.addXtream(name.ifBlank { defaultName(server) }, XtreamCredentials(server, username, password), preferHls, userAgent, backups)
                 PlaylistType.STALKER -> repo.addStalker(name.ifBlank { defaultName(url) }, url, StalkerUrls.mac(username)!!, userAgent, StalkerBox.encode(serial, deviceId, stalkerLogin, stalkerPassword))
+                PlaylistType.TVHEADEND -> repo.addTvheadend(name.ifBlank { defaultName(server) }, server, username, password)
             }
             nav.push(Screen.Syncing(id))
         }
@@ -281,6 +284,14 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                     TvTextField(t("User-Agent"), userAgent, { userAgent = it }, tag = "field_ua", keyboardType = KeyboardType.Text)
                 }
             }
+            PlaylistType.TVHEADEND -> {
+                FormPanel {
+                    TvTextField(t("Server"), server, { server = it }, Modifier.focusRequester(firstField), tag = "field_server", hint = "http://192.168.1.10:9981")
+                    TvTextField(t("Username"), username, { username = it }, tag = "field_username", keyboardType = KeyboardType.Text)
+                    TvTextField(t("Password (optional)"), password, { password = it }, tag = "field_password", password = true)
+                    nameField(t("Name (optional)"))
+                }
+            }
             PlaylistType.M3U_FILE -> {
                 FileTiles()
                 FormPanel { nameField(t("Name (optional)")) }
@@ -296,10 +307,10 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                 PlaylistType.M3U_URL -> {
                     FormPanel {
                         TvTextField(t("Playlist address"), url, { url = it }, Modifier.focusRequester(firstField), tag = "field_url", hint = "http://…/playlist.m3u")
+                        TvTextField(t("EPG address (XMLTV, optional)"), epgUrl, { epgUrl = it }, tag = "field_epg", hint = t("Detected from the playlist when empty"))
                     }
                     FormPanel(t("Optional")) {
                         TvTextField(t("Name"), name, { name = it }, tag = "field_name", keyboardType = KeyboardType.Text)
-                        TvTextField(t("TV guide address"), epgUrl, { epgUrl = it }, tag = "field_epg", hint = t("Detected from the playlist when empty"))
                         TvTextField(t("User-Agent"), userAgent, { userAgent = it }, toSave, tag = "field_ua", keyboardType = KeyboardType.Text)
                     }
                 }
@@ -332,11 +343,23 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                         TvTextField(t("User-Agent"), userAgent, { userAgent = it }, toSave, tag = "field_ua", keyboardType = KeyboardType.Text)
                     }
                 }
+                PlaylistType.TVHEADEND -> {
+                    FormPanel {
+                        TvTextField(t("Server"), server, { server = it }, Modifier.focusRequester(firstField), tag = "field_server", hint = "http://192.168.1.10:9981")
+                        TvTextField(t("Username"), username, { username = it }, tag = "field_username", keyboardType = KeyboardType.Text)
+                        TvTextField(t("Password (optional)"), password, { password = it }, tag = "field_password", password = true)
+                    }
+                    FormPanel(t("Optional")) {
+                        TvTextField(t("Name"), name, { name = it }, toSave, tag = "field_name", keyboardType = KeyboardType.Text)
+                    }
+                }
                 PlaylistType.M3U_FILE -> {
                     FileTiles()
+                    FormPanel {
+                        TvTextField(t("EPG address (XMLTV, optional)"), epgUrl, { epgUrl = it }, tag = "field_epg", hint = t("Detected from the playlist when empty"))
+                    }
                     FormPanel(t("Optional")) {
-                        TvTextField(t("Name"), name, { name = it }, tag = "field_name", keyboardType = KeyboardType.Text)
-                        TvTextField(t("TV guide address"), epgUrl, { epgUrl = it }, toSave, tag = "field_epg")
+                        TvTextField(t("Name"), name, { name = it }, toSave, tag = "field_name", keyboardType = KeyboardType.Text)
                     }
                 }
             }
@@ -351,8 +374,8 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = Tokens.SafeMargin).testTag("add_playlist_screen")) {
-        if (maxWidth < 600.dp) {
+    BoxWithConstraints(Modifier.fillMaxSize().then(if (app.tiviate.ui.flavorFormFactor == app.tiviate.ui.FormFactor.PHONE) Modifier.padding(horizontal = Tokens.SafeMargin) else Modifier).testTag("add_playlist_screen")) {
+        if (app.tiviate.ui.flavorFormFactor == app.tiviate.ui.FormFactor.PHONE) {
             // Phones: Back at the top (where Cancel was), the fields scrolling, and Add playlist pinned at the bottom
             // within the thumb's reach, above the keyboard (it sat at the end of the form, out of sight).
             Column(Modifier.fillMaxSize()) {
@@ -381,18 +404,23 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                 }
             }
         } else {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+            // TV widescreen: explanation/phone help on the left, the form in the right-hand panel.
+            Row(Modifier.fillMaxSize().background(Tokens.Background)) {
                 Column(
-                    Modifier.width(370.dp).verticalScroll(rememberScrollState()).padding(vertical = Tokens.SafeMargin),
+                    Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())
+                        .padding(horizontal = 48.dp, vertical = 40.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     header(false)
                     if (phoneHelp) PhonePanel(PhoneLink.Form.PLAYLIST, ::fromPhone, Modifier.fillMaxWidth())
                 }
                 // The fields scroll; Add playlist and Cancel stay in view below them.
-                Column(Modifier.weight(1f).fillMaxHeight().padding(bottom = Tokens.SafeMargin)) {
+                Column(
+                    Modifier.width(520.dp).fillMaxHeight().background(Tokens.PanelSlate)
+                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                ) {
                     Column(
-                        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = Tokens.SafeMargin, bottom = 12.dp),
+                        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) { form() }
                     buttons()
@@ -400,7 +428,9 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
             }
         }
     }
-    LaunchedEffect(Unit) { runCatching { firstField.requestFocus() } }
+    // Retried on TV (also after the file browser closes and the form comes back): a single request
+    // could fire before the field was attached, leaving nothing focused.
+    LaunchedEffect(Unit) { if (Tokens.IsTv) app.tiviate.ui.player.focusSoon(firstField) else runCatching { firstField.requestFocus() } }
 }
 
 /** A rounded panel of fields, as Settings groups its rows; [title] over the ones that can stay empty. */
@@ -453,6 +483,7 @@ private fun typeIcon(type: PlaylistType): ImageVector = when (type) {
     PlaylistType.M3U_URL -> Icons.Rounded.Link
     PlaylistType.XTREAM -> Icons.Rounded.Key
     PlaylistType.STALKER -> Icons.Rounded.Router
+    PlaylistType.TVHEADEND -> Icons.Rounded.SettingsInputAntenna
     PlaylistType.M3U_FILE -> Icons.Rounded.Description
 }
 
@@ -461,6 +492,7 @@ private fun title(type: PlaylistType) = when (type) {
     PlaylistType.XTREAM -> t("Xtream Codes")
     PlaylistType.M3U_FILE -> t("Local file")
     PlaylistType.STALKER -> t("Stalker portal")
+    PlaylistType.TVHEADEND -> t("Tvheadend")
 }
 
 private fun help(type: PlaylistType) = when (type) {
@@ -468,6 +500,7 @@ private fun help(type: PlaylistType) = when (type) {
     PlaylistType.XTREAM -> t("Enter the login details from your provider. Channels, groups and the TV guide are loaded automatically.")
     PlaylistType.M3U_FILE -> t("Pick an .m3u or .m3u8 file stored on this device or on a USB drive.")
     PlaylistType.STALKER -> t("Enter the portal address and the MAC address your provider registered for you. Channels and groups load automatically; for the TV guide, add your provider's XMLTV link in Settings → TV guide.")
+    PlaylistType.TVHEADEND -> t("Enter your Tvheadend server address and login. Channels, groups and the TV guide are loaded automatically; leave the password empty if your server doesn't use one.")
 }
 
 private fun validate(type: PlaylistType, url: String, server: String, user: String, pass: String, file: String?): String? = when (type) {
@@ -479,6 +512,8 @@ private fun validate(type: PlaylistType, url: String, server: String, user: Stri
         StalkerUrls.mac(user) == null -> t("Enter the MAC address, for example 00:1A:79:12:34:56")
         else -> null
     }
+    // A Tvheadend server may not use a password at all: only the address and username are required.
+    PlaylistType.TVHEADEND -> if (server.isBlank() || user.isBlank()) t("Server and username are required; the password can be empty") else null
 }
 
 private fun defaultName(address: String): String =

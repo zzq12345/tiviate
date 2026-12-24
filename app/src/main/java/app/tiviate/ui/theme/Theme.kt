@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -45,8 +46,16 @@ fun TiviateTheme(settings: AppSettings = AppSettings(), content: @Composable () 
         error = Tokens.Danger,
     )
     val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    // TV widescreen: normalize every panel to the 960 dp-wide (16:9) design canvas. A 1080p TV at
+    // density 2 is unchanged; boxes reporting density 1 or a phone running the TV build no longer
+    // get a tiny or cramped interface. The long side is used so the canvas is right while rotating.
+    val designDensity = if (Tokens.IsTv) {
+        val longSidePx = maxOf(configuration.screenWidthDp, configuration.screenHeightDp) * density.density
+        if (longSidePx > 0f) longSidePx / Tokens.TvDesignWidthDp else density.density
+    } else density.density
     CompositionLocalProvider(
-        LocalDensity provides Density(density.density, density.fontScale * settings.fontSize.scale),
+        LocalDensity provides Density(designDensity, density.fontScale * settings.fontSize.scale),
         LocalBringIntoViewSpec provides ComfortableScroll,
     ) {
         MaterialTheme(colorScheme = colors, typography = typography, content = content)

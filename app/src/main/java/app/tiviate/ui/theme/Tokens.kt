@@ -16,8 +16,11 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.tiviate.BuildConfig
 import app.tiviate.data.AppSettings
 import app.tiviate.data.BackgroundTheme
+import app.tiviate.data.ClockBackground
+import app.tiviate.data.ClockFormat
 import app.tiviate.data.ClockSize
 import app.tiviate.data.LogoStyle
 
@@ -26,16 +29,19 @@ import app.tiviate.data.LogoStyle
  * when the viewer changes a colour, transparency or style — no restart needed.
  */
 object ThemeState {
-    var accent by mutableStateOf(Color(0xFF16D9E3))
-    var background by mutableStateOf(BackgroundTheme.DARK)
+    var accent by mutableStateOf(if (BuildConfig.FORM_FACTOR == "tv") Color(0xFFFFC400) else Color(0xFF16D9E3))
+    var background by mutableStateOf(if (BuildConfig.FORM_FACTOR == "tv") BackgroundTheme.BLUE_GREY else BackgroundTheme.DARK)
     /** 0 (solid) … 60 % see-through panels. */
     var transparency by mutableStateOf(0)
     var animations by mutableStateOf(true)
     var logoStyle by mutableStateOf(LogoStyle.ROUNDED)
     var twoLineNames by mutableStateOf(false)
     var twoLineTitles by mutableStateOf(false)
+    var showClock by mutableStateOf(true)
     var clockSize by mutableStateOf(ClockSize.MEDIUM)
     var clockShowDate by mutableStateOf(false)
+    var clockFormat by mutableStateOf(ClockFormat.H24)
+    var clockBackground by mutableStateOf(ClockBackground.OPAQUE)
     var showStreamBadges by mutableStateOf(true)
     var solidInfoBar by mutableStateOf(false)
     var infoBarTransparency by mutableStateOf(0)
@@ -54,8 +60,11 @@ object ThemeState {
         logoStyle = s.logoStyle
         twoLineNames = s.twoLineNames
         twoLineTitles = s.twoLineTitles
+        showClock = s.showClock
         clockSize = s.clockSize
         clockShowDate = s.clockShowDate
+        clockFormat = s.clockFormat
+        clockBackground = s.clockBackground
         showStreamBadges = s.showStreamBadges
         solidInfoBar = s.solidInfoBar
         infoBarTransparency = s.infoBarTransparency.coerceIn(0, 60)
@@ -67,27 +76,34 @@ object Tokens {
     val Background: Color get() = when (ThemeState.background) {
         BackgroundTheme.DARK -> Color(0xFF05080F)
         BackgroundTheme.BLACK -> Color(0xFF000000)
-        BackgroundTheme.BLUE_GREY -> Color(0xFF0F1720)
+        BackgroundTheme.BLUE_GREY -> if (IsTv) Color(0xFF1F2A36) else Color(0xFF0F1720)
     }
     val Surface: Color get() = when (ThemeState.background) {
         BackgroundTheme.DARK -> Color(0xFF0B1220)
         BackgroundTheme.BLACK -> Color(0xFF0B0B0B)
-        BackgroundTheme.BLUE_GREY -> Color(0xFF18232E)
+        BackgroundTheme.BLUE_GREY -> if (IsTv) Color(0xFF283644) else Color(0xFF18232E)
     }
     val Raised: Color get() = when (ThemeState.background) {
         BackgroundTheme.DARK -> Color(0xFF121C30)
         BackgroundTheme.BLACK -> Color(0xFF171717)
-        BackgroundTheme.BLUE_GREY -> Color(0xFF223140)
+        BackgroundTheme.BLUE_GREY -> if (IsTv) Color(0xFF334556) else Color(0xFF223140)
     }
     val Outline: Color get() = when (ThemeState.background) {
         BackgroundTheme.DARK -> Color(0xFF1E2A44)
         BackgroundTheme.BLACK -> Color(0xFF282828)
-        BackgroundTheme.BLUE_GREY -> Color(0xFF2E3F50)
+        BackgroundTheme.BLUE_GREY -> if (IsTv) Color(0xFF46586A) else Color(0xFF2E3F50)
     }
     val Text = Color(0xFFEAF2FF)
     // Brighter than the first 0xFF8DA2C0: times, descriptions and past shows were hard to read from the sofa (Reddit, 17 Dec).
-    val TextSecondary = Color(0xFFA9BBD6)
+    val TextSecondary get() = if (IsTv) Color(0xFFB8C4D0) else Color(0xFFA9BBD6)
     val Blue = Color(0xFF2D6BFF)
+    /** TV right-hand panels: dark slate, a lighter title bar, blue switches and section headings. */
+    val IsTv = BuildConfig.FORM_FACTOR == "tv"
+    val PanelSlate = Color(0xFF263238)
+    val PanelTitle = Color(0xFF37474F)
+    val PanelFocus = Color(0xFF455A64)
+    val SwitchBlue = Color(0xFF42A5F5)
+    val SectionBlue = Color(0xFF42A5F5)
 
     /** The accent colour (named Cyan for its default). */
     val Cyan: Color get() = ThemeState.accent
@@ -97,7 +113,7 @@ object Tokens {
     /** The playing channel's outline: a light green, so the yellow selection stands out over it. */
     val LiveSoft = Color(0xFF9BEFC0).copy(alpha = 0.6f)
     /** The channel the viewer is moving through with Up/Down in the guide: yellow, noticed at once. */
-    val Selector = Color(0xFFFFD23F)
+    val Selector get() = if (IsTv) Color(0xFFFFC400) else Color(0xFFFFD23F)
 
     /** Panel backgrounds over video; "UI transparency" makes them more see-through. */
     // Neutral black (not the navy background) so panels over the video never tint the picture blue.
@@ -108,19 +124,22 @@ object Tokens {
 
     val BrandGradient: Brush get() = Brush.horizontalGradient(listOf(Blue, Cyan))
 
-    /** TVs draw Tiviate at 960 × 540 dp (2× on a 1080p panel), so margins stay small: 24 dp = 48 px. */
+    /** TV widescreen design canvas: every TV layout is drawn for 960 × 540 dp (16:9), whatever the panel density. */
+    const val TvDesignWidthDp = 960f
+    /** The classic right-hand operation panel; the picture/information stays on the left. */
+    val TvPanelWidth = 380.dp
     val SafeMargin = 24.dp
-    val Radius = 14.dp
+    val Radius get() = if (IsTv) 4.dp else 14.dp
     val Shape = RoundedCornerShape(Radius)
-    val SmallShape = RoundedCornerShape(10.dp)
+    val SmallShape get() = RoundedCornerShape(if (IsTv) 4.dp else 10.dp)
     /** Settings rows and other list rows (Expressive look: rounder than cards' content). */
-    val RowShape = RoundedCornerShape(18.dp)
+    val RowShape get() = RoundedCornerShape(if (IsTv) 4.dp else 18.dp)
     val PillShape = RoundedCornerShape(50)
 
     /** Focused rows and cards: a glow of the accent over the raised surface (white text stays readable). */
-    val Focused: Color get() = Cyan.copy(alpha = 0.38f).compositeOver(Raised)
+    val Focused: Color get() = Cyan.copy(alpha = if (IsTv) 0.45f else 0.38f).compositeOver(Raised)
     /** The selected (current) item when not focused: a faint accent tint. */
-    val Selected: Color get() = Cyan.copy(alpha = 0.12f).compositeOver(Surface)
+    val Selected: Color get() = Cyan.copy(alpha = if (IsTv) 0.22f else 0.12f).compositeOver(Surface)
 
     val LogoShape: Shape get() = when (ThemeState.logoStyle) {
         LogoStyle.ROUNDED -> SmallShape
@@ -130,14 +149,16 @@ object Tokens {
 
     /** Focused items grow slightly; "Animations" off keeps them still. */
     val FocusScale: Float get() = if (ThemeState.animations) 1.03f else 1f
-    val FocusBorder = 2.dp
+    val FocusBorder get() = if (IsTv) 3.dp else 2.dp
 
     /** All UI motion stays short and simple so TV GPUs never drop frames. */
-    const val MotionMs = 140
+    val MotionMs: Int get() = if (IsTv) 80 else 140
     fun <T> motion(): FiniteAnimationSpec<T> = if (ThemeState.animations) tween(durationMillis = MotionMs, easing = FastOutSlowInEasing) else snap()
 
-    val TitleSize = 24.sp
-    val HeadingSize = 18.sp
-    val BodySize = 15.sp
-    val CaptionSize = 12.sp
+    // TV builds: larger type, readable from the sofa with fewer, clearer rows (simple classic TV look).
+    private val tv = BuildConfig.FORM_FACTOR == "tv"
+    val TitleSize = if (tv) 28.sp else 24.sp
+    val HeadingSize = if (tv) 21.sp else 18.sp
+    val BodySize = if (tv) 17.sp else 15.sp
+    val CaptionSize = if (tv) 14.sp else 12.sp
 }

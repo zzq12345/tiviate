@@ -3,6 +3,7 @@ package app.tiviate.data.sync
 import app.tiviate.data.PlaylistUpdate
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SyncSchedulerTest {
@@ -25,6 +26,11 @@ class SyncSchedulerTest {
         val updated = now - hour
         assertTrue("last loaded by the old version", SyncScheduler.playlistDue(PlaylistUpdate.MONTHLY, now - 2 * hour, now, atStart = true, appUpdatedAt = updated))
         assertFalse("already loaded by this version", SyncScheduler.playlistDue(PlaylistUpdate.MONTHLY, now - hour / 2, now, atStart = true, appUpdatedAt = updated))
+    }
+
+    @Test
+    fun tvStartUpdateBeginsAlmostAtOnce() {
+        assertEquals(5L, SyncScheduler.TV_START_DELAY_SEC)
     }
 
     @Test

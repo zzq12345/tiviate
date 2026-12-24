@@ -77,12 +77,12 @@ internal fun radarKinds(): List<Triple<ProgrammeKind?, String, ImageVector>> = l
     Triple(ProgrammeKind.DOCUMENTARIES, t("Documentaries"), Icons.Rounded.Explore),
 )
 
-/** A TV's left column: the title, what Radar lists, and the kinds with how many shows each has. */
+/** A TV's far-right menu column: the title, what Radar lists, and the kinds with how many shows each has. */
 @Composable
 internal fun RadarSide(kind: ProgrammeKind?, found: RadarNow?, first: FocusRequester, onKind: (ProgrammeKind?) -> Unit) {
     Column(
         Modifier.width(270.dp).fillMaxHeight().verticalScroll(rememberScrollState())
-            .padding(start = Tokens.SafeMargin, top = Tokens.SafeMargin, bottom = Tokens.SafeMargin),
+            .padding(end = Tokens.SafeMargin, top = Tokens.SafeMargin, bottom = Tokens.SafeMargin),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
