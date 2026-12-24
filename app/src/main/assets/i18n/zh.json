@@ -1287,5 +1287,13 @@
 "On: subtitle pages from providers that send them on another clock are put back on the stream's clock. Off keeps the player exactly as before.": "开启：提供商以另一时钟发送的字幕页会校正到直播流的时钟。关闭则保持播放器原样。",
 "DataStore, Paging (Apache-2.0); OkHttp & Okio, Moshi (Apache-2.0); Coil (Apache-2.0); XZ for Java (0BSD); Kotlin (Apache-2.0); ": "DataStore, Paging (Apache-2.0); OkHttp & Okio, Moshi (Apache-2.0); Coil (Apache-2.0); XZ for Java (0BSD); Kotlin (Apache-2.0); ",
 "Up one folder": "返回上一层文件夹",
-"%d days": "%d 天"
+"%d days": "%d 天",
+"EPG for this playlist": "本播放列表的EPG",
+"Choose EPG": "选择EPG",
+"No EPG": "无EPG",
+"Automatic (its own guide and added links)": "自动（自带EPG和添加的链接）",
+"Used by %d playlists": "被%d个播放列表使用",
+"Deleting removes this EPG for every playlist that uses it. The playlists stay.": "删除后所有使用它的播放列表都不再有这个EPG，播放列表本身保留。",
+"The same link is one shared source, downloaded once for every playlist that uses it.": "相同链接是同一个共用EPG，只下载一次，所有使用它的播放列表共用。",
+"Every playlist's guide is listed here. The same link is one shared source, downloaded once; any source can be removed, and each playlist can pick its EPG in its own settings.": "这里列出所有播放列表的EPG。相同链接是同一个共用EPG，只下载一次；任何EPG都可以删除，每个播放列表也可以在自己的设置里选择EPG。"
 }

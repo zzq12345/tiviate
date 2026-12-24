@@ -515,4 +515,68 @@ class EpgSyncerTest {
         assertEquals(1, result.failedSources)
         assertTrue(result.programmes > 0)
     }
+
+    /** The same EPG link in two m3u headers is one shared source, downloaded once for both. */
+    @Test
+    fun sameGuideLinkInTwoPlaylistsIsSharedAndDownloadedOnce() = runBlocking {
+        var downloads = 0
+        h.routes["/shared.xml"] = { downloads++; text(epg("Shared")) }
+        suspend fun playlist(name: String, tvgId: String): Long {
+            h.routes["/$name.m3u"] = {
+                text("#EXTM3U url-tvg=\"${h.url("/shared.xml")}\"\n#EXTINF:-1 tvg-id=\"$tvgId\",$name\nhttp://h/$name.m3u8\n")
+            }
+            val id = h.db.playlists().insert(PlaylistEntity(name = name, type = PlaylistType.M3U_URL, url = h.url("/$name.m3u")))
+            h.playlistSyncer().sync(id)
+            return id
+        }
+        val a = playlist("A", "news.one")
+        val b = playlist("B", "9001")
+
+        h.epgSyncer().syncPlaylists(listOf(a, b))
+
+        assertEquals("one shared source row", 1, h.db.epg().allSources().size)
+        assertEquals("downloaded once", 1, downloads)
+        assertEquals(listOf("Shared A", "Shared B"), titlesFor(a))
+        assertEquals(listOf("Shared S"), titlesFor(b))
+        // Refreshing one playlist keeps the other's programmes (shared wanted channels).
+        h.epgSyncer().syncForPlaylist(a)
+        assertEquals(listOf("Shared S"), titlesFor(b))
+    }
+
+    /** A playlist can pick any listed EPG, or none; deleting its own guide doesn't recreate it. */
+    @Test
+    fun playlistPicksAnyGuideOrNoneAndDeletedGuideStaysDeleted() = runBlocking {
+        h.routes["/epg.xml.gz"] = { gzipOctet(epg("Own")) }
+        h.routes["/manual.xml"] = { text(epg("Added")) }
+        val id = setUpPlaylist()
+        val manual = addManualSource()
+        h.epgSyncer().syncForPlaylist(id)
+        assertEquals(listOf("Own A", "Own B"), titlesForChannel(id, "News One HD"))
+
+        // Pick the added guide only.
+        h.repo().setPlaylistEpgChoice(id, manual)
+        h.epgSyncer().syncForPlaylist(id)
+        assertEquals(listOf("Added A", "Added B"), titlesForChannel(id, "News One HD"))
+
+        // No EPG: links go, and an update downloads nothing for this playlist.
+        h.repo().setPlaylistEpgChoice(id, -1L)
+        assertTrue(titlesForChannel(id, "News One HD").isEmpty())
+        h.epgSyncer().syncForPlaylist(id)
+        assertTrue(titlesForChannel(id, "News One HD").isEmpty())
+
+        // Automatic again, then delete the playlist's own guide: it stays deleted.
+        h.repo().setPlaylistEpgChoice(id, null)
+        h.epgSyncer().syncForPlaylist(id)
+        val own = h.db.epg().autoSource(id)!!
+        h.repo().deleteEpgSource(own.id)
+        assertNull(h.db.epg().source(own.id))
+        h.epgSyncer().syncForPlaylist(id)
+        assertNull("not recreated", h.db.epg().autoSource(id))
+        assertEquals("the added guide takes over", listOf("Added A", "Added B"), titlesForChannel(id, "News One HD"))
+    }
+
+    private suspend fun titlesForChannel(playlistId: Long, name: String): List<String> {
+        val ref = h.db.channels().allInPlaylist(playlistId).first { it.name == name }.epgRef ?: return emptyList()
+        return h.db.epg().programmesFor(listOf(ref), 0, Long.MAX_VALUE).map { it.title }
+    }
 }
