@@ -297,12 +297,12 @@ fun ActionButton(
 @Composable
 fun InfoChip(icon: ImageVector, text: String, tint: Color = Tokens.TextSecondary) {
     Row(
-        Modifier.background(Tokens.Raised, Tokens.PillShape).padding(horizontal = if (Tokens.IsTv) 9.dp else 12.dp, vertical = if (Tokens.IsTv) 4.dp else 6.dp),
+        Modifier.background(Tokens.Raised, Tokens.PillShape).padding(horizontal = if (Tokens.IsTv) 8.dp else 12.dp, vertical = if (Tokens.IsTv) 3.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (Tokens.IsTv) 14.dp else 16.dp))
-        Text(text, maxLines = 1, style = TextStyle(color = if (tint == Tokens.TextSecondary) Tokens.Text else tint, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium))
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (Tokens.IsTv) 12.dp else 16.dp))
+        Text(text, maxLines = 1, style = TextStyle(color = if (tint == Tokens.TextSecondary) Tokens.Text else tint, fontSize = if (Tokens.IsTv) 10.sp else Tokens.CaptionSize, fontWeight = FontWeight.Medium))
     }
 }
 
@@ -342,8 +342,8 @@ fun Modifier.tvFocusTrap(onLeftExit: (() -> Unit)? = null): Modifier =
 @Composable
 fun ToggleRow(label: String, checked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, tag: String? = null, caption: String? = null, icon: ImageVector? = null) {
     val badge = if (Tokens.IsTv) null else icon ?: LocalRowIcon.current(tag)
-    FocusSurface(onClick = onToggle, modifier = modifier.leftTo(LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 42.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 12.dp else 16.dp, vertical = if (Tokens.IsTv) 7.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (Tokens.IsTv) 8.dp else 14.dp)) {
+    FocusSurface(onClick = onToggle, modifier = modifier.leftTo(LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 36.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 10.dp else 16.dp, vertical = if (Tokens.IsTv) 6.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (Tokens.IsTv) 7.dp else 14.dp)) {
             badge?.let { RowIcon(it) }
             RowText(label, caption, Modifier.weight(1f))
             Switch(checked, Modifier.semantics { stateDescription = if (checked) t("On") else t("Off") })
@@ -379,8 +379,8 @@ val LocalSettingsMenuLevel = androidx.compose.runtime.compositionLocalOf { 2 }
 @Composable
 fun RowText(label: String, caption: String?, modifier: Modifier = Modifier, color: Color = Tokens.Text) {
     val level = LocalSettingsMenuLevel.current
-    val labelSize = if (!Tokens.IsTv) Tokens.BodySize else when (level) { 1 -> 16.5.sp; 3 -> 12.5.sp; else -> 14.5.sp }
-    val captionSize = if (!Tokens.IsTv) Tokens.CaptionSize else when (level) { 1 -> 12.sp; 3 -> 10.5.sp; else -> 11.5.sp }
+    val labelSize = if (!Tokens.IsTv) Tokens.BodySize else when (level) { 1 -> 14.sp; 3 -> 11.sp; else -> 12.5.sp }
+    val captionSize = if (!Tokens.IsTv) Tokens.CaptionSize else when (level) { 1 -> 10.5.sp; 3 -> 9.5.sp; else -> 10.sp }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(if (Tokens.IsTv) 2.dp else 3.dp)) {
         Text(label, style = TextStyle(color = color, fontSize = labelSize, lineHeight = labelSize * 1.25f, fontWeight = FontWeight.Medium))
         caption?.let { Text(it, style = TextStyle(color = Tokens.TextSecondary, fontSize = captionSize, lineHeight = captionSize * 1.3f)) }
@@ -390,11 +390,11 @@ fun RowText(label: String, caption: String?, modifier: Modifier = Modifier, colo
 /** A switch in the Material 3 shape: an outlined track and small knob when off; accent track and a knob with a tick when on. */
 @Composable
 fun Switch(checked: Boolean, modifier: Modifier = Modifier) {
-    val knobX by androidx.compose.animation.core.animateDpAsState(if (checked) (if (Tokens.IsTv) 17.dp else 24.dp) else (if (Tokens.IsTv) 4.dp else 6.dp), Tokens.motion(), label = "switch")
-    val knob by androidx.compose.animation.core.animateDpAsState(if (checked) (if (Tokens.IsTv) 17.dp else 24.dp) else (if (Tokens.IsTv) 12.dp else 16.dp), Tokens.motion(), label = "switchKnob")
+    val knobX by androidx.compose.animation.core.animateDpAsState(if (checked) (if (Tokens.IsTv) 15.dp else 24.dp) else (if (Tokens.IsTv) 3.dp else 6.dp), Tokens.motion(), label = "switch")
+    val knob by androidx.compose.animation.core.animateDpAsState(if (checked) (if (Tokens.IsTv) 14.dp else 24.dp) else (if (Tokens.IsTv) 10.dp else 16.dp), Tokens.motion(), label = "switchKnob")
     Box(
         modifier
-            .size(width = if (Tokens.IsTv) 38.dp else 52.dp, height = if (Tokens.IsTv) 24.dp else 32.dp)
+            .size(width = if (Tokens.IsTv) 32.dp else 52.dp, height = if (Tokens.IsTv) 20.dp else 32.dp)
             .background(if (checked) (if (Tokens.IsTv) Tokens.SwitchBlue else Tokens.Cyan) else if (Tokens.IsTv) Color(0xFF546E7A) else Tokens.Raised, Tokens.PillShape)
             .then(if (checked || Tokens.IsTv) Modifier else Modifier.border(2.dp, Tokens.Outline, Tokens.PillShape)),
         contentAlignment = Alignment.CenterStart,
