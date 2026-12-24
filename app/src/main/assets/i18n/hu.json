@@ -1209,5 +1209,16 @@
 "Combat sports": "Küzdősportok",
 "Cycling": "Kerékpározás",
 "Football": "Labdarúgás",
-"Other sports": "Egyéb sportok"
+"Other sports": "Egyéb sportok",
+"Favorites: channel %d": "Kedvencek: %d. csatorna",
+"Favorites has no channel %d": "A kedvencek között nincs %d. csatorna",
+"Google Drive client ID": "Google Drive ügyfélazonosító",
+"Google Drive client secret": "Google Drive ügyfél titkos kulcsa",
+"Order of the leagues": "A bajnokságok sorrendje",
+"OK picks a league; Up/Down move it; Left/Right send it to the start or end; OK again puts it down.": "Az OK kiválaszt egy bajnokságot; a Fel/Le mozgatja; a Balra/Jobbra az elejére vagy a végére teszi; az újabb OK lerakja.",
+"Leagues with a game on now still come first.": "Az éppen zajló meccses bajnokságok továbbra is elöl vannak.",
+"Save to Downloads": "Mentés a Letöltésekbe",
+"Saving…": "Mentés…",
+"Saved in %s": "Mentve ide: %s",
+"Couldn't save: %s": "Nem sikerült menteni: %s"
 }
