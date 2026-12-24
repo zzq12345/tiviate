@@ -290,6 +290,8 @@ private class TvSubmenuSlot {
         val depth: Int,
         val entered: Boolean,
         val autoFocus: Boolean,
+        /** Bumped on every Right/OK entry, so the panel restarts at its topmost row. */
+        val enterTick: Int = 0,
         val header: FocusRequester,
         val content: @Composable () -> Unit,
         val onExit: () -> Unit,
@@ -314,7 +316,8 @@ private class TvSubmenuSlot {
         val current = stack
         val existing = current.firstOrNull { it.tag == entry.tag }
         if (existing != null && existing.title == entry.title && existing.entered == entry.entered &&
-            existing.autoFocus == entry.autoFocus && existing.depth == entry.depth
+            existing.autoFocus == entry.autoFocus && existing.depth == entry.depth &&
+            existing.enterTick == entry.enterTick
         ) return
         // One entry per level: registering a shallower group drops the deeper ones above it.
         stack = current.filter { it.depth < entry.depth && it.tag != entry.tag } + entry
@@ -1323,7 +1326,23 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
     val leftGuard = remember { mutableStateOf(0) }
     // Returning from a sub-screen restores the last operated row instead (TwoPaneSettings);
     // autofocusing the first row here would race it and land on the wrong row.
-    LaunchedEffect(autoFocus) { if (Tokens.IsTv && autoFocus && app.tiviate.ui.components.TvMenuFocus.lastTag == null) focusSoon(firstRow) }
+    // Right from the first level always lands on this level's topmost row: the column is
+    // composed fresh on entry (new generation below), so neither the focus group's memory
+    // of the last row nor the scroll position can pull the landing down the list.
+    var enterGeneration by remember { mutableIntStateOf(0) }
+    var wasAutoFocus by remember { mutableStateOf(autoFocus) }
+    LaunchedEffect(autoFocus) {
+        if (Tokens.IsTv && autoFocus && !wasAutoFocus &&
+            app.tiviate.ui.components.TvMenuFocus.lastTag == null
+        ) enterGeneration++
+        wasAutoFocus = autoFocus
+    }
+    LaunchedEffect(autoFocus, enterGeneration) {
+        if (Tokens.IsTv && autoFocus && app.tiviate.ui.components.TvMenuFocus.lastTag == null) {
+            kotlinx.coroutines.delay(50)
+            focusSoon(firstRow)
+        }
+    }
     val panel = if (Tokens.IsTv) Color(0xFF303239) else Tokens.Surface
     val line = if (Tokens.IsTv) Color(0xFF24262B) else Tokens.Background
     val top = LocalSectionTop.current
@@ -1406,7 +1425,7 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
             // Same-level list: full width while every submenu is hidden, a narrow column
             // beside the submenu panel once the remote rests on a group.
             Box(if (shown) Modifier.width(168.dp).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
-                column(Modifier.fillMaxSize())
+                androidx.compose.runtime.key(enterGeneration) { column(Modifier.fillMaxSize()) }
             }
             if (shown) {
                 Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFF303239)))
@@ -1444,6 +1463,9 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                         if (runCatching { panelFocus.requestFocus() }.isSuccess) return@LaunchedEffect
                     }
                 }
+                // Fresh composition per Right/OK entry: scroll and focus memory restart,
+                // so the landing is the submenu's topmost row, not the row left last time.
+                androidx.compose.runtime.key(entry.enterTick) {
                 Column(
                     Modifier.fillMaxSize()
                         .background(Color(0xFF303239), RoundedCornerShape(11.dp))
@@ -1475,6 +1497,7 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                     // No title on top: the same-level list on the left already names this
                     // group; the space goes to its rows.
                     entry.content()
+                }
                 }
             }
         }
@@ -2085,6 +2108,7 @@ private fun TvPlaylistsSection(
     val rowRequesters = remember { mutableMapOf<String, FocusRequester>() }
     fun rowRequester(key: String) = rowRequesters.getOrPut(key) { FocusRequester() }
     val submenuFirst = remember { FocusRequester() }
+    val submenuScroll = rememberScrollState()
     val leftGuard = remember { mutableStateOf(0) }
 
     LaunchedEffect(keys) {
@@ -2102,11 +2126,23 @@ private fun TvPlaylistsSection(
             if (inSecond && !entered) shownKey = focusedKey
         }
     }
+    var wasInSecond by remember { mutableStateOf(inSecond) }
     LaunchedEffect(inSecond) {
-        // Restoring the last row inside the submenu: TwoPaneSettings focuses it; don't pull
-        // the focus back to this list row.
-        if (inSecond && !(entered && app.tiviate.ui.components.TvMenuFocus.lastTag != null)) focusSoon(rowRequester(focusedKey))
-        else if (!inSecond) entered = false
+        // Right from the first level lands on this level's topmost item, not the playlist
+        // operated on last time. Restoring the last row inside the submenu after a
+        // sub-screen is the exception: TwoPaneSettings focuses it, don't pull it back.
+        val entering = inSecond && !wasInSecond
+        wasInSecond = inSecond
+        if (inSecond) {
+            if (entering && !(entered && app.tiviate.ui.components.TvMenuFocus.lastTag != null)) {
+                focusedKey = keys.first()
+                shownKey = focusedKey
+                entered = false
+            }
+            if (!(entered && app.tiviate.ui.components.TvMenuFocus.lastTag != null)) {
+                focusSoon(rowRequester(focusedKey))
+            }
+        } else entered = false
     }
     fun enter(key: String) {
         app.tiviate.ui.components.TvMenuFocus.lastTag = null
@@ -2114,6 +2150,8 @@ private fun TvPlaylistsSection(
         shownKey = key
         entered = true
         scope.launch {
+            // Right into the submenu lands on its topmost row, scrolled back to the top.
+            submenuScroll.scrollTo(0)
             kotlinx.coroutines.delay(60)
             focusSoon(submenuFirst)
         }
@@ -2220,7 +2258,7 @@ private fun TvPlaylistsSection(
                         }
                         .tvCycleFocus { backToList() }
                         .then(if (entered) Modifier else Modifier.focusProperties { canFocus = false })
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(submenuScroll)
                         .padding(horizontal = 5.dp, vertical = 4.dp),
                 ) {
                     Column(
@@ -2658,6 +2696,7 @@ private fun TvGuideSection(
     val rowRequesters = remember { mutableMapOf<String, FocusRequester>() }
     fun rowRequester(key: String) = rowRequesters.getOrPut(key) { FocusRequester() }
     val submenuFirst = remember { FocusRequester() }
+    val submenuScroll = rememberScrollState()
     val leftGuard = remember { mutableStateOf(0) }
 
     LaunchedEffect(keys) {
@@ -2674,9 +2713,21 @@ private fun TvGuideSection(
             if (inSecond && !entered) shownKey = focusedKey
         }
     }
+    var wasInSecond by remember { mutableStateOf(inSecond) }
     LaunchedEffect(inSecond) {
-        if (inSecond && !(entered && app.tiviate.ui.components.TvMenuFocus.lastTag != null)) focusSoon(rowRequester(focusedKey))
-        else if (!inSecond) entered = false
+        // Right from the first level lands on this level's topmost item (see Playlists).
+        val entering = inSecond && !wasInSecond
+        wasInSecond = inSecond
+        if (inSecond) {
+            if (entering && !(entered && app.tiviate.ui.components.TvMenuFocus.lastTag != null)) {
+                focusedKey = keys.first()
+                shownKey = focusedKey
+                entered = false
+            }
+            if (!(entered && app.tiviate.ui.components.TvMenuFocus.lastTag != null)) {
+                focusSoon(rowRequester(focusedKey))
+            }
+        } else entered = false
     }
     fun enter(key: String) {
         app.tiviate.ui.components.TvMenuFocus.lastTag = null
@@ -2684,6 +2735,7 @@ private fun TvGuideSection(
         shownKey = key
         entered = true
         scope.launch {
+            submenuScroll.scrollTo(0)
             kotlinx.coroutines.delay(60)
             focusSoon(submenuFirst)
         }
@@ -2794,7 +2846,7 @@ private fun TvGuideSection(
                         }
                         .tvCycleFocus { backToList() }
                         .then(if (entered) Modifier else Modifier.focusProperties { canFocus = false })
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(submenuScroll)
                         .padding(horizontal = 5.dp, vertical = 4.dp),
                 ) {
                     Column(
@@ -3323,6 +3375,7 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
     // TV: [preview] while the header holds focus, [entered] while focus is inside the group.
     // [suppressed] is Left on the header: hide the preview until focus leaves and lands again.
     var preview by remember { mutableStateOf(false) }
+    var enterGeneration by remember { mutableIntStateOf(0) }
     // Returning from a sub-screen opened inside this group: the group is entered again and
     // TwoPaneSettings lands the focus on the last operated row inside it.
     val inSecondAtEntry = LocalSectionAutoFocus.current
@@ -3347,6 +3400,7 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
     val leftGuard = app.tiviate.ui.components.LocalSettingsLeftGuard.current
     val slot = LocalTvSubmenuSlot.current
     fun enter() {
+        enterGeneration++
         entered = true
         suppressed = false
         slot?.requestEnter(tag)
@@ -3407,6 +3461,7 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
                     depth = depth,
                     entered = entered,
                     autoFocus = !restorePending,
+                    enterTick = enterGeneration,
                     header = header,
                     content = panelContent,
                     onExit = { latestExit.value() },

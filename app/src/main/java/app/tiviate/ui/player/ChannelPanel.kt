@@ -243,6 +243,8 @@ fun ChannelPanel(
     focusSuspended: Boolean = false,
 ) {
     val programmeFocus = remember { FocusRequester() }
+    // Bumped on Right from a channel into its programmes: land on the topmost programme.
+    var programmeEntryTick by remember { mutableIntStateOf(0) }
     // The programme the programmes column describes, for the space under the video window (discussion #121).
     var about by remember { mutableStateOf<app.tiviate.data.db.ProgrammeEntity?>(null) }
     val leftPress = remember { app.tiviate.ui.components.LongPressDetector() }
@@ -398,7 +400,9 @@ fun ChannelPanel(
     fun openRightFromChannels() {
         if (programmes && focused?.epgRef != null) {
             settled = focused // Right opens this channel's programmes, not the last rested one
-            holdScope.launch { repeat(60) { if (programmeFocus.tryFocus()) return@launch; delay(16) } }
+            // The programme column takes the focus at its topmost row (entryTick below);
+            // programmeFocus alone pointed at the programme on now, mid-list.
+            programmeEntryTick++
         } else openMenu("channels")
     }
     androidx.activity.compose.BackHandler(enabled = menuFocused) { closeMenu() }
@@ -614,7 +618,8 @@ fun ChannelPanel(
                             onLeft = { focusChannelRow() },
                             onAbout = { about = it },
                             onRight = { openMenu("programmes") },
-                            width = layout.programmes, rightSide = true, modifier = Modifier.fillMaxHeight(),
+                            width = layout.programmes, rightSide = true, entryTick = programmeEntryTick,
+                            modifier = Modifier.fillMaxHeight(),
                         )
                     } else {
                         Column(
@@ -797,6 +802,8 @@ private fun ProgrammeColumn(
     badges: List<String> = emptyList(),
     /** TV layout: Left returns to the channels; Right opens the menu (or the whole description). */
     rightSide: Boolean = false,
+    /** TV: bumped on Right from the channels; the focus lands on the topmost programme. */
+    entryTick: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val graph = app.tiviate.ui.LocalGraph.current
@@ -830,6 +837,24 @@ private fun ProgrammeColumn(
                 if (programmeHandles.getOrPut(target) { FocusRequester() }.tryFocus()) return@launch
                 delay(16)
             }
+        }
+    }
+    // Right from the channel list enters at the top of the timetable, not at the
+    // programme on now (that is only where the column first scrolls to for preview).
+    // Keyed on the tick alone: keying on the list loading would steal the focus back
+    // here whenever another channel's programmes arrive while browsing the channels.
+    LaunchedEffect(entryTick) {
+        if (!rightSide || entryTick == 0) return@LaunchedEffect
+        var waited = 0
+        while (list.isEmpty() && waited++ < 90) delay(16)
+        if (list.isEmpty()) {
+            repeat(30) { if (entry.tryFocus()) return@LaunchedEffect; delay(16) }
+            return@LaunchedEffect
+        }
+        state.scrollToItem(0)
+        repeat(30) {
+            if (programmeHandles.getOrPut(0) { FocusRequester() }.tryFocus()) return@LaunchedEffect
+            delay(16)
         }
     }
     var details by remember(channel.id) { mutableStateOf<app.tiviate.data.db.ProgrammeEntity?>(null) }
