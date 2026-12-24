@@ -152,7 +152,7 @@ object Tokens {
     val FocusBorder get() = if (IsTv) 3.dp else 2.dp
 
     /** All UI motion stays short and simple so TV GPUs never drop frames. */
-    val MotionMs: Int get() = if (IsTv) 80 else 140
+    val MotionMs: Int get() = if (IsTv) 50 else 140
     fun <T> motion(): FiniteAnimationSpec<T> = if (ThemeState.animations) tween(durationMillis = MotionMs, easing = FastOutSlowInEasing) else snap()
 
     // TV builds: larger type, readable from the sofa with fewer, clearer rows (simple classic TV look).

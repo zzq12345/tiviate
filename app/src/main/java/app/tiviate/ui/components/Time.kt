@@ -51,11 +51,30 @@ fun rememberNow(periodMs: Long = 30_000): Long {
     return now
 }
 
+// Every EPG tile formats two times; creating a DateFormat per tile (and formatting the same
+// half hours row after row) cost real frames on the N1 while scrolling the guide. One shared
+// formatter plus a small result cache, rebuilt when the locale or 12/24-hour choice changes.
+// Composition is main-thread, so the shared formatter needs no synchronisation.
+private object TimeFormatCache {
+    var key: String? = null
+    var format: java.text.DateFormat? = null
+    val results = HashMap<Long, String>()
+}
+
 @Composable
 fun formatTime(ms: Long): String {
     val context = LocalContext.current
-    val format = remember(context) { DateFormat.getTimeFormat(context) }
-    return format.format(Date(ms))
+    val key = java.util.Locale.getDefault().toLanguageTag() + "|" + DateFormat.is24HourFormat(context)
+    if (TimeFormatCache.key != key) {
+        TimeFormatCache.key = key
+        TimeFormatCache.format = DateFormat.getTimeFormat(context)
+        TimeFormatCache.results.clear()
+    }
+    TimeFormatCache.results[ms]?.let { return it }
+    if (TimeFormatCache.results.size > 512) TimeFormatCache.results.clear()
+    val text = TimeFormatCache.format!!.format(Date(ms))
+    TimeFormatCache.results[ms] = text
+    return text
 }
 
 /** TV clock honours the 12/24-hour choice; phone keeps the system time format. */
