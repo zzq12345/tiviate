@@ -255,22 +255,23 @@ private val LocalSectionLeftExit = androidx.compose.runtime.compositionLocalOf<(
 /** TV: a section shown behind the first level does not take focus until Right enters it. */
 private val LocalSectionAutoFocus = androidx.compose.runtime.compositionLocalOf { true }
 
-/** TV: the one top-level folded group open in a section (accordion); null on phones. */
-private val LocalFoldedOpen = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<String?>?> { null }
-
 /** How deep a [Folded] group sits inside another one; nested groups keep their own open state. */
 private val LocalFoldedDepth = androidx.compose.runtime.compositionLocalOf { 0 }
 
 @Composable
 private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     var section by remember { mutableStateOf(SettingsMemory.section) }
-    // TV channel-layout logic: the first level alone; clicking it shows its second level behind
-    // (beside) it, Right enters the second level and the first hides, Left or Back returns a level.
+    // TV focus logic: only the first level is kept; the second level is hidden until the remote
+    // lands on a first-level item, when that item's second level shows beside it (a preview, not
+    // focusable). Moving along the first level swaps the preview. Right enters the second level
+    // and the first hides; Left or Back returns a level and hides the deeper one.
     var expanded by remember { mutableStateOf(if (SettingsMemory.jump) SettingsMemory.section else null) }
     var inSecond by remember { mutableStateOf(SettingsMemory.jump) }
     SettingsMemory.jump = false
     val first = remember { FocusRequester() }
-    LaunchedEffect(expanded, inSecond) { if (!inSecond) focusSoon(first) }
+    // Focus the first level on entry and on returning from the second; not on every preview swap,
+    // which the remote's own move already caused.
+    LaunchedEffect(inSecond) { if (!inSecond) focusSoon(first) }
     fun returnFromSecond() {
         if (expanded !in ClassicSections) {
             section = Section.ABOUT
@@ -320,6 +321,14 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                     first = first,
                     modifier = Modifier.weight(1f),
                     spacing = 0.dp,
+                    onFocusSection = { picked ->
+                        // The remote landing on a first-level item shows its second level beside it.
+                        if (!inSecond) {
+                            section = picked
+                            SettingsMemory.section = picked
+                            expanded = picked
+                        }
+                    },
                     onEnter = { picked ->
                         section = picked
                         SettingsMemory.section = picked
@@ -429,7 +438,7 @@ private fun PhoneSettings() {
 
 /** The sections; the list scrolls, so on a short screen (a TV, larger text) the last ones come into view too. */
 @Composable
-private fun SectionList(selectedSection: Section?, first: FocusRequester, modifier: Modifier, spacing: androidx.compose.ui.unit.Dp, expandedSection: Section? = null, expandedContent: (@Composable (Section) -> Unit)? = null, onEnter: (Section) -> Unit = {}, onPick: (Section) -> Unit) {
+private fun SectionList(selectedSection: Section?, first: FocusRequester, modifier: Modifier, spacing: androidx.compose.ui.unit.Dp, expandedSection: Section? = null, expandedContent: (@Composable (Section) -> Unit)? = null, onFocusSection: (Section) -> Unit = {}, onEnter: (Section) -> Unit = {}, onPick: (Section) -> Unit) {
     Column(
         modifier
             // Back from a section's settings, focus returns to that section, not the one beside the row it left (Reddit,
@@ -449,8 +458,9 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
                     onClick = { onPick(s) },
                     // Focus lands on the section in use, so re-entering Settings keeps the viewer's place.
                     modifier = (if (s == selectedSection || (selectedSection == null && i == 0)) Modifier.focusRequester(first) else Modifier)
+                        .onFocusChanged { if (Tokens.IsTv && it.isFocused) onFocusSection(s) }
                         .onPreviewKeyEvent { e ->
-                            // TV: Right enters the focused section's second level, as OK beside it only shows it.
+                            // TV: Right enters the focused section's second level; focus alone shows it.
                             if (Tokens.IsTv && e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight) { onEnter(s); true } else false
                         }
                         .fillMaxWidth().testTag(s.tag),
@@ -1061,11 +1071,9 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
     val panel = if (Tokens.IsTv) Color(0xFF303239) else Tokens.Surface
     val line = if (Tokens.IsTv) Color(0xFF24262B) else Tokens.Background
     val top = LocalSectionTop.current
-    val foldedOpen = remember { mutableStateOf<String?>(null) }
     androidx.compose.runtime.CompositionLocalProvider(
         app.tiviate.ui.components.LocalRowIcon provides ::settingIcon,
         app.tiviate.ui.components.LocalRowLeft provides LocalSectionsFocus.current,
-        LocalFoldedOpen provides if (Tokens.IsTv) foldedOpen else null,
     ) { Layout(
         { top?.invoke(); content() },
         Modifier.fillMaxSize().focusRequester(firstRow).tvCycleFocus(leftExit)
@@ -2326,55 +2334,57 @@ private fun PlayerSection() {
 
 /**
  * A group of options folded away until opened (discussion #83: the rarely needed ones out of the way).
- * TV: every group starts hidden, one top-level group opens at a time, OK on its header opens or
- * closes it, Right on its header expands it and enters its topmost row, Left from its rows
- * returns to the header and Left there (or Back anywhere inside)
- * folds it again. Phones keep the old saved open state.
+ * TV focus logic, one level deeper than the section list: the third level stays hidden until the
+ * remote lands on its second-level header, when it shows under the header as a preview (visible,
+ * not focusable, so Up/Down keep moving along the second level). Right (or OK) enters the third
+ * level at its topmost row; Left from its rows returns to the header, Left on the header hides the
+ * third level, and Back inside returns to the header. Moving focus away hides it again.
+ * Phones keep the old saved open state, toggled by tapping the header.
  */
 @Composable
 private fun Folded(title: String, tag: String, content: @Composable () -> Unit) {
-    val shared = LocalFoldedOpen.current
     val depth = LocalFoldedDepth.current
     val savedOpen = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    val localOpen = remember { mutableStateOf(false) }
-    val useShared = Tokens.IsTv && shared != null && depth == 0
-    val open = when {
-        useShared -> shared!!.value == tag
-        Tokens.IsTv -> localOpen.value
-        else -> savedOpen.value
-    }
-    fun setOpen(value: Boolean) {
-        when {
-            useShared -> shared!!.value = if (value) tag else null
-            Tokens.IsTv -> localOpen.value = value
-            else -> savedOpen.value = value
-        }
-    }
+    // TV: [preview] while the header holds focus, [entered] while focus is inside the group.
+    // [suppressed] is Left on the header: hide the preview until focus leaves and lands again.
+    var preview by remember { mutableStateOf(false) }
+    var entered by remember { mutableStateOf(false) }
+    var suppressed by remember { mutableStateOf(false) }
+    var wasInside by remember { mutableStateOf(false) }
+    val open = if (Tokens.IsTv) entered || (preview && !suppressed) else savedOpen.value
     val header = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val inSecond = LocalSectionAutoFocus.current
-    androidx.activity.compose.BackHandler(enabled = Tokens.IsTv && open && inSecond) {
-        setOpen(false)
+    fun enter() {
+        entered = true
+        suppressed = false
+        scope.launch {
+            kotlinx.coroutines.delay(60)
+            focusManager.moveFocus(FocusDirection.Down)
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled = Tokens.IsTv && entered && inSecond) {
+        entered = false
         scope.launch { focusSoon(header) }
     }
     FocusSurface(
-        onClick = { setOpen(!open) },
+        onClick = { if (Tokens.IsTv) enter() else savedOpen.value = !savedOpen.value },
         modifier = Modifier.focusRequester(header).leftTo(app.tiviate.ui.components.LocalRowLeft.current)
+            .onFocusChanged {
+                if (Tokens.IsTv) {
+                    preview = it.isFocused
+                    if (!it.isFocused) suppressed = false
+                }
+            }
             .onPreviewKeyEvent { e ->
                 if (!Tokens.IsTv || e.type != KeyEventType.KeyDown) false
                 else when (e.key) {
-                    // Left returns a level: an open group folds back to its header.
-                    Key.DirectionLeft -> if (open) { setOpen(false); true } else false
-                    // Right enters the next level: expand the group and land on its topmost row.
-                    Key.DirectionRight -> {
-                        if (!open) setOpen(true)
-                        scope.launch {
-                            kotlinx.coroutines.delay(60)
-                            focusManager.moveFocus(FocusDirection.Down)
-                        }
-                        true
-                    }
+                    // Left returns a level: first hide this group's third level, then (next Left,
+                    // handled by the panel) back to the first level.
+                    Key.DirectionLeft -> if (open) { entered = false; suppressed = true; true } else false
+                    // Right enters the next level: land on the group's topmost row.
+                    Key.DirectionRight -> { enter(); true }
                     else -> false
                 }
             }
@@ -2389,7 +2399,23 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
     if (open) androidx.compose.runtime.CompositionLocalProvider(
         app.tiviate.ui.components.LocalRowLeft provides if (Tokens.IsTv) header else app.tiviate.ui.components.LocalRowLeft.current,
         LocalFoldedDepth provides depth + 1,
-    ) { content() }
+    ) {
+        if (Tokens.IsTv) {
+            // The preview is shown but cannot take focus; only entering (Right/OK) makes its rows
+            // reachable. Focus leaving the entered group hides it again.
+            Box(
+                Modifier.fillMaxWidth()
+                    .onFocusChanged {
+                        if (it.hasFocus) wasInside = true
+                        else if (wasInside) { wasInside = false; entered = false }
+                    }
+                    .then(if (entered) Modifier else Modifier.focusProperties { canFocus = false })
+                    .background(Color(0xFF303239), RoundedCornerShape(18.dp)).padding(vertical = 6.dp),
+            ) {
+                Column(Modifier.fillMaxWidth()) { content() }
+            }
+        } else content()
+    }
 }
 
 private fun nextPreset(p: BufferPreset) = BufferPreset.entries[(p.ordinal + 1) % BufferPreset.entries.size]
