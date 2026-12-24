@@ -125,9 +125,10 @@ class Media3Engine(
     internal val rewindBufferAlive: Boolean get() = liveBuffer?.alive == true
     /** An HLS link that listed no sound: started again reading the stream itself instead of trusting its playlist. */
     private var hlsReadStream: String? = null
-    /** Reports 278, 279, 330: the source playing reads an HLS list as one TS stream ([HlsAsTsDataSource]); and the link that failed so. */
+    /** Reports 278, 279, 330: the source playing reads an HLS list as one TS stream ([HlsAsTsDataSource]); and the channels that failed so. */
     private var allAudioPath = false
-    private var allAudioFailed: String? = null
+    // Report 409: kept by channel, not link: a link with a new token each tune was tried (and waited for) every time.
+    private val allAudioFailed = HashSet<String>()
     private val bufferScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
 
     /** Reddit (Mi Box S): MPEG-TS streams don't state their frame rate, so "Match refresh rate" measures it. */
@@ -365,6 +366,7 @@ class Media3Engine(
             _state.update { it.copy(tracksVersion = it.tracksVersion + 1) }
             if (!audioChecked && restoreAudio()) Unit else if (settings.preferSurround && !surroundChecked) preferSurround(tracks)
             if (!subtitlesChecked && !restoreSubtitles()) englishChannelSubtitles(tracks)
+            keepPicks()
             if (!tracks.isEmpty) describeTracks(tracks).takeIf { it != tracksNoted }?.let { tracksNoted = it; app.tiviate.data.EventLog.note("Player", "Tracks: $it") }
             // Raima (TOX3, reports #152 #153): HD channels played without sound, no audio track at all. Their HLS playlist names only
             // the video codec, and Media3's quick start believes it. Once per link: start again, reading the stream itself.
@@ -962,7 +964,7 @@ class Media3Engine(
         val isDash = item.localConfiguration?.mimeType == androidx.media3.common.MimeTypes.APPLICATION_MPD
         // Reports 278, 279, 330 (setting, off by default): a live HLS channel read as one TS stream, so every sound PID is a track.
         // Not archives, films, DRM or the rewind buffer; a link that failed so before it played goes back to the HLS player.
-        allAudioPath = settings.hlsAllAudio && isHls && live && local == null && r.drm == null && allAudioFailed != r.url
+        allAudioPath = settings.hlsAllAudio && isHls && live && local == null && r.drm == null && r.channelKey !in allAudioFailed
         val source = try {
             if (isDash && r.subtitle == null) {
                 // Phone and TV: a manifest with raw "&" in its URLs (not "&amp;") is repaired and read
@@ -1189,7 +1191,7 @@ class Media3Engine(
     /** Reports 278, 279, 330: a list read as one stream failed or stalled before it played: once, the usual HLS player instead. */
     private fun leaveAllAudioPath(r: Request, why: String): Boolean {
         if (!allAudioPath || r.played) return false
-        allAudioFailed = r.url
+        allAudioFailed += r.channelKey
         app.tiviate.data.EventLog.note("Player", "${app.tiviate.data.Logs.archiveForm(r.url)}: every sound track failed (${app.tiviate.data.Logs.clean(why).take(160)}); the usual HLS player instead")
         main.removeCallbacks(retryRunnable)
         reconnector.reset()
@@ -1721,14 +1723,48 @@ class Media3Engine(
         (f.codecs?.substringBefore('.')?.takeIf { it.isNotBlank() } ?: f.sampleMimeType?.substringAfter('/') ?: "?").uppercase(Locale.ROOT)
 
     override fun selectAudio(option: TrackOption) {
-        request?.channelKey?.let { audioPicks[it] = TextPick(option.language, option.label, option.formatKey) }
+        request?.channelKey?.let { key -> TextPick(option.language, option.label, option.formatKey).let { audioPicks[key] = it; savePick(AUDIO_PICK, key, it) } }
         app.tiviate.data.EventLog.note("Player", "Audio picked: ${option.label}")
         applyAudio(option)
     }
 
-    /** GitHub #134 (zlxyc): the sound track picked on each channel, put back when it plays again, while Tiviate runs. */
-    private val audioPicks = HashMap<String, TextPick>()
+    /**
+     * GitHub #172 (351740531): the sound and subtitles picked on each channel are kept on this device, so they come back
+     * after Tiviate restarts too. shortcut: never trimmed (one short line per channel picked); trim if it grows large.
+     */
+    private val pickStore = context.getSharedPreferences("track_picks", Context.MODE_PRIVATE)
+
+    private fun savePick(kind: Char, key: String, pick: TextPick?) = pickStore.edit().putString("$kind$key", pick?.encode().orEmpty()).apply()
+
+    /** GitHub #134 (zlxyc): the sound track picked on each channel, put back when it plays again. */
+    private val audioPicks = HashMap<String, TextPick>().apply {
+        pickStore.all.forEach { (k, v) -> if (k.firstOrNull() == AUDIO_PICK) TextPick.decode(v as? String)?.let { put(k.drop(1), it) } }
+    }
     private var audioChecked = false
+
+    /**
+     * Report 410 (yufeilai666): a live stream lists its tracks anew now and then (a new period), and Media3 drops a choice
+     * made on the old list: the subtitles picked went back to CC seconds later. Once the channel's pick was put back, it is
+     * put back again on a new list that lost it. Not the sound with tunnelling on, where a sound change restarts the stream.
+     */
+    private fun keepPicks() {
+        val key = request?.channelKey ?: return
+        if (subtitlesChecked) textPicks[key]?.let { pick -> matchPick(pick, options(C.TRACK_TYPE_TEXT))?.takeIf { !it.selected }?.let(::applyText) }
+        if (audioChecked && !settings.useTunneling) audioPicks[key]?.let { pick ->
+            val match = matchPick(pick, options(C.TRACK_TYPE_AUDIO))?.takeIf { !it.selected } ?: return@let
+            val (group, index) = findTrack(match, C.TRACK_TYPE_AUDIO) ?: return@let
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
+                .build()
+        }
+    }
+
+    /** The track a pick stands for: the same format, else the same language and name, else the same language. */
+    private fun matchPick(pick: TextPick, options: List<TrackOption>): TrackOption? =
+        options.firstOrNull { pick.formatKey.isNotEmpty() && it.formatKey == pick.formatKey }
+            ?: options.firstOrNull { it.language == pick.language && it.label == pick.label }
+            ?: options.firstOrNull { pick.language != null && it.language == pick.language }
 
     /** The channel's own sound choice, if it has one; false lets the defaults (surround first, language) decide. */
     private fun restoreAudio(): Boolean {
@@ -1736,9 +1772,7 @@ class Media3Engine(
         val options = options(C.TRACK_TYPE_AUDIO)
         if (options.isEmpty()) return true // its tracks aren't listed yet: again when they are
         audioChecked = true
-        val match = options.firstOrNull { pick.formatKey.isNotEmpty() && it.formatKey == pick.formatKey }
-            ?: options.firstOrNull { it.language == pick.language && it.label == pick.label }
-            ?: options.firstOrNull { it.language == pick.language }
+        val match = matchPick(pick, options)
         if (match != null && !match.selected) applyAudio(match)
         return true
     }
@@ -1761,16 +1795,27 @@ class Media3Engine(
     }
 
     override fun selectText(option: TrackOption?) {
-        request?.channelKey?.let { textPicks[it] = option?.let { o -> TextPick(o.language, o.label, o.formatKey) } }
+        request?.channelKey?.let { key -> option?.let { o -> TextPick(o.language, o.label, o.formatKey) }.let { textPicks[key] = it; savePick(TEXT_PICK, key, it) } }
         // A manual pick wins: the automatic choice must not replace it as more tracks arrive.
         subtitlesChecked = true
         applyText(option)
     }
 
-    /** GitHub #126 (zlxyc): the subtitles picked on each channel (null = off), put back when it plays again, while Tiviate runs. */
-    private val textPicks = HashMap<String, TextPick?>()
+    /** GitHub #126 (zlxyc): the subtitles picked on each channel (null = off), put back when it plays again. */
+    private val textPicks = HashMap<String, TextPick?>().apply {
+        pickStore.all.forEach { (k, v) -> if (k.firstOrNull() == TEXT_PICK) put(k.drop(1), TextPick.decode(v as? String)) }
+    }
 
-    private data class TextPick(val language: String?, val label: String, val formatKey: String = "")
+    /** A track picked by hand; stored as one line (an empty line: subtitles off). */
+    internal data class TextPick(val language: String?, val label: String, val formatKey: String = "") {
+        fun encode() = listOf(language.orEmpty(), label, formatKey).joinToString(SEP)
+
+        companion object {
+            private const val SEP = "\u001F"
+            fun decode(line: String?): TextPick? = line?.takeIf { it.isNotEmpty() }?.split(SEP)?.takeIf { it.size == 3 }
+                ?.let { (language, label, format) -> TextPick(language.ifEmpty { null }, label, format) }
+        }
+    }
 
     /** The channel's own subtitle choice, if it has one; false lets the defaults decide. */
     private fun restoreSubtitles(): Boolean {
@@ -1784,13 +1829,8 @@ class Media3Engine(
         }
         // Its tracks may be listed a moment after the video's (a TS stream starts with a synthetic CC
         // track): wait for the picked one instead of giving up on the first list that has any text.
-        val options = options(C.TRACK_TYPE_TEXT)
-        val match = options.firstOrNull { pick.formatKey.isNotEmpty() && it.formatKey == pick.formatKey }
-            ?: options.firstOrNull { it.language == pick.language && it.label == pick.label }
-            // A language-less pick (closed captions) must wait for its own track, not grab another
-            // undetermined track that happened to be listed first.
-            ?: options.firstOrNull { pick.language != null && it.language == pick.language }
-            ?: return true
+        // A language-less pick (closed captions) waits for its own track, not another undetermined one listed first.
+        val match = matchPick(pick, options(C.TRACK_TYPE_TEXT)) ?: return true
         subtitlesChecked = true
         applyText(match)
         return true
@@ -2061,6 +2101,18 @@ internal fun withOwnPlutoSession(url: String, sid: String, deviceId: String = PL
 private val PLUTO_DEVICE = java.util.UUID.randomUUID().toString()
 
 /** The player's buffer limit for a heap of [heapMax] bytes: a quarter of it, between 16 MB and Media3's own ~144 MB. */
+private const val AUDIO_PICK = 'a'
+private const val TEXT_PICK = 't'
+
+/** " ExoPlayerLib/1.11.1" in a User-Agent (GitHub #174). */
+internal val EXO_AGENT = Regex("""\s*ExoPlayerLib/\S+""")
+
+/** The stream's bytes weren't a format or list the player reads (as when a server sends a web page instead). */
+internal fun unreadable(error: PlaybackException) = error.errorCode in setOf(
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED, PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+)
+
 internal fun bufferLimitBytes(heapMax: Long): Int = (heapMax / 4).coerceIn(16L shl 20, 144L shl 20).toInt()
 
 /** The HTTP status behind a playback error, if the server gave one. */
