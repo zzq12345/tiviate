@@ -166,12 +166,14 @@ fun categoryLabel(c: Category) = when (c) {
  * TV channel-list columns, left to right: groups, channel names, the EPG timetable, then the
  * preview box at the top right with the programme's detailed introduction under it. The widths
  * shrink together on a 960 dp TV so all four columns stay on screen; PlayerScreen sizes the
- * preview window from the same numbers.
+ * preview window from the same numbers. Focus on the channels (second level) or the timetable
+ * (third) hides the groups (first level): their width goes to the channels and timetable, so
+ * the preview column keeps its width and the picture does not jump.
  */
 internal object TvChannelPanelLayout {
     data class Widths(val groups: androidx.compose.ui.unit.Dp, val channels: androidx.compose.ui.unit.Dp, val programmes: androidx.compose.ui.unit.Dp, val right: androidx.compose.ui.unit.Dp)
 
-    fun widths(screenWidth: androidx.compose.ui.unit.Dp, programmes: Boolean): Widths {
+    fun widths(screenWidth: androidx.compose.ui.unit.Dp, programmes: Boolean, groupsVisible: Boolean = true): Widths {
         // Groups get the room first: at 160 dp on a 960 dp TV the icon, indent and count badge
         // left ~20 dp for the name, so every group read as two characters and an ellipsis.
         // The timetable and preview columns give up the width instead.
@@ -181,7 +183,10 @@ internal object TvChannelPanelLayout {
             screenWidth >= 1100.dp -> Triple(248.dp, 312.dp, 280.dp)
             else -> Triple(232.dp, 264.dp, 224.dp)
         }
-        return Widths(groups, channels, timetable, (screenWidth - groups - channels - timetable).coerceAtLeast(240.dp))
+        val right = (screenWidth - groups - channels - timetable).coerceAtLeast(240.dp)
+        if (groupsVisible) return Widths(groups, channels, timetable, right)
+        val extraChannels = if (programmes) groups / 2 else groups
+        return Widths(0.dp, channels + extraChannels, timetable + (groups - extraChannels), right)
     }
 }
 
@@ -575,21 +580,25 @@ fun ChannelPanel(
         // TV layout, left to right: groups, channel names, the EPG timetable, then the preview
         // box at the top right with the programme's detailed introduction under it. The menu is
         // a far-right column over the preview column when opened (Right from the timetable).
+        // Levels hide as the remote goes deeper: focus on the groups (first) shows groups +
+        // channels with the third level hidden; focus on the channels (second) or the
+        // timetable (third) hides the groups and shows channels + programmes + details.
+        // Left walks back up (timetable -> channels -> groups), as does Back from the timetable.
         val groupEntries = railEntries.filter { it is RailEntry.Pick || it is RailEntry.SwitchPlaylist || it is RailEntry.Header }
         // Settings at the top of the right-hand menu; Exit Tiviate is added at the very bottom below.
         val menuEntries = listOf(RailEntry.Settings, RailEntry.Search, RailEntry.Sports).filter { it in railEntries }
-        val layout = TvChannelPanelLayout.widths(screenWidth, programmes)
+        val layout = TvChannelPanelLayout.widths(screenWidth, programmes, groupsVisible = categoriesFocused)
         val previewHeight = 16.dp + (layout.right - 32.dp) * 9f / 16f + 12.dp
         Box(
             Modifier.fillMaxSize().testTag("channel_panel_tv")
                 .onFocusChanged { panelHasFocus = it.hasFocus },
         ) {
             Row(Modifier.fillMaxSize()) {
-                CategoriesRail(
+                if (categoriesFocused) CategoriesRail(
                     groupEntries, category,
                     onRail = onRail,
                     onClose = onCloseRail, onBrowse = onBrowse, onHold = onGroupMenu,
-                    leftSide = true, active = categoriesFocused && !menuFocused, railWidth = layout.groups,
+                    leftSide = true, active = !menuFocused, railWidth = layout.groups,
                     onLeftMenu = { openMenu("groups") }, refocus = railRefocus,
                 )
                 ChannelColumn(Modifier.width(layout.channels).fillMaxHeight())
@@ -1153,7 +1162,7 @@ private fun CategoriesRail(
     onHold: (Category) -> Unit,
     expandedCategory: Category? = null,
     expandedContent: (@Composable () -> Unit)? = null,
-    /** TV layout: groups are the far-left column, always visible; focus only while [active]. */
+    /** TV layout: groups are the far-left column, shown while they hold the focus; focus only while [active]. */
     leftSide: Boolean = false,
     active: Boolean = true,
     railWidth: androidx.compose.ui.unit.Dp = 300.dp,
