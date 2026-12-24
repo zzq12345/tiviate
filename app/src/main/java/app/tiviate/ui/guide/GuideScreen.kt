@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onKeyEvent
@@ -120,9 +121,9 @@ private fun GuideScreenBody() {
     val backToVideo = remember { GuideLaunch.fromVideo }
     LaunchedEffect(Unit) { GuideLaunch.fromVideo = false }
     // Back from Movies & Series (opened from the menu) comes back to the menu, on Movies & Series (a viewer's email).
-    var side by remember { mutableStateOf(if (GuideLaunch.menuOnLibrary || GuideLaunch.openMenu) SideNav.RAIL else SideNav.GRID) }
+    var side by remember { mutableStateOf(if (GuideLaunch.menuOnLibrary && !Tokens.IsTv) SideNav.RAIL else SideNav.GRID) }
     var railStart by remember { mutableStateOf(if (GuideLaunch.menuOnLibrary) RailItem.LIBRARY else RailItem.TV) }
-    LaunchedEffect(Unit) { GuideLaunch.menuOnLibrary = false; GuideLaunch.openMenu = false }
+    LaunchedEffect(Unit) { GuideLaunch.menuOnLibrary = false }
     LaunchedEffect(side) { if (side == SideNav.GRID) railStart = RailItem.TV }
     val playlists by vm.playlists.collectAsStateWithLifecycle()
     val playlist by vm.playlist.collectAsStateWithLifecycle()
@@ -142,10 +143,16 @@ private fun GuideScreenBody() {
     val okPress = remember { LongPressDetector() }
     // "This channel" (GitHub issue #5): the tabs above the guide (Up from the top row) and one channel's programmes.
     var tabsFocused by remember { mutableStateOf(false) }
-    var listView by remember { mutableStateOf(false) }
+    // TV: the tab last chosen is remembered — multi-column TV guide (no preview) or This channel (preview + EPG).
+    var listView by remember { mutableStateOf(Tokens.IsTv && graph.settings.latest.guideThisChannel) }
+    var modeTouched by remember { mutableStateOf(false) }
     var listChannel by remember { mutableStateOf<app.tiviate.data.db.ChannelEntity?>(null) }
     var listIndex by remember { mutableIntStateOf(-1) }
     var archiveStart by remember { mutableStateOf(false) }
+    // Multi-column guide tab: a 3-hour time grid across the width the preview used to take.
+    LaunchedEffect(listView) {
+        if (Tokens.IsTv) { state.setWindowMs(if (listView) 2 * 3_600_000L else 3 * 3_600_000L); tick++ }
+    }
     val programmeList = rememberLazyListState()
     var sheet by remember { mutableStateOf<SheetTarget?>(null) }
     // GitHub #70: the side menu's playlist entry opens the playlists to choose from.
@@ -156,6 +163,8 @@ private fun GuideScreenBody() {
     FollowCustomGroup(category, customGroups) { vm.selectCategory(it) }
     val listState = rememberLazyListState()
     val gridFocus = remember { FocusRequester() }
+    // Bumped when a sheet/dialog over the groups column closes, so its focus comes back (the grid's does below).
+    var groupRefocus by remember { mutableIntStateOf(0) }
     var browsing by remember { mutableStateOf<Category?>(null) }
 
     /** Leaving the groups column right after moving: show (and keep) the group the viewer stopped on. */
@@ -253,6 +262,21 @@ private fun GuideScreenBody() {
         if (initialised && state.keepUpWith(System.currentTimeMillis(), rowProgrammes(state.row))) tick++
     }
 
+    // TV This channel tab: its channel starts in the preview window (a short debounce). The
+    // multi-column TV guide tab has no preview window, so moving there tunes nothing. Not while
+    // browsing the groups/menu/tabs, with a sheet open, for a locked channel (no PIN popup from
+    // just resting on it), or via the external player.
+    LaunchedEffect(listChannel?.id, tick, side, tabsFocused, listView, initialised, sheet, upcoming, details, pickingPlaylist) {
+        if (!Tokens.IsTv || !initialised || side != SideNav.GRID || tabsFocused || !listView) return@LaunchedEffect
+        if (sheet != null || upcoming != null || details != null || pickingPlaylist) return@LaunchedEffect
+        val channel = listChannel ?: return@LaunchedEffect
+        if (settings.alwaysExternalPlayer) return@LaunchedEffect
+        if (channel.stableKey == current?.stableKey && channel.playlistId == current?.playlistId) return@LaunchedEffect
+        if (!graph.player.unlocked.value && app.tiviate.data.Parental.locked(settings, channel)) return@LaunchedEffect
+        kotlinx.coroutines.delay(600)
+        if (listView && listChannel?.id == channel.id) vm.tune(channel)
+    }
+
     // Holding Up/Down steps on its own, faster the longer it is held (same pace as the timeshift
     // panel). The remote's uneven repeats were what made a long scroll stutter. At the top the
     // hold just stops (a single Up there goes to the tabs, but a hold shouldn't jump into them).
@@ -284,7 +308,12 @@ private fun GuideScreenBody() {
         when {
             channel.stableKey == current?.stableKey -> nav.back() // already playing: go fullscreen, no reconnect
             settings.alwaysExternalPlayer -> app.tiviate.player.ExternalPlayer.open(activity ?: return false, channel.streamUrl, channel.name, useRemembered = true)
-            else -> vm.tune(channel) // preview it here; a second OK goes fullscreen
+            else -> {
+                vm.tune(channel)
+                // Multi-column guide has no preview window: OK plays fullscreen at once.
+                // This channel keeps the preview; a second OK there goes fullscreen.
+                if (Tokens.IsTv && !listView) { nav.back(); return true }
+            }
         }
         return false
     }
@@ -311,7 +340,7 @@ private fun GuideScreenBody() {
             listIndex = if (archiveStart) (onAir - 1).coerceAtLeast(0) else onAir // the archive opens on what aired last
         }
     }
-    LaunchedEffect(listIndex, listView) { if (listView && listIndex >= 0) runCatching { programmeList.animateScrollToItem((listIndex - 2).coerceAtLeast(0)) } /* report #156 */ }
+    LaunchedEffect(listIndex, listView) { if (listView && listIndex >= 0) runCatching { if (Tokens.IsTv) programmeList.scrollToItem((listIndex - 2).coerceAtLeast(0)) else programmeList.animateScrollToItem((listIndex - 2).coerceAtLeast(0)) } /* report #156 */ }
 
     fun openList(channel: app.tiviate.data.db.ChannelEntity? = channelAt(state.row)) {
         listChannel = channel
@@ -319,11 +348,29 @@ private fun GuideScreenBody() {
         listView = true
     }
 
+    /** An explicit tab choice is remembered for the next time the guide opens (TV only). */
+    fun rememberGuideMode(thisChannel: Boolean) {
+        modeTouched = true
+        if (Tokens.IsTv) scope.launch { graph.settings.update { it.copy(guideThisChannel = thisChannel) } }
+    }
+
+    // Cold start straight into the guide: settings may land after the first frame.
+    LaunchedEffect(settings.guideThisChannel) {
+        if (Tokens.IsTv && !modeTouched && settings.guideThisChannel != listView) listView = settings.guideThisChannel
+    }
+
+    // Reopened on This channel: its EPG is the playing channel's (or the focused row's).
+    LaunchedEffect(listView, current?.stableKey, initialised) {
+        if (Tokens.IsTv && listView && listChannel == null && initialised) {
+            (current ?: channelAt(state.row))?.let { listChannel = it; listIndex = -1 }
+        }
+    }
+
     // Player options → Archive: straight to the playing channel's programmes.
     LaunchedEffect(Unit) {
         val key = GuideLaunch.archiveOf ?: return@LaunchedEffect
         GuideLaunch.archiveOf = null
-        graph.player.current.value?.takeIf { it.stableKey == key }?.let { tabsFocused = false; archiveStart = true; openList(it) }
+        graph.player.current.value?.takeIf { it.stableKey == key }?.let { tabsFocused = false; archiveStart = true; modeTouched = true; openList(it) }
     }
 
     fun listSheet() {
@@ -355,11 +402,19 @@ private fun GuideScreenBody() {
                 listIndex < listProgrammes.lastIndex -> listIndex++
             }
             AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER -> tabsFocused = false
-            AndroidKeyEvent.KEYCODE_DPAD_LEFT -> if (tabsFocused) listView = false
+            // Left walks the zones back: list tab -> guide tab -> groups -> (Left again) the left menu.
+            AndroidKeyEvent.KEYCODE_DPAD_LEFT -> when {
+                tabsFocused && listView -> { listView = false; rememberGuideMode(false) }
+                Tokens.IsTv -> { listView = false; tabsFocused = false; side = SideNav.GROUPS }
+                tabsFocused -> listView = false
+            }
             // The tabs sit above the top row: This channel is the one in the preview (GitHub issue #7), not that row's.
-            AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> if (tabsFocused && !listView) openList(current ?: channelAt(state.row))
+            AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> when {
+                tabsFocused && !listView -> { rememberGuideMode(true); openList(current ?: channelAt(state.row)) }
+                tabsFocused && listView -> tabsFocused = false
+            }
             AndroidKeyEvent.KEYCODE_MENU -> if (!tabsFocused) listSheet()
-            AndroidKeyEvent.KEYCODE_GUIDE -> if (listView) nav.back() else openList()
+            AndroidKeyEvent.KEYCODE_GUIDE -> if (listView) nav.back() else { rememberGuideMode(true); openList() }
             else -> return false
         }
         tick++
@@ -429,7 +484,7 @@ private fun GuideScreenBody() {
             AndroidKeyEvent.KEYCODE_MEDIA_REWIND, AndroidKeyEvent.KEYCODE_MEDIA_PREVIOUS -> state.jumpHours(-2, rowProgrammes(state.row))
             AndroidKeyEvent.KEYCODE_MENU -> { openSheet(); return true }
             // The Guide key: this channel's programmes; again: back to the video.
-            AndroidKeyEvent.KEYCODE_GUIDE -> { openList(); tick++; return true }
+            AndroidKeyEvent.KEYCODE_GUIDE -> { rememberGuideMode(true); openList(); tick++; return true }
             else -> return false
         }
         keepRowVisible()
@@ -441,8 +496,18 @@ private fun GuideScreenBody() {
     var lastBackAt by remember { mutableStateOf(0L) }
     var toast by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toast) { if (toast != null) { kotlinx.coroutines.delay(2_000); toast = null } }
-    fun leave() {
+    BackHandler(enabled = LocalScreenActive.current) {
         when {
+            upcoming != null -> upcoming = null
+            sheet != null -> sheet = null
+            pickingPlaylist -> pickingPlaylist = false
+            details != null -> details = null
+            side == SideNav.GROUPS -> { commitBrowse(); side = SideNav.GRID }
+            side == SideNav.RAIL -> side = SideNav.GROUPS
+            listView || tabsFocused -> { listView = false; tabsFocused = false; tick++ }
+            // Moved back (or ahead) in time: Back returns to what is on now first.
+            !state.followsNow -> { state.backToNow(System.currentTimeMillis(), rowProgrammes(state.row)); tick++ }
+            backToVideo -> nav.back()
             // "Back in the TV guide returns to the channel" (Settings, GitHub #63): Back goes between the video and the guide.
             settings.guideBackToVideo && current != null -> nav.replaceAll(app.tiviate.ui.Screen.Player)
             !settings.confirmExit || System.currentTimeMillis() - lastBackAt < 2_000 -> activity?.finish()
@@ -452,25 +517,12 @@ private fun GuideScreenBody() {
             }
         }
     }
-    // "Back opens the menus" (Settings, GitHub #198): Back walks out the way Left goes in, guide → groups → side menu → out.
-    val backOut = settings.backThroughMenus
-    BackHandler(enabled = LocalScreenActive.current) {
-        when {
-            upcoming != null -> upcoming = null
-            sheet != null -> sheet = null
-            pickingPlaylist -> pickingPlaylist = false
-            details != null -> details = null
-            side == SideNav.RAIL -> { if (backOut) leave() else side = SideNav.GROUPS }
-            side == SideNav.GROUPS -> { if (backOut) side = SideNav.RAIL else { commitBrowse(); side = SideNav.GRID } }
-            listView || tabsFocused -> { listView = false; tabsFocused = false; tick++ }
-            // Moved back (or ahead) in time: Back returns to what is on now first.
-            !state.followsNow -> { state.backToNow(System.currentTimeMillis(), rowProgrammes(state.row)); tick++ }
-            backOut -> side = SideNav.GROUPS
-            backToVideo -> nav.back()
-            else -> leave()
+    LaunchedEffect(details, side, sheet, upcoming) {
+        if (details == null && sheet == null && upcoming == null && initialised) {
+            // The dialog had the focus; hand it back to the level that opened it, or the remote is dead.
+            if (side == SideNav.GRID) focusSoon(gridFocus) else if (side == SideNav.GROUPS) groupRefocus++
         }
     }
-    LaunchedEffect(details, side, sheet, upcoming) { if (details == null && sheet == null && upcoming == null && side == SideNav.GRID && initialised) focusSoon(gridFocus) }
     // The group browsed to is saved once the groups column closes (not on every move).
     LaunchedEffect(side) { if (side == SideNav.GRID) vm.rememberGroup() }
 
@@ -492,78 +544,91 @@ private fun GuideScreenBody() {
             tick++
         }
     }
-    // The side menu and groups sit beside the guide and push it right, so the channels stay in view.
+    // The groups and side menu sit at the far right; guide content stays on the left.
     LaunchedEffect(side == SideNav.RAIL || side == SideNav.GROUPS) {
         if (side != SideNav.GRID) playlist?.id?.let { pid -> graph.channels.warmSportsAndRadar(pid, settings.showSports && hasGuide, settings.showRadar && hasGuide && !kids) }
     }
-    Row(Modifier.fillMaxSize()) {
-    if (side != SideNav.GRID) {
-        Row(Modifier.fillMaxHeight().background(Tokens.Background)) {
-            if (side == SideNav.RAIL) {
-                NavRail(
-                    onSearch = { side = SideNav.GRID; nav.push(Screen.Search) },
-                    onTv = { side = SideNav.GROUPS },
-                    onSettings = { side = SideNav.GRID; nav.push(Screen.Settings) },
-                    onLibrary = if (libraryCount > 0 && !kids) ({ side = SideNav.GRID; GuideLaunch.menuOnLibrary = true; nav.push(Screen.Library) }) else null,
-                    onRecordings = { side = SideNav.GRID; nav.push(Screen.Recordings) },
-                    onSports = if (settings.showSports && (hasGuide || settings.sportsScores)) ({ side = SideNav.GRID; nav.push(Screen.Sports) }) else null,
-                    onRadar = if (settings.showRadar && hasGuide && !kids) ({ side = SideNav.GRID; nav.push(Screen.Radar) }) else null,
-                    onAssistant = if (!kids) ({ side = SideNav.GRID; nav.push(Screen.Assistant) }) else null,
-                    playlistName = playlist?.name,
-                    onPlaylists = if (playlists.count { it.enabled } > 1) ({ pickingPlaylist = true }) else null,
-                    profileName = if (settings.profiles) activeProfile?.name ?: t("Profiles") else null,
-                    onProfile = { graph.askProfile.value = true },
-                    focusFirst = railStart,
-                    order = settings.menuEntries, hidden = settings.hiddenMenuEntries,
-                )
-            }
-            GroupsColumn(
-                playlistName = playlist?.name,
-                playlistKind = when (playlist?.type) {
-                    app.tiviate.data.db.PlaylistType.M3U_URL -> t("M3U link")
-                    app.tiviate.data.db.PlaylistType.M3U_FILE -> t("Local file")
-                    app.tiviate.data.db.PlaylistType.XTREAM -> t("Xtream Codes")
-                    app.tiviate.data.db.PlaylistType.STALKER -> t("Stalker portal")
-                    null -> null
-                },
-                entries = remember(groups, playlists, playlist?.id, customGroups, settings.showAllChannels, settings.showFavoritesGroup, settings.showRecentGroup, settings.favoritesOnly, showCatchup, settings.allPlaylistsChannels, settings.playlistSections) {
-                    groupEntries(groups, playlists, playlist?.id, customGroups, settings.showAllChannels, settings.showFavoritesGroup, settings.showRecentGroup, settings.favoritesOnly, showCatchup, allPlaylistsChannels = settings.allPlaylistsChannels)
-                        .let { if (settings.playlistSections) groupTree(it, playlists, playlist?.id) else it }
-                },
-                selected = category,
-                onPick = { picked ->
-                    browsing = null
-                    side = SideNav.GRID
-                    if (picked != category) {
-                        vm.selectCategory(picked)
-                        state.focusRow(0, emptyList())
-                        scope.launch { listState.scrollToItem(0) }
-                        tick++
-                    }
-                },
-                onSwitch = { p -> browsing = null; side = SideNav.GRID; vm.switchPlaylist(p.id) },
-                onLeft = { side = SideNav.RAIL },
-                onRight = { commitBrowse(); side = SideNav.GRID },
-                onBrowse = { browsing = it },
-                onHold = { c -> playlist?.id?.let { sheet = SheetTarget(it, null, c) } },
-                active = side == SideNav.GROUPS,
-            )
-        }
+    // TV layout, cascade columns side by side: [left menu | groups | channels+EPG | preview].
+    // Wherever the remote is, the level above hides (OTT style): focus in the left menu
+    // shows everything behind it too (groups+channels/EPG+preview, columns narrow to fit);
+    // focus on the groups hides the menu; focus on the channels/EPG hides the groups too.
+    // Left walks back up a level at a time (grid -> groups -> menu), Right/OK walks down
+    // (menu -> groups -> grid), and Back closes one level at a time (menu -> groups -> grid).
+    val tvLayout = Tokens.IsTv
+    Row(
+        Modifier.fillMaxSize().then(
+            if (settings.guideOverlay) Modifier.background(Tokens.Background.copy(alpha = 0.82f * (1f - app.tiviate.ui.theme.ThemeState.transparency / 100f)))
+            else Modifier.backgroundWithHole(Tokens.Background, { if (tvLayout && !listView) null else previewRect }, cornerRadius = 10.dp),
+        ),
+    ) {
+    if (tvLayout && side == SideNav.RAIL) {
+      Column(Modifier.width(200.dp).fillMaxHeight().background(Tokens.PanelSlate)) {
+        TvGuideLeftMenu(
+            active = true,
+            onSearch = { side = SideNav.GRID; nav.push(Screen.Search) },
+            onTv = { commitBrowse(); side = SideNav.GRID },
+            onRecordings = { side = SideNav.GRID; nav.push(Screen.Recordings) },
+            onMyList = {
+                side = SideNav.GRID
+                if (libraryCount > 0 && !kids) { GuideLaunch.menuOnLibrary = true; nav.push(Screen.Library) }
+                else { browsing = null; vm.selectCategory(app.tiviate.data.Category.Favorites); state.focusRow(0, emptyList()); scope.launch { listState.scrollToItem(0) }; tick++ }
+            },
+            onSettings = { side = SideNav.GRID; nav.push(Screen.Settings) },
+            onRight = { side = SideNav.GROUPS },
+        )
+      }
+    }
+    // Groups show only while they or the left menu have the focus; on the channels/EPG they hide.
+    if (tvLayout && side != SideNav.GRID) {
+      Column(Modifier.width(if (side == SideNav.RAIL) 208.dp else 248.dp).fillMaxHeight().background(Tokens.PanelSlate)) {
+        GroupsColumn(
+            playlistName = playlist?.name,
+            playlistKind = when (playlist?.type) {
+                app.tiviate.data.db.PlaylistType.M3U_URL -> t("M3U link")
+                app.tiviate.data.db.PlaylistType.M3U_FILE -> t("Local file")
+                app.tiviate.data.db.PlaylistType.XTREAM -> t("Xtream Codes")
+                app.tiviate.data.db.PlaylistType.STALKER -> t("Stalker portal")
+                app.tiviate.data.db.PlaylistType.TVHEADEND -> t("Tvheadend")
+                null -> null
+            },
+            entries = remember(groups, playlists, playlist?.id, customGroups, settings.showAllChannels, settings.showFavoritesGroup, settings.showRecentGroup, settings.favoritesOnly, showCatchup, settings.allPlaylistsChannels, settings.playlistSections) {
+                groupEntries(groups, playlists, playlist?.id, customGroups, settings.showAllChannels, settings.showFavoritesGroup, settings.showRecentGroup, settings.favoritesOnly, showCatchup, allPlaylistsChannels = settings.allPlaylistsChannels)
+                    .let { if (settings.playlistSections) groupTree(it, playlists, playlist?.id) else it }
+            },
+            selected = category,
+            onPick = { picked ->
+                browsing = null
+                side = SideNav.GRID
+                if (picked != category) {
+                    vm.selectCategory(picked)
+                    state.focusRow(0, emptyList())
+                    scope.launch { listState.scrollToItem(0) }
+                    tick++
+                }
+            },
+            onSwitch = { p -> browsing = null; side = SideNav.GRID; vm.switchPlaylist(p.id) },
+            onLeft = { commitBrowse(); side = SideNav.GRID },
+            onRight = { side = SideNav.RAIL },
+            onBrowse = { browsing = it },
+            onHold = { c -> playlist?.id?.let { sheet = SheetTarget(it, null, c) } },
+            active = side == SideNav.GROUPS,
+            leftSide = true,
+            columnWidth = if (side == SideNav.RAIL) 208.dp else 248.dp,
+            embedded = true,
+            fillHeight = true,
+            refocusKey = groupRefocus,
+        )
+      }
     }
     Column(
         Modifier.weight(1f).fillMaxHeight()
             .onGloballyPositioned { guideOrigin = it.positionInRoot() }
-            .then(
-                // Report 248: Settings → Panel transparency reaches the guide over the video too (0 % keeps it as it was).
-                if (settings.guideOverlay) Modifier.background(Tokens.Background.copy(alpha = 0.82f * (1f - app.tiviate.ui.theme.ThemeState.transparency / 100f)))
-                else Modifier.backgroundWithHole(Tokens.Background, { previewRect?.translate(-guideOrigin) }, cornerRadius = 10.dp),
-            )
             .testTag("guide_screen"),
     ) {
         // Top: live preview of the playing channel and details of the focused programme.
         // "Smaller video preview in the TV guide" leaves more rows of the guide in view (Reddit, 5 Dec 2026).
         val top = if (settings.guideSmallPreview) 0.25f else 0.4f
-        Row(Modifier.fillMaxWidth().weight(top).padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, top = 24.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+        if (!tvLayout) Row(Modifier.fillMaxWidth().weight(top).padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, top = 24.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
             if (!settings.guideOverlay) Box(Modifier.fillMaxHeight().aspectRatio(16f / 9f).testTag("guide_preview"), contentAlignment = Alignment.Center) {
                 val playback by graph.player.engine.state.collectAsStateWithLifecycle()
                 VideoSlot(DisplayMode.FIT, 100, Modifier.fillMaxSize(), onBounds = { previewRect = it })
@@ -591,22 +656,32 @@ private fun GuideScreenBody() {
                 val listed = listProgrammes.getOrNull(listIndex)?.takeIf { listView }
                 FocusDetails(listed?.let { FocusBlock(it.startMs, it.stopMs, it) } ?: state.focused.takeIf { !listView }, focusedChannel, now, Modifier.weight(1f))
             }
-            Clock(TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Medium))
+            if (!Tokens.IsTv || app.tiviate.ui.theme.ThemeState.showClock) Clock(TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Medium))
         }
 
         BoxWithConstraints(
-            Modifier.fillMaxWidth().weight(1f - top).padding(horizontal = 12.dp)
+            Modifier.fillMaxWidth().weight(if (tvLayout) 1f else 1f - top).padding(horizontal = 12.dp, vertical = if (tvLayout) 12.dp else 0.dp)
                 // One holder takes the keys for the grid and "This channel" alike (the guide's own key handling).
-                .focusRequester(gridFocus).focusable().onKeyEvent { handleKey(it.nativeKeyEvent) },
+                .focusRequester(gridFocus).focusProperties { canFocus = !tvLayout || side == SideNav.GRID }.focusable().onKeyEvent { handleKey(it.nativeKeyEvent) },
         ) {
-            val stripWidth = maxWidth - GUIDE_CHANNEL_WIDTH
+            val channelWidth = if (tvLayout) (if (side == SideNav.RAIL) 150.dp else 190.dp) else GUIDE_CHANNEL_WIDTH
+            val stripWidth = (maxWidth - channelWidth).coerceAtLeast(80.dp)
             val viewStart = withTick(tick) { state.viewStartMs }
             Column(Modifier.fillMaxSize()) {
                 // Clicks (an air mouse, a tablet): a tab does what Left and Right do on the tabs; a programme is picked, a second click is OK.
-                GuideTabs(listView, tabsFocused) { list ->
-                    if (!list) listView = false else if (!listView) openList(current ?: channelAt(state.row))
-                    tabsFocused = false
-                    tick++
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    GuideTabs(listView, tabsFocused) { list ->
+                        rememberGuideMode(list)
+                        if (!list) listView = false else if (!listView) openList(current ?: channelAt(state.row))
+                        tabsFocused = false
+                        tick++
+                    }
+                    // Multi-column guide has no preview column to carry the clock; keep it top-right.
+                    if (tvLayout && !listView && app.tiviate.ui.theme.ThemeState.showClock) {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                            Clock(TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Medium))
+                        }
+                    }
                 }
                 if (listView) {
                     ChannelProgrammes(listChannel, listProgrammes, now, listIndex.takeIf { !tabsFocused }, programmeList, guessCatchup = settings.catchupGuess, modifier = Modifier.fillMaxSize()) { p ->
@@ -617,13 +692,13 @@ private fun GuideScreenBody() {
                     }
                     return@Column
                 }
-                GuideHeader(viewStart, state.windowMs, state.slotMs, stripWidth, dayLabel(viewStart, now) + "  ·  " + categoryLabel(category), nowMs = now)
+                GuideHeader(viewStart, state.windowMs, state.slotMs, stripWidth, dayLabel(viewStart, now) + "  ·  " + categoryLabel(category), channelWidth = channelWidth, nowMs = now, multiColumn = tvLayout && !listView)
                 // Touch screens (a tablet held sideways) and pointers (an air mouse on a TV box, TOX3 report #70; TVs once
                 // ignored them): drag sideways through time, up and down through channels; a click picks, a second plays.
                 val stripPx = with(androidx.compose.ui.platform.LocalDensity.current) { stripWidth.toPx() }
-                val channelPx = with(androidx.compose.ui.platform.LocalDensity.current) { GUIDE_CHANNEL_WIDTH.toPx() }
+                val channelPx = with(androidx.compose.ui.platform.LocalDensity.current) { channelWidth.toPx() }
                 Box(
-                    Modifier.fillMaxSize().then(
+                    Modifier.fillMaxWidth().weight(1f).then(
                         Modifier.pointerInput(stripPx) {
                             var pending = 0f
                             detectHorizontalDragGestures(onDragEnd = { pending = 0f }) { change, dx ->
@@ -643,7 +718,7 @@ private fun GuideScreenBody() {
                     val focusedRow = withTick(tick) { state.row }
                     val focusedBlock = withTick(tick) { state.focused }
                     val windowMs = state.windowMs
-                    NowLine(viewStart, state.windowMs, now, stripWidth) // under the rows: shows between tiles, behind no words
+                    NowLine(viewStart, state.windowMs, now, stripWidth, channelWidth = channelWidth, multiColumn = tvLayout && !listView) // under the rows: shows between tiles, behind no words
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                     val rowHeight = wholeRowHeight(maxHeight, usual = guideRowHeight(guideScale(settings)), smallest = 48.dp * guideScale(settings).coerceAtLeast(1f))
                     LazyColumn(
@@ -675,6 +750,7 @@ private fun GuideScreenBody() {
                                 windowMs = state.windowMs,
                                 nowMs = now,
                                 stripWidth = stripWidth,
+                                channelWidth = channelWidth,
                                 isPlaying = channel != null && channel.stableKey == current?.stableKey,
                                 showNumber = settings.showChannelNumbers,
                                 focused = if (isFocusedRow) focusedBlock else null,
@@ -686,13 +762,114 @@ private fun GuideScreenBody() {
                                 rowHeight = rowHeight,
                                 genreColours = settings.genreColours,
                                 guideLoaded = guideLoaded,
+                                multiColumn = tvLayout && !listView,
                             )
                             }
                         }
                     }
                     }
                 }
+                // Multi-column guide: the focused programme's details under the grid (no preview column).
+                if (tvLayout && !listView) {
+                    val focusedChannel = withTick(tick) { channelAt(state.row) }
+                    withTick(tick) { GuideFocusDetailBar(state.focused, focusedChannel, now) }
+                }
             }
+        }
+    }
+    if (tvLayout && listView) {
+        // This channel: top-right preview box, EPG introduction under it; stays visible behind the left menu.
+        Column(
+            Modifier.width(if (side == SideNav.RAIL) 260.dp else 324.dp).fillMaxHeight().padding(start = 4.dp, end = 16.dp, top = 16.dp, bottom = 16.dp)
+                .testTag("guide_preview_column"),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (!Tokens.IsTv || app.tiviate.ui.theme.ThemeState.showClock) Clock(TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Medium))
+            }
+            if (!settings.guideOverlay) Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).testTag("guide_preview"), contentAlignment = Alignment.Center) {
+                val playback by graph.player.engine.state.collectAsStateWithLifecycle()
+                VideoSlot(DisplayMode.FIT, 100, Modifier.fillMaxSize(), onBounds = { previewRect = it })
+                when {
+                    playback.channelKey == null -> androidx.tv.material3.Icon(
+                        androidx.compose.material.icons.Icons.Rounded.PlayCircle, contentDescription = null,
+                        tint = Tokens.TextSecondary, modifier = Modifier.size(56.dp),
+                    )
+                    playback.issue != null -> Text(t(playback.issue!!.title), modifier = Modifier.padding(16.dp), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                    playback.isBuffering -> app.tiviate.ui.components.Spinner(32.dp)
+                }
+                if (playback.videoHeight > 0 && playback.issue == null) {
+                    Text(
+                        app.tiviate.ui.player.resolutionLabel(playback.videoHeight),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).background(Tokens.Scrim, Tokens.SmallShape)
+                            .padding(horizontal = 8.dp, vertical = 2.dp).testTag("guide_preview_quality"),
+                        style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold),
+                    )
+                }
+            }
+            val focusedChannel = withTick(tick) { if (listView) listChannel else channelAt(state.row) }
+            withTick(tick) {
+                val listed = listProgrammes.getOrNull(listIndex)?.takeIf { listView }
+                FocusDetails(listed?.let { FocusBlock(it.startMs, it.stopMs, it) } ?: state.focused.takeIf { !listView }, focusedChannel, now, Modifier.weight(1f))
+            }
+        }
+    }
+    if (!tvLayout && side != SideNav.GRID) {
+        // Menu: one column at the far right (non-TV only; TV has the resident left menu card).
+        Row(Modifier.fillMaxHeight().background(Tokens.Background)) {
+            NavRail(
+                onSearch = { side = SideNav.GRID; nav.push(Screen.Search) },
+                onTv = { side = if (tvLayout) SideNav.GROUPS else if (side == SideNav.GROUPS) SideNav.RAIL else SideNav.GROUPS },
+                onSettings = { side = SideNav.GRID; nav.push(Screen.Settings) },
+                onLibrary = if (libraryCount > 0 && !kids) ({ side = SideNav.GRID; GuideLaunch.menuOnLibrary = true; nav.push(Screen.Library) }) else null,
+                onRecordings = { side = SideNav.GRID; nav.push(Screen.Recordings) },
+                onSports = if (settings.showSports && (hasGuide || settings.sportsScores)) ({ side = SideNav.GRID; nav.push(Screen.Sports) }) else null,
+                onRadar = if (settings.showRadar && hasGuide && !kids) ({ side = SideNav.GRID; nav.push(Screen.Radar) }) else null,
+                onAssistant = if (!kids) ({ side = SideNav.GRID; nav.push(Screen.Assistant) }) else null,
+                playlistName = playlist?.name,
+                onPlaylists = if (playlists.count { it.enabled } > 1) ({ pickingPlaylist = true }) else null,
+                profileName = if (settings.profiles) activeProfile?.name ?: t("Profiles") else null,
+                onProfile = { graph.askProfile.value = true },
+                focusFirst = railStart,
+                onLeft = { if (tvLayout) side = SideNav.GROUPS else { commitBrowse(); side = SideNav.GRID } },
+                onRight = { if (tvLayout) { commitBrowse(); side = SideNav.GRID } },
+                expandedTag = if (!tvLayout && side == SideNav.GROUPS) "rail_tv" else null,
+                expandedContent = {
+                    GroupsColumn(
+                        playlistName = playlist?.name,
+                        playlistKind = when (playlist?.type) {
+                            app.tiviate.data.db.PlaylistType.M3U_URL -> t("M3U link")
+                            app.tiviate.data.db.PlaylistType.M3U_FILE -> t("Local file")
+                            app.tiviate.data.db.PlaylistType.XTREAM -> t("Xtream Codes")
+                            app.tiviate.data.db.PlaylistType.STALKER -> t("Stalker portal")
+                            app.tiviate.data.db.PlaylistType.TVHEADEND -> t("Tvheadend")
+                            null -> null
+                        },
+                        entries = remember(groups, playlists, playlist?.id, customGroups, settings.showAllChannels, settings.showFavoritesGroup, settings.showRecentGroup, settings.favoritesOnly, showCatchup, settings.allPlaylistsChannels, settings.playlistSections) {
+                            groupEntries(groups, playlists, playlist?.id, customGroups, settings.showAllChannels, settings.showFavoritesGroup, settings.showRecentGroup, settings.favoritesOnly, showCatchup, allPlaylistsChannels = settings.allPlaylistsChannels)
+                                .let { if (settings.playlistSections) groupTree(it, playlists, playlist?.id) else it }
+                        },
+                        selected = category,
+                        onPick = { picked ->
+                            browsing = null
+                            side = SideNav.GRID
+                            if (picked != category) {
+                                vm.selectCategory(picked)
+                                state.focusRow(0, emptyList())
+                                scope.launch { listState.scrollToItem(0) }
+                                tick++
+                            }
+                        },
+                        onSwitch = { p -> browsing = null; side = SideNav.GRID; vm.switchPlaylist(p.id) },
+                        onLeft = { commitBrowse(); side = SideNav.GRID },
+                        onRight = { side = SideNav.RAIL },
+                        onBrowse = { browsing = it },
+                        onHold = { c -> playlist?.id?.let { sheet = SheetTarget(it, null, c) } },
+                        active = side == SideNav.GROUPS,
+                        embedded = true,
+                    )
+                },
+            )
         }
     }
     }
@@ -721,7 +898,7 @@ private fun GuideScreenBody() {
         ChannelSheet(
             t, onClose = { sheet = null }, onDescription = state.focused?.let { b -> { details = b } }, onMessage = { toast = it },
             // Any channel's programmes as a list (GitHub issue #7).
-            onProgrammes = t.channel?.let { c -> { tabsFocused = false; openList(c) } },
+            onProgrammes = t.channel?.let { c -> { tabsFocused = false; rememberGuideMode(true); openList(c) } },
             onStartedOver = { nav.back() }, // fullscreen, as for a programme from the archive
         )
     }
@@ -779,6 +956,41 @@ internal fun dayLabel(ms: Long, now: Long): String = when {
     DateUtils.isToday(ms - DateUtils.DAY_IN_MILLIS) -> t("Tomorrow")
     DateUtils.isToday(ms + DateUtils.DAY_IN_MILLIS) -> t("Yesterday")
     else -> java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date(ms))
+}
+
+/** Multi-column TV guide: focused programme details in a bar under the grid (channel, title, times, description). */
+@Composable
+private fun GuideFocusDetailBar(block: FocusBlock?, channel: app.tiviate.data.db.ChannelEntity?, now: Long) {
+    val p = block?.programme
+    val live = block != null && block.startMs <= now && now < block.stopMs
+    Row(
+        Modifier.fillMaxWidth().height(78.dp).padding(top = 8.dp).clip(RoundedCornerShape(12.dp))
+            .background(Tokens.Surface).padding(horizontal = 16.dp, vertical = 10.dp).testTag("guide_focus_detail"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                channel?.name?.let {
+                    Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
+                }
+                if (block != null) Text(
+                    "${formatTime(block.startMs)} – ${formatTime(block.stopMs)}" +
+                        (if (live) "  ·  " + tf("%d min left", minutesLeft(block.stopMs, now)) else "") +
+                        (p?.episode?.let { "  ·  $it" } ?: ""),
+                    maxLines = 1, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize),
+                )
+            }
+            Text(
+                p?.title ?: t("No programme information"), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold),
+            )
+            p?.description?.takeIf { it.isNotBlank() }?.let {
+                Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+            }
+        }
+        if (live && block != null) ProgressLine(progressOf(block.startMs, block.stopMs, now), Modifier.width(200.dp))
+    }
 }
 
 @Composable
@@ -881,8 +1093,12 @@ private fun ProgrammeDetailsDialog(block: FocusBlock, onClose: () -> Unit) = Pro
 internal fun ProgrammeDetailsDialog(p: app.tiviate.data.db.ProgrammeEntity?, startMs: Long, stopMs: Long, onClose: () -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusSoon(first) }
-    Box(Modifier.fillMaxSize().background(Tokens.Scrim).testTag("programme_details"), contentAlignment = Alignment.Center) {
-        Column(Modifier.width(620.dp).background(Tokens.Surface, Tokens.Shape).padding(28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Box(Modifier.fillMaxSize().background(Tokens.Scrim).testTag("programme_details"), contentAlignment = if (Tokens.IsTv) Alignment.CenterEnd else Alignment.Center) {
+        Column(
+            if (Tokens.IsTv) Modifier.width(560.dp).fillMaxHeight().background(Tokens.Surface).padding(28.dp)
+            else Modifier.width(620.dp).background(Tokens.Surface, Tokens.Shape).padding(28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             p?.iconUrl?.let { RemoteImage(it, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(240.dp).background(Tokens.Raised, Tokens.SmallShape)) }
             Text(p?.title ?: t("No programme information"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -905,7 +1121,4 @@ object GuideLaunch {
 
     /** Movies & Series was opened from the side menu: coming back opens the menu on it. */
     var menuOnLibrary = false
-
-    /** Left past the channel list's groups (GitHub #198): the guide opens with its side menu open, on TV. */
-    var openMenu = false
 }

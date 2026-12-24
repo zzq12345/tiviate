@@ -20,6 +20,8 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.sp
@@ -92,7 +95,7 @@ fun FollowCustomGroup(category: Category, customGroups: List<CustomGroupEntity>,
     }
 }
 
-/** Where focus is on the guide screen: the grid, the groups column (Left), or the side menu (Left again). */
+/** Where focus is on the guide screen: the grid, the groups column, or the side menu at the far right. */
 enum class SideNav { GRID, GROUPS, RAIL }
 
 sealed interface GroupEntry {
@@ -203,6 +206,15 @@ fun GroupsColumn(
     active: Boolean = true,
     /** Hold OK on a group (GitHub #14: its rename / hide / lock menu). */
     onHold: (Category) -> Unit = {},
+    /** Accordion use: embedded under the main menu item instead of a full-height column. */
+    embedded: Boolean = false,
+    /** TV layout: the groups are the far-left column; Right goes to the channels, Left opens the far-right menu. */
+    leftSide: Boolean = false,
+    columnWidth: androidx.compose.ui.unit.Dp = 268.dp,
+    /** Embedded under the TV guide's resident left menu: fill the height left instead of a fixed one. */
+    fillHeight: Boolean = false,
+    /** Bumped when a sheet/dialog over the column closes: the focus comes back to the current group. */
+    refocusKey: Int = 0,
 ) {
     val counts = app.tiviate.ui.player.groupCountsShown()
     // Playlists as sections ([groupTree]): OK on the open one closes it, and opens it again.
@@ -222,8 +234,20 @@ fun GroupsColumn(
     // Keyed on the index: the groups often arrive after the column opens, which moves the current group.
     // Not keyed on the selection (it trails the focus while browsing, and would pull the focus back).
     // Coming back from the side menu, the focus returns to the group being shown, not the first one.
-    LaunchedEffect(openedIndex, active) { if (active) focusSoon(first) }
-    // Reddit (pawdog): a long Left jumps to the other playlists at the end of a long list; a short Left still opens the side menu.
+    // TV: the column is always on screen, so the current group can be far below the visible rows
+    // (openedOn/listState only cover the first composition). Left from a channel then set
+    // side=GROUPS but focusSoon(first) targeted a row that was never composed, focus stayed on
+    // the grid, and pressing Left again changed nothing — the group names were unreachable.
+    // Scroll the current group into view first, then focus it. Keyed on active (and entries
+    // arriving), not on the selection, so browsing groups doesn't yank the focus back.
+    LaunchedEffect(openedIndex, active, entries.isEmpty(), refocusKey) {
+        if (!active) return@LaunchedEffect
+        if (leftSide && shown.isNotEmpty()) {
+            runCatching { listState.scrollToItem((selectedIndex - 2).coerceAtLeast(0)) }
+        }
+        focusSoon(first)
+    }
+    // A long Right jumps to the other playlists at the end of a long list; a short Right still opens the side menu.
     val playlistsAt = shown.indexOfFirst { it is GroupEntry.SwitchPlaylist }
     val playlistFocus = remember { FocusRequester() }
     val leftPress = remember { app.tiviate.ui.components.LongPressDetector() }
@@ -231,13 +255,12 @@ fun GroupsColumn(
     val browse = app.tiviate.ui.player.rememberSettledBrowse(onBrowse)
     Column(
         Modifier
-            .width(268.dp)
-            .fillMaxHeight()
-            // Full height, with the right-hand corners rounded; a shade lighter than the side menu beside it.
-            .background(Tokens.Raised, RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp))
+            .then(if (embedded) Modifier.fillMaxWidth().then(if (fillHeight) Modifier.fillMaxHeight() else Modifier.height(430.dp)) else Modifier.width(columnWidth).fillMaxHeight())
+            // Full height at the right, with the left-hand corners rounded; a shade lighter than the side menu beside it.
+            .background(if (leftSide) Tokens.PanelSlate else Tokens.Raised, if (leftSide) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp))
             .padding(top = 20.dp, start = 12.dp, end = 12.dp)
             .onPreviewKeyEvent { e ->
-                if (e.key != Key.DirectionLeft || playlistsAt < 0) return@onPreviewKeyEvent false
+                if (e.key != Key.DirectionRight || playlistsAt < 0) return@onPreviewKeyEvent false
                 when (leftPress.onKey(e.nativeKeyEvent)) {
                     app.tiviate.ui.components.KeyAction.Short -> onLeft()
                     app.tiviate.ui.components.KeyAction.Long -> scope.launch { listState.scrollToItem(playlistsAt); focusSoon(playlistFocus) }
@@ -245,14 +268,15 @@ fun GroupsColumn(
                 }
                 true
             }
-            .leftRight(onLeft) { browse.flush(); onRight() }
+            .then(if (leftSide) Modifier.leftRight({ onRight() }) { browse.flush(); onLeft() } else Modifier.leftRight(onLeft) { browse.flush(); onRight() })
             .testTag("guide_groups"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         // Heading: the playlist these groups belong to (the sections name their own), and what kind it is.
         playlistName?.takeIf { !tree }?.let {
             Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(38.dp).background(Tokens.BrandGradient, CircleShape), contentAlignment = Alignment.Center) {
+                // TV groups (far left): no icons, just the names.
+                if (!leftSide) Box(Modifier.size(38.dp).background(Tokens.BrandGradient, CircleShape), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.PlaylistPlay, contentDescription = null, tint = Tokens.Text, modifier = Modifier.size(20.dp))
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -263,6 +287,23 @@ fun GroupsColumn(
         }
         // Room inside the list for the focused row's zoom and ring, which the list's clip would cut flat.
         LazyColumn(state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 6.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            // TV: every list hidden and no groups (or still loading) left nothing focusable here, and the
+            // grid behind can't take the focus either — Left/Right had nowhere to land. One row keeps the
+            // remote alive: OK/Right goes to the channels, Left to the menu, as on any group row.
+            if (leftSide && shown.isEmpty()) item(key = "groups_empty") {
+                FocusSurface(
+                    onClick = { browse.flush(); onLeft() },
+                    modifier = Modifier.focusRequester(first)
+                        .focusProperties { canFocus = active }
+                        .fillMaxWidth()
+                        .testTag("group_empty"),
+                    container = groupRowColor(true),
+                    shape = Tokens.PillShape,
+                    scale = 1.02f,
+                ) {
+                    GroupRowContent(Icons.Rounded.LiveTv, t("TV guide"), true, null, showIcon = false)
+                }
+            }
             items(shown.size) { i ->
                 val e = shown[i]
                 if (e is GroupEntry.Header && e.playlist == null) {
@@ -297,6 +338,7 @@ fun GroupsColumn(
                     },
                     onLongClick = (e as? GroupEntry.Pick)?.let { p -> { onHold(p.category) } },
                     modifier = (if (i == selectedIndex) Modifier.focusRequester(first) else Modifier)
+                        .focusProperties { canFocus = !leftSide || active }
                         .then(if (i == playlistsAt) Modifier.focusRequester(playlistFocus) else Modifier)
                         // A section's lists sit a little in from its title.
                         .padding(start = if (tree && e is GroupEntry.Pick) 12.dp else 0.dp)
@@ -313,7 +355,7 @@ fun GroupsColumn(
                     shape = Tokens.PillShape,
                     scale = 1.02f,
                 ) {
-                    GroupRowContent(icon, label, isSelected, count, if (tree && e !is GroupEntry.Pick) e is GroupEntry.Header && open else null)
+                    GroupRowContent(icon, label, isSelected, count, if (tree && e !is GroupEntry.Pick) e is GroupEntry.Header && open else null, showIcon = !leftSide)
                 }
             }
         }
@@ -338,13 +380,13 @@ internal fun groupRowColor(selected: Boolean): Color = if (selected) Tokens.Cyan
  * screen), the name, an arrow for a playlist section ([expand]: open or closed; null: none), and the channel count.
  */
 @Composable
-internal fun GroupRowContent(icon: ImageVector, label: String, selected: Boolean, count: Int?, expand: Boolean? = null) {
+internal fun GroupRowContent(icon: ImageVector, label: String, selected: Boolean, count: Int?, expand: Boolean? = null, showIcon: Boolean = true) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
+        Modifier.fillMaxWidth().padding(start = if (showIcon) 6.dp else 12.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
+        if (showIcon) Box(
             Modifier.size(30.dp).background(
                 if (selected) Tokens.Cyan else Tokens.Cyan.copy(alpha = 0.16f).compositeOver(Tokens.Raised),
                 if (selected) CircleShape else RoundedCornerShape(10.dp),
@@ -390,30 +432,33 @@ fun NavRail(
     profileName: String? = null, onProfile: () -> Unit = {},
     /** The screen the menu is on (marked), and the entry that takes the focus when it opens (none: it doesn't take it). */
     here: RailItem = RailItem.TV, focusFirst: RailItem? = RailItem.TV,
-    /** Right: by default the groups beside it ([onTv]). */
-    onRight: () -> Unit = onTv,
-    /** The viewer's order of the entries and the hidden ones (Settings → Side menu, GitHub #198). */
-    order: List<String> = app.tiviate.data.DEFAULT_MENU_ENTRIES,
-    hidden: Set<String> = emptySet(),
+    /** Left: by default the groups beside it ([onTv]); Right stays in this far-right menu. */
+    onLeft: () -> Unit = onTv,
+    onRight: () -> Unit = {},
+    /** Accordion: the entry tag whose submenu is expanded below it (null: every submenu hidden). */
+    expandedTag: String? = null,
+    expandedContent: (@Composable () -> Unit)? = null,
+    /** Lets the expanded submenu hand the focus back to the Movies & Series entry when it collapses. */
+    libraryFocusRequester: FocusRequester? = null,
 ) {
-    val movable = buildMap {
-        put("rail_search", RailEntryRow(Icons.Rounded.Search, t("Search"), "rail_search", onSearch))
-        onAssistant?.let { put("rail_assistant", RailEntryRow(Icons.Rounded.AutoAwesome, t("Ask Tiviate"), "rail_assistant", it)) }
-        put("rail_tv", RailEntryRow(Icons.Rounded.LiveTv, "TV", "rail_tv", onTv, selected = here == RailItem.TV))
-        onSports?.let { put("rail_sports", RailEntryRow(Icons.Rounded.SportsSoccer, t("Sports"), "rail_sports", it)) }
-        onRadar?.let { put("rail_radar", RailEntryRow(Icons.Rounded.Radar, t("Radar"), "rail_radar", it)) }
-        onLibrary?.let { put("rail_library", RailEntryRow(Icons.Rounded.Movie, t("Movies & Series"), "rail_library", it, selected = here == RailItem.LIBRARY)) }
-        put("rail_recordings", RailEntryRow(Icons.Rounded.FiberManualRecord, t("Recordings"), "rail_recordings", onRecordings))
-    }
-    // TV and the screen the menu is on never hide: the menu would lose its way back.
-    val kept = setOf("rail_tv", if (here == RailItem.LIBRARY) "rail_library" else "rail_tv")
+    val context = LocalContext.current
     val top = buildList {
+        // TV: Settings is the first menu entry, at the very top.
+        if (Tokens.IsTv) add(RailEntryRow(Icons.Rounded.Settings, t("Settings"), "rail_settings", onSettings))
         onPlaylists?.let { add(RailEntryRow(Icons.Rounded.PlaylistPlay, playlistName ?: t("Playlists"), "rail_playlists", it)) }
-        order.filter { it in kept || it !in hidden }.mapNotNullTo(this) { movable[it] }
+        add(RailEntryRow(Icons.Rounded.Search, t("Search"), "rail_search", onSearch))
+        onAssistant?.let { add(RailEntryRow(Icons.Rounded.AutoAwesome, t("Ask Tiviate"), "rail_assistant", it)) }
+        add(RailEntryRow(Icons.Rounded.LiveTv, "TV", "rail_tv", onTv, selected = here == RailItem.TV))
+        onSports?.let { add(RailEntryRow(Icons.Rounded.SportsSoccer, t("Sports"), "rail_sports", it)) }
+        onRadar?.let { add(RailEntryRow(Icons.Rounded.Radar, t("Radar"), "rail_radar", it)) }
+        onLibrary?.let { add(RailEntryRow(Icons.Rounded.Movie, t("Movies & Series"), "rail_library", it, selected = here == RailItem.LIBRARY)) }
+        add(RailEntryRow(Icons.Rounded.FiberManualRecord, t("Recordings"), "rail_recordings", onRecordings))
     }
     val bottom = buildList {
         profileName?.let { add(RailEntryRow(Icons.Rounded.Person, it, "rail_profile", onProfile)) }
-        add(RailEntryRow(Icons.Rounded.Settings, t("Settings"), "rail_settings", onSettings))
+        if (!Tokens.IsTv) add(RailEntryRow(Icons.Rounded.Settings, t("Settings"), "rail_settings", onSettings))
+        // TV: Exit Tiviate is the last entry, at the very bottom of the right-hand menu.
+        if (Tokens.IsTv) add(RailEntryRow(Icons.AutoMirrored.Rounded.ExitToApp, t("Exit Tiviate"), "rail_exit", { (context as? android.app.Activity)?.finish() }))
     }
     val all = top + bottom
     // Up/Down stay inside the menu (the groups column beside it would otherwise be "closer"); entries come and go
@@ -428,10 +473,14 @@ fun NavRail(
         val i = all.indexOf(e)
         RailRow(
             e.icon, e.label, e.tag, e.onClick,
-            Modifier.focusRequester(focus.getValue(e.tag)).focusProperties {
-                up = all.getOrNull(i - 1)?.let { focus.getValue(it.tag) } ?: FocusRequester.Cancel
-                down = all.getOrNull(i + 1)?.let { focus.getValue(it.tag) } ?: FocusRequester.Cancel
-            },
+            Modifier.focusRequester(focus.getValue(e.tag))
+                .then(if (e.tag == "rail_library" && libraryFocusRequester != null) Modifier.focusRequester(libraryFocusRequester) else Modifier)
+                .then(
+                if (expandedContent == null) Modifier.focusProperties {
+                    up = all.getOrNull(i - 1)?.let { focus.getValue(it.tag) } ?: FocusRequester.Cancel
+                    down = all.getOrNull(i + 1)?.let { focus.getValue(it.tag) } ?: FocusRequester.Cancel
+                } else Modifier,
+            ),
             selected = e.selected,
             // Profiles on: the person's first letter in a round badge, like an account picture.
             avatar = if (e.tag == "rail_profile") e.label.firstOrNull()?.uppercase() else null,
@@ -440,23 +489,24 @@ fun NavRail(
     // Design 1 ("Expressive rail"): a raised panel, the logo and name on top, every entry with an icon badge.
     Column(
         Modifier
-            // With the groups beside it, 212 + 268 dp as the menu and groups took before: the guide keeps its room.
-            .width(212.dp)
+            // One far-right menu column, the same width as the groups column it replaces.
+            .width(268.dp)
             .fillMaxHeight()
-            .background(Tokens.Surface, RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp))
+            .background(if (Tokens.IsTv) Tokens.PanelSlate else Tokens.Surface, if (Tokens.IsTv) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp))
             .padding(top = 20.dp, bottom = 16.dp, start = 12.dp, end = 12.dp)
-            .leftRight(onLeft = {}, onRight = onRight)
+            .then(if (expandedTag != null) Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()) else Modifier)
+            .leftRight(onLeft = onLeft, onRight = onRight)
             .testTag("guide_rail"),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(Modifier.padding(start = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!Tokens.IsTv) Row(Modifier.padding(start = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // The logo layer of the adaptive icon (as on the welcome screen); the Play build's resources give TVphile's.
             androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(app.tiviate.R.mipmap.ic_launcher_foreground), contentDescription = null, modifier = Modifier.size(40.dp))
             Text(t("Tiviate"), maxLines = 1, style = TextStyle(color = Tokens.Text, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp))
         }
-        top.forEach { Entry(it) }
-        Spacer(Modifier.weight(1f))
-        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).height(1.dp).background(Tokens.Raised))
+        top.forEach { e -> Entry(e); if (e.tag == expandedTag) expandedContent?.invoke() }
+        if (expandedTag == null) Spacer(Modifier.weight(1f))
+        if (bottom.isNotEmpty()) Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).height(1.dp).background(Tokens.Raised))
         bottom.forEach { Entry(it) }
     }
 }
@@ -483,6 +533,85 @@ private fun RailRow(icon: ImageVector, label: String, tag: String, onClick: () -
                 label, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = TextStyle(color = if (selected) Tokens.Cyan else Tokens.Text, fontSize = Tokens.BodySize, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
             )
+        }
+    }
+}
+
+/**
+ * TV guide's left menu column (owner 24 Dec): its own column side by side with the groups,
+ * shown only while it has the focus (Left from the groups); Right onto the groups hides it.
+ * Logo, Search, TV (this screen, white when focused), Recordings, My list, Settings.
+ */
+@Composable
+fun TvGuideLeftMenu(
+    active: Boolean,
+    onSearch: () -> Unit,
+    onTv: () -> Unit,
+    onRecordings: () -> Unit,
+    onMyList: () -> Unit,
+    onSettings: () -> Unit,
+    onRight: () -> Unit,
+) {
+    val entries = listOf(
+        Triple(Icons.Rounded.Search, t("Search"), "guide_menu_search") to onSearch,
+        Triple(Icons.Rounded.LiveTv, "TV", "guide_menu_tv") to onTv,
+        Triple(Icons.Rounded.FiberManualRecord, t("Recordings"), "guide_menu_recordings") to onRecordings,
+        Triple(Icons.Rounded.Bookmark, t("My list"), "guide_menu_my_list") to onMyList,
+        Triple(Icons.Rounded.Settings, t("Settings"), "guide_menu_settings") to onSettings,
+    )
+    val focus = remember { entries.map { FocusRequester() } }
+    LaunchedEffect(active) { if (active) focusSoon(focus[1]) } // TV, as in the screenshot
+    Column(
+        Modifier.fillMaxWidth().fillMaxHeight().padding(12.dp)
+            .background(Color(0xFF24262B), RoundedCornerShape(18.dp))
+            .padding(horizontal = 10.dp, vertical = 14.dp)
+            .onPreviewKeyEvent { e ->
+                if (!active || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (e.key) {
+                    Key.DirectionRight -> { onRight(); true }
+                    Key.DirectionLeft -> true // far left already: stay in the menu
+                    else -> false
+                }
+            }
+            .testTag("guide_left_menu"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(Modifier.padding(start = 10.dp, bottom = 14.dp)) {
+            Text("xivi", style = TextStyle(color = Color(0xFF42A5F5), fontSize = 26.sp, fontWeight = FontWeight.Bold))
+            Text("mate", style = TextStyle(color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold))
+        }
+        entries.forEachIndexed { i, (entry, onClick) ->
+            val (icon, label, tag) = entry
+            var focused by remember { androidx.compose.runtime.mutableStateOf(false) }
+            val isTv = i == 1
+            FocusSurface(
+                onClick = onClick,
+                modifier = Modifier.fillMaxWidth().focusRequester(focus[i])
+                    .focusProperties {
+                        canFocus = active
+                        up = focus[(i - 1 + focus.size) % focus.size]
+                        down = focus[(i + 1) % focus.size]
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                    }
+                    .onFocusChanged { focused = it.isFocused }
+                    .testTag(tag),
+                container = if (isTv) Color.White.copy(alpha = 0.16f) else Color.Transparent,
+                focusedContainer = Color.White,
+                focusedBorderColor = Color.White,
+                shape = RoundedCornerShape(10.dp),
+                scale = 1f,
+            ) {
+                val fg = if (focused) Color.Black else Color.White
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
+                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium))
+                }
+            }
         }
     }
 }

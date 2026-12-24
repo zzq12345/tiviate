@@ -35,6 +35,7 @@ import app.tiviate.ui.LocalFormFactor
 import app.tiviate.ui.LocalGraph
 import app.tiviate.ui.LocalNavigator
 import app.tiviate.ui.Screen
+import app.tiviate.ui.components.ActionButton
 import app.tiviate.ui.components.RemoteImage
 import app.tiviate.ui.player.focusSoon
 import app.tiviate.ui.t
@@ -46,14 +47,17 @@ fun PersonScreen(playlistId: Long, personId: Long) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
     val phone = LocalFormFactor.current == FormFactor.PHONE
+    val tv = LocalFormFactor.current == FormFactor.TV
     val person by produceState<TmdbPerson?>(null, personId) { value = graph.meta.person(personId) }
     val inPlaylist by produceState(emptyList<Any>(), person) { person?.let { value = graph.library.findInLibrary(playlistId, it.credits) } }
     val first = remember { FocusRequester() }
-    LaunchedEffect(inPlaylist.isNotEmpty()) { if (inPlaylist.isNotEmpty()) focusSoon(first) }
+    LaunchedEffect(inPlaylist.isNotEmpty(), person == null) { if (inPlaylist.isNotEmpty() || tv) focusSoon(first) }
     val p = person
     Column(Modifier.fillMaxSize().padding(Tokens.SafeMargin).testTag("person_screen"), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         if (p == null) {
             Text(t("Loading…"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+            // TV: nothing else here can take the focus; without a button the remote is dead if this never loads.
+            if (tv) ActionButton(t("Back"), { nav.back() }, Modifier.focusRequester(first), tag = "person_back")
             return@Column
         }
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -68,6 +72,8 @@ fun PersonScreen(playlistId: Long, personId: Long) {
         Text(t("In your playlist"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
         if (inPlaylist.isEmpty()) {
             Text(t("None of their films or series are in this playlist."), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+            // TV: no posters, so this is the only thing the remote can land on.
+            if (tv) ActionButton(t("Back"), { nav.back() }, Modifier.focusRequester(first), tag = "person_back")
         }
         LazyRow(Modifier.roomForFocus(), contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             itemsIndexed(inPlaylist) { i, item ->

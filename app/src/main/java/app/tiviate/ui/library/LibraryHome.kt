@@ -107,6 +107,8 @@ import kotlinx.coroutines.launch
 /** The Movies or the Series tab, kept between visits; the phone's Movies and Series buttons pick it. */
 object LibraryTab {
     var series by mutableStateOf(false)
+    /** TV player-menu Movies/Series/My list buttons: which tab the next visit opens on. */
+    var savedChoiceRequest by mutableStateOf<Boolean?>(null)
 }
 
 /**
@@ -128,7 +130,8 @@ fun LibraryScreen() {
     // My list's own tab: its titles and Continue watching only, nothing asked of the provider; Movies and Series show all.
     // Each visit opens on it when My list has titles (back from a title, the tab stays as it was).
     val listed by remember(pid) { graph.library.marks(pid, LibraryRepository.MY_LIST) }.collectAsStateWithLifecycle(null)
-    var savedChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var savedChoice by rememberSaveable { mutableStateOf(LibraryTab.savedChoiceRequest) }
+    LaunchedEffect(Unit) { LibraryTab.savedChoiceRequest = null }
     LaunchedEffect(listed != null) { if (savedChoice == null && listed != null) savedChoice = listed!!.isNotEmpty() }
     val hasList = !phone && listed?.isNotEmpty() == true
     val savedTab = hasList && savedChoice == true
@@ -234,7 +237,7 @@ private fun ResumeMenu(card: Resume, onRemove: () -> Unit, onClose: () -> Unit) 
     }
 }
 
-/** The groups of the Movies or the Series tab, from the left edge (TV); OK opens one. */
+/** The groups of the Movies or the Series tab, at the right edge (TV); OK opens one. */
 @Composable
 private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
     val graph = LocalGraph.current
@@ -257,9 +260,12 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
             }
         }
     }
+    var expanded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    // Collapsing the groups with Left hands the focus back to the Movies & Series entry it came from.
+    val libraryFocus = remember { FocusRequester() }
     Box(Modifier.fillMaxSize().background(Tokens.Scrim)) {
-        Row(Modifier.fillMaxHeight()) {
-        // The menu beside the groups, as in the TV guide: TV, Search and Settings are one Left away (a viewer's email).
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.End) {
+        // TV accordion: one main-menu column at the far right; Movies & Series expands its groups below it.
         app.tiviate.ui.guide.NavRail(
             onSearch = { go(Screen.Search) },
             onTv = {
@@ -269,51 +275,58 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
                 if (nav.current != Screen.Guide) nav.push(Screen.Guide)
             },
             onSettings = { go(Screen.Settings) },
-            onLibrary = onClose,
+            onLibrary = { expanded = !expanded },
             onRecordings = { go(Screen.Recordings) },
             onSports = if (settings.showSports && (hasGuide || settings.sportsScores)) ({ go(Screen.Sports) }) else null,
             onRadar = if (settings.showRadar && hasGuide) ({ go(Screen.Radar) }) else null,
             onAssistant = { go(Screen.Assistant) },
             profileName = if (settings.profiles) profiles.firstOrNull { it.id == settings.activeProfileId }?.name ?: t("Profiles") else null,
-            onProfile = { graph.askProfile.value = true },
-            here = app.tiviate.ui.guide.RailItem.LIBRARY, focusFirst = null,
-            onRight = { runCatching { first.requestFocus() } },
-            order = settings.menuEntries, hidden = settings.hiddenMenuEntries,
-        )
-        Column(
-            Modifier.fillMaxHeight().width(360.dp).background(Tokens.Surface)
-                .padding(horizontal = 16.dp, vertical = Tokens.SafeMargin)
-                // Left goes to the menu; Right (or Back) closes; focus stays in here otherwise.
-                .focusProperties {
-                    onExit = {
-                        when (requestedFocusDirection) {
-                            FocusDirection.Left -> Unit
-                            FocusDirection.Right -> { cancelFocusChange(); onClose() }
-                            else -> cancelFocusChange()
+            // Close first: the picker's focus restore lands on the page, not behind this drawer.
+            onProfile = { onClose(); graph.askProfile.value = true },
+            here = app.tiviate.ui.guide.RailItem.LIBRARY, focusFirst = app.tiviate.ui.guide.RailItem.LIBRARY,
+            onLeft = onClose,
+            libraryFocusRequester = libraryFocus,
+            expandedTag = if (expanded) "rail_library" else null,
+            expandedContent = {
+                Column(
+                    Modifier.fillMaxWidth().height(430.dp)
+                        .padding(horizontal = 4.dp, vertical = 8.dp)
+                        .focusProperties {
+                            onExit = {
+                                when (requestedFocusDirection) {
+                                    // Left collapses the groups and puts the focus back on their entry;
+                                    // collapsing alone left nothing focused. Up/Down leave to the menu
+                                    // entries above/below (cancelling them trapped the remote in here);
+                                    // Right has nowhere to go at the far right.
+                                    FocusDirection.Left -> { cancelFocusChange(); expanded = false; graph.appScope.launch { focusSoon(libraryFocus) } }
+                                    FocusDirection.Right -> cancelFocusChange()
+                                    else -> Unit
+                                }
+                            }
+                        }
+                        .focusGroup()
+                        .testTag("library_drawer"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(if (series) t("Series") else t("Movies"), modifier = Modifier.padding(horizontal = 14.dp), style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = ListFocusRoom) {
+                        item(key = "manage") {
+                            Entry(t("Manage groups"), null, "library_drawer_manage") { onClose(); nav.push(Screen.ManageLibraryGroups(pid, series)) }
+                        }
+                        if (!series) item(key = "recent") {
+                            Entry(t("Recently added"), null, "library_drawer_recent", Modifier.focusRequester(first)) {
+                                onClose(); nav.push(Screen.LibraryAll(series = false, category = null, all = true, newest = true))
+                            }
+                        }
+                        itemsIndexed(categories, key = { _, c -> "c:" + c.name }) { i, c ->
+                            Entry(c.name ?: t("Other"), c.count, "library_drawer_$i", if (series && i == 0) Modifier.focusRequester(first) else Modifier) {
+                                onClose(); nav.push(Screen.LibraryAll(series = series, category = c.name, all = false))
+                            }
                         }
                     }
                 }
-                .focusGroup()
-                .testTag("library_drawer"),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(if (series) t("Series") else t("Movies"), modifier = Modifier.padding(horizontal = 14.dp), style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = ListFocusRoom) {
-                item(key = "manage") {
-                    Entry(t("Manage groups"), null, "library_drawer_manage") { onClose(); nav.push(Screen.ManageLibraryGroups(pid, series)) }
-                }
-                if (!series) item(key = "recent") {
-                    Entry(t("Recently added"), null, "library_drawer_recent", Modifier.focusRequester(first)) {
-                        onClose(); nav.push(Screen.LibraryAll(series = false, category = null, all = true, newest = true))
-                    }
-                }
-                itemsIndexed(categories, key = { _, c -> "c:" + c.name }) { i, c ->
-                    Entry(c.name ?: t("Other"), c.count, "library_drawer_$i", if (series && i == 0) Modifier.focusRequester(first) else Modifier) {
-                        onClose(); nav.push(Screen.LibraryAll(series = series, category = c.name, all = false))
-                    }
-                }
-            }
-        }
+            },
+        )
         }
     }
 }
@@ -437,16 +450,21 @@ private fun HomeRows(
                         onExit = {
                             if (requestedFocusDirection == FocusDirection.Left && leftOpens) { cancelFocusChange(); onLeft?.invoke() }
                             val at = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == focusedRow }?.index
-                            if (requestedFocusDirection == FocusDirection.Up && at != null && at > 0) {
+                            // TV (onLeft set): the retry below may leave the rows when the row above has
+                            // nothing to focus (an empty group, still loading) — cancelling it too made
+                            // Up a dead key under such a row. It lands on the hero/tabs instead.
+                            if (requestedFocusDirection == FocusDirection.Up && at != null && at > 0 && !(onLeft != null && upRetry[0])) {
                                 cancelFocusChange()
                                 // Bring the row above into view, then move Up again: it is now the nearest thing above.
-                                // (A row group that never had the focus refuses requestFocus.) If the row above has
-                                // nothing to focus yet (still loading), the focus stays where it is.
+                                // (A row group that never had the focus refuses requestFocus.)
                                 if (!upRetry[0]) scope.launch {
                                     listState.scrollToItem(at - 1)
                                     // A row coming into view needs a frame or two before it has a size (its titles load).
+                                    // TV: an empty group's row never gets one, so don't wait the whole second for it.
                                     kotlinx.coroutines.withTimeoutOrNull(1_000) {
-                                        while ((listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == at - 1 }?.size ?: 0) <= 0) withFrameNanos { }
+                                        var frames = 0
+                                        while ((listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == at - 1 }?.size ?: 0) <= 0 &&
+                                            (onLeft == null || frames++ < 10)) withFrameNanos { }
                                     }
                                     upRetry[0] = true
                                     focusManager.moveFocus(FocusDirection.Up)

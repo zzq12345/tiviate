@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -92,8 +93,8 @@ fun UpdateDialog(release: Release, onClose: () -> Unit) {
         BottomSheet(onClose, "update_dialog") { Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) { body() } }
         return
     }
-    Box(Modifier.fillMaxSize().background(Tokens.Scrim).testTag("update_dialog"), contentAlignment = Alignment.Center) {
-        Column(Modifier.width(620.dp).background(Tokens.Surface, Tokens.Shape).padding(28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { body() }
+    Box(Modifier.fillMaxSize().background(Tokens.Scrim).testTag("update_dialog"), contentAlignment = Alignment.CenterEnd) {
+        Column(Modifier.width(560.dp).fillMaxHeight().background(Tokens.Surface).padding(28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { body() }
     }
 }
 

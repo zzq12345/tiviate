@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -81,6 +83,12 @@ fun PinDialog(title: String, onPin: (String) -> Boolean, onCancel: () -> Unit) {
 
     // Forgot PIN? (an imd-tv idea): the recovery word set in Settings → Parental control opens the lock and removes the PIN.
     var recovering by remember { mutableStateOf(false) }
+    // The recovery editor replaced the pad; coming back from it left nothing focused on TV.
+    var wasRecovering by remember { mutableStateOf(false) }
+    LaunchedEffect(recovering) {
+        if (!recovering && wasRecovering && Tokens.IsTv) focusSoon(first)
+        wasRecovering = recovering
+    }
     val graph = app.tiviate.ui.LocalGraph.current
     val context = androidx.compose.ui.platform.LocalContext.current
     if (recovering) {
@@ -121,9 +129,9 @@ fun PinDialog(title: String, onPin: (String) -> Boolean, onCancel: () -> Unit) {
                     else -> false
                 }
             },
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.CenterEnd,
     ) {
-        Column(Modifier.background(Tokens.Surface, Tokens.Shape).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) { pad() }
+        Column(Modifier.width(440.dp).fillMaxHeight().background(Tokens.Surface).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { pad() }
     }
 }
 

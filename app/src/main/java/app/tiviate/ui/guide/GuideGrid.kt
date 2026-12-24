@@ -60,7 +60,7 @@ import app.tiviate.ui.t
 import app.tiviate.ui.tf
 import app.tiviate.ui.components.minutesLeft
 
-val GUIDE_ROW_HEIGHT = 58.dp
+val GUIDE_ROW_HEIGHT = if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") 64.dp else 58.dp
 
 /**
  * A row height that fills [available] with whole rows (discussion #78: 4½ rows showed, the last one cut): one row more
@@ -95,13 +95,16 @@ fun GuideTextSize(s: app.tiviate.data.AppSettings, content: @Composable () -> Un
 
 /** Time ruler over the programme columns: one label per slot. */
 @Composable
-fun GuideHeader(viewStartMs: Long, windowMs: Long, slotMs: Long, stripWidth: Dp, dayLabel: String, channelWidth: Dp = GUIDE_CHANNEL_WIDTH, slide: (() -> Float)? = null, nowMs: Long? = null) {
+fun GuideHeader(viewStartMs: Long, windowMs: Long, slotMs: Long, stripWidth: Dp, dayLabel: String, channelWidth: Dp = GUIDE_CHANNEL_WIDTH, slide: (() -> Float)? = null, nowMs: Long? = null, multiColumn: Boolean = false) {
     // The time now in a bubble over the now line.
-    val nowX = nowMs?.takeIf { it >= viewStartMs && it < viewStartMs + windowMs }?.let { stripWidth * ((it - viewStartMs).toFloat() / windowMs) }
+    // TV beside the preview shows one programme per channel: no ruler. The multi-column TV guide
+    // (no preview) is a time grid like the phone's: slot labels and the now bubble.
+    val timeGrid = !Tokens.IsTv || multiColumn
+    val nowX = if (!timeGrid) 0.dp else nowMs?.takeIf { it >= viewStartMs && it < viewStartMs + windowMs }?.let { stripWidth * ((it - viewStartMs).toFloat() / windowMs) }
     // A dragged guide stops anywhere (20:02: the phone, or a TV with a touch screen or air mouse): the labels stay on the
     // half hours; one partly scrolled away is left out.
     val first = viewStartMs + Math.floorMod(-(viewStartMs + java.util.TimeZone.getDefault().getOffset(viewStartMs)), slotMs)
-    val slots = generateSequence(first) { it + slotMs }.takeWhile { it < viewStartMs + windowMs }.toList()
+    val slots = if (!timeGrid) emptyList() else generateSequence(first) { it + slotMs }.takeWhile { it < viewStartMs + windowMs }.toList()
     Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(dayLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(channelWidth).padding(start = if (channelWidth < 120.dp) 6.dp else 16.dp), style = TextStyle(color = Tokens.Cyan, fontSize = if (channelWidth < 120.dp) Tokens.CaptionSize else Tokens.BodySize, fontWeight = FontWeight.SemiBold))
         Layout(
@@ -179,14 +182,35 @@ fun GuideRow(
     guideLoaded: Boolean = true,
     /** Phones: short shows stay plain tiles and the line under a title says one thing ([ProgrammeBlock]). */
     compact: Boolean = false,
+    /** TV multi-column guide tab: time-scaled programme columns instead of one programme beside the preview. */
+    multiColumn: Boolean = false,
 ) {
+    val tv = Tokens.IsTv
     Row(
         Modifier.fillMaxWidth().height(rowHeight).padding(vertical = 2.dp)
-            // The selected row: one big yellow frame around the channel and its programmes (drawn over them).
-            .then(if (focused != null) Modifier.border(3.dp, Tokens.Selector, Tokens.SmallShape).testTag("guide_selected_row") else Modifier),
+            // Phone: one frame around the selected row. TV: the frame is on the channel cell only
+            // (see ChannelCell), never around the channel and several programmes at once.
+            .then(if (!tv && focused != null) Modifier.border(3.dp, Tokens.Selector, Tokens.SmallShape).testTag("guide_selected_row") else Modifier),
     ) {
         ChannelCell(channel, isPlaying, showNumber, rowFocused = focused != null, width = channelWidth, number = number)
         Box(Modifier.width(stripWidth).fillMaxHeight().clipToBounds().slide(slide)) {
+            if (tv && !multiColumn) {
+                // TV beside the preview: one EPG programme only (the focused one, else the one on air); no preview tiles.
+                if (channel != null && guideLoaded) {
+                    val shown = focused?.programme ?: programmes.firstOrNull { it.startMs <= nowMs && nowMs < it.stopMs }
+                    if (shown == null) {
+                        NoGuideRow(focused != null, hint = true, framed = false)
+                    } else {
+                        val reminded = reminders.isNotEmpty() && app.tiviate.data.Reminders.key(channel.playlistId, channel.stableKey, shown.startMs) in reminders
+                        val recorded = recordings.any { it.playlistId == channel.playlistId && it.stableKey == channel.stableKey && it.title == shown.title && it.startMs < shown.stopMs && it.stopMs > shown.startMs }
+                        val type = app.tiviate.core.catchup.Catchup.effectiveType(channel.catchupType, channel.catchupSource, guessCatchup)
+                        val replay = (type != null || !channel.catchupSource.isNullOrBlank()) &&
+                            app.tiviate.core.catchup.Catchup.available(type, channel.catchupSource, channel.catchupDays, shown.startMs, shown.stopMs, nowMs)
+                        TvProgrammeTile(shown, nowMs, focused = focused != null, replay = replay, reminded = reminded, recorded = recorded)
+                    }
+                }
+                return@Box
+            }
             val viewEnd = viewStartMs + windowMs
             val edge = if (slide == null) 0L else SLIDE_STEP_MS // sliding brings up to a step either side into view
             val type = channel?.let { app.tiviate.core.catchup.Catchup.effectiveType(it.catchupType, it.catchupSource, guessCatchup) }
@@ -249,9 +273,53 @@ fun GuideRow(
     }
 }
 
+/** TV guide: the single EPG programme beside a channel, full width (no time-scaled preview tiles, no frame of its own). */
+@Composable
+private fun TvProgrammeTile(p: ProgrammeEntity, nowMs: Long, focused: Boolean, replay: Boolean, reminded: Boolean, recorded: Boolean) {
+    val live = p.startMs <= nowMs && nowMs < p.stopMs
+    val past = p.stopMs <= nowMs
+    Box(
+        Modifier.fillMaxSize().padding(end = 3.dp).clip(Tokens.SmallShape)
+            .background(if (focused) FOCUSED.compositeOver(Tokens.Background) else if (live) Color(0xFF283644) else Tokens.Surface)
+            .then(if (focused) Modifier.testTag("guide_focused") else Modifier)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (recorded) {
+                    androidx.tv.material3.Icon(
+                        androidx.compose.material.icons.Icons.Rounded.FiberManualRecord, contentDescription = t("Recording scheduled"),
+                        tint = Tokens.Danger, modifier = Modifier.padding(end = 6.dp).size(12.dp).testTag("programme_recording"),
+                    )
+                }
+                if (replay || reminded) {
+                    androidx.tv.material3.Icon(
+                        if (replay) androidx.compose.material.icons.Icons.Rounded.History else androidx.compose.material.icons.Icons.Rounded.Notifications,
+                        contentDescription = if (replay) t("Catch-up") else t("Reminder set"),
+                        tint = Tokens.Cyan, modifier = Modifier.padding(end = 6.dp).size(14.dp),
+                    )
+                }
+                Text(
+                    p.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = if (past && !focused) Tokens.TextSecondary else Tokens.Text, fontSize = TITLE_SIZE, fontWeight = if (focused || live) FontWeight.SemiBold else FontWeight.Normal),
+                )
+            }
+            Text(
+                when {
+                    live -> timeLeft(minutesLeft(p.stopMs, nowMs)) + " · " + tf("ends %s", formatTime(p.stopMs))
+                    else -> formatTime(p.startMs) + " – " + formatTime(p.stopMs)
+                },
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = if (live) Tokens.Cyan else Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium),
+            )
+        }
+    }
+}
+
 /** The strip of a channel with no guide: one quiet dashed row; on the selected row it takes the focus look. */
 @Composable
-private fun NoGuideRow(focused: Boolean, hint: Boolean) {
+private fun NoGuideRow(focused: Boolean, hint: Boolean, framed: Boolean = true) {
     val outline = Tokens.Outline
     Box(
         Modifier
@@ -259,7 +327,8 @@ private fun NoGuideRow(focused: Boolean, hint: Boolean) {
             .padding(end = 3.dp)
             .clip(Tokens.SmallShape)
             .then(
-                if (focused) Modifier.background(FOCUSED.compositeOver(Tokens.Background)).border(1.5.dp, Tokens.Selector, Tokens.SmallShape).testTag("guide_focused")
+                if (focused && framed) Modifier.background(FOCUSED.compositeOver(Tokens.Background)).border(1.5.dp, Tokens.Selector, Tokens.SmallShape).testTag("guide_focused")
+                else if (focused) Modifier.background(FOCUSED.compositeOver(Tokens.Background)).testTag("guide_focused")
                 else Modifier.background(Tokens.Background).drawBehind { dashedOutline(outline) },
             )
             .padding(horizontal = 14.dp),
@@ -364,6 +433,8 @@ private fun ChannelCell(channel: ChannelEntity?, isPlaying: Boolean, showNumber:
             .padding(end = 4.dp)
             .clip(Tokens.SmallShape)
             .background(if (rowFocused) Tokens.Raised else Tokens.Surface)
+            // TV: the selection frame is around this channel alone.
+            .then(if (Tokens.IsTv && rowFocused) Modifier.border(3.dp, Tokens.Selector, Tokens.SmallShape).testTag("guide_selected_row") else Modifier)
             // The playing channel: a green edge on the left.
             .then(if (isPlaying) Modifier.drawBehind { drawRect(Tokens.Live, size = size.copy(width = 3.dp.toPx())) } else Modifier)
             .padding(horizontal = if (logoOnly) 6.dp else 10.dp),
@@ -379,7 +450,8 @@ private fun ChannelCell(channel: ChannelEntity?, isPlaying: Boolean, showNumber:
             return@Row
         }
         if (showNumber) Text("${number ?: channel.number}", modifier = Modifier.width(34.dp), style = TextStyle(color = if (isPlaying) Tokens.Live else Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
-        ChannelLogo(channel, 40.dp)
+        // TV: no channel abbreviation/logo box, just the number and the name.
+        if (!Tokens.IsTv) ChannelLogo(channel, 40.dp)
         Text(
             // "Two-line channel names" in the guide too, where long names were cut (Reddit, Habsforthewin).
             channel.name, modifier = Modifier.weight(1f), maxLines = if (app.tiviate.ui.theme.ThemeState.twoLineNames) 2 else 1, overflow = TextOverflow.Ellipsis,
@@ -451,7 +523,7 @@ private fun ProgrammeBlock(
     val bg = when {
         focused -> FOCUSED.compositeOver(Tokens.Background)
         empty -> Tokens.Background // a gap in the guide: a quiet dashed outline
-        live && highlight == GuideHighlight.ON_AIR -> Color(0xFF0F1A2E)
+        live && highlight == GuideHighlight.ON_AIR -> if (Tokens.IsTv) Color(0xFF283644) else Color(0xFF0F1A2E)
         else -> Tokens.Surface
     }
     val played = if (live && !empty && cluster == null) ((nowMs - startMs).toFloat() / (stopMs - startMs).coerceAtLeast(1)).coerceIn(0f, 1f) else 0f
@@ -552,7 +624,8 @@ private fun ProgrammeBlock(
 
 /** Vertical line marking the current time across the programme columns: put it before (under) the rows. */
 @Composable
-fun NowLine(viewStartMs: Long, windowMs: Long, nowMs: Long, stripWidth: Dp, channelWidth: Dp = GUIDE_CHANNEL_WIDTH, slide: (() -> Float)? = null) {
+fun NowLine(viewStartMs: Long, windowMs: Long, nowMs: Long, stripWidth: Dp, channelWidth: Dp = GUIDE_CHANNEL_WIDTH, slide: (() -> Float)? = null, multiColumn: Boolean = false) {
+    if (Tokens.IsTv && !multiColumn) return // one programme per channel beside the preview: no line through it
     if (nowMs < viewStartMs || nowMs >= viewStartMs + windowMs) return
     val x = channelWidth + stripWidth * ((nowMs - viewStartMs).toFloat() / windowMs)
     Box(Modifier.fillMaxSize()) {
@@ -561,7 +634,7 @@ fun NowLine(viewStartMs: Long, windowMs: Long, nowMs: Long, stripWidth: Dp, chan
     }
 }
 
-private val ELAPSED = Color(0xFF16263D)
+private val ELAPSED get() = if (Tokens.IsTv) Color(0xFF334556) else Color(0xFF16263D)
 
 /** The selected programme: a yellow tint under the yellow frame. */
 private val FOCUSED get() = Tokens.Selector.copy(alpha = 0.14f)

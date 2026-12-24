@@ -12,8 +12,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +52,21 @@ fun RecordingsScreen() {
     val recordings by remember { graph.db.recordings().observeAll() }.collectAsStateWithLifecycle(emptyList())
     val first = remember { FocusRequester() }
     LaunchedEffect(recordings.isNotEmpty()) { focusSoon(first) }
+    // TV: Delete/Cancel/Stop removes or replaces the focused button once the list updates, leaving
+    // nothing focused. Remember the list as it was; when it changes, land on the first entry again.
+    var pendingRefocus by remember { mutableStateOf<List<Pair<Long, String>>?>(null) }
+    val signature = recordings.map { it.id to it.status }
+    LaunchedEffect(signature, pendingRefocus) {
+        val before = pendingRefocus ?: return@LaunchedEffect
+        if (signature != before) { pendingRefocus = null; focusSoon(first) }
+    }
+    LaunchedEffect(pendingRefocus) {
+        if (pendingRefocus != null) { kotlinx.coroutines.delay(3_000); pendingRefocus = null }
+    }
+    fun act(block: suspend () -> Unit) {
+        if (Tokens.IsTv) pendingRefocus = signature
+        graph.appScope.launch { block() }
+    }
     // GitHub #191: a delete can take a while on a USB drive; the row says so instead of looking stuck.
     var deleting by remember { mutableStateOf(emptySet<Long>()) }
 
@@ -82,15 +97,15 @@ fun RecordingsScreen() {
                         val firstModifier = if (i == 0) Modifier.focusRequester(first) else Modifier
                         when (r.status) {
                             RecordingStatus.DONE -> ActionButton(t("Play"), { play(r) }, firstModifier, primary = true, tag = "recording_play_$i")
-                            RecordingStatus.RECORDING -> ActionButton(if (r.url != null) t("Stop download") else t("Stop recording"), { graph.appScope.launch { Recordings.stop(context, r.id) } }, firstModifier, tag = "recording_stop_$i")
-                            RecordingStatus.SCHEDULED -> ActionButton(t("Cancel"), { graph.appScope.launch { Recordings.stop(context, r.id) } }, firstModifier, tag = "recording_cancel_$i")
+                            RecordingStatus.RECORDING -> ActionButton(if (r.url != null) t("Stop download") else t("Stop recording"), { act { Recordings.stop(context, r.id) } }, firstModifier, tag = "recording_stop_$i")
+                            RecordingStatus.SCHEDULED -> ActionButton(t("Cancel"), { act { Recordings.stop(context, r.id) } }, firstModifier, tag = "recording_cancel_$i")
                         }
                         if (r.status != RecordingStatus.RECORDING) {
                             val busy = r.id in deleting
                             ActionButton(if (busy) t("Deleting…") else t("Delete"), {
                                 if (!busy) {
                                     deleting = deleting + r.id
-                                    graph.appScope.launch { try { Recordings.delete(context, r.id) } finally { deleting = deleting - r.id } }
+                                    act { try { Recordings.delete(context, r.id) } finally { deleting = deleting - r.id } }
                                 }
                             }, if (r.status == RecordingStatus.DONE || r.status == RecordingStatus.SCHEDULED) Modifier else firstModifier, tag = "recording_delete_$i", danger = true)
                         }

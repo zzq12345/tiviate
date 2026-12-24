@@ -435,7 +435,11 @@ private fun Episodes(p: PlaylistEntity, s: SeriesEntity, episodes: List<XtreamEp
     // The whole season watched at once, or downloaded (now, or tonight at 2:00), one episode after another.
     val allWatched = inSeason.isNotEmpty() && inSeason.all { byKey[LibraryRepository.episodeKey(it.id)]?.finished == true }
     val seasonActions = @Composable {
-        if (!allWatched && inSeason.isNotEmpty()) ActionButton(t("Mark season watched"), { scope.launch { graph.library.markWatched(p, s, inSeason) } }, tag = "series_season_watched", icon = Icons.Rounded.CheckCircle)
+        // TV: marking the season watched used to remove this button under the focus; it stays, saying so.
+        if (inSeason.isNotEmpty() && (!allWatched || tv)) ActionButton(
+            if (allWatched) t("Watched") else t("Mark season watched"),
+            { scope.launch { graph.library.markWatched(p, s, inSeason) } }, tag = "series_season_watched", icon = Icons.Rounded.CheckCircle,
+        )
         if (downloads && p.type != app.tiviate.data.db.PlaylistType.STALKER && inSeason.isNotEmpty()) ActionButton(t("Download season"), { downloadAsk = true }, tag = "series_season_download", icon = Icons.Rounded.Download)
         if (inSeason.size > 30) ActionButton(t("Go to episode"), { asking = true }, tag = "series_goto", icon = Icons.Rounded.Search)
     }
@@ -623,7 +627,7 @@ private fun DetailsLayout(
     val nav = LocalNavigator.current
     val noTmdb by remember { graph.settings.screenSettings.map { it.tmdbKey.isNullOrBlank() } }.collectAsStateWithLifecycle(false)
     BoxWithConstraints(Modifier.fillMaxSize().testTag("library_details")) {
-        val narrow = maxWidth < 600.dp
+        val narrow = app.tiviate.ui.flavorFormFactor == app.tiviate.ui.FormFactor.PHONE
         val firstAction = Modifier.focusRequester(first)
         val heading = @Composable {
             // The group, unless the facts already say it (a group named after the genre).

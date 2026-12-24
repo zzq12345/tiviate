@@ -20,13 +20,31 @@ data class FocusBlock(val startMs: Long, val stopMs: Long, val programme: Progra
 class GuideState(
     nowMs: Long,
     val slotMs: Long = 30 * 60_000L,
-    val windowMs: Long = 2 * 60 * 60_000L,
+    windowMs: Long = 2 * 60 * 60_000L,
     private val tzOffsetMs: Long = TimeZone.getDefault().getOffset(nowMs).toLong(),
     pastMs: Long = 24 * 60 * 60_000L,
     private val futureMs: Long = 7 * 24 * 60 * 60_000L,
 ) {
     private var clockMs = nowMs
     private var pastWindowMs = pastMs
+
+    /** Visible time span: 2 hours beside the preview, 3 hours in the TV multi-column guide. */
+    var windowMs: Long = windowMs
+        private set
+
+    /** Widen/narrow the visible span (guide tab switch), keeping the focused programme in view. */
+    fun setWindowMs(ms: Long) {
+        if (ms <= 0 || ms == windowMs) return
+        windowMs = ms
+        val f = focused
+        viewStartMs = when {
+            followsNow -> clampView(floorToSlot(clockMs))
+            f == null -> clampView(viewStartMs)
+            f.startMs < viewStartMs -> clampView(floorToSlot(f.startMs))
+            f.startMs >= viewStartMs + windowMs -> clampView(floorToSlot(f.startMs) - slotMs)
+            else -> clampView(viewStartMs)
+        }
+    }
 
     /** "Days of past programmes to keep": how far back the guide scrolls. */
     var pastDays: Int

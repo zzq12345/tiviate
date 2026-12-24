@@ -58,6 +58,17 @@ fun formatTime(ms: Long): String {
     return format.format(Date(ms))
 }
 
+/** TV clock honours the 12/24-hour choice; phone keeps the system time format. */
+@Composable
+private fun formatClockTime(ms: Long): String {
+    if (!Tokens.IsTv) return formatTime(ms)
+    val pattern = when (app.tiviate.ui.theme.ThemeState.clockFormat) {
+        app.tiviate.data.ClockFormat.H12 -> "h:mm a"
+        app.tiviate.data.ClockFormat.H24 -> "HH:mm"
+    }
+    return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(Date(ms))
+}
+
 @Composable
 fun Clock(style: TextStyle, modifier: Modifier = Modifier) {
     val now = rememberNow(15_000)
@@ -67,11 +78,17 @@ fun Clock(style: TextStyle, modifier: Modifier = Modifier) {
         app.tiviate.data.ClockSize.LARGE -> 1.3f
     }
     val text = if (app.tiviate.ui.theme.ThemeState.clockShowDate) {
-        java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date(now)) + "  " + formatTime(now)
+        java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date(now)) + "  " + formatClockTime(now)
     } else {
-        formatTime(now)
+        formatClockTime(now)
     }
-    Text(text, style = style.copy(fontSize = style.fontSize * scale), modifier = modifier)
+    // TV only: a solid box behind the time, or none (transparent). Phone keeps its existing look.
+    val clockModifier = if (Tokens.IsTv && app.tiviate.ui.theme.ThemeState.clockBackground == app.tiviate.data.ClockBackground.OPAQUE) {
+        modifier.background(androidx.compose.ui.graphics.Color.Black, Tokens.SmallShape).padding(horizontal = 10.dp, vertical = 4.dp)
+    } else {
+        modifier
+    }
+    Text(text, style = style.copy(fontSize = style.fontSize * scale), modifier = clockModifier)
 }
 
 /** Whole minutes until [stopMs], rounded up ("34 min left"). */

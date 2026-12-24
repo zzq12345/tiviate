@@ -41,7 +41,7 @@ import app.tiviate.ui.t
 import app.tiviate.ui.theme.Tokens
 
 private const val DAY = 86_400_000L
-private val ON_AIR = Color(0xFF0F1A2E)
+private val ON_AIR get() = if (Tokens.IsTv) Color(0xFF283644) else Color(0xFF0F1A2E)
 
 /**
  * [channel]'s programmes, from as far back as its archive (or [pastDays] of guide) reaches to two days ahead.
@@ -148,7 +148,9 @@ internal fun GuideTabs(listView: Boolean, focused: Boolean, onPick: (list: Boole
                 modifier = Modifier
                     .focusProperties { canFocus = false }
                     .clickable { onPick(list) }
+                    .testTag(if (list) "guide_tab_this_channel" else "guide_tab_tv_guide")
                     .background(if (on && focused) Tokens.Selector else if (on) Tokens.Raised else Color.Transparent, Tokens.PillShape)
+                    .then(if (on && focused) Modifier.border(2.dp, Tokens.Selector, Tokens.PillShape) else Modifier)
                     .padding(horizontal = 14.dp, vertical = 4.dp),
                 style = TextStyle(
                     color = if (on && focused) Tokens.Background else if (on) Tokens.Text else Tokens.TextSecondary,

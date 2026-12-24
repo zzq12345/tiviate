@@ -7,9 +7,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,11 +50,11 @@ fun ReminderPrompt(reminder: Reminder, onWatch: () -> Unit, onDismiss: () -> Uni
         return
     }
     Box(
-        Modifier.fillMaxSize().padding(Tokens.SafeMargin).testTag("reminder_prompt")
+        Modifier.fillMaxSize().testTag("reminder_prompt")
             .focusProperties { onExit = { cancelFocusChange() } }.focusGroup(),
-        contentAlignment = Alignment.BottomEnd,
+        contentAlignment = Alignment.CenterEnd,
     ) {
-        Column(Modifier.widthIn(max = 460.dp).background(Tokens.Surface, Tokens.Shape).padding(20.dp)) { ReminderBody(reminder, watch, onWatch, onDismiss, autoSwitch) }
+        Column(Modifier.width(440.dp).fillMaxHeight().background(Tokens.Surface).padding(24.dp), verticalArrangement = Arrangement.Center) { ReminderBody(reminder, watch, onWatch, onDismiss, autoSwitch) }
     }
 }
 
