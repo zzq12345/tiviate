@@ -364,7 +364,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
         if (!inSecond) {
             Panel(
                 t("Settings"),
-                if (expanded == null && pendingPreview == null) 215.dp else 150.dp,
+                if (expanded == null && pendingPreview == null) 185.dp else 120.dp,
                 titleSize = 15.sp,
                 modifier = Modifier.onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) false
@@ -410,7 +410,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
             }
         }
         expanded?.let { open ->
-            Panel(open.label, if ((open == Section.PLAYLISTS || open == Section.GUIDE) && inSecond) 384.dp else 234.dp) {
+            Panel(open.label, if ((open == Section.PLAYLISTS || open == Section.GUIDE) && inSecond) 384.dp else 264.dp) {
                 Box(
                     Modifier.weight(1f).fillMaxWidth().padding(horizontal = 2.dp)
                         .then(if (inSecond) Modifier else Modifier.focusProperties { canFocus = false }),
@@ -537,8 +537,8 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
                     scale = 1f,
                     focusedBorderColor = Color.Transparent,
                 ) {
-                    Row(Modifier.padding(horizontal = if (Tokens.IsTv) 9.dp else 14.dp, vertical = if (Tokens.IsTv) 6.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(s.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) 14.sp else Tokens.BodySize, lineHeight = if (Tokens.IsTv) 17.5.sp else Tokens.BodySize * 1.25f, fontWeight = if (Tokens.IsTv) FontWeight.SemiBold else FontWeight.Normal))
+                    Row(Modifier.padding(horizontal = if (Tokens.IsTv) 7.dp else 14.dp, vertical = if (Tokens.IsTv) 6.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(s.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) 13.sp else Tokens.BodySize, lineHeight = if (Tokens.IsTv) 16.5.sp else Tokens.BodySize * 1.25f, fontWeight = if (Tokens.IsTv) FontWeight.SemiBold else FontWeight.Normal))
                     }
                 }
             }
@@ -1862,7 +1862,7 @@ private fun TvPlaylistsSection(
 
     Row(Modifier.fillMaxSize()) {
         Column(
-            (if (inSecond) Modifier.width(154.dp) else Modifier.weight(1f))
+            (if (inSecond) Modifier.width(124.dp) else Modifier.weight(1f))
                 .fillMaxHeight()
                 .tvCycleFocus(leftExit)
                 .verticalScroll(rememberScrollState())
@@ -2426,7 +2426,7 @@ private fun TvGuideSection(
 
     Row(Modifier.fillMaxSize()) {
         Column(
-            (if (inSecond) Modifier.width(154.dp) else Modifier.weight(1f))
+            (if (inSecond) Modifier.width(124.dp) else Modifier.weight(1f))
                 .fillMaxHeight()
                 .tvCycleFocus(leftExit)
                 .verticalScroll(rememberScrollState())
