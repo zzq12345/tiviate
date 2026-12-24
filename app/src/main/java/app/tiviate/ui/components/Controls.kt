@@ -124,6 +124,12 @@ fun TvTextField(
     }
     val finish = { leave(FocusDirection.Down); Unit }
     LaunchedEffect(editing) { if (editing) runCatching { input.requestFocus() } }
+    // While editing, Left moves the cursor; the settings panel must not take it as "back a level".
+    val leftGuard = LocalSettingsLeftGuard.current
+    androidx.compose.runtime.DisposableEffect(editing, leftGuard) {
+        if (editing) leftGuard?.let { it.value++ }
+        onDispose { if (editing) leftGuard?.let { it.value-- } }
+    }
 
     val field = @Composable { fieldModifier: Modifier ->
             BasicTextField(
@@ -306,6 +312,13 @@ fun InfoChip(icon: ImageVector, text: String, tint: Color = Tokens.TextSecondary
  * and Left inside a field only moves its cursor). Null elsewhere, and inside dialogs: Left searches as usual.
  */
 val LocalRowLeft = androidx.compose.runtime.compositionLocalOf<FocusRequester?> { null }
+
+/**
+ * TV settings: how many things on screen currently keep Left for themselves (an entered folded
+ * group, a text field being edited). While it is above zero, the section panel does not take
+ * Left as "back to the first level"; the inner level handles it instead.
+ */
+val LocalSettingsLeftGuard = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<Int>?> { null }
 
 /** [LocalRowLeft] as this row's Left, when there is one. */
 fun Modifier.leftTo(row: FocusRequester?): Modifier =
