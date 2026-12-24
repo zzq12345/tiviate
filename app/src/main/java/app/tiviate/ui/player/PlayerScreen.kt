@@ -677,7 +677,10 @@ fun PlayerScreen() {
         val preview = settings.listPreview && overlay is Overlay.Panel
         val videoModifier = if (preview && Tokens.IsTv) {
             val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
-            val right = TvChannelPanelLayout.widths(screenWidth, settings.programmesBesideList).right
+            // Same groups-visible state as the panel, so the video fills the preview column
+            // ChannelPanel reserved for it (it widens when the groups hide).
+            val groupsVisible = (overlay as? Overlay.Panel)?.categoriesFocused ?: true
+            val right = TvChannelPanelLayout.widths(screenWidth, settings.programmesBesideList, groupsVisible).right
             Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 16.dp)
                 .width((right - 32.dp).coerceAtLeast(208.dp)).aspectRatio(16f / 9f)
         } else if (preview) {
