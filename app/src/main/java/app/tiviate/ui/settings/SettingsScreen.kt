@@ -486,12 +486,14 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     }
 
     @Composable
-    fun Panel(title: String, width: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, titleSize: androidx.compose.ui.unit.TextUnit = 14.sp, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    fun Panel(title: String, width: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, titleSize: androidx.compose.ui.unit.TextUnit = 14.sp, showTitle: Boolean = true, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
         Column(
             modifier.width(width).fillMaxHeight().padding(start = 3.dp, top = 6.dp, end = 6.dp, bottom = 6.dp)
                 .background(Color(0xFF24262B), RoundedCornerShape(12.dp)).padding(vertical = 4.dp),
             content = {
-                Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
+                // The second-level panel shows no title: the first level on the left already
+                // names the section, and the space goes to the list.
+                if (showTitle) Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
                     Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = titleSize, fontWeight = FontWeight.Bold))
                 }
                 content()
@@ -580,7 +582,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
             }
         }
         expanded?.let { open ->
-            Panel(open.label, secondWidth, titleSize = 15.5.sp) {
+            Panel(open.label, secondWidth, titleSize = 15.5.sp, showTitle = false) {
                 Box(
                     Modifier.weight(1f).fillMaxWidth().padding(horizontal = 2.dp)
                         .then(if (inSecond) Modifier else Modifier.focusProperties { canFocus = false }),
@@ -1465,7 +1467,8 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 5.dp, vertical = 4.dp),
                 ) {
-                    Heading(entry.title)
+                    // No title on top: the same-level list on the left already names this
+                    // group; the space goes to its rows.
                     entry.content()
                 }
             }
@@ -2221,11 +2224,9 @@ private fun TvPlaylistsSection(
                     ) {
                         when {
                             shownKey == "add" -> {
-                                Heading(t("Add another playlist"))
                                 AddPlaylistTypeRows(Modifier.focusRequester(submenuFirst))
                             }
                             shownKey == "options" -> {
-                                Heading(t("Options"))
                                 PlaylistOptionRows(
                                     playlists, settings,
                                     firstAction = Modifier.focusRequester(submenuFirst),
@@ -2797,12 +2798,10 @@ private fun TvGuideSection(
                     ) {
                         when {
                             shownKey == "add" -> {
-                                Heading(t("Add a guide link"))
                                 Caption(t("The guide from your playlist is added automatically. Add more XMLTV links (plain, .gz or .xz) to fill gaps."))
                                 AddGuideLinkRows(url, onUrl, Modifier.focusRequester(submenuFirst))
                             }
                             shownKey == "update" -> {
-                                Heading(t("Update guide now"))
                                 UpdateGuideRows(
                                     settings, url, onUrl, unguided, onUnguided,
                                     firstAction = Modifier.focusRequester(submenuFirst),
@@ -2810,13 +2809,11 @@ private fun TvGuideSection(
                                 )
                             }
                             shownKey == "options" -> {
-                                Heading(t("Updates"))
                                 GuideOptionRows(settings, Modifier.focusRequester(submenuFirst))
                             }
                             else -> {
                                 val source = sources.firstOrNull { "source:${it.id}" == shownKey }
                                 if (source != null) {
-                                    Heading(t("TV guide sources"))
                                     androidx.compose.runtime.key(source.id) {
                                         EpgSourceRows(
                                             source, settings, manualSources,

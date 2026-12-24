@@ -433,11 +433,13 @@ fun ChannelPanel(
         Column(
             modifier
                 .background(panelBackground())
-                .padding(top = 24.dp, start = 16.dp, end = 12.dp)
+                .padding(top = if (Tokens.IsTv) 12.dp else 24.dp, start = 16.dp, end = 12.dp)
                 .testTag("channel_panel"),
         ) {
-            // GitHub #79: a car screen gets this layout without a remote; tapping the group's name opens the groups, as Left does.
-            Row(
+            // TV: no group-name title on top of the channel list — the groups column on the
+            // left already shows it (owner screenshot: "中文新聞 109" twice). The space goes
+            // to the list. Phones/car screens keep it: tapping it opens the groups (GitHub #79).
+            if (!Tokens.IsTv) Row(
                 Modifier.padding(start = 4.dp, bottom = 10.dp).testTag("channel_panel_title")
                     .pointerInput(onOpenRail) { detectTapGestures { onOpenRail() } },
                 verticalAlignment = Alignment.CenterVertically,

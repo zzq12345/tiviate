@@ -785,7 +785,12 @@ private fun GuideScreenBody() {
                     }
                     return@Column
                 }
-                val headerLabel = remember(viewStart, category, app.tiviate.ui.I18n.current) { dayLabel(viewStart, System.currentTimeMillis()) + "  ·  " + categoryLabel(category) }
+                // TV: the groups column on the left already names the group, so the grid
+                // header keeps only the day (no repeated first-level name on top).
+                val headerLabel = remember(viewStart, category, tvLayout, app.tiviate.ui.I18n.current) {
+                    if (tvLayout) dayLabel(viewStart, System.currentTimeMillis())
+                    else dayLabel(viewStart, System.currentTimeMillis()) + "  ·  " + categoryLabel(category)
+                }
                 GuideHeader(viewStart, state.windowMs, state.slotMs, stripWidth, headerLabel, channelWidth = channelWidth, nowMs = now, multiColumn = tvLayout && !listView)
                 // Touch screens (a tablet held sideways) and pointers (an air mouse on a TV box, TOX3 report #70; TVs once
                 // ignored them): drag sideways through time, up and down through channels; a click picks, a second plays.
