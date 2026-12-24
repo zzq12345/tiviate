@@ -97,10 +97,10 @@ fun AppRoot() {
             if (settings.startFullscreen) (context as? android.app.Activity)?.let { app.tiviate.ui.phone.Rotation.fullscreen(it, on = true) }
         }
         if (Tokens.IsTv) {
-            // TV: programme sources and the EPG update automatically on every start
-            // (Settings → Playlists → Updates, on by default), in the background after
-            // a few seconds so the first channel is never held up by the download.
-            if (settings.updateOnStart) SyncScheduler.syncNow(
+            // TV: programme sources and the EPG each update automatically on every
+            // start under their own switch (Playlists / EPG settings, on by default),
+            // in the background after a few seconds so the first channel is never held up.
+            if (settings.sourceUpdateOnStart || settings.epgUpdateOnStart) SyncScheduler.syncNow(
                 context, atStart = true,
                 delaySec = if (playlists.any { it.lastSyncAt == null }) 0 else SyncScheduler.TV_START_DELAY_SEC,
                 forceStart = true,

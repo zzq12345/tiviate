@@ -216,11 +216,11 @@ class TiviateActivity : ComponentActivity() {
         // Back from the TV's sleep or home screen: an old guide updates as it does when Tiviate starts (Reddit, n8th8n:
         // sync ran on wake, the guide check only at the first start). The first start is AppRoot's.
         if (wasHidden) lifecycleScope.launch {
-            // TV: coming back counts as a start — sources and EPG update again
-            // (unless the start-update switch is off). Phone keeps its schedule.
+            // TV: coming back counts as a start — sources and EPG update again,
+            // each under its own switch. Phone keeps its schedule.
             val s = graph.settings.settings.first()
             if (BuildConfig.FORM_FACTOR == "tv") {
-                if (s.updateOnStart) SyncScheduler.syncNow(this@TiviateActivity, atStart = true, delaySec = SyncScheduler.TV_START_DELAY_SEC, forceStart = true)
+                if (s.sourceUpdateOnStart || s.epgUpdateOnStart) SyncScheduler.syncNow(this@TiviateActivity, atStart = true, delaySec = SyncScheduler.TV_START_DELAY_SEC, forceStart = true)
             } else {
                 if (graph.playlists.needsStartSync(s.playlistUpdate, s.updateOnStart)) SyncScheduler.syncNow(this@TiviateActivity, atStart = true, delaySec = 45)
             }

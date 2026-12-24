@@ -353,15 +353,31 @@ class PlaylistRepository(
      * under [mode], then the guide. At start the guide only updates when [guideOnStart] is on and it
      * is over an hour old, or when a playlist was just reloaded.
      */
-    suspend fun scheduledUpdate(mode: PlaylistUpdate, atStart: Boolean, guideOnStart: Boolean, forceStart: Boolean = false) {
+    suspend fun scheduledUpdate(
+        mode: PlaylistUpdate,
+        atStart: Boolean,
+        guideOnStart: Boolean,
+        forceStart: Boolean = false,
+        sourcesOnStart: Boolean = true,
+        epgOnStart: Boolean = true,
+    ) {
         val enabled = db.playlists().all().filter { it.enabled }
         val now = clock()
-        // TV start: every programme source updates, whatever schedule was picked.
-        val due = if (forceStart && atStart) enabled else enabled.filter { SyncScheduler.playlistDue(mode, it.lastSyncAt, now, atStart, appUpdatedAt()) }
+        val startUpdate = forceStart && atStart
+        // TV start: every programme source updates, whatever schedule was picked,
+        // unless its own start switch is off (the EPG switch is separate).
+        val due = when {
+            startUpdate && sourcesOnStart -> enabled
+            startUpdate -> emptyList()
+            else -> enabled.filter { SyncScheduler.playlistDue(mode, it.lastSyncAt, now, atStart, appUpdatedAt()) }
+        }
         // Only playlists that did reload bring the guide along: one whose server is gone stays due, and its failed reload
         // made every start and every return from the home screen download all the guides again (Fire TV reports 280–295).
-        val startUpdate = forceStart && atStart
-        if (startUpdate) EventLog.note("Update", "Start update: ${due.size} programme source(s), then the EPG (background)")
+        if (startUpdate) EventLog.note(
+            "Update",
+            "Start update: ${if (sourcesOnStart) "${due.size} programme source(s)" else "programme sources off"}" +
+                ", EPG ${if (epgOnStart) "on" else "off"} (background)",
+        )
         // One source failing never stops the others, the EPG, or playback: failures are
         // noted in the event log and the old channels/guide stay in place.
         val reloaded = syncLock.withLock {
@@ -371,8 +387,9 @@ class PlaylistRepository(
                     .isSuccess
             }
         }
-        // TV start: the EPG updates too, even if no playlist reloaded or it was updated recently.
-        if ((forceStart && atStart) || !atStart || reloaded.isNotEmpty() || SyncScheduler.shouldSyncOnStart(guideOnStart, oldestGuideUpdate(enabled), now)) {
+        // TV start: the EPG updates too, even if no playlist reloaded or it was updated
+        // recently — unless its own start switch is off.
+        if ((startUpdate && epgOnStart) || (!startUpdate && (!atStart || reloaded.isNotEmpty() || SyncScheduler.shouldSyncOnStart(guideOnStart, oldestGuideUpdate(enabled), now)))) {
             guideLock.withLock {
                 runCatching { epgSyncer.syncPlaylists(enabled.map { it.id }) } // shared guide links download once
                     .onFailure { if (startUpdate) EventLog.note("Update", "EPG update failed: ${it.message ?: it.javaClass.simpleName}") }

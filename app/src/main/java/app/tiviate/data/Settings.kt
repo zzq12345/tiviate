@@ -277,6 +277,10 @@ data class AppSettings(
     val autoStartOnBoot: Boolean = false,
     val epgPastDays: Int = 1,
     val updateOnStart: Boolean = true,
+    /** TV: programme sources update on every start, independently of the EPG switch below. */
+    val sourceUpdateOnStart: Boolean = true,
+    /** TV: the EPG programme guide updates on every start, independently of the source switch above. */
+    val epgUpdateOnStart: Boolean = true,
     val updateIntervalHours: Int = 12,
     /** How many channels the Recent list keeps, and how long a channel must play to be added. */
     val recentCount: Int = 50,
@@ -689,6 +693,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[AUTO_START] = next.autoStartOnBoot
             p[EPG_PAST_DAYS] = next.epgPastDays
             p[UPDATE_ON_START] = next.updateOnStart
+            p[SOURCE_UPDATE_ON_START] = next.sourceUpdateOnStart
+            p[EPG_UPDATE_ON_START] = next.epgUpdateOnStart
             p[UPDATE_INTERVAL] = next.updateIntervalHours
             p[RECENT_COUNT] = next.recentCount
             p[RECENT_DELAY] = next.recentDelaySec
@@ -917,6 +923,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         autoStartOnBoot = p[AUTO_START] ?: false,
         epgPastDays = p[EPG_PAST_DAYS] ?: 1,
         updateOnStart = p[UPDATE_ON_START] ?: true,
+        // Older builds had one combined TV switch: both new switches inherit it until changed separately.
+        sourceUpdateOnStart = p[SOURCE_UPDATE_ON_START] ?: p[UPDATE_ON_START] ?: true,
+        epgUpdateOnStart = p[EPG_UPDATE_ON_START] ?: p[UPDATE_ON_START] ?: true,
         updateIntervalHours = p[UPDATE_INTERVAL] ?: 12,
         recentCount = p[RECENT_COUNT] ?: 50,
         recentDelaySec = p[RECENT_DELAY] ?: 5,
@@ -1156,6 +1165,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val AUTO_START = booleanPreferencesKey("auto_start_on_boot")
         private val EPG_PAST_DAYS = intPreferencesKey("epg_past_days")
         private val UPDATE_ON_START = booleanPreferencesKey("update_on_start")
+        private val SOURCE_UPDATE_ON_START = booleanPreferencesKey("source_update_on_start")
+        private val EPG_UPDATE_ON_START = booleanPreferencesKey("epg_update_on_start")
         private val UPDATE_INTERVAL = intPreferencesKey("update_interval_hours")
         private val RECENT_COUNT = intPreferencesKey("recent_count")
         private val RECENT_DELAY = intPreferencesKey("recent_delay_sec")

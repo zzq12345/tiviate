@@ -1737,10 +1737,10 @@ private fun PlaylistsSection() {
         ToggleRow(t("Number favorites 1, 2, 3…"), settings.numberFavorites, { scope.launch { graph.settings.update { it.copy(numberFavorites = !it.numberFavorites) } } }, tag = "setting_number_favorites", caption = t("In Favorites the list counts from 1, and the number keys pick from it."))
         Heading(t("Updates"))
         if (Tokens.IsTv) ToggleRow(
-            t("Update sources and EPG on start"), settings.updateOnStart,
-            { scope.launch { graph.settings.update { it.copy(updateOnStart = !it.updateOnStart) } } },
-            tag = "setting_update_on_start",
-            caption = t("Every start, all programme sources and the EPG update in the background. Playback is not held up."),
+            t("Update programme sources on start"), settings.sourceUpdateOnStart,
+            { scope.launch { graph.settings.update { it.copy(sourceUpdateOnStart = !it.sourceUpdateOnStart) } } },
+            tag = "setting_source_update_on_start",
+            caption = t("Every start, all programme sources update in the background. Playback is not held up."),
         )
         ValueRow(t("Update playlists"), settings.playlistUpdate.label, "setting_playlist_update") {
             scope.launch { graph.settings.update { it.copy(playlistUpdate = app.tiviate.data.PlaylistUpdate.entries.after(it.playlistUpdate)) } }
@@ -2039,7 +2039,12 @@ private fun GuideSection() {
                 }, tag = "reminder_row_${r.startMs}")
             }
         }
-        ToggleRow(if (Tokens.IsTv) t("Update sources and EPG on start") else t("Update the guide when Tiviate starts"), settings.updateOnStart, { scope.launch { graph.settings.update { it.copy(updateOnStart = !it.updateOnStart) } } }, tag = "setting_update_on_start")
+        if (Tokens.IsTv) ToggleRow(
+            t("Update EPG programme guide on start"), settings.epgUpdateOnStart,
+            { scope.launch { graph.settings.update { it.copy(epgUpdateOnStart = !it.epgUpdateOnStart) } } },
+            tag = "setting_epg_update_on_start",
+            caption = t("Every start, the EPG programme guide updates in the background. Playback is not held up."),
+        ) else ToggleRow(t("Update the guide when Tiviate starts"), settings.updateOnStart, { scope.launch { graph.settings.update { it.copy(updateOnStart = !it.updateOnStart) } } }, tag = "setting_update_on_start")
         ValueRow(t("Update the guide every"), tf("%d hours", settings.updateIntervalHours), "setting_update_interval") {
             // TV also offers every hour / every two hours; the phone keeps 6/12/24.
             val next = (if (Tokens.IsTv) listOf(1, 2, 6, 12, 24) else listOf(6, 12, 24)).after(settings.updateIntervalHours)
