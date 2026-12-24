@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -55,6 +56,10 @@ fun UpdateDialog(release: Release, onClose: () -> Unit) {
     var progress by remember { mutableStateOf<Int?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     val install = remember { FocusRequester() }
+    val later = remember { FocusRequester() }
+    // TV: the two buttons are one row; Up/Down step between them too (and wrap), as Left/Right do.
+    val toLater = if (Tokens.IsTv) Modifier.focusProperties { up = later; down = later } else Modifier
+    val toInstall = if (Tokens.IsTv) Modifier.focusProperties { up = install; down = install } else Modifier
     LaunchedEffect(Unit) { focusSoon(install) }
     val body = @Composable {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -82,18 +87,20 @@ fun UpdateDialog(release: Release, onClose: () -> Unit) {
                             }
                         }.onFailure { progress = null; message = t("Couldn't check for updates") }
                     }
-                }, modifier = Modifier.focusRequester(install), primary = true, tag = "update_install")
+                }, modifier = Modifier.focusRequester(install).then(toLater), primary = true, tag = "update_install")
                 ActionButton(t("Later"), {
                     scope.launch { graph.settings.update { it.copy(skippedUpdate = release.version) } }
                     onClose()
-                }, tag = "update_later")
+                }, modifier = Modifier.focusRequester(later).then(toInstall), tag = "update_later")
             }
     }
     if (usesBottomSheets()) {
         BottomSheet(onClose, "update_dialog") { Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) { body() } }
         return
     }
-    Box(Modifier.fillMaxSize().background(Tokens.Scrim).testTag("update_dialog"), contentAlignment = Alignment.CenterEnd) {
+    // Trapped on TV like the other dialogs: at the buttons' edges the arrows used to escape
+    // to the screen behind, moving an invisible highlight there.
+    Box(Modifier.fillMaxSize().background(Tokens.Scrim).testTag("update_dialog").tvFocusTrap(), contentAlignment = Alignment.CenterEnd) {
         Column(Modifier.width(560.dp).fillMaxHeight().background(Tokens.Surface).padding(28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { body() }
     }
 }

@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -120,9 +121,18 @@ fun AssignGuideDialog(channel: ChannelEntity, onDismiss: (() -> Unit)? = null, o
         onNow = graph.channels.nowNext(choices.map { it.ref }).mapNotNull { (ref, nn) -> nn.now?.title?.let { ref to it } }.toMap()
     }
     LaunchedEffect(Unit) { focusSoon(first) }
+    // A new search replaces the rows: if the focused choice is filtered out, its node goes and
+    // the focus with it, leaving the arrows dead inside the trap. Land back on the search field.
+    var fieldHasFocus by remember { mutableStateOf(false) }
+    var listHasFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(choices) {
+        if (!Tokens.IsTv) return@LaunchedEffect
+        delay(300)
+        if (!fieldHasFocus && !listHasFocus) focusSoon(first)
+    }
     DialogFrame(tf("Guide for %s", channel.name), "assign_guide_dialog", width = 760, onDismiss = onDismiss) {
-        TvTextField(t("Search the guide"), query, { query = it }, Modifier.focusRequester(first), tag = "assign_guide_search")
-        LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = ListFocusRoom) {
+        TvTextField(t("Search the guide"), query, { query = it }, Modifier.focusRequester(first).onFocusChanged { fieldHasFocus = it.hasFocus }, tag = "assign_guide_search")
+        LazyColumn(Modifier.heightIn(max = 420.dp).onFocusChanged { listHasFocus = it.hasFocus }, verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = ListFocusRoom) {
             item(key = "auto") {
                 Row(t("Automatic (match by name)"), channel.epgOverride == null) {
                     scope.launch { graph.channels.assignGuide(channel, null); onDone() }
@@ -154,6 +164,14 @@ fun AddToGroupDialog(playlistId: Long, keys: List<String>, onDismiss: (() -> Uni
     LaunchedEffect(Unit) { focusSoon(first) }
     // The editor replaced this list; cancelling it left nothing focused on TV.
     LaunchedEffect(creating) { if (!creating && Tokens.IsTv) focusSoon(first) }
+    // The groups arrive (or change) under the list: if the focused row goes with them, the
+    // focus goes too and the arrows die inside the trap. Land back on "New group…".
+    var listHasFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(groups) {
+        if (!Tokens.IsTv || creating) return@LaunchedEffect
+        delay(300)
+        if (!listHasFocus) focusSoon(first)
+    }
     if (creating) {
         TextInputDialog(t("New group"), t("Group name"), "", onSave = { name ->
             scope.launch {
@@ -165,7 +183,7 @@ fun AddToGroupDialog(playlistId: Long, keys: List<String>, onDismiss: (() -> Uni
         return
     }
     DialogFrame(t("Add to group"), "add_to_group_dialog", onDismiss = onDismiss) {
-        LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = ListFocusRoom) {
+        LazyColumn(Modifier.heightIn(max = 420.dp).onFocusChanged { listHasFocus = it.hasFocus }, verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = ListFocusRoom) {
             item(key = "new") { Row(t("New group…"), false, Modifier.focusRequester(first)) { creating = true } }
             items(groups, key = { it.id }) { g ->
                 Row(g.name, false) { scope.launch { graph.channels.addToCustomGroup(g.id, keys); onDone(g.name) } }
