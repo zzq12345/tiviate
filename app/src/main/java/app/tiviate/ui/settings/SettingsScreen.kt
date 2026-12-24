@@ -296,12 +296,12 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     }
 
     @Composable
-    fun Panel(title: String, width: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, titleSize: androidx.compose.ui.unit.TextUnit = 22.sp, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    fun Panel(title: String, width: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, titleSize: androidx.compose.ui.unit.TextUnit = 19.sp, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
         Column(
-            modifier.width(width).fillMaxHeight().padding(start = 8.dp, top = 14.dp, end = 14.dp, bottom = 14.dp)
-                .background(Color(0xFF24262B), RoundedCornerShape(24.dp)).padding(vertical = 10.dp),
+            modifier.width(width).fillMaxHeight().padding(start = 6.dp, top = 10.dp, end = 10.dp, bottom = 10.dp)
+                .background(Color(0xFF24262B), RoundedCornerShape(20.dp)).padding(vertical = 8.dp),
             content = {
-                Box(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp)) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
                     Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = titleSize, fontWeight = FontWeight.Bold))
                 }
                 content()
@@ -317,8 +317,8 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
         if (!inSecond) {
             Panel(
                 t("Settings"),
-                if (expanded == null && pendingPreview == null) Tokens.TvPanelWidth else 240.dp,
-                titleSize = 24.sp,
+                if (expanded == null && pendingPreview == null) 320.dp else 210.dp,
+                titleSize = 20.sp,
                 modifier = Modifier.onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) false
                     else when (e.key) {
@@ -359,7 +359,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
             }
         }
         expanded?.let { open ->
-            Panel(open.label, Tokens.TvPanelWidth) {
+            Panel(open.label, 340.dp) {
                 Box(
                     Modifier.weight(1f).fillMaxWidth().padding(horizontal = 4.dp)
                         .then(if (inSecond) Modifier else Modifier.focusProperties { canFocus = false }),
@@ -464,7 +464,7 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
             .tvCycleFocus()
             .verticalScroll(androidx.compose.foundation.rememberScrollState())
             // Inside the scroll: room for the focused row's zoom and ring, which the scroll's clip would cut flat (and for the gesture bar).
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
         Column(Modifier.fillMaxWidth().background(Color(0xFF303239), RoundedCornerShape(18.dp)).padding(vertical = 6.dp)) {
@@ -486,8 +486,8 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
                     scale = 1f,
                     focusedBorderColor = Color.Transparent,
                 ) {
-                    Row(Modifier.padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(s.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) 20.sp else Tokens.BodySize, lineHeight = if (Tokens.IsTv) 25.sp else Tokens.BodySize * 1.25f, fontWeight = if (Tokens.IsTv) FontWeight.SemiBold else FontWeight.Normal))
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(s.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) 18.sp else Tokens.BodySize, lineHeight = if (Tokens.IsTv) 22.5.sp else Tokens.BodySize * 1.25f, fontWeight = if (Tokens.IsTv) FontWeight.SemiBold else FontWeight.Normal))
                     }
                 }
             }
@@ -1147,7 +1147,7 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
 
 @Composable
 internal fun Caption(text: String) {
-    val size = if (!Tokens.IsTv) Tokens.CaptionSize else if (LocalFoldedDepth.current > 0) 12.sp else 13.sp
+    val size = if (!Tokens.IsTv) Tokens.CaptionSize else if (LocalFoldedDepth.current > 0) 11.sp else 12.sp
     Text(text, Modifier.padding(horizontal = 16.dp), style = TextStyle(color = Tokens.TextSecondary, fontSize = size, lineHeight = size * 1.35f))
 }
 
@@ -1155,8 +1155,8 @@ internal fun Caption(text: String) {
 @Composable
 internal fun ValueRow(label: String, value: String, tag: String, caption: String? = null, swatch: androidx.compose.ui.graphics.Color? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val badge = if (Tokens.IsTv) null else app.tiviate.ui.components.LocalRowIcon.current(tag)
-    FocusSurface(onClick = onClick, modifier = modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = 56.dp).layoutId(GroupedRow).testTag(tag), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 20.dp else 16.dp, vertical = if (Tokens.IsTv) 14.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    FocusSurface(onClick = onClick, modifier = modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 48.dp else 56.dp).layoutId(GroupedRow).testTag(tag), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 16.dp else 16.dp, vertical = if (Tokens.IsTv) 10.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (Tokens.IsTv) 10.dp else 14.dp)) {
             badge?.let { app.tiviate.ui.components.RowIcon(it) }
             if (Tokens.IsTv) app.tiviate.ui.components.RowText(label, caption ?: value, Modifier.weight(1f)) else SideOrUnder(Modifier.weight(1f), { app.tiviate.ui.components.RowText(label, caption) }) {
                 Row(
@@ -1202,14 +1202,14 @@ private fun SideOrUnder(modifier: Modifier, text: @Composable () -> Unit, minTex
 internal fun NavRow(label: String, onClick: () -> Unit, tag: String? = null, caption: String? = null, danger: Boolean = false, icon: ImageVector? = null, modifier: Modifier = Modifier) {
     FocusSurface(
         onClick = onClick,
-        modifier = modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        modifier = modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 48.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier),
         shape = Tokens.RowShape,
         scale = if (Tokens.IsTv) 1f else 1.01f,
         container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface,
         focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused,
         focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan,
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 20.dp else 16.dp, vertical = if (Tokens.IsTv) 14.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 16.dp else 16.dp, vertical = if (Tokens.IsTv) 10.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (Tokens.IsTv) 10.dp else 14.dp)) {
             if (!Tokens.IsTv) (icon ?: app.tiviate.ui.components.LocalRowIcon.current(tag))?.let { app.tiviate.ui.components.RowIcon(it, danger) }
             app.tiviate.ui.components.RowText(label, caption, Modifier.weight(1f), color = if (danger) Tokens.Danger else Tokens.Text)
             if (!Tokens.IsTv) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Tokens.TextSecondary, modifier = Modifier.size(22.dp))
@@ -1221,11 +1221,11 @@ internal fun NavRow(label: String, onClick: () -> Unit, tag: String? = null, cap
 @Composable
 private fun StepperRow(label: String, labelTag: String, minus: String, minusTag: String, onMinus: () -> Unit, plus: String, plusTag: String, onPlus: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).layoutId(GroupedRow).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = if (Tokens.IsTv) 48.dp else 56.dp).layoutId(GroupedRow).padding(horizontal = 14.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SideOrUnder(Modifier.weight(1f), { Text(label, Modifier.testTag(labelTag), style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv && LocalFoldedDepth.current > 0) 15.sp else Tokens.BodySize, fontWeight = FontWeight.Medium)) }) {
+        SideOrUnder(Modifier.weight(1f), { Text(label, Modifier.testTag(labelTag), style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) (if (LocalFoldedDepth.current > 0) 13.5.sp else 15.5.sp) else Tokens.BodySize, fontWeight = FontWeight.Medium)) }) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ActionButton(minus, onMinus, Modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current), tag = minusTag)
                 ActionButton(plus, onPlus, tag = plusTag)
@@ -1238,7 +1238,7 @@ private fun StepperRow(label: String, labelTag: String, minus: String, minusTag:
 @Composable
 internal fun InfoRow(label: String, caption: String? = null, color: androidx.compose.ui.graphics.Color = Tokens.Text, trailing: (@Composable () -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).layoutId(GroupedRow).padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = if (Tokens.IsTv) 48.dp else 56.dp).layoutId(GroupedRow).padding(horizontal = 14.dp, vertical = if (Tokens.IsTv) 9.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -1620,7 +1620,7 @@ private fun ParentalSection() {
 }
 
 @Composable
-internal fun Heading(text: String) = Text(text, Modifier.padding(start = if (Tokens.IsTv) 14.dp else 4.dp, top = 14.dp, bottom = 2.dp), style = if (Tokens.IsTv) TextStyle(color = Color(0xFF8AB4F8), fontSize = if (LocalFoldedDepth.current > 0) 13.sp else 15.sp, fontWeight = FontWeight.Medium) else TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
+internal fun Heading(text: String) = Text(text, Modifier.padding(start = if (Tokens.IsTv) 12.dp else 4.dp, top = if (Tokens.IsTv) 10.dp else 14.dp, bottom = 2.dp), style = if (Tokens.IsTv) TextStyle(color = Color(0xFF8AB4F8), fontSize = if (LocalFoldedDepth.current > 0) 12.sp else 13.5.sp, fontWeight = FontWeight.Medium) else TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
 
 @Composable
 private fun PlaylistsSection() {
@@ -1833,7 +1833,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(p.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) 17.sp else 19.sp, fontWeight = FontWeight.Bold))
+                    Text(p.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) 15.5.sp else 19.sp, fontWeight = FontWeight.Bold))
                     if (active) Text(t("Active"), style = TextStyle(color = Tokens.Background, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold), modifier = Modifier.background(Tokens.Cyan, Tokens.PillShape).padding(horizontal = 10.dp, vertical = 2.dp))
                     if (!p.enabled) Text(t("Off"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold), modifier = Modifier.background(Tokens.TextSecondary.copy(alpha = 0.35f), Tokens.PillShape).padding(horizontal = 10.dp, vertical = 2.dp).testTag("playlist_off_$index"))
                 }
@@ -2170,17 +2170,17 @@ private fun PlayerSection() {
                         if (mode == DecoderMode.EXTERNAL) app.tiviate.player.ExternalPlayer.forget(externalDecoderContext)
                         update { it.copy(decoderMode = mode, alwaysExternalPlayer = mode == DecoderMode.EXTERNAL) }
                     },
-                    modifier = Modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = 56.dp)
+                    modifier = Modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = 48.dp)
                         .layoutId(app.tiviate.ui.components.GroupedRow).testTag("setting_decoder_${mode.name.lowercase()}"),
                     shape = Tokens.RowShape, scale = 1f, container = Color.Transparent,
                     focusedContainer = Tokens.PanelFocus, focusedBorderColor = Color.Transparent,
                 ) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
-                            Modifier.size(22.dp).border(2.dp, if (selected) Tokens.Selector else Tokens.TextSecondary, CircleShape),
+                            Modifier.size(19.dp).border(2.dp, if (selected) Tokens.Selector else Tokens.TextSecondary, CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (selected) Box(Modifier.size(11.dp).background(Tokens.Selector, CircleShape))
+                            if (selected) Box(Modifier.size(9.dp).background(Tokens.Selector, CircleShape))
                         }
                         app.tiviate.ui.components.RowText(mode.label, t(when (mode) {
                             DecoderMode.DEFAULT -> "The platform's own decoder order."
@@ -2412,11 +2412,11 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
                     else -> false
                 }
             }
-            .fillMaxWidth().padding(top = 8.dp).heightIn(min = 56.dp).testTag(tag),
+            .fillMaxWidth().padding(top = if (Tokens.IsTv) 6.dp else 8.dp).heightIn(min = if (Tokens.IsTv) 48.dp else 56.dp).testTag(tag),
         container = Color.Transparent, shape = Tokens.RowShape,
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv && depth > 0) 15.sp else 17.sp, lineHeight = if (Tokens.IsTv && depth > 0) 19.sp else 21.sp, fontWeight = FontWeight.Bold))
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 14.dp else 16.dp, vertical = if (Tokens.IsTv) 10.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) (if (depth > 0) 13.5.sp else 15.5.sp) else 17.sp, lineHeight = if (Tokens.IsTv) (if (depth > 0) 17.sp else 19.sp) else 21.sp, fontWeight = FontWeight.Bold))
             Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = Tokens.TextSecondary)
         }
     }

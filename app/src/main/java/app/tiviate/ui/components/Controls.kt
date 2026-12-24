@@ -329,8 +329,8 @@ fun Modifier.tvFocusTrap(onLeftExit: (() -> Unit)? = null): Modifier =
 @Composable
 fun ToggleRow(label: String, checked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, tag: String? = null, caption: String? = null, icon: ImageVector? = null) {
     val badge = if (Tokens.IsTv) null else icon ?: LocalRowIcon.current(tag)
-    FocusSurface(onClick = onToggle, modifier = modifier.leftTo(LocalRowLeft.current).fillMaxWidth().heightIn(min = 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 20.dp else 16.dp, vertical = if (Tokens.IsTv) 14.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    FocusSurface(onClick = onToggle, modifier = modifier.leftTo(LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 48.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (Tokens.IsTv) 10.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (Tokens.IsTv) 10.dp else 14.dp)) {
             badge?.let { RowIcon(it) }
             RowText(label, caption, Modifier.weight(1f))
             Switch(checked, Modifier.semantics { stateDescription = if (checked) t("On") else t("Off") })
@@ -366,8 +366,8 @@ val LocalSettingsMenuLevel = androidx.compose.runtime.compositionLocalOf { 2 }
 @Composable
 fun RowText(label: String, caption: String?, modifier: Modifier = Modifier, color: Color = Tokens.Text) {
     val level = LocalSettingsMenuLevel.current
-    val labelSize = if (!Tokens.IsTv) Tokens.BodySize else when (level) { 1 -> 20.sp; 3 -> 15.sp; else -> 17.sp }
-    val captionSize = if (!Tokens.IsTv) Tokens.CaptionSize else when (level) { 1 -> 15.sp; 3 -> 12.5.sp; else -> 14.sp }
+    val labelSize = if (!Tokens.IsTv) Tokens.BodySize else when (level) { 1 -> 18.sp; 3 -> 13.5.sp; else -> 15.5.sp }
+    val captionSize = if (!Tokens.IsTv) Tokens.CaptionSize else when (level) { 1 -> 13.sp; 3 -> 11.sp; else -> 12.sp }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(label, style = TextStyle(color = color, fontSize = labelSize, lineHeight = labelSize * 1.25f, fontWeight = FontWeight.Medium))
         caption?.let { Text(it, style = TextStyle(color = Tokens.TextSecondary, fontSize = captionSize, lineHeight = captionSize * 1.3f)) }
@@ -377,11 +377,11 @@ fun RowText(label: String, caption: String?, modifier: Modifier = Modifier, colo
 /** A switch in the Material 3 shape: an outlined track and small knob when off; accent track and a knob with a tick when on. */
 @Composable
 fun Switch(checked: Boolean, modifier: Modifier = Modifier) {
-    val knobX by androidx.compose.animation.core.animateDpAsState(if (checked) 24.dp else 6.dp, Tokens.motion(), label = "switch")
-    val knob by androidx.compose.animation.core.animateDpAsState(if (checked) 24.dp else 16.dp, Tokens.motion(), label = "switchKnob")
+    val knobX by androidx.compose.animation.core.animateDpAsState(if (checked) (if (Tokens.IsTv) 20.dp else 24.dp) else (if (Tokens.IsTv) 5.dp else 6.dp), Tokens.motion(), label = "switch")
+    val knob by androidx.compose.animation.core.animateDpAsState(if (checked) (if (Tokens.IsTv) 20.dp else 24.dp) else (if (Tokens.IsTv) 14.dp else 16.dp), Tokens.motion(), label = "switchKnob")
     Box(
         modifier
-            .size(width = 52.dp, height = 32.dp)
+            .size(width = if (Tokens.IsTv) 44.dp else 52.dp, height = if (Tokens.IsTv) 27.dp else 32.dp)
             .background(if (checked) (if (Tokens.IsTv) Tokens.SwitchBlue else Tokens.Cyan) else if (Tokens.IsTv) Color(0xFF546E7A) else Tokens.Raised, Tokens.PillShape)
             .then(if (checked || Tokens.IsTv) Modifier else Modifier.border(2.dp, Tokens.Outline, Tokens.PillShape)),
         contentAlignment = Alignment.CenterStart,
