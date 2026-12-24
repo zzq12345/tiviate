@@ -53,8 +53,8 @@ fun buildImageLoader(context: Context, http: OkHttpClient): ImageLoader {
         // cache leaves RAM for the guide. Phones keep Coil's defaults.
         .apply {
             if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") {
-                fetcherDispatcher(tvImageDispatcher)
-                decoderDispatcher(tvImageDispatcher)
+                fetcherCoroutineContext(tvImageDispatcher)
+                decoderCoroutineContext(tvImageDispatcher)
             }
         }
         .memoryCache {
