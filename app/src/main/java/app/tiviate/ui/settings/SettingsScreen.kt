@@ -2678,7 +2678,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
         ?: epgSources.firstOrNull { it.origin == EpgOrigin.AUTO && it.playlistId == p.id }
     val epgChoiceLabel = when {
         p.epgSourceId == -1L -> t("No EPG")
-        p.epgSourceId != null -> epgSources.firstOrNull { it.id == p.epgSourceId }?.name ?: t("Automatic")
+        p.epgSourceId != null -> epgSources.firstOrNull { it.id == p.epgSourceId }?.let { t("Manual") + " · " + it.name } ?: t("Automatic")
         ownEpg != null -> t("Automatic") + " · " + ownEpg.name
         else -> t("Automatic")
     }
@@ -2712,8 +2712,9 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
                 app.tiviate.ui.player.Choice(t("No EPG"), p.epgSourceId == -1L) { pick(-1L) },
             ) + epgSources.map { source ->
                 app.tiviate.ui.player.Choice(
-                    source.name + if (source.origin == EpgOrigin.AUTO) "  (" + t("from playlist") + ")" else "",
+                    t("Manual") + " · " + source.name + if (source.origin == EpgOrigin.AUTO) "  (" + t("from playlist") + ")" else "",
                     p.epgSourceId == source.id,
+                    detail = source.url,
                 ) { pick(source.id) }
             },
             message = t("The same link is one shared source, downloaded once for every playlist that uses it."),
