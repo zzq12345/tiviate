@@ -557,5 +557,5 @@ private fun guideTimeLabel(minutes: Int): String =
 /** "45 min", "3 h 12 min": a channel's total watch time. */
 internal fun watchTimeLabel(seconds: Int): String {
     val minutes = seconds / 60
-    return if (minutes < 60) "$minutes min" else "${minutes / 60} h" + if (minutes % 60 != 0) " ${minutes % 60} min" else ""
+    return if (minutes < 60) tf("%d min", minutes) else tf("%d h", minutes / 60) + if (minutes % 60 != 0) " " + tf("%d min", minutes % 60) else ""
 }

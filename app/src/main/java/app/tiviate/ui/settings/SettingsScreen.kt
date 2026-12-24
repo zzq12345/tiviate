@@ -193,7 +193,7 @@ private enum class Section(val tag: String, val english: String, val icon: Image
         "Parental control" -> t("Parental controls")
         "Recording" -> t("Recording settings")
         else -> t(english)
-    } else t(english)
+    } else if (english == "Recording") t("Recording settings") else t(english)
 }
 
 /** The TV first level, in screenshot order; everything else is under About → More. */
@@ -1908,10 +1908,10 @@ private fun RemoteSection() {
 
 /** "0 h", "+1 h", "−2 h 30 min". */
 internal fun offsetLabel(minutes: Int): String {
-    if (minutes == 0) return "0 h"
+    if (minutes == 0) return tf("%d h", 0)
     val sign = if (minutes > 0) "+" else "−"
     val m = kotlin.math.abs(minutes)
-    return sign + (m / 60).toString() + " h" + if (m % 60 != 0) " ${m % 60} min" else ""
+    return sign + tf("%d h", m / 60) + if (m % 60 != 0) " " + tf("%d min", m % 60) else ""
 }
 
 @Composable
@@ -2635,12 +2635,12 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             channels?.let { InfoChip(Icons.Rounded.LiveTv, "$it") }
-            p.lastSyncAt?.let { InfoChip(Icons.Rounded.Sync, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it))) }
+            p.lastSyncAt?.let { InfoChip(Icons.Rounded.Sync, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, app.tiviate.ui.I18n.locale).format(Date(it))) }
             account?.let { a ->
                 a.status?.let { InfoChip(Icons.Rounded.VerifiedUser, it, if (it.equals("Active", ignoreCase = true)) Tokens.Cyan else Tokens.Danger) }
                 a.expiresAtMs?.let { exp ->
                     val days = ((exp - System.currentTimeMillis()) / 86_400_000L).coerceAtLeast(0)
-                    InfoChip(Icons.Rounded.Event, tf("Expires %s", DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(exp))) + "  ·  $days d", if (days < 7) Tokens.Danger else Tokens.TextSecondary)
+                    InfoChip(Icons.Rounded.Event, tf("Expires %s", DateFormat.getDateInstance(DateFormat.MEDIUM, app.tiviate.ui.I18n.locale).format(Date(exp))) + "  ·  " + tf("%d days", days), if (days < 7) Tokens.Danger else Tokens.TextSecondary)
                 }
                 a.maxConnections?.let { InfoChip(Icons.Rounded.Devices, "${a.activeConnections ?: 0}/$it") }
             }
@@ -2883,7 +2883,7 @@ private fun TvGuideSection(
                                 source.lastSyncAt?.let {
                                     tf(
                                         "Updated %s",
-                                        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)),
+                                        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, app.tiviate.ui.I18n.locale).format(Date(it)),
                                     )
                                 } ?: t("Not updated yet"),
                             ).joinToString(" · "),
@@ -3008,7 +3008,7 @@ private fun EpgSourceRows(
 ) {
     val graph = LocalGraph.current
     val scope = rememberCoroutineScope()
-    val updated = s.lastSyncAt?.let { tf("Updated %s", DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it))) } ?: t("Not updated yet")
+    val updated = s.lastSyncAt?.let { tf("Updated %s", DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, app.tiviate.ui.I18n.locale).format(Date(it))) } ?: t("Not updated yet")
     ToggleRow(
         s.name + if (s.origin == EpgOrigin.AUTO) "  (from playlist)" else "",
         s.enabled,
@@ -3024,8 +3024,8 @@ private fun EpgSourceRows(
     // A guide in the wrong time zone: move all its programmes by an hour at a time.
     StepperRow(
         tf("Time offset: %s", offsetLabel(s.timeOffsetMin)), "epg_offset_${s.id}",
-        "−1 h", "epg_offset_minus_${s.id}", { scope.launch { graph.channels.setEpgOffset(s.id, s.timeOffsetMin - 60) } },
-        "+1 h", "epg_offset_plus_${s.id}", { scope.launch { graph.channels.setEpgOffset(s.id, s.timeOffsetMin + 60) } },
+        "−" + tf("%d h", 1), "epg_offset_minus_${s.id}", { scope.launch { graph.channels.setEpgOffset(s.id, s.timeOffsetMin - 60) } },
+        "+" + tf("%d h", 1), "epg_offset_plus_${s.id}", { scope.launch { graph.channels.setEpgOffset(s.id, s.timeOffsetMin + 60) } },
     )
     var renaming by remember(s.id) { mutableStateOf(false) }
     var newName by remember(s.id, s.name) { mutableStateOf(s.name) }

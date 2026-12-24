@@ -85,7 +85,7 @@ private fun formatClockTime(ms: Long): String {
         app.tiviate.data.ClockFormat.H12 -> "h:mm a"
         app.tiviate.data.ClockFormat.H24 -> "HH:mm"
     }
-    return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(Date(ms))
+    return java.text.SimpleDateFormat(pattern, app.tiviate.ui.I18n.locale).format(Date(ms))
 }
 
 @Composable
@@ -97,7 +97,7 @@ fun Clock(style: TextStyle, modifier: Modifier = Modifier) {
         app.tiviate.data.ClockSize.LARGE -> 1.3f
     }
     val text = if (app.tiviate.ui.theme.ThemeState.clockShowDate) {
-        java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date(now)) + "  " + formatClockTime(now)
+        java.text.SimpleDateFormat("EEE d MMM", app.tiviate.ui.I18n.locale).format(java.util.Date(now)) + "  " + formatClockTime(now)
     } else {
         formatClockTime(now)
     }
