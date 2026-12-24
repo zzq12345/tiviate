@@ -2990,6 +2990,7 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
     var entered by remember { mutableStateOf(false) }
     var suppressed by remember { mutableStateOf(false) }
     var wasInside by remember { mutableStateOf(false) }
+    var insideFocus by remember { mutableStateOf(false) }
     val open = if (Tokens.IsTv) entered || (preview && !suppressed) else savedOpen.value
     val header = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
@@ -3000,10 +3001,21 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
     fun enter() {
         entered = true
         suppressed = false
-        scope.launch {
-            kotlinx.coroutines.delay(60)
+    }
+    // Entering makes the preview rows focusable, but on a slow TV box they may not be laid
+    // out yet when a single delayed Down runs: focus then skips the whole group to the next
+    // same-level item and its rows look unreachable (nested groups included). Retry the Down
+    // while the header still holds focus and nothing inside has taken it; if focus lands
+    // elsewhere instead, close again rather than leaving an entered group behind.
+    LaunchedEffect(entered) {
+        if (!Tokens.IsTv || !entered) return@LaunchedEffect
+        repeat(6) {
+            kotlinx.coroutines.delay(70)
+            if (!entered || insideFocus) return@LaunchedEffect
+            if (!preview) { entered = false; return@LaunchedEffect }
             focusManager.moveFocus(FocusDirection.Down)
         }
+        if (entered && !insideFocus && !preview) entered = false
     }
     androidx.activity.compose.BackHandler(enabled = Tokens.IsTv && entered && inSecond) {
         entered = false
@@ -3072,6 +3084,7 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
                         } else false
                     }
                     .onFocusChanged {
+                        insideFocus = it.hasFocus
                         if (it.hasFocus) wasInside = true
                         else if (wasInside) { wasInside = false; entered = false }
                     }
@@ -3235,9 +3248,23 @@ private fun AppearanceSection() {
         val seconds = settings.bannerTimeoutMs / 1000
         ValueRow(t("Info bar stays for"), "$seconds s", "setting_banner_timeout") { update { it.copy(bannerTimeoutMs = nextBanner(it.bannerTimeoutMs)) } }
         if (Tokens.IsTv) {
-            Folded(t("Bottom menu"), "setting_bottom_menu_group") {
+            // Bottom menu size and the button hide switches are same-level rows here, not
+            // children of a folded "Bottom menu" header: nested inside that header the hide
+            // switches could not be reached with the remote. The explicit Down/Right and Up
+            // links below keep the pair reachable even where focus search would skip a row;
+            // Left still returns to the Info bar header via the entered group, and OK on the
+            // hide switches opens the visible/hidden button ordering page.
+            val bottomMenuSizeFocus = remember { FocusRequester() }
+            val buttonHideFocus = remember { FocusRequester() }
             // 100% is twice the old compact size; each press steps down to 50% (that old size), then back to 100%.
-            ValueRow(t("Bottom menu size"), "${settings.bottomMenuScalePercent} %", "setting_bottom_menu_scale") {
+            ValueRow(
+                t("Bottom menu size"), "${settings.bottomMenuScalePercent} %", "setting_bottom_menu_scale",
+                modifier = Modifier.focusRequester(bottomMenuSizeFocus).onPreviewKeyEvent { e ->
+                    if (e.type == KeyEventType.KeyDown && (e.key == Key.DirectionDown || e.key == Key.DirectionRight)) {
+                        buttonHideFocus.requestFocus(); true
+                    } else false
+                },
+            ) {
                 update { it.copy(bottomMenuScalePercent = app.tiviate.data.BOTTOM_MENU_SCALE_STEPS.after(it.bottomMenuScalePercent)) }
             }
             val nav = LocalNavigator.current
@@ -3246,6 +3273,11 @@ private fun AppearanceSection() {
                 { nav.push(Screen.OptionCards) },
                 tag = "setting_button_menu_hide",
                 caption = t("Choose which buttons show in the one bottom menu row. Same setting as Remote control → Menu buttons."),
+                modifier = Modifier.focusRequester(buttonHideFocus).onPreviewKeyEvent { e ->
+                    if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp) {
+                        bottomMenuSizeFocus.requestFocus(); true
+                    } else false
+                },
             )
             Folded(t("History / current channel"), "setting_player_history") {
                 ToggleRow(t("Show \"Recent\""), settings.showRecentGroup, { update { it.copy(showRecentGroup = !it.showRecentGroup) } }, tag = "setting_player_show_recent")
@@ -3265,7 +3297,6 @@ private fun AppearanceSection() {
                 "setting_player_panel_timeout",
                 caption = t("The info box and bottom menu close by themselves after this many idle seconds."),
             ) { update { it.copy(panelTimeoutSec = listOf(5, 10, 20, 30, 0).after(it.panelTimeoutSec)) } }
-            }
         }
         // TV: the clock moved into Playback → Player → Info panel; phones keep it here.
         if (!Tokens.IsTv) {
