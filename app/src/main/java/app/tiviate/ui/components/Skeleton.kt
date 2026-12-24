@@ -39,7 +39,8 @@ import app.tiviate.ui.theme.Tokens
  */
 @Composable
 fun SkeletonBlock(modifier: Modifier, shape: Shape = Tokens.PillShape) {
-    val sweep = rememberInfiniteTransition(label = "skeleton").animateFloat(
+    // TV: static placeholder — an infinite shimmer per block keeps a weak GPU redrawing forever.
+    val sweep = if (Tokens.IsTv) null else rememberInfiniteTransition(label = "skeleton").animateFloat(
         0f, 1f, infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Restart), label = "sweep",
     )
     val base = Tokens.Raised
@@ -48,7 +49,7 @@ fun SkeletonBlock(modifier: Modifier, shape: Shape = Tokens.PillShape) {
         modifier.clip(shape).drawBehind {
             drawRect(base)
             val band = size.width.coerceAtLeast(120f) * 0.7f
-            val x = -band + (size.width + 2 * band) * sweep.value
+            val x = -band + (size.width + 2 * band) * (sweep?.value ?: -1f)
             drawRect(Brush.horizontalGradient(listOf(Color.Transparent, light, Color.Transparent), startX = x, endX = x + band))
         },
     )

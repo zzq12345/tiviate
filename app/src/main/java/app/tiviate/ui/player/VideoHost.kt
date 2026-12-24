@@ -93,7 +93,7 @@ fun VideoHost(engine: PlaybackEngine) {
     LaunchedEffect(spec.bounds) {
         val from = box.value
         val moved = from != spec.bounds && from.width > 0f && abs(from.width - spec.bounds.width) > 8f
-        if (moved && ThemeState.animations) box.animateTo(spec.bounds, tween(280, easing = FastOutSlowInEasing)) else box.snapTo(spec.bounds)
+        if (moved && ThemeState.animations && !app.tiviate.ui.theme.Tokens.IsTv) box.animateTo(spec.bounds, tween(280, easing = FastOutSlowInEasing)) else box.snapTo(spec.bounds) // TV: preview/fullscreen switch at once
     }
     val b = box.value
     val target = spec.bounds

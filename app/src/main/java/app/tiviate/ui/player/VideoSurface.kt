@@ -153,7 +153,7 @@ private fun androidx.compose.foundation.layout.BoxScope.TranslatedSubtitle(
         val color = translationColor.argb?.let { androidx.compose.ui.graphics.Color(it) } ?: tvColor ?: androidx.compose.ui.graphics.Color.White
         val style = androidx.compose.ui.text.TextStyle(
             color = color, fontSize = textSp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            shadow = androidx.compose.ui.graphics.Shadow(androidx.compose.ui.graphics.Color.Black, blurRadius = 4f),
+            shadow = if (app.tiviate.ui.theme.Tokens.IsTv) null else androidx.compose.ui.graphics.Shadow(androidx.compose.ui.graphics.Color.Black, blurRadius = 4f), // TV: no text blur shadow
         )
         // Both lines shown: each kept on one line, down to 60 % of the size, so two long lines don't become four (#175).
         val oneLine = original != null && line != null
