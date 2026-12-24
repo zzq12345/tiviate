@@ -811,8 +811,13 @@ private fun GuideScreenBody() {
     }
     if (tvLayout && listView) {
         // This channel: top-right preview box, EPG introduction under it; stays visible behind the left menu.
+        // Preview takes ~44% of the screen width (the picture was too small at a fixed dp width
+        // on wide-density TVs); behind the left menu+groups it takes ~34% so the programme
+        // list (weight 1f) keeps time + title readable. Details below follow the column.
+        val previewWidth = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp *
+            if (side == SideNav.RAIL) 0.34f else 0.44f).dp
         Column(
-            Modifier.width(if (side == SideNav.RAIL) 260.dp else 324.dp).fillMaxHeight().padding(start = 4.dp, end = 16.dp, top = 16.dp, bottom = 16.dp)
+            Modifier.width(previewWidth).fillMaxHeight().padding(start = 4.dp, end = 16.dp, top = 16.dp, bottom = 16.dp)
                 .testTag("guide_preview_column"),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
