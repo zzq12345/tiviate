@@ -298,7 +298,8 @@ class PlaylistRepository(
             if (!existing.enabled) db.epg().updateSource(existing.copy(enabled = true))
             return existing.id
         }
-        val name = clean.substringAfter("://").substringBefore('/').ifBlank { "Guide" }
+        // The host only: a link with a login in it must not put the credentials in the list.
+        val name = clean.substringAfter("://").substringBefore('/').substringAfter('@').ifBlank { "Guide" }
         val priority = (db.epg().observeSources().first().filter { it.origin == EpgOrigin.MANUAL }.maxOfOrNull { it.priority } ?: -1) + 1
         return db.epg().insertSource(EpgSourceEntity(url = clean, name = name, origin = EpgOrigin.MANUAL, priority = priority))
     }
@@ -357,7 +358,9 @@ class PlaylistRepository(
      */
     suspend fun deleteEpgSource(id: Long, loose: Boolean = false, idOnly: Boolean = false) {
         val source = db.epg().source(id) ?: return
-        val affected = db.playlists().all().filter { app.tiviate.data.sync.EpgUrls.uses(it, source) }
+        val affectedIds = db.playlists().all().filter { app.tiviate.data.sync.EpgUrls.uses(it, source) }.map { it.id } +
+            db.channels().playlistsLinkedToSource(id)
+        val affected = affectedIds.distinct().mapNotNull { db.playlists().get(it) }
         db.withTransaction {
             db.epg().deleteProgrammes(id)
             db.epg().deleteChannels(id)
@@ -365,7 +368,9 @@ class PlaylistRepository(
             db.channels().clearEpgRefsOfSource(id)
             db.channels().clearEpgOverridesOfSource(id)
             for (p in db.playlists().all()) {
-                if (p.epgSourceId == id) db.playlists().setEpgChoice(p.id, -1L)
+                // A playlist that had picked this source falls back to automatic (as a
+                // choice pointing at a gone source does), not to no EPG at all.
+                if (p.epgSourceId == id) db.playlists().setEpgChoice(p.id, null)
                 if (p.autoEpgSourceId == id) db.playlists().setAutoEpgSource(p.id, -1L)
             }
         }

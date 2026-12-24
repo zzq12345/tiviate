@@ -17,6 +17,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -31,6 +32,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import app.tiviate.data.tvheadend.TvheadendClient
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.OkHttpClient
 import org.xmlpull.v1.XmlPullParser
 
@@ -52,7 +55,10 @@ object EpgUrls {
         val host = uri.host?.lowercase() ?: return link.lowercase()
         val port = uri.port.takeIf { it > 0 && it != if (scheme == "https") 443 else 80 }
         val path = (uri.rawPath ?: "").trimEnd('/').ifEmpty { "/" }
-        return scheme + "://" + host + (port?.let { ":$it" } ?: "") + path + (uri.rawQuery?.let { "?$it" } ?: "")
+        // The login in the link is part of the guide's identity: the same address with
+        // another account's credentials is another guide, not a shared one.
+        val user = uri.rawUserInfo?.let { "$it@" } ?: ""
+        return scheme + "://" + user + host + (port?.let { ":$it" } ?: "") + path + (uri.rawQuery?.let { "?$it" } ?: "")
     }
 
     /** Does [playlist] use [source] under its EPG choice (automatic / none / one chosen)? */
@@ -148,6 +154,10 @@ class EpgSyncer(
         var ok = 0
         var failed = 0
         val changed = HashSet<Long>()
+        // The same link listed by two sources (one source's several links overlapping
+        // another's) is still one download, shared by both.
+        val shared = SharedDownloads(jobs)
+        try {
         if (jobs.isNotEmpty()) coroutineScope {
             val downloads = Semaphore(DOWNLOAD_THREADS)
             val inFlight = Semaphore(DOWNLOAD_THREADS)
@@ -161,7 +171,7 @@ class EpgSyncer(
                     try {
                         inFlight.acquire()
                         acquired = true
-                        bundle = downloadSource(job, downloads, tracker)
+                        bundle = downloadSource(job, downloads, tracker, shared)
                         ready.send(bundle)
                         handedOff = true
                     } catch (e: CancellationException) {
@@ -211,6 +221,7 @@ class EpgSyncer(
                 }
             }
         }
+        } finally { shared.close() }
         // Incremental: relinking rescans every channel against every guide channel. Only playlists
         // whose guide actually changed (channel list or which channels have programmes) are relinked;
         // a refresh that brought the same guide leaves links and the guide display untouched.
@@ -261,6 +272,7 @@ class EpgSyncer(
             if (duplicates.isNotEmpty()) {
                 val affected = HashSet<Long>()
                 for (dup in duplicates) {
+                    affected += db.channels().playlistsLinkedToSource(dup.id)
                     for (p in db.playlists().all()) {
                         if (p.autoEpgSourceId == dup.id) { db.playlists().setAutoEpgSource(p.id, shared.id); affected += p.id }
                         if (p.epgSourceId == dup.id) { db.playlists().setEpgChoice(p.id, shared.id); affected += p.id }
@@ -306,8 +318,86 @@ class EpgSyncer(
     )
 
     /** A source's guide links downloaded to temp files ([files] aligns with [links]; null = portal link or a failed link). */
-    private class Downloaded(val job: SourceJob, val links: List<String>, val files: List<File?>, val failure: Exception?) {
-        fun deleteFiles() { files.forEach { it?.delete() } }
+    private class Downloaded(
+        val job: SourceJob, val links: List<String>, val files: List<File?>, val failure: Exception?,
+        /** Releases this bundle's claim on shared downloads; the file goes with the last claim. */
+        private val releases: List<() -> Unit> = emptyList(),
+    ) {
+        fun deleteFiles() {
+            if (releases.isEmpty()) files.forEach { it?.delete() } else releases.forEach { it() }
+        }
+    }
+
+    /**
+     * One download per link across every source in a refresh, however many sources list it.
+     * The first source to ask downloads it (under the shared three slots); the others wait for
+     * that file and parse it for their own source. A file is deleted when the last source
+     * listing it has been parsed, so a source still queued keeps its guide.
+     */
+    private class SharedDownloads(jobs: List<SourceJob>) {
+        class Entry(val result: CompletableDeferred<Pair<File?, Exception?>>, val claims: AtomicInteger) {
+            /** The downloaded file, once the fetcher has it. */
+            @Volatile var file: File? = null
+        }
+
+        private val entries = ConcurrentHashMap<String, Entry>()
+
+        init {
+            for (job in jobs) for (link in linksOf(job)) {
+                if (link.startsWith(PORTAL_GUIDE)) continue
+                entries.computeIfAbsent(key(job, link)) { Entry(CompletableDeferred(), AtomicInteger(0)) }
+                    .claims.incrementAndGet()
+            }
+        }
+
+        /** The cache identity: the link, plus who asks (a Tvheadend login or a user agent can change the answer). */
+        fun key(job: SourceJob, link: String): String {
+            val owner = job.owner
+            val who = if (owner?.type == app.tiviate.data.db.PlaylistType.TVHEADEND) {
+                "tvh:${owner.url}:${owner.xtreamUser}:${owner.xtreamPass?.hashCode()}"
+            } else "ua:${owner?.userAgent}"
+            return EpgUrls.key(link) + "\n" + who
+        }
+
+        /** This job's claim on [link]'s download, and whether this job must fetch it itself. */
+        fun claim(job: SourceJob, link: String): Pair<Entry, Boolean> {
+            val entry = entries.getValue(key(job, link))
+            // The first claim to arrive fetches; marking by completing a side flag would race,
+            // so the fetch is claimed by whoever wins this compare-and-set on the claims' sign:
+            // claims were counted positive, the fetcher flips its own claim negative.
+            val fetch = synchronized(entry) {
+                if (entry.claims.get() > 0) { entry.claims.set(-entry.claims.get()); true } else false
+            }
+            return entry to fetch
+        }
+
+        fun release(job: SourceJob, link: String) {
+            val k = key(job, link)
+            val entry = entries[k] ?: return
+            val left = synchronized(entry) {
+                val now = entry.claims.get()
+                val next = if (now < 0) now + 1 else now - 1
+                entry.claims.set(next)
+                next
+            }
+            if (left == 0) {
+                entries.remove(k, entry)
+                entry.file?.delete()
+            }
+        }
+
+        /** Whatever is left (a refresh cancelled before every source ran) goes too. */
+        fun close() {
+            for (entry in entries.values) entry.file?.delete()
+            entries.clear()
+        }
+
+        companion object {
+            /** A source's links, each once: the same link listed twice is read once. */
+            fun linksOf(job: SourceJob): List<String> =
+                job.source.url.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                    .distinctBy { EpgUrls.key(it) }
+        }
     }
 
     private data class ParsedSource(val programmes: Int, val changed: Boolean)
@@ -342,10 +432,12 @@ class EpgSyncer(
      * [downloads] slots (three at a time); a link that fails doesn't stop the source's other links,
      * and one source failing never cancels the others.
      */
-    private suspend fun downloadSource(job: SourceJob, downloads: Semaphore, tracker: DownloadProgress): Downloaded {
-        val source = job.source
-        // A playlist may list several guide links (comma-separated): each is read, one that fails doesn't stop the rest.
-        val links = source.url.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    private suspend fun downloadSource(
+        job: SourceJob, downloads: Semaphore, tracker: DownloadProgress, shared: SharedDownloads,
+    ): Downloaded {
+        // A playlist may list several guide links (comma-separated): each is read once, one that
+        // fails doesn't stop the rest, and a link another source also lists is downloaded once.
+        val links = SharedDownloads.linksOf(job)
         val fractions = DoubleArray(links.size)
         fun report(i: Int, fraction: Double) {
             synchronized(fractions) {
@@ -353,6 +445,7 @@ class EpgSyncer(
                 tracker.set(job.index, if (fractions.isEmpty()) 1.0 else fractions.average())
             }
         }
+        val claims = java.util.Collections.synchronizedList(mutableListOf<String>())
         try {
             val results = coroutineScope {
                 links.mapIndexed { i, link ->
@@ -361,49 +454,72 @@ class EpgSyncer(
                             report(i, 1.0)
                             return@async null to null
                         }
-                        downloads.withPermit {
-                            var file: File? = null
-                            try {
-                                // A Tvheadend server's guide wants its login (Digest by default), answered only to that server
-                                // itself; every other guide link is fetched as it always was.
-                                val fetchHttp = job.owner?.takeIf { it.type == app.tiviate.data.db.PlaylistType.TVHEADEND && !it.url.isNullOrBlank() }
-                                    ?.let { TvheadendClient(guideHttp, it.url!!, it.xtreamUser.orEmpty(), it.xtreamPass.orEmpty()).httpFor(link) }
-                                    ?: guideHttp
-                                file = File.createTempFile("epg-", ".xml")
-                                atBackgroundPriority {
-                                    fetchHttp.getOrThrow(link, job.owner?.userAgent, "Guide").use { response ->
-                                        val size = response.body.contentLength()
-                                        response.body.byteStream().use { input ->
-                                            FileOutputStream(file).use { out ->
-                                                val buffer = ByteArray(64 * 1024)
-                                                var read = 0L
-                                                while (true) {
-                                                    val n = input.read(buffer)
-                                                    if (n < 0) break
-                                                    out.write(buffer, 0, n)
-                                                    read += n
-                                                    if (size > 0) report(i, read.toDouble() / size)
+                        val (entry, fetch) = shared.claim(job, link)
+                        claims += link
+                        if (!fetch) {
+                            // Another source is downloading this link; its file serves this one too.
+                            val sharedResult = entry.result.await()
+                            report(i, 1.0)
+                            return@async sharedResult
+                        }
+                        val result = try {
+                            downloads.withPermit {
+                                var file: File? = null
+                                try {
+                                    // A Tvheadend server's guide wants its login (Digest by default), answered only to that server
+                                    // itself; every other guide link is fetched as it always was.
+                                    val fetchHttp = job.owner?.takeIf { it.type == app.tiviate.data.db.PlaylistType.TVHEADEND && !it.url.isNullOrBlank() }
+                                        ?.let { TvheadendClient(guideHttp, it.url!!, it.xtreamUser.orEmpty(), it.xtreamPass.orEmpty()).httpFor(link) }
+                                        ?: guideHttp
+                                    file = File.createTempFile("epg-", ".xml")
+                                    atBackgroundPriority {
+                                        fetchHttp.getOrThrow(link, job.owner?.userAgent, "Guide").use { response ->
+                                            val size = response.body.contentLength()
+                                            response.body.byteStream().use { input ->
+                                                FileOutputStream(file).use { out ->
+                                                    val buffer = ByteArray(64 * 1024)
+                                                    var read = 0L
+                                                    while (true) {
+                                                        val n = input.read(buffer)
+                                                        if (n < 0) break
+                                                        out.write(buffer, 0, n)
+                                                        read += n
+                                                        if (size > 0) report(i, read.toDouble() / size)
+                                                    }
                                                 }
                                             }
                                         }
                                     }
+                                    report(i, 1.0)
+                                    file to null
+                                } catch (e: CancellationException) {
+                                    file?.delete()
+                                    throw e
+                                } catch (e: Exception) {
+                                    file?.delete()
+                                    report(i, 1.0)
+                                    null to e
                                 }
-                                report(i, 1.0)
-                                file to null
-                            } catch (e: CancellationException) {
-                                file?.delete()
-                                throw e
-                            } catch (e: Exception) {
-                                file?.delete()
-                                report(i, 1.0)
-                                null to e
                             }
+                        } catch (e: CancellationException) {
+                            entry.result.completeExceptionally(e)
+                            throw e
                         }
+                        entry.file = result.first
+                        entry.result.complete(result)
+                        result
                     }
                 }.awaitAll()
             }
             val failure = results.firstNotNullOfOrNull { it.second }
-            return Downloaded(job, links, results.map { it.first }, failure)
+            val held = claims.toList()
+            claims.clear()
+            return Downloaded(job, links, results.map { it.first }, failure, held.map { link -> { shared.release(job, link) } })
+        } catch (e: Exception) {
+            // This source never reached the parser: its claims go, the file with the last one.
+            claims.toList().forEach { shared.release(job, it) }
+            claims.clear()
+            throw e
         } finally {
             tracker.finish(job.index)
         }
@@ -627,10 +743,11 @@ class EpgLinker(
     suspend fun relink(playlistId: Long) {
         val sources = db.epg().sourcesFor(playlistId)
         if (sources.isEmpty()) {
-            // No EPG for this playlist (chosen, or its guide was deleted): matched links
-            // go; a hand-assigned guide channel stays, as it was picked by hand.
+            // No EPG for this playlist (chosen, or its guide was deleted or turned off):
+            // every link goes, a hand-assigned one included — the assignment itself is
+            // kept, so it comes back if the playlist uses that source again.
             val updates = db.channels().matchRows(playlistId)
-                .filter { it.epgRef != null && it.epgOverride == null }
+                .filter { it.epgRef != null }
                 .map { Triple(it.id, null as String?, null as String?) }
             if (updates.isNotEmpty()) {
                 withContext(Dispatchers.IO) { db.runInTransaction { for ((id, ref, icon) in updates) db.channels().setEpgBlocking(id, ref, icon) } }
@@ -651,17 +768,22 @@ class EpgLinker(
             }
         }
         val rows = db.channels().matchRows(playlistId)
+        val sourceIds = sources.map { it.id }.toSet()
         val refs = rows.associate { row ->
             row.id to when (val o = row.epgOverride) {
                 null -> matcher.match(row.tvgId, listOfNotNull(row.tvgName, row.name))?.encode()
                 NO_GUIDE -> null
-                else -> o
+                // A hand assignment counts only while this playlist uses that source:
+                // picking one EPG (or none) must not leave another guide on some channels.
+                // The assignment is kept, and counts again if the source is used again.
+                else -> if (o.substringBefore(':').toLongOrNull() in sourceIds) o
+                    else matcher.match(row.tvgId, listOfNotNull(row.tvgName, row.name))?.encode()
             }
         }
         // Loose: a channel left without a guide takes the one its other copy found (same name without country and quality).
         val copies = if (!loose || idOnly) emptyMap() else rows.filter { refs[it.id] != null }.groupBy { NameNormalizer.normalize(it.name) }.mapValues { refs[it.value.first().id] }
         val updates = rows.mapNotNull { row ->
-            val ref = refs[row.id] ?: copies[NameNormalizer.normalize(row.name)].takeIf { row.epgOverride == null }
+            val ref = refs[row.id] ?: copies[NameNormalizer.normalize(row.name)].takeIf { row.epgOverride == null || row.epgOverride.substringBefore(':').toLongOrNull() !in sourceIds }
             val icon = ref?.let(icons::get)
             if (ref == row.epgRef && icon == row.logoFallback) null else Triple(row.id, ref, icon)
         }

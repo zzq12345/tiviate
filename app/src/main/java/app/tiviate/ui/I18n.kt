@@ -49,15 +49,30 @@ object I18n {
             else -> Locale.forLanguageTag(current)
         }
 
+    /**
+     * The offered tag a stored or restored language means: a backup or another device may
+     * carry "zh-TW", "zh_CN", "pt" or "en-GB", and the picker must show the language that
+     * is actually in use, not "TV's language". Unknown tags are kept as they are.
+     */
+    fun normalize(tag: String): String {
+        val clean = tag.trim().replace('_', '-')
+        LANGUAGES.firstOrNull { it.first.equals(clean, ignoreCase = true) }?.let { return it.first }
+        val lower = clean.lowercase()
+        return when {
+            lower == "iw" -> "he"
+            lower == "in" -> "id"
+            lower == "zh" || lower.startsWith("zh-hans") || lower in setOf("zh-cn", "zh-sg", "zh-my") -> "zh"
+            lower.startsWith("zh") -> "zh-Hant" // zh-TW / zh-HK / zh-MO / zh-Hant-…
+            lower == "pt" || lower.startsWith("pt-") -> if (lower == "pt-br") "pt-BR" else "pt-PT"
+            lower == "en-us" -> "en-US"
+            lower.startsWith("en-") -> "en"
+            else -> clean
+        }
+    }
+
     /** Loads [tag], or the TV's language when null. */
     fun use(context: Context, tag: String?) {
-        val wanted = tag ?: tagFor(Locale.getDefault())
-        val resolved = when (wanted) {
-            "iw" -> "he"; "in" -> "id"
-            "zh-TW", "zh-HK", "zh-MO", "zh-Hant-TW", "zh-Hant-HK", "zh-Hant-MO" -> "zh-Hant"
-            "zh-CN", "zh-SG", "zh-Hans", "zh-Hans-CN", "zh-Hans-SG" -> "zh"
-            else -> wanted
-        }
+        val resolved = normalize(tag ?: tagFor(Locale.getDefault()))
         if (resolved == current && table.isNotEmpty()) return
         current = resolved
         table = if (resolved == "en") emptyMap() else load(context, resolved)
@@ -69,7 +84,26 @@ object I18n {
         obj.keys().asSequence().associateWith { obj.getString(it) }
     }.getOrDefault(emptyMap())
 
-    fun t(english: String): String = app.tiviate.branded(table[english] ?: english)
+    fun t(english: String): String {
+        table[english]?.let { return app.tiviate.branded(it) }
+        // A sync error stored with its detail in it ("Guide download failed: HTTP 404"):
+        // the sentence is translated, the detail stays as the server or system said it.
+        DOWNLOAD_FAILED.matchEntire(english)?.let { m ->
+            val what = table[m.groupValues[1]] ?: m.groupValues[1]
+            val detail = m.groupValues[2]
+            val http = detail.removePrefix("HTTP ").toIntOrNull()
+            val pattern = if (http != null) table["%s download failed: HTTP %d"] else table["%s download failed: %s"]
+            if (pattern != null) {
+                return app.tiviate.branded(
+                    runCatching { if (http != null) pattern.format(what, http) else pattern.format(what, detail) }
+                        .getOrDefault(english),
+                )
+            }
+        }
+        return app.tiviate.branded(english)
+    }
+
+    private val DOWNLOAD_FAILED = Regex("""(.+) download failed: (.+)""")
 }
 
 /** Translates an English UI text (see [I18n]). */

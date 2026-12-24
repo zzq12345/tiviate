@@ -72,6 +72,10 @@ class GuideViewModel(private val graph: AppGraph) : ViewModel() {
     val programmes = mutableStateMapOf<String, List<ProgrammeEntity>>()
     private val loadedFrom = HashMap<String, Long>()
     private val loadedTo = HashMap<String, Long>()
+    // Loads race: a slow query for an older window (or from before a guide swap) must not
+    // land after a newer one and leave the row showing the older programmes.
+    private var loadSeq = 0L
+    private val appliedSeq = HashMap<String, Long>()
 
     /** Called each time the guide opens: picks up the active playlist, group and playing channel. */
     fun open() {
@@ -118,9 +122,13 @@ class GuideViewModel(private val graph: AppGraph) : ViewModel() {
                     val refs = loadedFrom.keys.filter { ref ->
                         all || ref.substringBefore(':').toLongOrNull() in ids
                     }
+                    val seq = ++loadSeq
                     for ((window, windowRefs) in refs.groupBy { loadedFrom.getValue(it) to loadedTo.getValue(it) }) {
                         val loaded = repo.programmes(windowRefs, window.first, window.second)
                         for (ref in windowRefs) {
+                            if (loadedFrom[ref] != window.first || loadedTo[ref] != window.second) continue
+                            if ((appliedSeq[ref] ?: 0L) > seq) continue
+                            appliedSeq[ref] = seq
                             val fresh = loaded[ref].orEmpty()
                             if (programmes[ref] != fresh) programmes[ref] = fresh
                         }
@@ -135,16 +143,23 @@ class GuideViewModel(private val graph: AppGraph) : ViewModel() {
         if (loadedFrom.size > 300) {
             // Long scrolls kept every channel's programmes in memory; keep the rows on screen.
             val keep = refs.toSet()
-            loadedFrom.keys.retainAll(keep); loadedTo.keys.retainAll(keep); programmes.keys.retainAll(keep)
+            loadedFrom.keys.retainAll(keep); loadedTo.keys.retainAll(keep); programmes.keys.retainAll(keep); appliedSeq.keys.retainAll(keep)
         }
         val need = refs.filter { ref -> (loadedFrom[ref] ?: Long.MAX_VALUE) > fromMs || (loadedTo[ref] ?: Long.MIN_VALUE) < toMs }
         if (need.isEmpty()) return
         val from = fromMs - 2 * HOUR
         val to = toMs + 4 * HOUR
         need.forEach { loadedFrom[it] = from; loadedTo[it] = to }
+        val seq = ++loadSeq
         viewModelScope.launch {
             val loaded = repo.programmes(need, from, to)
-            for (ref in need) programmes[ref] = loaded[ref].orEmpty()
+            for (ref in need) {
+                // Evicted, or a newer load (window or guide swap) already landed: keep that.
+                if (loadedFrom[ref] != from || loadedTo[ref] != to) continue
+                if ((appliedSeq[ref] ?: 0L) > seq) continue
+                appliedSeq[ref] = seq
+                programmes[ref] = loaded[ref].orEmpty()
+            }
         }
     }
 

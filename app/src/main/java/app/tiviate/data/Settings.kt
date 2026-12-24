@@ -1146,7 +1146,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         homeWatchNext = p[HOME_WATCH_NEXT] ?: true,
         guideOffsets = p[GUIDE_OFFSETS] ?: emptySet(),
         animations = p[ANIMATIONS] ?: true,
-        language = p[LANGUAGE],
+        language = p[LANGUAGE]?.let { app.tiviate.ui.I18n.normalize(it) },
     )
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =

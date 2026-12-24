@@ -193,6 +193,10 @@ interface ChannelDao {
     @Query("UPDATE channel SET epgOverride = NULL WHERE epgOverride LIKE :sourceId || ':%'")
     suspend fun clearEpgOverridesOfSource(sourceId: Long)
 
+    /** Playlists with a channel linked (matched or by hand) to this source: they relink when it goes. */
+    @Query("SELECT DISTINCT playlistId FROM channel WHERE epgRef LIKE :sourceId || ':%' OR epgOverride LIKE :sourceId || ':%'")
+    suspend fun playlistsLinkedToSource(sourceId: Long): List<Long>
+
     /** "No guide": never matched again ([app.tiviate.data.sync.EpgLinker.NO_GUIDE]). */
     @Query("UPDATE channel SET epgOverride = 'none', epgRef = NULL, logoFallback = NULL WHERE id = :id")
     suspend fun setNoGuide(id: Long)
@@ -590,6 +594,13 @@ interface EpgDao {
      */
     @Transaction
     suspend fun swapGeneration(sourceId: Long, newGeneration: Int, nowMs: Long = 0, keepFromMs: Long = 0, archiveFromMs: Long = 0, keepMissing: Boolean = false) {
+        // The source was removed while this refresh downloaded and parsed: what it wrote
+        // goes with it, instead of staying behind as programmes no source owns.
+        if (source(sourceId) == null) {
+            deleteProgrammes(sourceId)
+            deleteChannels(sourceId)
+            return
+        }
         deleteRepeats(sourceId, newGeneration)
         if (keepMissing) carryOverMissing(sourceId, newGeneration)
         carryOverPast(sourceId, newGeneration, nowMs, keepFromMs, archiveFromMs)
