@@ -276,6 +276,59 @@ private val LocalSectionAutoFocus = androidx.compose.runtime.compositionLocalOf 
 private val LocalFoldedDepth = androidx.compose.runtime.compositionLocalOf { 0 }
 
 /**
+ * TV hidden submenu (no dropdowns): a [Folded] group never expands in place under its header.
+ * While the remote rests on the header its rows register here and [SectionColumn] shows them in
+ * a panel beside the same-level list as a preview (visible, not focusable); Right/OK enters the
+ * panel, Left/Back returns to the header. A nested group registers one level deeper and its
+ * panel covers the parent panel (the parent stays composed underneath, so Left lands back on
+ * the nested header). Phones never register: their groups still fold open in place.
+ */
+private class TvSubmenuSlot {
+    class Entry(
+        val tag: String,
+        val title: String,
+        val depth: Int,
+        val entered: Boolean,
+        val autoFocus: Boolean,
+        val header: FocusRequester,
+        val content: @Composable () -> Unit,
+        val onExit: () -> Unit,
+        val onInsideFocus: (Boolean) -> Unit,
+    )
+
+    var stack by mutableStateOf<List<Entry>>(emptyList())
+        private set
+
+    /** Bumped when the remote enters a group, so its panel takes the focus at its top row. */
+    var enterTick by mutableStateOf(0)
+        private set
+    var enterTag: String? = null
+        private set
+
+    fun requestEnter(tag: String) {
+        enterTag = tag
+        enterTick++
+    }
+
+    fun register(entry: Entry) {
+        val current = stack
+        val existing = current.firstOrNull { it.tag == entry.tag }
+        if (existing != null && existing.title == entry.title && existing.entered == entry.entered &&
+            existing.autoFocus == entry.autoFocus && existing.depth == entry.depth
+        ) return
+        // One entry per level: registering a shallower group drops the deeper ones above it.
+        stack = current.filter { it.depth < entry.depth && it.tag != entry.tag } + entry
+    }
+
+    fun unregister(tag: String) {
+        val index = stack.indexOfFirst { it.tag == tag }
+        if (index >= 0) stack = stack.take(index)
+    }
+}
+
+private val LocalTvSubmenuSlot = androidx.compose.runtime.compositionLocalOf<TvSubmenuSlot?> { null }
+
+/**
  * TV menu width from the longest label at the same level: measure every label in its real
  * type, add the row/panel padding and icons ([extra]), then clamp to [min]..[max]. Short
  * labels make a narrow frame, long labels a wider one; nothing is truncated to fit a fixed
@@ -456,7 +509,10 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     )
     val openSection = expanded
     val secondWidth = if (openSection == null) 0.dp else {
-        val wide = (openSection == Section.PLAYLISTS || openSection == Section.GUIDE) && inSecond
+        // Entered, the section panel alone takes the ~48%: its same-level list sits beside the
+        // focused item's hidden submenu panel, like Playlists/EPG. Previewing from the first
+        // level, first + second together stay ~48% and only the same-level list shows.
+        val wide = inSecond
         val secondLabels = remember(openSection, app.tiviate.ui.I18n.current) { sectionMenuLabels(openSection) + openSection.label }
         val measured = menuWidthFor(
             secondLabels,
@@ -1264,13 +1320,20 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
     val panel = if (Tokens.IsTv) Color(0xFF303239) else Tokens.Surface
     val line = if (Tokens.IsTv) Color(0xFF24262B) else Tokens.Background
     val top = LocalSectionTop.current
+    // TV hidden submenu: the same-level list on the left, the focused group's rows in a panel
+    // beside it (see TvSubmenuSlot). The panel only shows once this level holds the focus;
+    // previewing the section from the first level shows the same-level list alone.
+    val slot = remember { TvSubmenuSlot() }
     androidx.compose.runtime.CompositionLocalProvider(
         app.tiviate.ui.components.LocalRowIcon provides ::settingIcon,
         app.tiviate.ui.components.LocalRowLeft provides LocalSectionsFocus.current,
         app.tiviate.ui.components.LocalSettingsLeftGuard provides leftGuard,
-    ) { Layout(
+        LocalTvSubmenuSlot provides if (Tokens.IsTv) slot else null,
+    ) {
+    @Composable
+    fun column(modifier: Modifier) { Layout(
         { top?.invoke(); content() },
-        Modifier.fillMaxSize()
+        modifier
             .onPreviewKeyEvent { e ->
                 // Second level, topmost row included: Left returns to the first level at once.
                 if (Tokens.IsTv && leftExit != null && leftGuard.value == 0 &&
@@ -1328,6 +1391,86 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
             placeables.forEachIndexed { i, p -> p.place(if (grouped[i]) pad else 0, ys[i]) }
         }
     } }
+    if (!Tokens.IsTv) {
+        column(Modifier.fillMaxSize())
+    } else {
+        val shown = autoFocus && slot.stack.isNotEmpty()
+        Row(Modifier.fillMaxSize()) {
+            // Same-level list: full width while every submenu is hidden, a narrow column
+            // beside the submenu panel once the remote rests on a group.
+            Box(if (shown) Modifier.width(168.dp).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
+                column(Modifier.fillMaxSize())
+            }
+            if (shown) {
+                Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFF303239)))
+                Box(Modifier.weight(1f).fillMaxHeight()) { TvSubmenuPanels(slot, leftGuard) }
+            }
+        }
+    }
+    }
+}
+
+/**
+ * TV: the hidden submenu panels beside a section's same-level list, one layer per entered or
+ * previewed group (see [TvSubmenuSlot]). The top layer is the next level: a preview while its
+ * header holds the focus (not focusable, so Up/Down keep moving along the same level), entered
+ * with Right/OK at its topmost row, Left/Back returns to the header. Lower layers stay
+ * composed underneath so a nested group's Left lands back on its header.
+ */
+@Composable
+private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.runtime.MutableState<Int>) {
+    val stack = slot.stack
+    Box(Modifier.fillMaxSize()) {
+        stack.forEachIndexed { index, entry ->
+            val isTop = index == stack.lastIndex
+            androidx.compose.runtime.key(entry.tag) {
+                val panelFocus = remember { FocusRequester() }
+                // Entering (Right/OK on the header) lands on the panel's topmost row; on a
+                // slow box the rows may not be laid out on the first try, so retry briefly.
+                // Restoring the last operated row after a sub-screen is TwoPaneSettings' job
+                // (autoFocus false then), so it is not raced here.
+                LaunchedEffect(entry.entered, slot.enterTick) {
+                    if (!entry.entered || !isTop) return@LaunchedEffect
+                    if (!entry.autoFocus && slot.enterTag != entry.tag) return@LaunchedEffect
+                    repeat(10) {
+                        kotlinx.coroutines.delay(50)
+                        if (runCatching { panelFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+                    }
+                }
+                Column(
+                    Modifier.fillMaxSize()
+                        .background(Color(0xFF303239), RoundedCornerShape(11.dp))
+                        .onFocusChanged { entry.onInsideFocus(it.hasFocus) }
+                        .onPreviewKeyEvent { e ->
+                            // Next level, topmost row included: Left returns to this group's
+                            // header, unless a deeper group or a text field keeps Left.
+                            if (isTop && entry.entered && leftGuard.value == entry.depth + 1 &&
+                                e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft
+                            ) { entry.onExit(); true } else false
+                        }
+                        .focusRequester(panelFocus)
+                        .tvCycleFocus { if (isTop && entry.entered) entry.onExit() }
+                        .then(
+                            when {
+                                // Preview: shown beside the list, never takes the focus.
+                                !entry.entered -> Modifier.focusProperties { canFocus = false }
+                                // Covered by an entered deeper panel: arrows stay in that
+                                // panel instead of searching into the rows underneath.
+                                !isTop && stack.last().entered -> Modifier.focusProperties {
+                                    onEnter = { cancelFocusChange() }
+                                }
+                                else -> Modifier
+                            },
+                        )
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 5.dp, vertical = 4.dp),
+                ) {
+                    Heading(entry.title)
+                    entry.content()
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -3162,13 +3305,14 @@ internal fun SettingsGroup(
 }
 
 /**
- * A group of options folded away until opened (discussion #83: the rarely needed ones out of the way).
- * TV focus logic, one level deeper than the section list: the third level stays hidden until the
- * remote lands on its second-level header, when it shows under the header as a preview (visible,
- * not focusable, so Up/Down keep moving along the second level). Right (or OK) enters the third
- * level at its topmost row; Left from its rows returns to the header, Left on the header returns
- * to the previous level at once, and Back inside returns to the header. Moving focus away hides it.
- * Phones keep the old saved open state, toggled by tapping the header.
+ * A group of options hidden until opened (discussion #83: the rarely needed ones out of the way).
+ * TV: a hidden submenu, never a dropdown expanding in place. The next level stays hidden until
+ * the remote lands on this level's header, when it shows beside the same-level list as a preview
+ * (visible, not focusable, so Up/Down keep moving along this level). Right (or OK) enters the
+ * submenu panel at its topmost row; Left from its rows returns to the header, Left on the header
+ * returns to the previous level at once, and Back inside returns to the header. Moving focus
+ * away hides it again. The header carries a right arrow, not a dropdown arrow.
+ * Phones keep the old saved open state, toggled by tapping the header, expanding in place.
  */
 @Composable
 private fun Folded(title: String, tag: String, content: @Composable () -> Unit) {
@@ -3183,9 +3327,8 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
     var entered by remember { mutableStateOf(Tokens.IsTv && inSecondAtEntry && tag in SettingsMemory.tvEnteredGroups) }
     var suppressed by remember { mutableStateOf(false) }
     var wasInside by remember { mutableStateOf(false) }
-    var insideFocus by remember { mutableStateOf(false) }
-    // Until the restored focus actually lands inside, don't let the enter-retry or the
-    // focus-loss close below shut the group again.
+    // Until the restored focus actually lands inside, don't let the focus-loss close below
+    // shut the group again.
     var restorePending by remember { mutableStateOf(entered) }
     androidx.compose.runtime.SideEffect {
         if (Tokens.IsTv) {
@@ -3195,41 +3338,83 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
     val open = if (Tokens.IsTv) entered || (preview && !suppressed) else savedOpen.value
     val header = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
-    val focusManager = LocalFocusManager.current
     val inSecond = LocalSectionAutoFocus.current
     val parentLeft = app.tiviate.ui.components.LocalRowLeft.current
     val sectionLeftExit = LocalSectionLeftExit.current
+    // While entered, Left belongs to this group (back to its header), not to the section panel.
+    val leftGuard = app.tiviate.ui.components.LocalSettingsLeftGuard.current
+    val slot = LocalTvSubmenuSlot.current
     fun enter() {
         entered = true
         suppressed = false
+        slot?.requestEnter(tag)
     }
-    // Entering makes the preview rows focusable, but on a slow TV box they may not be laid
-    // out yet when a single delayed Down runs: focus then skips the whole group to the next
-    // same-level item and its rows look unreachable (nested groups included). Retry the Down
-    // while the header still holds focus and nothing inside has taken it; if focus lands
-    // elsewhere instead, close again rather than leaving an entered group behind.
-    LaunchedEffect(entered) {
-        if (!Tokens.IsTv || !entered || restorePending) return@LaunchedEffect
-        repeat(6) {
-            kotlinx.coroutines.delay(70)
-            if (!entered || insideFocus) return@LaunchedEffect
-            if (!preview) { entered = false; return@LaunchedEffect }
-            focusManager.moveFocus(FocusDirection.Down)
-        }
-        if (entered && !insideFocus && !preview) entered = false
+    fun exitToHeader() {
+        restorePending = false
+        entered = false
+        // Top group: keep its panel as the preview while the focus travels back to the header,
+        // so the panel does not blink away and back. Nested group: pop its panel first, so the
+        // parent panel underneath is the top level again when its header takes the focus; the
+        // header's focus then shows this group as the preview again.
+        preview = depth == 0
+        scope.launch { focusSoon(header) }
     }
     // Back and Left inside do the same one step: back to this group's header (the item that
     // was operated on); the next Back/Left steps up another level.
-    androidx.activity.compose.BackHandler(enabled = Tokens.IsTv && entered && inSecond) {
-        restorePending = false
-        entered = false
-        scope.launch { focusSoon(header) }
-    }
-    // While entered, Left belongs to this group (back to its header), not to the section panel.
-    val leftGuard = app.tiviate.ui.components.LocalSettingsLeftGuard.current
+    androidx.activity.compose.BackHandler(enabled = Tokens.IsTv && entered && inSecond) { exitToHeader() }
     androidx.compose.runtime.DisposableEffect(entered, leftGuard) {
         if (entered) leftGuard?.let { it.value++ }
         onDispose { if (entered) leftGuard?.let { it.value-- } }
+    }
+    // TV: register the rows as the hidden submenu beside the same-level list while the header
+    // holds the focus (preview) or the panel is entered; hidden otherwise. The wrappers are
+    // stable and read the latest content/callbacks, so registering never loops recomposition.
+    val latestContent = androidx.compose.runtime.rememberUpdatedState(content)
+    val latestExit = androidx.compose.runtime.rememberUpdatedState(::exitToHeader)
+    val panelContent: @Composable () -> Unit = remember(tag, depth) {
+        @Composable {
+            androidx.compose.runtime.CompositionLocalProvider(
+                app.tiviate.ui.components.LocalSettingsMenuLevel provides 3,
+                app.tiviate.ui.components.LocalRowLeft provides header,
+                app.tiviate.ui.components.LocalSettingsLeftGuard provides leftGuard,
+                LocalTvSubmenuSlot provides slot,
+                LocalFoldedDepth provides depth + 1,
+            ) { latestContent.value() }
+        }
+    }
+    val onInsideFocus = remember(tag) {
+        { hasFocus: Boolean ->
+            if (hasFocus) {
+                wasInside = true
+                restorePending = false
+            } else if (wasInside) {
+                wasInside = false
+                // Focus leaving the entered panel hides it again, unless a deeper panel
+                // above it took the focus (then this group stays entered underneath).
+                if (slot?.stack?.lastOrNull()?.tag == tag) entered = false
+            }
+            Unit
+        }
+    }
+    androidx.compose.runtime.SideEffect {
+        if (Tokens.IsTv && slot != null) {
+            if (open) slot.register(
+                TvSubmenuSlot.Entry(
+                    tag = tag,
+                    title = title,
+                    depth = depth,
+                    entered = entered,
+                    autoFocus = !restorePending,
+                    header = header,
+                    content = panelContent,
+                    onExit = { latestExit.value() },
+                    onInsideFocus = onInsideFocus,
+                ),
+            ) else slot.unregister(tag)
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(tag, slot) {
+        onDispose { slot?.unregister(tag) }
     }
     FocusSurface(
         onClick = { if (Tokens.IsTv) enter() else savedOpen.value = !savedOpen.value },
@@ -3245,15 +3430,16 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
                 else when (e.key) {
                     // Left returns to the previous level at once, at every level: a nested
                     // group's header goes back to its parent header, a top group's header
-                    // back to the section list. The preview hides as focus leaves.
+                    // back to the section list. The submenu hides as focus leaves.
                     Key.DirectionLeft -> {
                         entered = false
+                        preview = false
                         suppressed = true
                         if (depth > 0 && parentLeft != null) scope.launch { focusSoon(parentLeft) }
                         else sectionLeftExit?.invoke()
                         true
                     }
-                    // Right enters the next level: land on the group's topmost row.
+                    // Right enters the hidden submenu: land on its topmost row.
                     Key.DirectionRight -> { enter(); true }
                     else -> false
                 }
@@ -3263,43 +3449,18 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 9.dp else 16.dp, vertical = if (Tokens.IsTv) 4.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) (if (depth > 0) 12.sp else 14.sp) else 17.sp, lineHeight = if (Tokens.IsTv) (if (depth > 0) 15.sp else 17.5.sp) else 21.sp, fontWeight = FontWeight.Bold))
-            Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = Tokens.TextSecondary)
+            // TV: a right arrow into the hidden submenu; phones keep the dropdown arrow.
+            if (Tokens.IsTv) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Tokens.TextSecondary)
+            else Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = Tokens.TextSecondary)
         }
     }
-    if (open) androidx.compose.runtime.CompositionLocalProvider(
+    // Phones only: the group expands in place under its header. On TV the rows live in the
+    // hidden submenu panel beside the list (registered above), never under the header.
+    if (!Tokens.IsTv && open) androidx.compose.runtime.CompositionLocalProvider(
         app.tiviate.ui.components.LocalSettingsMenuLevel provides 3,
-        app.tiviate.ui.components.LocalRowLeft provides if (Tokens.IsTv) header else app.tiviate.ui.components.LocalRowLeft.current,
+        app.tiviate.ui.components.LocalRowLeft provides app.tiviate.ui.components.LocalRowLeft.current,
         LocalFoldedDepth provides depth + 1,
-    ) {
-        if (Tokens.IsTv) {
-            // The preview is shown but cannot take focus; only entering (Right/OK) makes its rows
-            // reachable. Focus leaving the entered group hides it again.
-            Box(
-                Modifier.fillMaxWidth()
-                    .onPreviewKeyEvent { e ->
-                        // Third level, topmost row included: Left returns to this group's header
-                        // (the second-level item), unless a deeper group or text field keeps it.
-                        if (Tokens.IsTv && entered && (leftGuard?.value ?: 0) == depth + 1 &&
-                            e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft
-                        ) {
-                            restorePending = false
-                            entered = false
-                            scope.launch { focusSoon(header) }
-                            true
-                        } else false
-                    }
-                    .onFocusChanged {
-                        insideFocus = it.hasFocus
-                        if (it.hasFocus) { wasInside = true; restorePending = false }
-                        else if (wasInside) { wasInside = false; entered = false }
-                    }
-                    .then(if (entered) Modifier else Modifier.focusProperties { canFocus = false })
-                    .background(Color(0xFF303239), RoundedCornerShape(if (Tokens.IsTv) 11.dp else 18.dp)).padding(vertical = if (Tokens.IsTv) 3.dp else 6.dp),
-            ) {
-                Column(Modifier.fillMaxWidth()) { content() }
-            }
-        } else content()
-    }
+    ) { content() }
 }
 
 private fun nextPreset(p: BufferPreset) = BufferPreset.entries[(p.ordinal + 1) % BufferPreset.entries.size]
