@@ -50,6 +50,7 @@ class TvHdrVividTest {
 
     @Test
     fun vividFormatLabelsAndColour() {
+        TvHdr.clearDetected()
         val vivid = Format.Builder().setSampleMimeType("video/avs3").setLabel("AVS3 HDR Vivid")
             .setColorInfo(TvHdrVivid.vividColorInfo).build()
         assertEquals("HDR Vivid", TvHdrVivid.hdrLabel(vivid))

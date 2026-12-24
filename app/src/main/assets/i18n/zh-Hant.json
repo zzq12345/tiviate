@@ -1295,5 +1295,17 @@
  "Used by %d playlists": "被%d個播放清單使用",
  "Deleting removes this EPG for every playlist that uses it. The playlists stay.": "刪除後所有使用它的播放清單都不再有這個EPG，播放清單本身保留。",
  "The same link is one shared source, downloaded once for every playlist that uses it.": "相同連結是同一個共用EPG，只下載一次，所有使用它的播放清單共用。",
- "Every playlist's guide is listed here. The same link is one shared source, downloaded once; any source can be removed, and each playlist can pick its EPG in its own settings.": "這裡列出所有播放清單的EPG。相同連結是同一個共用EPG，只下載一次；任何EPG都可以刪除，每個播放清單也可以在自己的設定裡選擇EPG。"
+ "Every playlist's guide is listed here. The same link is one shared source, downloaded once; any source can be removed, and each playlist can pick its EPG in its own settings.": "這裡列出所有播放清單的EPG。相同連結是同一個共用EPG，只下載一次；任何EPG都可以刪除，每個播放清單也可以在自己的設定裡選擇EPG。",
+ "HDR and decoder names": "HDR 與解碼器名稱",
+ "Dolby Vision": "杜比視界",
+ "Dolby Vision: automatic": "杜比視界：自動",
+ "Dolby Vision: always try the box decoder": "杜比視界：始終嘗試盒子解碼器",
+ "Dolby Vision: display has none (HDR10/base layer)": "杜比視界：顯示設備不支援（HDR10/基礎層）",
+ "Automatic: the box's Dolby Vision decoder when it has one, else the HDR10 base layer. Display has none: prefer the HDR10/HLG rendition. No conversion to HDR10+ is done.": "自動：有杜比視界解碼器就用盒子的，否則用 HDR10 基礎層。顯示設備不支援：優先 HDR10/HLG 版本。不做 HDR10+ 轉換。",
+ "Preferred video decoder": "首選視訊解碼器",
+ "Preferred audio decoder": "首選音訊解碼器",
+ "Platform order": "系統順序",
+ "Tried first when it can take the stream; an incompatible name changes nothing.": "能解這個流時優先嘗試；不相容的名稱不改變順序。",
+ "Colour": "色彩",
+ "Prefer AAC sound when a channel has it": "頻道支援時優先使用 AAC 聲音"
 }
