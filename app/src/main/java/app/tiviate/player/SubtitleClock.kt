@@ -90,11 +90,15 @@ internal class SubtitleClockPayloadReaderFactory(
         }
         val reader = delegate.createPayloadReader(streamType, esInfo) ?: return null
         val isSubtitle = guardSubtitles && streamType == TsExtractor.TS_STREAM_TYPE_DVBSUBS
-        // TV: HEVC samples pass to the chip decoder untouched (SEI included); watch for the CUVA
-        // HDR Vivid SEI only to log that it is there, and the PMT "cuvv" registration likewise.
-        val vividDeclared = tvAvs && TvHdrVivid.inTsDescriptors(esInfo.descriptorBytes)
-        if (vividDeclared) app.tiviate.data.EventLog.note("Player", "HDR Vivid declared in the PMT (cuvv): metadata passed to the box decoder unchanged")
-        return ClockFixingReader(reader, clock, isSubtitle, watchVividSei = tvAvs && !vividDeclared)
+        // HEVC samples pass to the chip decoder untouched (SEI included), phone and TV;
+        // watch the first samples for HDR Vivid (CUVA) and HDR10+ (ST 2094-40) dynamic
+        // metadata only to label/log that it is there, and the PMT "cuvv" registration likewise.
+        val vividDeclared = TvHdrVivid.inTsDescriptors(esInfo.descriptorBytes)
+        if (vividDeclared) {
+            app.tiviate.data.EventLog.note("Player", "HDR Vivid declared in the PMT (cuvv): metadata passed to the box decoder unchanged")
+            TvHdr.noteDetected("HDR Vivid")
+        }
+        return ClockFixingReader(reader, clock, isSubtitle, watchVividSei = true)
     }
 
     /**
@@ -144,7 +148,7 @@ internal class SubtitleClockPayloadReaderFactory(
             private val watchVividSei: Boolean = false,
         ) : TrackOutput by track {
             private var hevc = false
-            private var vividNoted = false
+            private var hdrNoted = false
             private var samplesWatched = 0
 
             override fun format(format: Format) {
@@ -153,12 +157,13 @@ internal class SubtitleClockPayloadReaderFactory(
             }
 
             override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
-                // Look, don't touch: the sample (CUVA SEI included) goes to the decoder as it arrived.
-                if (watchVividSei && hevc && !vividNoted && samplesWatched++ < 120) {
+                // Look, don't touch: the sample (dynamic-metadata SEI included) goes to the
+                // decoder as it arrived; this only labels it for the stats line and the log.
+                if (watchVividSei && hevc && !hdrNoted && samplesWatched++ < 120) {
                     val bytes = data.data.copyOfRange(data.position, data.position + minOf(length, data.bytesLeft()))
-                    if (TvHdrVivid.inHevc(bytes)) {
-                        vividNoted = true
-                        app.tiviate.data.EventLog.note("Player", "HEVC HDR Vivid metadata (CUVA SEI): passed to the box decoder unchanged")
+                    when {
+                        TvHdrVivid.inHevc(bytes) -> { hdrNoted = true; TvHdr.noteDetected("HDR Vivid") }
+                        TvHdrVivid.hdr10PlusInHevc(bytes) -> { hdrNoted = true; TvHdr.noteDetected("HDR10+") }
                     }
                 }
                 track.sampleData(data, length, sampleDataPart)

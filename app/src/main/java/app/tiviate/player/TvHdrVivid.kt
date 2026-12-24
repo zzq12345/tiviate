@@ -22,6 +22,10 @@ internal object TvHdrVivid {
     // terminal_provide_oriented_code 0x0005 (HDR Vivid v1.0).
     private val T35_SIGNATURE = byteArrayOf(0x26, 0x00, 0x04, 0x00, 0x05)
 
+    // SMPTE ST 2094-40 (HDR10+): itu_t_t35_country_code 0xB5 (US), terminal_provider_code
+    // 0x003C, terminal_provider_oriented_code 0x0001, application_identifier 0x04.
+    private val HDR10PLUS_SIGNATURE = byteArrayOf(0xB5.toByte(), 0x00, 0x3C, 0x00, 0x01, 0x04)
+
     /** AVS2/AVS3 hdr_dynamic_metadata_extension: extension_id 0x5, type 0x5, then the T.35 bytes. */
     fun inAvs(data: ByteArray): Boolean {
         for ((offset, code) in AvsStartCodes.scan(data)) {
@@ -39,7 +43,12 @@ internal object TvHdrVivid {
      * message (payload type 4) carrying the CUVA signature. Emulation-prevention bytes are removed
      * before parsing, as the decoder sees the RBSP.
      */
-    fun inHevc(data: ByteArray): Boolean {
+    fun inHevc(data: ByteArray): Boolean = inHevcSei(data, T35_SIGNATURE)
+
+    /** HDR10+ dynamic metadata (ST 2094-40 SEI) in an Annex-B HEVC sample. */
+    fun hdr10PlusInHevc(data: ByteArray): Boolean = inHevcSei(data, HDR10PLUS_SIGNATURE)
+
+    private fun inHevcSei(data: ByteArray, signature: ByteArray): Boolean {
         var i = 0
         while (i + 4 < data.size) {
             val startCode = when {
@@ -65,13 +74,13 @@ internal object TvHdrVivid {
                 }
                 j++
             }
-            if ((nalType == 39 || nalType == 40) && seiHasVivid(data, nalStart + 2, nalEnd)) return true
+            if ((nalType == 39 || nalType == 40) && seiHasSignature(data, nalStart + 2, nalEnd, signature)) return true
             i = nalEnd
         }
         return false
     }
 
-    private fun seiHasVivid(data: ByteArray, from: Int, until: Int): Boolean {
+    private fun seiHasSignature(data: ByteArray, from: Int, until: Int, signature: ByteArray): Boolean {
         val rbsp = unescape(data, from, until)
         var i = 0
         while (i < rbsp.size) {
@@ -89,7 +98,7 @@ internal object TvHdrVivid {
             }
             if (i >= rbsp.size) return false
             payloadSize += rbsp[i++].toInt() and 0xFF
-            if (payloadType == 4 && rbsp.startsWith(T35_SIGNATURE, i)) return true
+            if (payloadType == 4 && rbsp.startsWith(signature, i)) return true
             i += payloadSize
         }
         return false
@@ -137,16 +146,8 @@ internal object TvHdrVivid {
         .setColorRange(C.COLOR_RANGE_LIMITED)
         .build()
 
-    /** "HDR Vivid" for a format that carries it, else the plain HDR kind its colour info names. */
-    fun hdrLabel(format: Format?): String? {
-        if (format == null) return null
-        if (format.label?.contains("HDR Vivid", ignoreCase = true) == true) return "HDR Vivid"
-        return when (format.colorInfo?.colorTransfer) {
-            C.COLOR_TRANSFER_ST2084 -> "HDR10/PQ"
-            C.COLOR_TRANSFER_HLG -> "HLG"
-            else -> null
-        }
-    }
+    /** "HDR Vivid" for a format that carries it, else the HDR kind [TvHdr] names (DV/HDR10+/HDR10/HLG). */
+    fun hdrLabel(format: Format?): String? = TvHdr.hdrLabel(format)
 
     private fun ByteArray.startsWith(prefix: ByteArray, offset: Int): Boolean {
         if (offset < 0 || offset + prefix.size > size) return false

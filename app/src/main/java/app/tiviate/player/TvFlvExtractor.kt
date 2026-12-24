@@ -69,6 +69,7 @@ internal class TvFlvExtractor(
 
     private enum class VideoKind(val label: String, val avs: TvAvs.Kind? = null) {
         AVC("H.264"), HEVC("H.265"), AV1("AV1"), VVC("H.266"), VP8("VP8"), VP9("VP9"),
+        DOLBY_VISION("Dolby Vision"),
         AVS_PLUS("AVS+", TvAvs.Kind.AVS_PLUS), AVS2("AVS2", TvAvs.Kind.AVS2), AVS3("AVS3", TvAvs.Kind.AVS3),
         H263("H.263"),
     }
@@ -402,6 +403,9 @@ internal class TvFlvExtractor(
     private fun kindForFourCc(fourCc: String): VideoKind? = when (fourCc.lowercase()) {
         "avc1" -> VideoKind.AVC
         "hvc1", "hev1" -> VideoKind.HEVC
+        // Some encoders tag Dolby Vision in Enhanced RTMP FLV; the config/sample layout is
+        // HEVC's, the track is labelled DV so the box's DV decoder (or base layer) takes it.
+        "dvh1", "dvhe" -> VideoKind.DOLBY_VISION
         "av01" -> VideoKind.AV1
         "vvc1" -> VideoKind.VVC
         "vp08" -> VideoKind.VP8
@@ -427,7 +431,7 @@ internal class TvFlvExtractor(
         var composition = compositionMs
         // Enhanced CodedFrames (not CodedFramesX) carries an SI24 composition offset for
         // AVC/HEVC/VVC; legacy tags already had theirs read by the caller.
-        if (enhanced && packetType == 1 && kind in setOf(VideoKind.AVC, VideoKind.HEVC, VideoKind.VVC) && data.size >= 3) {
+        if (enhanced && packetType == 1 && kind in setOf(VideoKind.AVC, VideoKind.HEVC, VideoKind.VVC, VideoKind.DOLBY_VISION) && data.size >= 3) {
             composition = s24(data, 0)
             data = data.copyOfRange(3, data.size)
         }
@@ -443,6 +447,7 @@ internal class TvFlvExtractor(
         val mime = when (kind) {
             VideoKind.AVC -> MimeTypes.VIDEO_H264
             VideoKind.HEVC -> MimeTypes.VIDEO_H265
+            VideoKind.DOLBY_VISION -> MimeTypes.VIDEO_DOLBY_VISION
             VideoKind.AV1 -> MimeTypes.VIDEO_AV1
             VideoKind.VVC -> "video/vvc"
             VideoKind.VP8 -> MimeTypes.VIDEO_VP8
@@ -464,12 +469,12 @@ internal class TvFlvExtractor(
                 state.codecs = it.codecs
                 state.pixelWidthHeightRatio = it.pixelWidthHeightRatio
             }
-            VideoKind.HEVC -> runCatching { HevcConfig.parse(ParsableByteArray(config)) }.getOrNull()?.let {
+            VideoKind.HEVC, VideoKind.DOLBY_VISION -> runCatching { HevcConfig.parse(ParsableByteArray(config)) }.getOrNull()?.let {
                 state.nalUnitLength = it.nalUnitLengthFieldLength
                 state.initializationData = it.initializationData
                 state.width = it.width
                 state.height = it.height
-                state.codecs = it.codecs
+                state.codecs = if (kind == VideoKind.DOLBY_VISION) null else it.codecs
                 state.pixelWidthHeightRatio = it.pixelWidthHeightRatio
             }
             VideoKind.AV1 -> state.initializationData = listOf(config)
@@ -529,7 +534,7 @@ internal class TvFlvExtractor(
         val state = videoState(kind) ?: return
         val composition = compositionMs
         val sample = when (kind) {
-            VideoKind.AVC, VideoKind.HEVC, VideoKind.VVC -> annexB(data, state.nalUnitLength)
+            VideoKind.AVC, VideoKind.HEVC, VideoKind.VVC, VideoKind.DOLBY_VISION -> annexB(data, state.nalUnitLength)
             VideoKind.AVS_PLUS, VideoKind.AVS2, VideoKind.AVS3 -> {
                 AvsStartCodes.sequenceHeader(data)?.let { seq ->
                     if (state.initializationData.isEmpty()) {
