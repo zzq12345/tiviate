@@ -412,6 +412,31 @@ class ChannelRepository(
         (sources.map { Triple(it.id, it.activeGeneration, it.timeOffsetMin) } to shifts).hashCode().toLong()
     }.distinctUntilChanged()
 
+    /**
+     * Which guide sources swapped in a refresh since the last emission (null = everything, a Guide
+     * time move): screens reload only those sources' channels instead of the whole guide, and a
+     * refresh of several sources no longer reloads the screen once per source in full.
+     */
+    fun guideSourceChanges(): Flow<Set<Long>?> = kotlinx.coroutines.flow.flow {
+        var previous: Map<Long, Pair<Int, Int>>? = null
+        var previousShifts = 0
+        combine(db.epg().observeSources(), guideShifts) { sources, shifts -> sources to shifts }.collect { (sources, shifts) ->
+            val current = sources.associate { it.id to (it.activeGeneration to it.timeOffsetMin) }
+            val before = previous
+            previous = current
+            when {
+                before == null -> Unit // first sight is not a change
+                shifts != previousShifts -> emit(null)
+                else -> {
+                    val changed = current.filter { (id, state) -> before[id] != state }.keys +
+                        before.keys.filter { it !in current }
+                    if (changed.isNotEmpty()) emit(changed)
+                }
+            }
+            previousShifts = shifts
+        }
+    }
+
     /** Reddit (ex58): Guide time moves stored rows only, so the guide and now/next on screen are told to reload. */
     private val guideShifts = kotlinx.coroutines.flow.MutableStateFlow(0)
 

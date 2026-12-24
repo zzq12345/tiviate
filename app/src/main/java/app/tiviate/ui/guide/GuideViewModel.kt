@@ -15,12 +15,13 @@ import app.tiviate.data.db.ChannelEntity
 import app.tiviate.data.db.PlaylistEntity
 import app.tiviate.data.db.ProgrammeEntity
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -98,12 +99,32 @@ class GuideViewModel(private val graph: AppGraph) : ViewModel() {
     }
 
     init {
-        // A guide refresh swapped in new programmes: reload what is on screen, in place.
+        // A guide refresh swapped in new programmes: reload only the changed sources' rows that are
+        // on screen, in place, coalescing a multi-source refresh into one reload. Reloading every
+        // loaded channel per source swap made the remote stutter on low-end boxes.
         viewModelScope.launch {
-            repo.guideVersion().drop(1).collect {
-                for ((window, refs) in loadedFrom.keys.groupBy { loadedFrom.getValue(it) to loadedTo.getValue(it) }) {
-                    val loaded = repo.programmes(refs, window.first, window.second)
-                    for (ref in refs) programmes[ref] = loaded[ref].orEmpty()
+            var pendingAll = false
+            val pending = HashSet<Long>()
+            var job: Job? = null
+            repo.guideSourceChanges().collect { changed ->
+                if (changed == null) pendingAll = true else pending += changed
+                job?.cancel()
+                job = viewModelScope.launch {
+                    delay(600)
+                    val all = pendingAll
+                    val ids = pending.toSet()
+                    pendingAll = false
+                    pending.clear()
+                    val refs = loadedFrom.keys.filter { ref ->
+                        all || ref.substringBefore(':').toLongOrNull() in ids
+                    }
+                    for ((window, windowRefs) in refs.groupBy { loadedFrom.getValue(it) to loadedTo.getValue(it) }) {
+                        val loaded = repo.programmes(windowRefs, window.first, window.second)
+                        for (ref in windowRefs) {
+                            val fresh = loaded[ref].orEmpty()
+                            if (programmes[ref] != fresh) programmes[ref] = fresh
+                        }
+                    }
                 }
             }
         }

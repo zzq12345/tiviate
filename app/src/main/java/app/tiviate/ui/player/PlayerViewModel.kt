@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -296,7 +295,10 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
         val wanted = refs.toList()
         viewModelScope.launch {
             val result = repo.nowNext(wanted)
-            for (ref in wanted) nowNext[ref] = result[ref] ?: NowNext(null, null)
+            for (ref in wanted) {
+                val fresh = result[ref] ?: NowNext(null, null)
+                if (nowNext[ref] != fresh) nowNext[ref] = fresh
+            }
         }
     }
 
@@ -309,7 +311,27 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
                 reloadNowNext(nowNext.filterValues { it.isStaleAt(now) }.keys)
             }
         }
-        viewModelScope.launch { repo.guideVersion().drop(1).collect { reloadNowNext(nowNext.keys.filter { it in recentRefs }) } }
+        // Only the changed sources' rows reload, coalesced: a multi-source guide refresh used to
+        // reload every cached row once per source and stutter the remote on low-end boxes.
+        viewModelScope.launch {
+            var pendingAll = false
+            val pending = HashSet<Long>()
+            var job: Job? = null
+            repo.guideSourceChanges().collect { changed ->
+                if (changed == null) pendingAll = true else pending += changed
+                job?.cancel()
+                job = viewModelScope.launch {
+                    delay(600)
+                    val all = pendingAll
+                    val ids = pending.toSet()
+                    pendingAll = false
+                    pending.clear()
+                    reloadNowNext(nowNext.keys.filter { ref ->
+                        ref in recentRefs && (all || ref.substringBefore(':').toLongOrNull() in ids)
+                    })
+                }
+            }
+        }
         viewModelScope.launch {
             controller.current.filterNotNull().distinctUntilChanged().collect {
                 sourceCount.value = 1

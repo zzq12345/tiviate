@@ -452,6 +452,13 @@ interface EpgDao {
     @Query("SELECT DISTINCT epgRef FROM programme WHERE stopMs > :afterMs")
     suspend fun refsWithProgrammesAfter(afterMs: Long): List<String>
 
+    /** Guide channels of one source that have programmes in its active generation (change detection for relinking). */
+    @Query(
+        """SELECT DISTINCT p.epgRef FROM programme p JOIN epg_source s ON s.id = p.sourceId AND p.generation = s.activeGeneration
+           WHERE p.sourceId = :sourceId""",
+    )
+    suspend fun refsWithProgrammesForSource(sourceId: Long): List<String>
+
     @Query("SELECT * FROM epg_source WHERE origin = 'AUTO' AND playlistId = :playlistId LIMIT 1")
     suspend fun autoSource(playlistId: Long): EpgSourceEntity?
 
