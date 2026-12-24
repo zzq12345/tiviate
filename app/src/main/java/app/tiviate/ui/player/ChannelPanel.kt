@@ -467,6 +467,30 @@ fun ChannelPanel(
             // TV: no group-name title on top of the channel list — the groups column on the
             // left already shows it (owner screenshot: "中文新聞 109" twice). The space goes
             // to the list. Phones/car screens keep it: tapping it opens the groups (GitHub #79).
+            // TV, on the channels level the groups are hidden and touch has no Left key:
+            // the group name stands here (not a duplicate then) and a tap goes back to the
+            // groups, as Left does. Not focusable, so the remote's chain is unchanged.
+            if (Tokens.IsTv && tvAccordion && !categoriesFocused) Row(
+                Modifier.padding(start = 4.dp, bottom = 10.dp).testTag("channel_panel_groups_touch")
+                    .pointerInput(onOpenRail, menuFocused) {
+                        detectTapGestures {
+                            if (menuFocused) menuFocused = false
+                            onOpenRail()
+                        }
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                androidx.tv.material3.Icon(androidx.compose.material.icons.Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = t("Groups"), tint = Tokens.Cyan, modifier = Modifier.size(20.dp))
+                Text(
+                    categoryLabel(category), modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = Tokens.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                )
+                if (channels.itemCount > 0 && groupCountsShown()) Text(
+                    "${channels.itemCount}", modifier = Modifier.background(Tokens.Raised, Tokens.PillShape).padding(horizontal = 9.dp, vertical = 2.dp),
+                    style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold),
+                )
+            }
             if (!Tokens.IsTv) Row(
                 Modifier.padding(start = 4.dp, bottom = 10.dp).testTag("channel_panel_title")
                     .pointerInput(onOpenRail) { detectTapGestures { onOpenRail() } },
@@ -640,7 +664,10 @@ fun ChannelPanel(
             Row(Modifier.fillMaxSize()) {
                 if (categoriesFocused) CategoriesRail(
                     groupEntries, category,
-                    onRail = onRail,
+                    // A tap on a group while the far-right menu is up (its rows can't take
+                    // focus then, but taps still land) must close the menu too, or it stays
+                    // over the groups with the level state saying groups.
+                    onRail = { menuFocused = false; onRail(it) },
                     onClose = onCloseRail, onBrowse = onBrowse, onHold = onGroupMenu,
                     leftSide = true, active = !menuFocused, railWidth = layout.groups,
                     onLeftMenu = { openMenu("groups") }, refocus = railRefocus,

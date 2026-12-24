@@ -1,4 +1,9 @@
 package app.tiviate.ui.welcome
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -145,6 +150,12 @@ fun WelcomeScreen() {
             // TV start screen: centred list-plus mark, title, note, and the two pill buttons side by side.
             // "Add playlist" expands its source types below; "Settings" opens Settings.
             var expanded by remember { mutableStateOf(false) }
+            // Back (and Left from the source rows below) closes the expanded list first,
+            // as in every other menu level, instead of leaving the app with it open.
+            androidx.activity.compose.BackHandler(enabled = expanded) {
+                expanded = false
+                app.tiviate.ui.player.focusSoon(first)
+            }
             var addFocused by remember { mutableStateOf(false) }
             val settingsFocus = remember { FocusRequester() }
             Box(
@@ -196,7 +207,19 @@ fun WelcomeScreen() {
                         ) { nav.push(Screen.Settings) }
                     }
                     if (expanded) {
-                        Column(Modifier.fillMaxWidth().widthIn(max = 480.dp).padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(
+                            Modifier.fillMaxWidth().widthIn(max = 480.dp).padding(top = 20.dp)
+                                .onPreviewKeyEvent { e ->
+                                    if (e.type == KeyEventType.KeyDown &&
+                                        e.key == Key.DirectionLeft
+                                    ) {
+                                        expanded = false
+                                        app.tiviate.ui.player.focusSoon(first)
+                                        true
+                                    } else false
+                                },
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             SourceRow(Icons.Rounded.Link, t("M3U link"), t("Paste a playlist web address")) { nav.push(Screen.AddPlaylist(PlaylistType.M3U_URL)) }
                             SourceRow(Icons.Rounded.Key, t("Xtream Codes"), t("Server, username and password")) { nav.push(Screen.AddPlaylist(PlaylistType.XTREAM)) }
                             SourceRow(Icons.Rounded.Router, t("Stalker portal"), t("Portal address and MAC"), tag = "welcome_stalker") { nav.push(Screen.AddPlaylist(PlaylistType.STALKER)) }

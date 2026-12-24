@@ -550,6 +550,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
         if (wide) measured else 480.dp - firstWidth
     }
 
+    val inputModeManager = androidx.compose.ui.platform.LocalInputModeManager.current
     Row(Modifier.fillMaxSize().testTag("settings_screen")) {
         // Left: the picture (or guide behind) stays, full height, like the classic right-panel menu.
         Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -603,7 +604,10 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                     SettingsMemory.section = picked
                     pendingPreview.value = null
                     expanded = picked
-                    inSecond = false
+                    // OK on the remote only previews the section (Right enters it); a tap has
+                    // no Right, so a tap enters the second level at its topmost row, as the
+                    // folded-group and playlist headers already do on a tap.
+                    inSecond = inputModeManager.inputMode == androidx.compose.ui.input.InputMode.Touch
                 }
             }
         }
@@ -2645,7 +2649,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
                 a.maxConnections?.let { InfoChip(Icons.Rounded.Devices, "${a.activeConnections ?: 0}/$it") }
             }
         }
-        p.lastError?.let { Text(it, style = TextStyle(color = Tokens.Danger, fontSize = Tokens.CaptionSize)) }
+        p.lastError?.let { Text(t(it), style = TextStyle(color = Tokens.Danger, fontSize = Tokens.CaptionSize)) }
     }
     if (!active && p.enabled) NavRow(t("Use this playlist"), onUse, tag = "playlist_use_$index", icon = Icons.Rounded.PlayArrow, modifier = firstAction)
     NavRow(if (syncing) t("Updating…") else t("Update now"), {
@@ -3055,7 +3059,7 @@ private fun EpgSourceRows(
     val scope = rememberCoroutineScope()
     val updated = s.lastSyncAt?.let { tf("Updated %s", DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, app.tiviate.ui.I18n.locale).format(Date(it))) } ?: t("Not updated yet")
     ToggleRow(
-        s.name + if (s.origin == EpgOrigin.AUTO) "  (from playlist)" else "",
+        s.name + if (s.origin == EpgOrigin.AUTO) "  (" + t("from playlist") + ")" else "",
         s.enabled,
         { scope.launch { graph.playlists.setEpgSourceEnabled(s.id, !s.enabled, settings.looseGuideMatch, settings.guideIdOnly) } },
         tag = "epg_enabled_${s.id}", modifier = firstAction,
@@ -3163,7 +3167,7 @@ private fun GuideOptionRows(settings: AppSettings, firstAction: Modifier = Modif
     val graph = LocalGraph.current
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
-    ValueRow(t("Keep past programmes for"), if (settings.epgPastDays == 1) "1 day" else "${settings.epgPastDays} days", "setting_epg_past_days", modifier = firstAction) {
+    ValueRow(t("Keep past programmes for"), tf("%d days", settings.epgPastDays), "setting_epg_past_days", modifier = firstAction) {
         scope.launch { graph.settings.update { it.copy(epgPastDays = listOf(1, 2, 3, 7).after(it.epgPastDays)) } }
     }
     ToggleRow(t("Programme descriptions"), settings.guideDescriptions, { scope.launch { graph.settings.update { it.copy(guideDescriptions = !it.guideDescriptions) } } }, tag = "setting_guide_descriptions", caption = t("Off keeps only programme titles: the guide loads faster and takes less space. Applies at the next guide update."))

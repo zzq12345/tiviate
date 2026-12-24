@@ -784,8 +784,24 @@ private fun GuideScreenBody() {
                         // No This channel tab on TV: just the guide's name (OK on a channel opens it).
                         Text(
                             t("TV guide"),
+                            // Touch (the TV build on a phone, an air mouse) has no Left key:
+                            // tapping the guide's name walks up a level, as Left does —
+                            // grid to the groups, groups to the left menu. Not focusable,
+                            // so the remote's chain is unchanged.
                             modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
-                                .background(Tokens.Raised, Tokens.PillShape).padding(horizontal = 14.dp, vertical = 4.dp),
+                                .pointerInput(side, listView) {
+                                    detectTapGestures {
+                                        when {
+                                            listView -> { listView = false; tabsFocused = false; side = SideNav.GROUPS }
+                                            side == SideNav.GRID -> side = SideNav.GROUPS
+                                            side == SideNav.GROUPS -> { commitBrowse(); side = SideNav.RAIL }
+                                            else -> Unit
+                                        }
+                                        tick++
+                                    }
+                                }
+                                .background(Tokens.Raised, Tokens.PillShape).padding(horizontal = 14.dp, vertical = 4.dp)
+                                .testTag("guide_groups_touch"),
                             style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold),
                         )
                     } else GuideTabs(listView, tabsFocused) { list ->
@@ -1185,10 +1201,17 @@ private fun ProgrammeDetailsDialog(block: FocusBlock, onClose: () -> Unit) = Pro
 internal fun ProgrammeDetailsDialog(p: app.tiviate.data.db.ProgrammeEntity?, startMs: Long, stopMs: Long, onClose: () -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusSoon(first) }
-    Box(Modifier.fillMaxSize().background(Tokens.Scrim).testTag("programme_details"), contentAlignment = if (Tokens.IsTv) Alignment.CenterEnd else Alignment.Center) {
+    Box(
+        Modifier.fillMaxSize().background(Tokens.Scrim).testTag("programme_details")
+            // The scrim takes the tap itself (closing, as Back does): without this it fell
+            // through to the guide behind and picked or played a programme under the dialog.
+            .pointerInput(onClose) { detectTapGestures { onClose() } },
+        contentAlignment = if (Tokens.IsTv) Alignment.CenterEnd else Alignment.Center,
+    ) {
         Column(
-            if (Tokens.IsTv) Modifier.width(560.dp).fillMaxHeight().background(Tokens.Surface).padding(28.dp)
-            else Modifier.width(620.dp).background(Tokens.Surface, Tokens.Shape).padding(28.dp),
+            (if (Tokens.IsTv) Modifier.width(560.dp).fillMaxHeight().background(Tokens.Surface).padding(28.dp)
+            else Modifier.width(620.dp).background(Tokens.Surface, Tokens.Shape).padding(28.dp))
+                .pointerInput(Unit) { detectTapGestures { } }, // a tap on the panel itself doesn't close it
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             p?.iconUrl?.let { RemoteImage(it, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(240.dp).background(Tokens.Raised, Tokens.SmallShape)) }

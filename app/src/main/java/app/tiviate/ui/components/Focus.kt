@@ -18,6 +18,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -54,6 +56,11 @@ fun FocusSurface(
     val longClick by rememberUpdatedState(onLongClick)
     val haptics = LocalHapticFeedback.current
     val ok = remember { OkPress() }
+    // A tap (touch on a phone running the TV build, an air mouse) also lands the focus here, as
+    // OK would: otherwise the highlight stayed wherever the remote last left it and the next
+    // arrow jumped from there, not from the row just touched. Preview rows (canFocus = false)
+    // simply refuse the request and keep acting as a preview.
+    val tapFocus = remember { FocusRequester() }
     // TV Settings menus: join the level's row chain, so Up/Down walk row by row (see TvRowChain).
     val chainEntry = rememberTvRowChainEntry()
     Surface(
@@ -61,11 +68,12 @@ fun FocusSurface(
         // The remote's long press is handled by [OkPress], which never lets the TV Surface see a held OK; passing it
         // here keeps the long-click action for TalkBack and Switch Access.
         onLongClick = onLongClick,
-        modifier = modifier.then(chainEntry).onPreviewKeyEvent { ok.consume(it.nativeKeyEvent, longClick) }.pointerInput(Unit) {
+        modifier = modifier.then(chainEntry).focusRequester(tapFocus).onPreviewKeyEvent { ok.consume(it.nativeKeyEvent, longClick) }.pointerInput(Unit) {
             detectTapGestures(
-                onTap = { haptics.performHapticFeedback(HapticFeedbackType.VirtualKey); click() },
+                onTap = { haptics.performHapticFeedback(HapticFeedbackType.VirtualKey); runCatching { tapFocus.requestFocus() }; click() },
                 onLongPress = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    runCatching { tapFocus.requestFocus() }
                     longClick?.invoke() ?: click()
                 },
             )

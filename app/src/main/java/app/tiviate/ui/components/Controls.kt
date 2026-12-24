@@ -110,6 +110,10 @@ fun TvTextField(
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     // Phones and tablets: a tap goes straight into the field (the TV "OK to edit" step swallowed taps).
     val touch = app.tiviate.ui.LocalFormFactor.current != app.tiviate.ui.FormFactor.TV
+    // The TV build on a phone: the form stays the TV one, but once a finger has touched the
+    // screen the field offers the phone's Paste (and Clear) buttons beside it — pasting a
+    // playlist address is how it gets in, and the TV row had no way to paste at all.
+    val touchInput = androidx.compose.ui.platform.LocalInputModeManager.current.inputMode == androidx.compose.ui.input.InputMode.Touch
     var editing by remember { mutableStateOf(false) }
     var rowFocused by remember { mutableStateOf(false) }
     val input = remember { FocusRequester() }
@@ -126,7 +130,7 @@ fun TvTextField(
         focusManager.moveFocus(direction) || runCatching { row.requestFocus() }.getOrDefault(false)
     }
     val finish = { leave(FocusDirection.Down); Unit }
-    LaunchedEffect(editing) { if (editing) runCatching { input.requestFocus() } }
+    LaunchedEffect(editing) { if (editing) { runCatching { input.requestFocus() }; keyboard?.show() } }
     // While editing, Left moves the cursor; the settings panel must not take it as "back a level".
     val leftGuard = LocalSettingsLeftGuard.current
     androidx.compose.runtime.DisposableEffect(editing, leftGuard) {
@@ -252,6 +256,35 @@ fun TvTextField(
                         )
                     }
                     if (endRoom > 0.dp) Spacer(Modifier.width(endRoom))
+                    if (touchInput) {
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+                        if (clearable && value.isNotEmpty()) Box(
+                            Modifier.size(48.dp)
+                                .focusProperties { canFocus = false }
+                                .clickable(onClickLabel = t("Clear")) { onValueChange("") }
+                                .then(if (tag != null) Modifier.testTag("${tag}_clear") else Modifier),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = t("Clear"), tint = Tokens.TextSecondary, modifier = Modifier.size(22.dp))
+                        }
+                        Box(
+                            Modifier.size(48.dp)
+                                .focusProperties { canFocus = false }
+                                .clickable(onClickLabel = t("Paste")) {
+                                    val clip = context.getSystemService(android.content.ClipboardManager::class.java)
+                                        ?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+                                    if (!clip.isNullOrEmpty()) {
+                                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.VirtualKey)
+                                        onValueChange(if (password) clip else clip.trim())
+                                    }
+                                }
+                                .then(if (tag != null) Modifier.testTag("${tag}_paste") else Modifier),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.ContentPaste, contentDescription = t("Paste"), tint = Tokens.TextSecondary, modifier = Modifier.size(22.dp))
+                        }
+                    }
                 }
             }
         }
