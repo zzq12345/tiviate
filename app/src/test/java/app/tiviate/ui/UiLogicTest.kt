@@ -220,6 +220,22 @@ class UiLogicTest {
         assertEquals(listOf("Two"), rail.filterIsInstance<app.tiviate.ui.player.RailEntry.SwitchPlaylist>().map { it.playlist.name })
     }
 
+    /** TV defaults (owner 24 Dec): All/Favorites/Recent groups hidden until their switches are turned on. */
+    @Test
+    fun hiddenGroupSwitchesLeaveOnlyRealGroups() {
+        val groups = listOf(app.tiviate.data.db.CategoryRow("News", 3))
+        val one = app.tiviate.data.db.PlaylistEntity(id = 1, name = "One", type = app.tiviate.data.db.PlaylistType.M3U_URL)
+        val two = app.tiviate.data.db.PlaylistEntity(id = 2, name = "Two", type = app.tiviate.data.db.PlaylistType.M3U_URL)
+        val entries = app.tiviate.ui.guide.groupEntries(
+            groups, listOf(one, two), activeId = 1,
+            showAll = false, showFavorites = false, showRecent = false,
+        )
+        assertEquals(
+            listOf(app.tiviate.data.Category.Group("News")),
+            entries.filterIsInstance<app.tiviate.ui.guide.GroupEntry.Pick>().map { it.category },
+        )
+    }
+
     /** GitHub #139: "All channels in all playlists" is offered when turned on and two playlists or more are on. */
     @Test
     fun allChannelsInAllPlaylistsIsOfferedWhenTurnedOn() {
