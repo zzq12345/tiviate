@@ -141,15 +141,16 @@ private fun GuideScreenBody() {
         .collectAsStateWithLifecycle(false)
     val leftPress = remember { LongPressDetector() }
     val okPress = remember { LongPressDetector() }
-    // "This channel" (GitHub issue #5): the tabs above the guide (Up from the top row) and one channel's programmes.
+    // Phone: "This channel" is a tab above the guide. TV has no such tab (owner 24 Dec):
+    // OK on a channel in the multi-column guide opens that channel (preview + EPG), Back returns.
     var tabsFocused by remember { mutableStateOf(false) }
-    // TV: the tab last chosen is remembered — multi-column TV guide (no preview) or This channel (preview + EPG).
-    var listView by remember { mutableStateOf(Tokens.IsTv && graph.settings.latest.guideThisChannel) }
-    var modeTouched by remember { mutableStateOf(false) }
+    var listView by remember { mutableStateOf(false) }
     var listChannel by remember { mutableStateOf<app.tiviate.data.db.ChannelEntity?>(null) }
     var listIndex by remember { mutableIntStateOf(-1) }
+    // The programme OK was pressed on in the grid, selected once This channel's list loads.
+    var listStartMs by remember { mutableStateOf<Long?>(null) }
     var archiveStart by remember { mutableStateOf(false) }
-    // Multi-column guide tab: a 3-hour time grid across the width the preview used to take.
+    // Multi-column guide: a 3-hour time grid across the width the preview used to take.
     LaunchedEffect(listView) {
         if (Tokens.IsTv) { state.setWindowMs(if (listView) 2 * 3_600_000L else 3 * 3_600_000L); tick++ }
     }
@@ -166,6 +167,30 @@ private fun GuideScreenBody() {
     // Bumped when a sheet/dialog over the groups column closes, so its focus comes back (the grid's does below).
     var groupRefocus by remember { mutableIntStateOf(0) }
     var browsing by remember { mutableStateOf<Category?>(null) }
+    // TV groups list defaults hide All/Favorites/Recent: opening on a remembered one of
+    // those (now hidden) lands on the first group that is shown instead. Once per open,
+    // so My List can still open Favorites explicitly while its group is hidden.
+    var groupChecked by remember { mutableStateOf(false) }
+    LaunchedEffect(ready, groups, customGroups) {
+        if (!Tokens.IsTv || !ready || groupChecked) return@LaunchedEffect
+        groupChecked = true
+        val latest = graph.settings.latest
+        val hidden = when (category) {
+            Category.All -> !latest.showAllChannels
+            Category.Favorites, Category.AllFavorites -> !latest.showFavoritesGroup && !latest.favoritesOnly
+            Category.Recent, Category.AllRecent -> !latest.showRecentGroup
+            else -> false
+        }
+        if (hidden) {
+            val entries = groupEntries(groups, playlists, playlist?.id, customGroups, latest.showAllChannels, latest.showFavoritesGroup, latest.showRecentGroup, latest.favoritesOnly, showCatchup, allPlaylistsChannels = latest.allPlaylistsChannels)
+            entries.filterIsInstance<GroupEntry.Pick>().firstOrNull()?.let {
+                vm.selectCategory(it.category)
+                state.focusRow(0, emptyList())
+                scope.launch { listState.scrollToItem(0) }
+                tick++
+            }
+        }
+    }
 
     /** Leaving the groups column right after moving: show (and keep) the group the viewer stopped on. */
     fun commitBrowse() {
@@ -183,6 +208,7 @@ private fun GuideScreenBody() {
     val logoPx = with(androidx.compose.ui.platform.LocalDensity.current) { 80.dp.roundToPx() }
     LaunchedEffect(playlist?.id) { playlist?.id?.let { vm.prefetchLogos(appContext, logoPx) } }
     LifecycleStartEffect(Unit) {
+        groupChecked = false
         vm.open()
         state.backToNow(System.currentTimeMillis(), (if (state.row < items.itemCount) items.peek(state.row) else null)?.epgRef?.let { vm.programmes[it] }.orEmpty())
         tick++
@@ -262,9 +288,9 @@ private fun GuideScreenBody() {
         if (initialised && state.keepUpWith(System.currentTimeMillis(), rowProgrammes(state.row))) tick++
     }
 
-    // TV This channel tab: its channel starts in the preview window (a short debounce). The
-    // multi-column TV guide tab has no preview window, so moving there tunes nothing. Not while
-    // browsing the groups/menu/tabs, with a sheet open, for a locked channel (no PIN popup from
+    // TV This channel: its channel starts in the preview window (a short debounce). The
+    // multi-column TV guide has no preview window, so moving there tunes nothing. Not while
+    // browsing the groups/menu, with a sheet open, for a locked channel (no PIN popup from
     // just resting on it), or via the external player.
     LaunchedEffect(listChannel?.id, tick, side, tabsFocused, listView, initialised, sheet, upcoming, details, pickingPlaylist) {
         if (!Tokens.IsTv || !initialised || side != SideNav.GRID || tabsFocused || !listView) return@LaunchedEffect
@@ -295,6 +321,14 @@ private fun GuideScreenBody() {
         sheet = SheetTarget(channelAt(state.row)?.playlistId ?: pid, channelAt(state.row), category, state.focused?.programme?.title, state.focused?.programme?.startMs, state.focused?.programme?.stopMs)
     }
 
+    fun openList(channel: app.tiviate.data.db.ChannelEntity? = channelAt(state.row), focusStartMs: Long? = null) {
+        listChannel = channel
+        listIndex = -1
+        listStartMs = focusStartMs
+        tabsFocused = false
+        listView = true
+    }
+
     /** OK on [block] of [channel]: what aired plays from the archive, fullscreen (true); otherwise the channel live. */
     fun okOn(channel: app.tiviate.data.db.ChannelEntity, block: FocusBlock?): Boolean {
         val nowMs = System.currentTimeMillis()
@@ -308,12 +342,8 @@ private fun GuideScreenBody() {
         when {
             channel.stableKey == current?.stableKey -> nav.back() // already playing: go fullscreen, no reconnect
             settings.alwaysExternalPlayer -> app.tiviate.player.ExternalPlayer.open(activity ?: return false, channel.streamUrl, channel.name, useRemembered = true)
-            else -> {
-                vm.tune(channel)
-                // Multi-column guide has no preview window: OK plays fullscreen at once.
-                // This channel keeps the preview; a second OK there goes fullscreen.
-                if (Tokens.IsTv && !listView) { nav.back(); return true }
-            }
+            // This channel keeps the preview; a second OK there (now playing) goes fullscreen.
+            else -> vm.tune(channel)
         }
         return false
     }
@@ -321,6 +351,9 @@ private fun GuideScreenBody() {
     fun onOk() {
         val channel = channelAt(state.row) ?: return
         val block = state.focused
+        // TV: OK on a channel in the guide is that channel's own screen (preview + EPG),
+        // on the programme that was focused; Back returns to the guide.
+        if (Tokens.IsTv) { openList(channel, block?.programme?.startMs); tick++; return }
         val nowMs = System.currentTimeMillis()
         // A show still to come (the owner: OK played what was on instead of offering a reminder).
         block?.programme?.takeIf { it.startMs > nowMs }?.let { upcoming = channel to it; return }
@@ -337,29 +370,13 @@ private fun GuideScreenBody() {
     LaunchedEffect(listProgrammes) {
         if (listView && listIndex < 0 && listProgrammes.isNotEmpty()) {
             val onAir = onAirIndex(listProgrammes, System.currentTimeMillis())
-            listIndex = if (archiveStart) (onAir - 1).coerceAtLeast(0) else onAir // the archive opens on what aired last
+            val wanted = listStartMs?.let { start -> listProgrammes.indexOfFirst { it.startMs == start }.takeIf { it >= 0 } }
+            listIndex = wanted ?: if (archiveStart) (onAir - 1).coerceAtLeast(0) else onAir // the archive opens on what aired last
         }
     }
     LaunchedEffect(listIndex, listView) { if (listView && listIndex >= 0) runCatching { if (Tokens.IsTv) programmeList.scrollToItem((listIndex - 2).coerceAtLeast(0)) else programmeList.animateScrollToItem((listIndex - 2).coerceAtLeast(0)) } /* report #156 */ }
 
-    fun openList(channel: app.tiviate.data.db.ChannelEntity? = channelAt(state.row)) {
-        listChannel = channel
-        listIndex = -1
-        listView = true
-    }
-
-    /** An explicit tab choice is remembered for the next time the guide opens (TV only). */
-    fun rememberGuideMode(thisChannel: Boolean) {
-        modeTouched = true
-        if (Tokens.IsTv) scope.launch { graph.settings.update { it.copy(guideThisChannel = thisChannel) } }
-    }
-
-    // Cold start straight into the guide: settings may land after the first frame.
-    LaunchedEffect(settings.guideThisChannel) {
-        if (Tokens.IsTv && !modeTouched && settings.guideThisChannel != listView) listView = settings.guideThisChannel
-    }
-
-    // Reopened on This channel: its EPG is the playing channel's (or the focused row's).
+    // This channel opened without a channel (the Guide key): its EPG is the playing channel's (or the focused row's).
     LaunchedEffect(listView, current?.stableKey, initialised) {
         if (Tokens.IsTv && listView && listChannel == null && initialised) {
             (current ?: channelAt(state.row))?.let { listChannel = it; listIndex = -1 }
@@ -370,7 +387,7 @@ private fun GuideScreenBody() {
     LaunchedEffect(Unit) {
         val key = GuideLaunch.archiveOf ?: return@LaunchedEffect
         GuideLaunch.archiveOf = null
-        graph.player.current.value?.takeIf { it.stableKey == key }?.let { tabsFocused = false; archiveStart = true; modeTouched = true; openList(it) }
+        graph.player.current.value?.takeIf { it.stableKey == key }?.let { archiveStart = true; openList(it) }
     }
 
     fun listSheet() {
@@ -379,12 +396,18 @@ private fun GuideScreenBody() {
         sheet = SheetTarget(ch.playlistId, ch, category, p?.title, p?.startMs, p?.stopMs)
     }
 
-    // The tabs above the guide and "This channel": Up and Down move, OK plays (what aired from the archive), long OK: menu.
+    // "This channel" (and the phone tabs above the guide): Up and Down move, OK plays (what aired from the archive), long OK: menu.
     fun handleListKey(native: AndroidKeyEvent): Boolean {
         val code = native.keyCode
         if (!tabsFocused && (code == AndroidKeyEvent.KEYCODE_DPAD_CENTER || code == AndroidKeyEvent.KEYCODE_ENTER)) {
             when (okPress.onKey(native)) {
-                KeyAction.Short -> listProgrammes.getOrNull(listIndex)?.let { p -> listChannel?.let { okOn(it, FocusBlock(p.startMs, p.stopMs, p)) } }
+                KeyAction.Short -> listProgrammes.getOrNull(listIndex)?.let { p ->
+                    listChannel?.let { ch ->
+                        // TV: OK on a show still to come offers reminder/record, as the grid did.
+                        if (Tokens.IsTv && p.startMs > System.currentTimeMillis()) upcoming = ch to p
+                        else okOn(ch, FocusBlock(p.startMs, p.stopMs, p))
+                    }
+                }
                 KeyAction.Long -> listSheet()
                 KeyAction.None -> Unit
             }
@@ -394,7 +417,7 @@ private fun GuideScreenBody() {
         when (code) {
             AndroidKeyEvent.KEYCODE_DPAD_UP -> when {
                 tabsFocused -> Unit
-                listIndex <= 0 -> tabsFocused = true
+                listIndex <= 0 -> if (!Tokens.IsTv) tabsFocused = true // TV has no tabs to go up to
                 else -> listIndex--
             }
             AndroidKeyEvent.KEYCODE_DPAD_DOWN -> when {
@@ -402,19 +425,19 @@ private fun GuideScreenBody() {
                 listIndex < listProgrammes.lastIndex -> listIndex++
             }
             AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER -> tabsFocused = false
-            // Left walks the zones back: list tab -> guide tab -> groups -> (Left again) the left menu.
+            // Left returns to the guide (TV); on the phone it walks the tabs back.
             AndroidKeyEvent.KEYCODE_DPAD_LEFT -> when {
-                tabsFocused && listView -> { listView = false; rememberGuideMode(false) }
-                Tokens.IsTv -> { listView = false; tabsFocused = false; side = SideNav.GROUPS }
+                Tokens.IsTv -> { listView = false; tabsFocused = false; side = SideNav.GRID }
+                tabsFocused && listView -> listView = false
                 tabsFocused -> listView = false
             }
-            // The tabs sit above the top row: This channel is the one in the preview (GitHub issue #7), not that row's.
+            // Phone tabs: This channel is the one in the preview (GitHub issue #7), not that row's.
             AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> when {
-                tabsFocused && !listView -> { rememberGuideMode(true); openList(current ?: channelAt(state.row)) }
+                tabsFocused && !listView -> openList(current ?: channelAt(state.row))
                 tabsFocused && listView -> tabsFocused = false
             }
             AndroidKeyEvent.KEYCODE_MENU -> if (!tabsFocused) listSheet()
-            AndroidKeyEvent.KEYCODE_GUIDE -> if (listView) nav.back() else { rememberGuideMode(true); openList() }
+            AndroidKeyEvent.KEYCODE_GUIDE -> if (listView) nav.back() else openList()
             else -> return false
         }
         tick++
@@ -465,9 +488,8 @@ private fun GuideScreenBody() {
         val rows = items.itemCount
         state.keepUpWith(System.currentTimeMillis(), rowProgrammes(state.row)) // Up/Down land on what is on now
         when (native.keyCode) {
-            // Up on the top row: the tabs above the guide.
-            // Up on the top row: the tabs above the guide (GitHub #5); a hold that reaches the top just stops there.
-            AndroidKeyEvent.KEYCODE_DPAD_UP -> if (native.repeatCount == 0) { if (state.row == 0) tabsFocused = true else guideHold.start(-1, scope) }
+            // Up on the top row: the phone tabs above the guide; on TV there are none, so it stays.
+            AndroidKeyEvent.KEYCODE_DPAD_UP -> if (native.repeatCount == 0) { if (state.row == 0) { if (!Tokens.IsTv) tabsFocused = true } else guideHold.start(-1, scope) }
             AndroidKeyEvent.KEYCODE_DPAD_DOWN -> if (native.repeatCount == 0) {
                 // "Loop lists": Down on the last row goes back to the first (Up on the first stays the tabs' key, GitHub #5).
                 if (settings.wrapLists && rows > 1 && state.row == rows - 1) {
@@ -484,7 +506,7 @@ private fun GuideScreenBody() {
             AndroidKeyEvent.KEYCODE_MEDIA_REWIND, AndroidKeyEvent.KEYCODE_MEDIA_PREVIOUS -> state.jumpHours(-2, rowProgrammes(state.row))
             AndroidKeyEvent.KEYCODE_MENU -> { openSheet(); return true }
             // The Guide key: this channel's programmes; again: back to the video.
-            AndroidKeyEvent.KEYCODE_GUIDE -> { rememberGuideMode(true); openList(); tick++; return true }
+            AndroidKeyEvent.KEYCODE_GUIDE -> { openList(); tick++; return true }
             else -> return false
         }
         keepRowVisible()
@@ -670,8 +692,15 @@ private fun GuideScreenBody() {
             Column(Modifier.fillMaxSize()) {
                 // Clicks (an air mouse, a tablet): a tab does what Left and Right do on the tabs; a programme is picked, a second click is OK.
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    GuideTabs(listView, tabsFocused) { list ->
-                        rememberGuideMode(list)
+                    if (tvLayout) {
+                        // No This channel tab on TV: just the guide's name (OK on a channel opens it).
+                        Text(
+                            t("TV guide"),
+                            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
+                                .background(Tokens.Raised, Tokens.PillShape).padding(horizontal = 14.dp, vertical = 4.dp),
+                            style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold),
+                        )
+                    } else GuideTabs(listView, tabsFocused) { list ->
                         if (!list) listView = false else if (!listView) openList(current ?: channelAt(state.row))
                         tabsFocused = false
                         tick++
@@ -686,7 +715,10 @@ private fun GuideScreenBody() {
                 if (listView) {
                     ChannelProgrammes(listChannel, listProgrammes, now, listIndex.takeIf { !tabsFocused }, programmeList, guessCatchup = settings.catchupGuess, modifier = Modifier.fillMaxSize()) { p ->
                         val i = listProgrammes.indexOf(p)
-                        if (i == listIndex && !tabsFocused) listChannel?.let { okOn(it, FocusBlock(p.startMs, p.stopMs, p)) } else listIndex = i
+                        if (i == listIndex && !tabsFocused) listChannel?.let { ch ->
+                            if (Tokens.IsTv && p.startMs > System.currentTimeMillis()) upcoming = ch to p
+                            else okOn(ch, FocusBlock(p.startMs, p.stopMs, p))
+                        } else listIndex = i
                         tabsFocused = false
                         tick++
                     }
@@ -898,7 +930,7 @@ private fun GuideScreenBody() {
         ChannelSheet(
             t, onClose = { sheet = null }, onDescription = state.focused?.let { b -> { details = b } }, onMessage = { toast = it },
             // Any channel's programmes as a list (GitHub issue #7).
-            onProgrammes = t.channel?.let { c -> { tabsFocused = false; rememberGuideMode(true); openList(c) } },
+            onProgrammes = t.channel?.let { c -> { openList(c) } },
             onStartedOver = { nav.back() }, // fullscreen, as for a programme from the archive
         )
     }

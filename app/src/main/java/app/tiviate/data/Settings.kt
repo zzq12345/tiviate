@@ -308,7 +308,7 @@ data class AppSettings(
     val guideOverlay: Boolean = false,
     /** A smaller video preview at the top of the TV guide, so more of the guide fits (Reddit, 5 Dec 2026). */
     val guideSmallPreview: Boolean = false,
-    /** TV guide tab last chosen: false = multi-column TV guide (no preview), true = This channel (preview + its EPG). */
+    /** Phone guide tab last chosen. TV has no This channel tab: OK on a channel opens it, Back returns. */
     val guideThisChannel: Boolean = false,
     /** Channel list with the video in a small window (instead of over the full-screen video). */
     val listPreview: Boolean = false,
@@ -551,11 +551,13 @@ data class AppSettings(
     /** TV guide: a coloured edge on each show by genre (movies, sport, news…). */
     val genreColours: Boolean = false,
     val showPlaylistAndGroup: Boolean = false,
-    val showAllChannels: Boolean = true,
-    val showFavoritesGroup: Boolean = true,
+    // TV: the groups list starts without All/Favorites/Recent (owner 24 Dec); each is a
+    // switch under Appearance -> Groups list. Phone keeps them shown by default.
+    val showAllChannels: Boolean = BuildConfig.FORM_FACTOR != "tv",
+    val showFavoritesGroup: Boolean = BuildConfig.FORM_FACTOR != "tv",
     /** GitHub #139: one group with every enabled playlist's channels; off by default, as big playlists make it very long. */
     val allPlaylistsChannels: Boolean = false,
-    val showRecentGroup: Boolean = true,
+    val showRecentGroup: Boolean = BuildConfig.FORM_FACTOR != "tv",
     /** A Catch-up group with every channel that has an archive (an imd-tv idea). */
     val showCatchupGroup: Boolean = true,
     /** Tidier channel names (an imd-tv idea): plain letters for styled ones, separator rows hidden. */
@@ -857,6 +859,13 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[SHOW_FAVORITES] = next.showFavoritesGroup
             p[ALL_PLAYLISTS_CHANNELS] = next.allPlaylistsChannels
             p[SHOW_RECENT] = next.showRecentGroup
+            // TV reads its own keys (below), so an older install's stored "shown" does not
+            // override the new TV default of hidden; the plain keys above stay for backups.
+            if (BuildConfig.FORM_FACTOR == "tv") {
+                p[SHOW_ALL_TV] = next.showAllChannels
+                p[SHOW_FAVORITES_TV] = next.showFavoritesGroup
+                p[SHOW_RECENT_TV] = next.showRecentGroup
+            }
             p[SHOW_CATCHUP] = next.showCatchupGroup
             p[PLAIN_NAMES] = next.plainChannelNames
             p[LOOSE_GUIDE] = next.looseGuideMatch
@@ -1095,10 +1104,10 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         twoLineTitles = p[TWO_LINE_TITLES] ?: false,
         genreColours = p[GENRE_COLOURS] ?: false,
         showPlaylistAndGroup = p[SHOW_PLAYLIST_GROUP] ?: false,
-        showAllChannels = p[SHOW_ALL] ?: true,
-        showFavoritesGroup = p[SHOW_FAVORITES] ?: true,
+        showAllChannels = if (BuildConfig.FORM_FACTOR == "tv") p[SHOW_ALL_TV] ?: false else p[SHOW_ALL] ?: true,
+        showFavoritesGroup = if (BuildConfig.FORM_FACTOR == "tv") p[SHOW_FAVORITES_TV] ?: false else p[SHOW_FAVORITES] ?: true,
         allPlaylistsChannels = p[ALL_PLAYLISTS_CHANNELS] ?: false,
-        showRecentGroup = p[SHOW_RECENT] ?: true,
+        showRecentGroup = if (BuildConfig.FORM_FACTOR == "tv") p[SHOW_RECENT_TV] ?: false else p[SHOW_RECENT] ?: true,
         showCatchupGroup = p[SHOW_CATCHUP] ?: true,
         plainChannelNames = p[PLAIN_NAMES] ?: true,
         looseGuideMatch = p[LOOSE_GUIDE] ?: true,
@@ -1344,6 +1353,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val SHOW_ALL = booleanPreferencesKey("show_all_channels")
         private val SHOW_FAVORITES = booleanPreferencesKey("show_favorites_group")
         private val SHOW_RECENT = booleanPreferencesKey("show_recent_group")
+        private val SHOW_ALL_TV = booleanPreferencesKey("show_all_channels_tv")
+        private val SHOW_FAVORITES_TV = booleanPreferencesKey("show_favorites_group_tv")
+        private val SHOW_RECENT_TV = booleanPreferencesKey("show_recent_group_tv")
         private val SHOW_CATCHUP = booleanPreferencesKey("show_catchup_group")
         private val PLAIN_NAMES = booleanPreferencesKey("plain_channel_names")
         private val LOOSE_GUIDE = booleanPreferencesKey("loose_guide_match")
