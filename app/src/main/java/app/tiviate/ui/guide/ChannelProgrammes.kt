@@ -150,7 +150,7 @@ internal fun GuideTabs(listView: Boolean, focused: Boolean, onPick: (list: Boole
                     .clickable { onPick(list) }
                     .testTag(if (list) "guide_tab_this_channel" else "guide_tab_tv_guide")
                     .background(if (on && focused) Tokens.Selector else if (on) Tokens.Raised else Color.Transparent, Tokens.PillShape)
-                    .then(if (on && focused) Modifier.border(2.dp, Tokens.Selector, Tokens.PillShape) else Modifier)
+                    .then(if (on && focused) Modifier.border(if (Tokens.IsTv) 3.dp else 2.dp, Tokens.Selector, Tokens.PillShape) else Modifier)
                     .padding(horizontal = 14.dp, vertical = 4.dp),
                 style = TextStyle(
                     color = if (on && focused) Tokens.Background else if (on) Tokens.Text else Tokens.TextSecondary,

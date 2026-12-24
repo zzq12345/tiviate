@@ -28,7 +28,9 @@ import app.tiviate.ui.theme.Tokens
  * The one focusable building block: a tv-material Surface with Tiviate's focus look
  * (cyan border, slight scale). tv-material animates these on the render thread.
  * The TV Surface only reacts to the remote's OK key, so taps and long-presses are handled here too
- * (phones and tablets); while the screen is being touched, the focus look stays off.
+ * (phones and tablets); while a phone screen is being touched, the focus look stays off.
+ * On TV the remote's menu is always highlighted wherever it sits — touch input mode
+ * (an air mouse, a tap earlier) must never suppress it.
  */
 @Composable
 fun FocusSurface(
@@ -43,6 +45,11 @@ fun FocusSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val touch = LocalInputModeManager.current.inputMode == InputMode.Touch
+    val suppressFocusLook = touch && !Tokens.IsTv
+    // TV menus: a bright frame wherever the remote is, even on rows that only asked for a
+    // filled background (settings rows). Items that draw their own focus mark pass a
+    // transparent container as well (the bottom menu's yellow circle) and keep it.
+    val effectiveBorderColor = if (Tokens.IsTv && focusedBorderColor == Color.Transparent && focusedContainer != Color.Transparent) Tokens.Selector else focusedBorderColor
     val click by rememberUpdatedState(onClick)
     val longClick by rememberUpdatedState(onLongClick)
     val haptics = LocalHapticFeedback.current
@@ -64,14 +71,14 @@ fun FocusSurface(
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = container,
-            focusedContainerColor = if (touch) container else focusedContainer,
+            focusedContainerColor = if (suppressFocusLook) container else focusedContainer,
             pressedContainerColor = focusedContainer,
             contentColor = Tokens.Text,
             focusedContentColor = Tokens.Text,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = if (app.tiviate.ui.theme.ThemeState.animations && !touch && !Tokens.IsTv) scale else 1f),
         border = ClickableSurfaceDefaults.border(
-            focusedBorder = if (touch) Border.None else Border(BorderStroke(Tokens.FocusBorder, focusedBorderColor), shape = shape),
+            focusedBorder = if (suppressFocusLook) Border.None else Border(BorderStroke(Tokens.FocusBorder, effectiveBorderColor), shape = shape),
         ),
         // No glow: it is drawn as a shadow, which is expensive on low-end TV GPUs. Border + scale read clearly.
         glow = ClickableSurfaceDefaults.glow(glow = Glow.None, focusedGlow = Glow.None, pressedGlow = Glow.None),

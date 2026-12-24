@@ -281,7 +281,7 @@ private fun TvProgrammeTile(p: ProgrammeEntity, nowMs: Long, focused: Boolean, r
     Box(
         Modifier.fillMaxSize().padding(end = 3.dp).clip(Tokens.SmallShape)
             .background(if (focused) FOCUSED.compositeOver(Tokens.Background) else if (live) Color(0xFF283644) else Tokens.Surface)
-            .then(if (focused) Modifier.testTag("guide_focused") else Modifier)
+            .then(if (focused) Modifier.border(3.dp, Tokens.Selector, Tokens.SmallShape).testTag("guide_focused") else Modifier)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -327,7 +327,7 @@ private fun NoGuideRow(focused: Boolean, hint: Boolean, framed: Boolean = true) 
             .padding(end = 3.dp)
             .clip(Tokens.SmallShape)
             .then(
-                if (focused && framed) Modifier.background(FOCUSED.compositeOver(Tokens.Background)).border(1.5.dp, Tokens.Selector, Tokens.SmallShape).testTag("guide_focused")
+                if (focused && framed) Modifier.background(FOCUSED.compositeOver(Tokens.Background)).border(3.dp, Tokens.Selector, Tokens.SmallShape).testTag("guide_focused")
                 else if (focused) Modifier.background(FOCUSED.compositeOver(Tokens.Background)).testTag("guide_focused")
                 else Modifier.background(Tokens.Background).drawBehind { dashedOutline(outline) },
             )
@@ -435,7 +435,7 @@ private fun ChannelCell(channel: ChannelEntity?, isPlaying: Boolean, showNumber:
             .fillMaxHeight()
             .padding(end = 4.dp)
             .clip(Tokens.SmallShape)
-            .background(if (rowFocused) Tokens.Raised else Tokens.Surface)
+            .background(if (rowFocused && Tokens.IsTv) FOCUSED.compositeOver(Tokens.Background) else if (rowFocused) Tokens.Raised else Tokens.Surface)
             // TV: the selection frame is around this channel alone.
             .then(if (Tokens.IsTv && rowFocused) Modifier.border(3.dp, Tokens.Selector, Tokens.SmallShape).testTag("guide_selected_row") else Modifier)
             // The playing channel: a green edge on the left.
@@ -559,7 +559,7 @@ private fun ProgrammeBlock(
                 // Not on a sliver with no title (a show that just ended): a lone coloured bar says nothing.
                 if (showsTitle(shown.value)) genre?.let { drawRect(it, topLeft = androidx.compose.ui.geometry.Offset(edge, 0f), size = size.copy(width = 3.dp.toPx())) }
             }
-            .then(if (focused) Modifier.border(1.5.dp, Tokens.Selector, Tokens.SmallShape).testTag("guide_focused") else Modifier)
+            .then(if (focused) Modifier.border(if (Tokens.IsTv) 3.dp else 1.5.dp, Tokens.Selector, Tokens.SmallShape).testTag("guide_focused") else Modifier)
             // With a progress bar, the words are centred in the part above it: on the lowest rows they never touch it.
             .padding(start = 10.dp, end = 10.dp, bottom = if (progress > 0f) 7.dp else 0.dp),
         contentAlignment = Alignment.CenterStart,

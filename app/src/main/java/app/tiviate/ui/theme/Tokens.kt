@@ -101,7 +101,7 @@ object Tokens {
     val IsTv = BuildConfig.FORM_FACTOR == "tv"
     val PanelSlate = Color(0xFF263238)
     val PanelTitle = Color(0xFF37474F)
-    val PanelFocus = Color(0xFF455A64)
+    val PanelFocus = Color(0xFF607D8B)
     val SwitchBlue = Color(0xFF42A5F5)
     val SectionBlue = Color(0xFF42A5F5)
 
