@@ -410,10 +410,10 @@ private fun sectionMenuLabels(section: Section): List<String> = when (section) {
     Section.APPEARANCE -> listOf(
         t("Appearance"), t("Channels"), t("Groups list"), t("TV guide"), t("Screens"),
         t("Search"), t("Info bar"), t("Bottom menu size"), t("Button hide switches"),
-        t("History / current channel"), t("Panel timeout (seconds)"),
+        t("History / current channel"), t("Panel timeout (seconds)"), t("Time settings"),
     )
     Section.PLAYER -> listOf(
-        t("Player"), t("Clock"), t("Decoder"), t("Buffer size"), t("Picture and sound"),
+        t("Player"), t("Decoder"), t("Buffer size"), t("Picture and sound"),
         t("Live TV and the archive"), t("Films and series"), t("More"), t("For all channels"),
     )
     Section.RECORDING -> listOf(t("Recording settings"), t("Downloads"))
@@ -3364,18 +3364,6 @@ private fun PlayerSection() {
             }
             ToggleRow(t("Black screen while switching channels"), settings.blackOnSwitch, { update { it.copy(blackOnSwitch = !it.blackOnSwitch) } }, tag = "setting_player_black")
             }
-            // The clock is its own same-level group here, not rows buried inside
-            // Player → Info panel: nested that deep the viewer could not find it
-            // (and a nested folded header's rows are the ones the remote misses).
-            // Focus on "Clock" previews these rows; Right/OK enters them.
-            SettingsGroup(t("Clock"), "setting_clock_group", phoneHeading = false) {
-                ToggleRow(t("Show clock"), settings.showClock, { update { it.copy(showClock = !it.showClock) } }, tag = "setting_appearance_clock", caption = if (settings.showClock) t("On") else t("Off"))
-                ValueRow(t("Clock size"), settings.clockSize.label, "setting_clock_size") { update { it.copy(clockSize = app.tiviate.data.ClockSize.entries.after(it.clockSize)) } }
-                ValueRow(t("Clock format"), settings.clockFormat.label, "setting_clock_format") { update { it.copy(clockFormat = app.tiviate.data.ClockFormat.entries.after(it.clockFormat)) } }
-                ValueRow(t("Clock background"), settings.clockBackground.label, "setting_clock_background") { update { it.copy(clockBackground = app.tiviate.data.ClockBackground.entries.after(it.clockBackground)) } }
-                ToggleRow(t("Show the date"), settings.clockShowDate, { update { it.copy(clockShowDate = !it.clockShowDate) } }, tag = "setting_clock_date")
-                ValueRow(t("Clock on the video"), settings.clockCorner.label, "setting_clock_corner") { update { it.copy(clockCorner = app.tiviate.data.ClockCorner.entries.after(it.clockCorner)) } }
-            }
         }
         // TV: decoder choice always visible (not folded in Advanced). The default
         // is the native hardware decoder: only the box chip's own MediaCodec decoders play.
@@ -3984,7 +3972,8 @@ private fun AppearanceSection() {
                 caption = t("The info box and bottom menu close by themselves after this many idle seconds."),
             ) { update { it.copy(panelTimeoutSec = listOf(5, 10, 20, 30, 0).after(it.panelTimeoutSec)) } }
         }
-        // TV: the clock is its own group under Playback; phones keep it here.
+        // TV: the clock is its own Time settings group under Appearance (below);
+        // phones keep it here in the info bar group.
         if (!Tokens.IsTv) {
         ToggleRow(t("Show clock"), settings.showClock, { update { it.copy(showClock = !it.showClock) } }, tag = "setting_appearance_clock")
         Folded(t("Clock"), "setting_clock_group") {
@@ -3995,6 +3984,19 @@ private fun AppearanceSection() {
             ValueRow(t("Clock on the video"), settings.clockCorner.label, "setting_clock_corner") { update { it.copy(clockCorner = app.tiviate.data.ClockCorner.entries.after(it.clockCorner)) } }
         }
         }
+        }
+        if (Tokens.IsTv) {
+            // Time settings: its own same-level group under Appearance, so focus
+            // on it previews the clock rows and Right/OK enters them; Left/Back
+            // returns to this group. Moved here from Playback at the viewer's ask.
+            SettingsGroup(t("Time settings"), "setting_clock_group", phoneHeading = false) {
+                ToggleRow(t("Show clock"), settings.showClock, { update { it.copy(showClock = !it.showClock) } }, tag = "setting_appearance_clock", caption = if (settings.showClock) t("On") else t("Off"))
+                ValueRow(t("Clock size"), settings.clockSize.label, "setting_clock_size") { update { it.copy(clockSize = app.tiviate.data.ClockSize.entries.after(it.clockSize)) } }
+                ValueRow(t("Clock format"), settings.clockFormat.label, "setting_clock_format") { update { it.copy(clockFormat = app.tiviate.data.ClockFormat.entries.after(it.clockFormat)) } }
+                ValueRow(t("Clock background"), settings.clockBackground.label, "setting_clock_background") { update { it.copy(clockBackground = app.tiviate.data.ClockBackground.entries.after(it.clockBackground)) } }
+                ToggleRow(t("Show the date"), settings.clockShowDate, { update { it.copy(clockShowDate = !it.clockShowDate) } }, tag = "setting_clock_date")
+                ValueRow(t("Clock on the video"), settings.clockCorner.label, "setting_clock_corner") { update { it.copy(clockCorner = app.tiviate.data.ClockCorner.entries.after(it.clockCorner)) } }
+            }
         }
         // The Play build has its own single icon (TVphile's); the picker's choices are Tiviate's.
         if (!BuildConfig.PLAY) {
