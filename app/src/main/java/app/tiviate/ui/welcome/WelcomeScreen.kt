@@ -43,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +80,7 @@ import app.tiviate.ui.components.ActionButton
 import app.tiviate.ui.components.FocusSurface
 import app.tiviate.ui.t
 import app.tiviate.ui.theme.Tokens
+import kotlinx.coroutines.launch
 
 /** The first screen: pick how the provider's playlist comes in, or restore a backup (design 1, "Expressive split"). */
 @Composable
@@ -150,11 +152,12 @@ fun WelcomeScreen() {
             // TV start screen: centred list-plus mark, title, note, and the two pill buttons side by side.
             // "Add playlist" expands its source types below; "Settings" opens Settings.
             var expanded by remember { mutableStateOf(false) }
+            val scope = rememberCoroutineScope()
             // Back (and Left from the source rows below) closes the expanded list first,
             // as in every other menu level, instead of leaving the app with it open.
             androidx.activity.compose.BackHandler(enabled = expanded) {
                 expanded = false
-                app.tiviate.ui.player.focusSoon(first)
+                scope.launch { app.tiviate.ui.player.focusSoon(first) }
             }
             var addFocused by remember { mutableStateOf(false) }
             val settingsFocus = remember { FocusRequester() }
@@ -214,7 +217,7 @@ fun WelcomeScreen() {
                                         e.key == Key.DirectionLeft
                                     ) {
                                         expanded = false
-                                        app.tiviate.ui.player.focusSoon(first)
+                                        scope.launch { app.tiviate.ui.player.focusSoon(first) }
                                         true
                                     } else false
                                 },
