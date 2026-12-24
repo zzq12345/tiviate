@@ -189,7 +189,7 @@ fun SeekBar(
                             }
                     },
                 )
-                .then(if (focused) Modifier.border(2.dp, Tokens.Selector, Tokens.SmallShape) else Modifier)
+                .then(if (focused) Modifier.border(if (tv) 3.dp else 2.dp, Tokens.Selector, Tokens.SmallShape) else Modifier)
                 .padding(horizontal = 8.dp)
                 .testTag("seek_line"),
             contentAlignment = Alignment.CenterStart,

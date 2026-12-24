@@ -441,7 +441,8 @@ fun OptionsPanel(
 @Composable
 private fun TvCompactOptionContent(icon: ImageVector, label: String, focused: Boolean, compact: Boolean, scale: Float = 1.5f) {
     Row(
-        Modifier.fillMaxSize().padding(horizontal = 3.dp),
+        // The whole button lights up where the remote sits, not just its icon circle.
+        Modifier.fillMaxSize().background(if (focused) Tokens.Selector else Color.Transparent, Tokens.SmallShape).padding(horizontal = 3.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -463,7 +464,7 @@ private fun TvCompactOptionContent(icon: ImageVector, label: String, focused: Bo
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(
-                color = Tokens.Text,
+                color = if (focused) Color.Black else Tokens.Text,
                 fontSize = ((if (compact) 11f else 13f) * scale).sp,
                 fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
             ),

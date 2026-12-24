@@ -453,7 +453,7 @@ fun ChannelPanel(
                 Column(
                     Modifier.padding(4.dp).fillMaxWidth()
                         .background(Tokens.Surface, RoundedCornerShape(16.dp))
-                        .then(if (emptyFocused) Modifier.border(2.dp, Tokens.Cyan, RoundedCornerShape(16.dp)) else Modifier)
+                        .then(if (emptyFocused) Modifier.border(if (Tokens.IsTv) 3.dp else 2.dp, if (Tokens.IsTv) Tokens.Selector else Tokens.Cyan, RoundedCornerShape(16.dp)) else Modifier)
                         .padding(16.dp)
                         .testTag("channel_panel_empty").focusRequester(emptyFocus)
                         .onFocusChanged { emptyFocused = it.isFocused }
