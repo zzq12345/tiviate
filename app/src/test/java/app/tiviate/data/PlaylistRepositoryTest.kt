@@ -122,6 +122,15 @@ class PlaylistRepositoryTest {
         repo().scheduledUpdate(PlaylistUpdate.WEEKLY, atStart = true, guideOnStart = false, forceStart = true)
         assertEquals(1, playlistHits.get())
         assertEquals(1, guideHits.get())
+
+        // The TV start switches are independent: sources off still updates the EPG,
+        // and EPG off still updates the sources.
+        repo().scheduledUpdate(PlaylistUpdate.WEEKLY, atStart = true, guideOnStart = false, forceStart = true, sourcesOnStart = false, epgOnStart = true)
+        assertEquals(1, playlistHits.get())
+        assertEquals(2, guideHits.get())
+        repo().scheduledUpdate(PlaylistUpdate.WEEKLY, atStart = true, guideOnStart = false, forceStart = true, sourcesOnStart = true, epgOnStart = false)
+        assertEquals(2, playlistHits.get())
+        assertEquals(2, guideHits.get())
     }
 
     /**

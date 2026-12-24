@@ -72,6 +72,8 @@ internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("setting_phone_guide_minutes", "Time shown in the guide", "TV guide", "Updates", null),
     SettingInfo("setting_reminder_auto_switch", "Switch to the channel when it starts", "TV guide", "Updates", null, Change.Switch({ it.reminderAutoSwitch }, { s, v -> s.copy(reminderAutoSwitch = v) })),
     SettingInfo("setting_show_radar", "Show Radar", "TV guide", "Updates", null, Change.Switch({ it.showRadar }, { s, v -> s.copy(showRadar = v) })),
+    SettingInfo("setting_source_update_on_start", "Update programme sources on start", "Playlists", "Updates", "Every start, all programme sources update in the background. Playback is not held up.", Change.Switch({ it.sourceUpdateOnStart }, { s, v -> s.copy(sourceUpdateOnStart = v) })),
+    SettingInfo("setting_epg_update_on_start", "Update EPG programme guide on start", "TV guide", "Updates", "Every start, the EPG programme guide updates in the background. Playback is not held up.", Change.Switch({ it.epgUpdateOnStart }, { s, v -> s.copy(epgUpdateOnStart = v) })),
     SettingInfo("setting_update_on_start", "Update the guide when Tiviate starts", "TV guide", "Updates", null, Change.Switch({ it.updateOnStart }, { s, v -> s.copy(updateOnStart = v) })),
     SettingInfo("setting_update_interval", "Update the guide every", "TV guide", "Updates", null),
     SettingInfo("setting_show_sports", "Show Sports", "Sports", null, "Off takes Sports out of the menus and the games out of an empty Search. Turn it back on here.", Change.Switch({ it.showSports }, { s, v -> s.copy(showSports = v) })),

@@ -145,13 +145,15 @@ class SettingsTest {
         assertFalse(d.autoStartOnBoot)
         assertEquals(1, d.epgPastDays)
         assertTrue(d.updateOnStart)
+        assertTrue(d.sourceUpdateOnStart)
+        assertTrue(d.epgUpdateOnStart)
         assertEquals(12, d.updateIntervalHours)
 
         store.update {
             it.copy(
                 confirmExit = false, upDownMode = UpDownMode.ZAP, preferredAudioLanguage = "hi", subtitlesForAll = true,
                 preferredTextLanguage = "en", syncDvbSubtitles = true, hlsAllAudio = true, displayMode = DisplayMode.RATIO_16_9, zoomPercent = 120, autoStartOnBoot = true,
-                epgPastDays = 3, updateOnStart = false, updateIntervalHours = 24,
+                epgPastDays = 3, updateOnStart = false, sourceUpdateOnStart = false, epgUpdateOnStart = true, updateIntervalHours = 24,
             )
         }
         val s = store.settings.first()
@@ -167,6 +169,8 @@ class SettingsTest {
         assertTrue(s.autoStartOnBoot)
         assertEquals(3, s.epgPastDays)
         assertFalse(s.updateOnStart)
+        assertFalse(s.sourceUpdateOnStart)
+        assertTrue(s.epgUpdateOnStart)
         assertEquals(24, s.updateIntervalHours)
 
         store.update { it.copy(preferredAudioLanguage = null) }
