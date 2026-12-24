@@ -54,12 +54,14 @@ fun FocusSurface(
     val longClick by rememberUpdatedState(onLongClick)
     val haptics = LocalHapticFeedback.current
     val ok = remember { OkPress() }
+    // TV Settings menus: join the level's row chain, so Up/Down walk row by row (see TvRowChain).
+    val chainEntry = rememberTvRowChainEntry()
     Surface(
         onClick = { if (ok.swallowClick) ok.swallowClick = false else click() },
         // The remote's long press is handled by [OkPress], which never lets the TV Surface see a held OK; passing it
         // here keeps the long-click action for TalkBack and Switch Access.
         onLongClick = onLongClick,
-        modifier = modifier.onPreviewKeyEvent { ok.consume(it.nativeKeyEvent, longClick) }.pointerInput(Unit) {
+        modifier = modifier.then(chainEntry).onPreviewKeyEvent { ok.consume(it.nativeKeyEvent, longClick) }.pointerInput(Unit) {
             detectTapGestures(
                 onTap = { haptics.performHapticFeedback(HapticFeedbackType.VirtualKey); click() },
                 onLongPress = {

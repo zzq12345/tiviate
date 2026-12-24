@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -243,6 +244,9 @@ fun ChannelPanel(
     focusSuspended: Boolean = false,
 ) {
     val programmeFocus = remember { FocusRequester() }
+    // Attached to the programme row that last had the focus, so closing the right-hand
+    // menu returns there instead of to the programme on now ([programmeFocus]).
+    val programmeReturnFocus = remember { FocusRequester() }
     // Bumped on Right from a channel into its programmes: land on the topmost programme.
     var programmeEntryTick by remember { mutableIntStateOf(0) }
     // The programme the programmes column describes, for the space under the video window (discussion #121).
@@ -258,6 +262,9 @@ fun ChannelPanel(
     var settled by remember { mutableStateOf<ChannelEntity?>(current) }
     // Each row's focus handle, to give the focus back to the row the channel menu was opened on.
     val rowHandles = remember(category) { HashMap<Long, FocusRequester>() }
+    // TV: a handle per row index as well, so wrap/page jumps can land on a row that is
+    // still a paging placeholder (no channel id yet) instead of giving up on it.
+    val rowIndexHandles = remember(category) { HashMap<Int, FocusRequester>() }
     LaunchedEffect(refocus) { if (refocus > 0) focusSoon(focused?.let { rowHandles[it.id] } ?: rowFocus) }
     val now = rememberNow()
     val focusManager = LocalFocusManager.current
@@ -273,6 +280,11 @@ fun ChannelPanel(
     // Up/Down wrap round the ends instead of stopping on Settings or Exit.
     val menuHandles = remember { List(4) { FocusRequester() } }
     var focusedMenuIndex by remember { mutableIntStateOf(0) }
+    // Which menu entry has the focus, by identity: entries come and go (Sports appears
+    // once the guide loads), which shifts indices under a stale [focusedMenuIndex] and
+    // made Up/Down from Exit wrap to the wrong entry.
+    var focusedMenuEntry by remember { mutableStateOf<RailEntry?>(null) }
+    var focusedMenuExit by remember { mutableStateOf(false) }
     // Autoplay: the channel you rest on starts playing after a short pause. On TV the cursor
     // landing on a channel always starts it (a short debounce, so a fast scroll tunes nothing);
     // the phone keeps its "Play the channel you stop on" setting (0 = off).
@@ -310,6 +322,8 @@ fun ChannelPanel(
     fun wrapTo(index: Int) = holdScope.launch {
         listState.scrollToItem(index)
         repeat(30) {
+            // TV: by index, so a placeholder row at either end can still take the focus.
+            if (tvAccordion && rowIndexHandles.getOrPut(index) { FocusRequester() }.tryFocus()) return@launch
             val id = channels.peek(index)?.id
             if (id != null && runCatching { rowHandles.getOrPut(id) { FocusRequester() }.requestFocus() }.isSuccess) return@launch
             delay(16)
@@ -321,7 +335,8 @@ fun ChannelPanel(
         when {
             // TV: a single press at either end wraps round whatever "Loop lists" says, so
             // Up/Down never stop dead in the channel column; a hold still stops at the end.
-            last > 0 && delta > 0 && focusedIndex == last -> if ((wrap || tvAccordion) && first) wrapTo(0)
+            // >=, not ==: the list can shrink under the focused row, leaving its index past the end.
+            last > 0 && delta > 0 && focusedIndex >= last -> if ((wrap || tvAccordion) && first) wrapTo(0)
             last > 0 && delta < 0 && focusedIndex == 0 -> if ((wrap || tvAccordion) && first) wrapTo(last)
             else -> focusManager.moveFocus(if (delta < 0) FocusDirection.Up else FocusDirection.Down)
         }
@@ -375,9 +390,8 @@ fun ChannelPanel(
         holdScope.launch {
             listState.scrollToItem((target - 3).coerceAtLeast(0))
             repeat(30) {
-                val id = channels.peek(target)?.id
-                val handle = id?.let { rowHandles.getOrPut(it) { FocusRequester() } }
-                if (handle?.tryFocus() == true) return@launch
+                // By index: the target row may still be a paging placeholder with no id.
+                if (rowIndexHandles.getOrPut(target) { FocusRequester() }.tryFocus()) return@launch
                 delay(16)
             }
             focusChannelRow()
@@ -390,7 +404,12 @@ fun ChannelPanel(
             // The groups column becomes active again and takes the focus back itself.
             "groups" -> Unit
             "programmes" -> holdScope.launch {
-                repeat(30) { if (programmeFocus.tryFocus()) return@launch; delay(16) }
+                // Back to the programme that had the focus, not the one on now.
+                repeat(30) {
+                    if (programmeReturnFocus.tryFocus()) return@launch
+                    if (programmeFocus.tryFocus()) return@launch
+                    delay(16)
+                }
                 focusChannelRow()
             }
             else -> focusChannelRow()
@@ -477,6 +496,10 @@ fun ChannelPanel(
                         .then(if (emptyFocused) Modifier.border(if (Tokens.IsTv) 3.dp else 2.dp, if (Tokens.IsTv) Tokens.Selector else Tokens.Cyan, RoundedCornerShape(16.dp)) else Modifier)
                         .padding(16.dp)
                         .testTag("channel_panel_empty").focusRequester(emptyFocus)
+                        // TV: only while this column is the active level, so Up/Down focus
+                        // search in the groups/menu can't escape sideways into here (the
+                        // level state would still say groups/menu and Left would be dead).
+                        .focusProperties { canFocus = !tvAccordion || (!categoriesFocused && !menuFocused) }
                         .onFocusChanged { emptyFocused = it.isFocused }
                         .onPreviewKeyEvent { e ->
                             val back = e.key == Key.DirectionLeft || e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
@@ -561,6 +584,11 @@ fun ChannelPanel(
                     // The row the list starts on: the playing channel's place in this group, or the first row.
                     // (Keyed on the playing channel only, a group without it had no focusable row at all.)
                     val isTarget = index == initialIndex
+                    var rowFocused by remember { mutableStateOf(false) }
+                    // The focused row can move to another index without a focus change
+                    // (the list refreshed under it): keep its index current, or the
+                    // end-of-list wrap and page jumps act on where it used to be.
+                    if (tvAccordion) androidx.compose.runtime.SideEffect { if (rowFocused) focusedIndex = index }
                     ChannelRow(
                         channel = channel,
                         isPlaying = channel != null && channel.stableKey == current?.stableKey,
@@ -571,7 +599,19 @@ fun ChannelPanel(
                         number = if (numberFromOne) index + 1 else null,
                         modifier = (if (isTarget) Modifier.focusRequester(rowFocus) else Modifier)
                             .then(if (channel != null) Modifier.focusRequester(rowHandles.getOrPut(channel.id) { FocusRequester() }) else Modifier)
-                            .onFocusChanged { if (it.isFocused && channel != null) { focused = channel; focusedIndex = index } },
+                            .then(if (tvAccordion) Modifier.focusRequester(rowIndexHandles.getOrPut(index) { FocusRequester() }) else Modifier)
+                            // TV: only while this column is the active level (see the empty row above).
+                            .focusProperties { canFocus = !tvAccordion || (!categoriesFocused && !menuFocused) }
+                            .onFocusChanged {
+                                rowFocused = it.isFocused
+                                // TV: a placeholder row counts too: leaving focusedIndex on the
+                                // previous channel made Down on the last placeholder escape
+                                // sideways and Up on the first wrap from the wrong row.
+                                if (it.isFocused && (tvAccordion || channel != null)) {
+                                    focusedIndex = index
+                                    if (channel != null) focused = channel
+                                }
+                            },
                         onClick = { channel?.let(onTune) },
                         onLongClick = { channel?.let(onRowMenu) },
                     )
@@ -619,6 +659,7 @@ fun ChannelPanel(
                             onAbout = { about = it },
                             onRight = { openMenu("programmes") },
                             width = layout.programmes, rightSide = true, entryTick = programmeEntryTick,
+                            active = !menuFocused, returnFocus = programmeReturnFocus,
                             modifier = Modifier.fillMaxHeight(),
                         )
                     } else {
@@ -661,7 +702,10 @@ fun ChannelPanel(
                                     if (e.type == KeyEventType.KeyDown) {
                                         val total = menuEntries.size + 1 // + Exit at the bottom
                                         val delta = if (e.key == Key.DirectionUp) -1 else 1
-                                        menuHandles[(focusedMenuIndex + delta).mod(total)].tryFocus()
+                                        val current = if (focusedMenuExit) menuEntries.size
+                                            else menuEntries.indexOf(focusedMenuEntry).takeIf { it >= 0 }
+                                                ?: focusedMenuIndex.coerceIn(0, total - 1)
+                                        menuHandles[(current + delta).mod(total)].tryFocus()
                                     }
                                     true
                                 }
@@ -680,7 +724,7 @@ fun ChannelPanel(
                             onClick = { menuFocused = false; onRail(entry) },
                             modifier = (if (i == 0) Modifier.focusRequester(menuFocus) else Modifier)
                                 .focusRequester(menuHandles[i])
-                                .onFocusChanged { if (it.isFocused) focusedMenuIndex = i }
+                                .onFocusChanged { if (it.isFocused) { focusedMenuIndex = i; focusedMenuEntry = entry; focusedMenuExit = false } }
                                 .fillMaxWidth()
                                 .testTag("channel_menu_" + label.lowercase()),
                             container = androidx.compose.ui.graphics.Color.Transparent, shape = Tokens.PillShape, scale = 1.02f,
@@ -698,7 +742,7 @@ fun ChannelPanel(
                         FocusSurface(
                             onClick = { (context as? android.app.Activity)?.finish() },
                             modifier = Modifier.focusRequester(menuHandles[menuEntries.size])
-                                .onFocusChanged { if (it.isFocused) focusedMenuIndex = menuEntries.size }
+                                .onFocusChanged { if (it.isFocused) { focusedMenuIndex = menuEntries.size; focusedMenuEntry = null; focusedMenuExit = true } }
                                 .fillMaxWidth().testTag("channel_menu_exit"),
                             container = androidx.compose.ui.graphics.Color.Transparent, shape = Tokens.PillShape, scale = 1.02f,
                         ) {
@@ -804,6 +848,10 @@ private fun ProgrammeColumn(
     rightSide: Boolean = false,
     /** TV: bumped on Right from the channels; the focus lands on the topmost programme. */
     entryTick: Int = 0,
+    /** TV: false while the far-right menu has the focus, so its Up/Down can't escape in here. */
+    active: Boolean = true,
+    /** TV: attached to the programme row that last had the focus (menu return). */
+    returnFocus: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     val graph = app.tiviate.ui.LocalGraph.current
@@ -825,7 +873,10 @@ private fun ProgrammeColumn(
     // Brought to what's on now once per channel, not at every reload (the viewer may have scrolled).
     LaunchedEffect(channel.epgRef, list.isNotEmpty()) { if (list.isNotEmpty()) state.scrollToItem((nowIndex - 2).coerceAtLeast(0)) }
     var shown by remember(channel.id) { mutableStateOf<app.tiviate.data.db.ProgrammeEntity?>(null) }
-    var focusedProgrammeIndex by remember(channel.id) { mutableIntStateOf(-1) }
+    // By id, not index: the 5-minute reload drops aired programmes off the top, shifting
+    // every index under the focused row without a focus change. A stale index made the
+    // top/bottom wrap below miss, and Up/Down focus-search escaped the column sideways.
+    var focusedProgrammeId by remember(channel.id) { mutableStateOf<Long?>(null) }
     val programmeHandles = remember(channel.epgRef) { HashMap<Int, FocusRequester>() }
     val programmeScope = rememberCoroutineScope()
     fun focusProgramme(index: Int) {
@@ -888,9 +939,10 @@ private fun ProgrammeColumn(
                     // out of the column or stopping dead.
                     rightSide && (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
                         if (e.type == KeyEventType.KeyDown && list.size > 1) {
+                            val current = list.indexOfFirst { it.id == focusedProgrammeId }
                             when {
-                                e.key == Key.DirectionUp && focusedProgrammeIndex <= 0 -> focusProgramme(list.lastIndex)
-                                e.key == Key.DirectionDown && focusedProgrammeIndex >= list.lastIndex -> focusProgramme(0)
+                                e.key == Key.DirectionUp && current <= 0 -> focusProgramme(list.lastIndex)
+                                e.key == Key.DirectionDown && (current < 0 || current >= list.lastIndex) -> focusProgramme(0)
                                 else -> return@onPreviewKeyEvent false
                             }
                         }
@@ -910,7 +962,9 @@ private fun ProgrammeColumn(
             if (rightSide) {
                 FocusSurface(
                     onClick = {},
-                    modifier = Modifier.focusRequester(entry).fillMaxWidth().testTag("channel_programmes_empty_focus"),
+                    modifier = Modifier.focusRequester(entry)
+                        .focusProperties { canFocus = !rightSide || active }
+                        .fillMaxWidth().testTag("channel_programmes_empty_focus"),
                     container = androidx.compose.ui.graphics.Color.Transparent, shape = RoundedCornerShape(12.dp), scale = 1.02f,
                 ) {
                     Text(
@@ -942,8 +996,10 @@ private fun ProgrammeColumn(
                     onClick = { onPick(p) },
                     modifier = (if (i == nowIndex) Modifier.focusRequester(entry) else Modifier)
                         .focusRequester(programmeHandles.getOrPut(i) { FocusRequester() })
+                        .then(if (returnFocus != null && p.id == focusedProgrammeId) Modifier.focusRequester(returnFocus) else Modifier)
+                        .focusProperties { canFocus = !rightSide || active }
                         .fillMaxWidth()
-                        .onFocusChanged { if (it.isFocused) { shown = p; focusedProgrammeIndex = i } }
+                        .onFocusChanged { if (it.isFocused) { shown = p; focusedProgrammeId = p.id } }
                         .testTag(if (onNow) "channel_programme_now" else if (canPlay) "channel_programme_archive" else "channel_programme"),
                     // The one on now stands out even without the focus.
                     container = if (onNow) Tokens.Cyan.copy(alpha = 0.12f).compositeOver(Tokens.Background) else androidx.compose.ui.graphics.Color.Transparent,
@@ -1204,7 +1260,14 @@ private fun CategoriesRail(
     val first = remember { FocusRequester() }
     // Focus starts on the group the rail opened on; moving through the groups shows their channels.
     val openedOn = remember { selected }
-    val selectedIndex = shown.indexOfFirst { it is RailEntry.Pick && it.category == openedOn }.coerceAtLeast(0)
+    // The opened-on group may not be listed (hidden by settings, or its section closed):
+    // its section header stands in, else the first focusable row. Falling back to index 0
+    // could land on the non-focusable "All playlists" title, leaving [first] attached to
+    // nothing and the whole groups column unreachable.
+    val selectedIndex = if (!leftSide) shown.indexOfFirst { it is RailEntry.Pick && it.category == openedOn }.coerceAtLeast(0)
+        else shown.indexOfFirst { it is RailEntry.Pick && it.category == openedOn }.takeIf { it >= 0 }
+            ?: shown.indexOfFirst { it is RailEntry.Header && it.playlist != null }.takeIf { it >= 0 }
+            ?: shown.indexOfFirst { !(it is RailEntry.Header && it.playlist == null) }.coerceAtLeast(0)
     // Opens a few rows above its group; near the top it starts at the top (the "All playlists" title showed half cut off).
     val state = rememberLazyListState(initialFirstVisibleItemIndex = (selectedIndex - 3).let { if (it <= 3) 0 else it })
     // Left keeps going (Reddit, Tokyotree): channel list, groups, then the other playlists at the end of the rail.
@@ -1215,6 +1278,10 @@ private fun CategoriesRail(
     // TV: per-row handles + the focused row, so Up/Down wrap round the ends of the groups.
     val railHandles = remember(shown.size) { List(shown.size) { FocusRequester() } }
     var focusedRailIndex by remember { mutableIntStateOf(-1) }
+    // By identity as well: entries arriving/leaving (or a section closing) shift indices
+    // under the focused row without a focus change, and a stale index made the end wrap
+    // miss so Up/Down focus-search escaped into the channels with the level still on groups.
+    var focusedRailEntry by remember { mutableStateOf<RailEntry?>(null) }
     fun focusRail(index: Int) {
         scope.launch {
             state.scrollToItem((index - 3).coerceAtLeast(0))
@@ -1224,6 +1291,14 @@ private fun CategoriesRail(
     LaunchedEffect(active, refocus) {
         if (!active) return@LaunchedEffect
         if (leftSide) {
+            // Coming back from the right-hand menu (or focus recovery): the group that
+            // had the focus, not the selected one — browsing hasn't selected it yet, and
+            // landing on the selected group would also overwrite the browsed-to group.
+            val back = shown.indexOf(focusedRailEntry)
+            if (back >= 0) {
+                runCatching { state.scrollToItem((back - 3).coerceAtLeast(0)) }
+                repeat(30) { if (railHandles.getOrNull(back)?.tryFocus() == true) return@LaunchedEffect; delay(16) }
+            }
             repeat(60) { if (first.tryFocus()) return@LaunchedEffect; delay(16) }
         } else repeat(10) {
             if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect
@@ -1267,10 +1342,11 @@ private fun CategoriesRail(
                     // first, instead of stopping dead at the end of the column.
                     leftSide && (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
                         val focusable = shown.indices.filter { !(shown[it] is RailEntry.Header && (shown[it] as RailEntry.Header).playlist == null) }
+                        val current = shown.indexOf(focusedRailEntry).takeIf { it >= 0 } ?: focusedRailIndex
                         when {
                             focusable.size <= 1 -> true
-                            e.key == Key.DirectionUp && focusedRailIndex == focusable.first() -> { focusRail(focusable.last()); true }
-                            e.key == Key.DirectionDown && focusedRailIndex == focusable.last() -> { focusRail(focusable.first()); true }
+                            e.key == Key.DirectionUp && current == focusable.first() -> { focusRail(focusable.last()); true }
+                            e.key == Key.DirectionDown && current == focusable.last() -> { focusRail(focusable.first()); true }
                             else -> false
                         }
                     }
@@ -1280,6 +1356,25 @@ private fun CategoriesRail(
         verticalArrangement = Arrangement.spacedBy(3.dp),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 24.dp, bottom = 8.dp),
     ) {
+        // TV: every list hidden and no provider groups (a flat playlist) left nothing
+        // focusable here, so the groups level had nowhere for the focus to land and
+        // Left/Right did nothing. One row keeps the remote alive, as in the guide:
+        // OK/Right goes to the channels, Left to the menu.
+        if (leftSide && shown.isEmpty()) item(key = "rail_empty") {
+            FocusSurface(
+                onClick = { browse.flush(); onClose() },
+                modifier = Modifier.focusRequester(first)
+                    .focusProperties { canFocus = active }
+                    .fillMaxWidth()
+                    .onFocusChanged { if (it.isFocused) { focusedRailIndex = 0; focusedRailEntry = null } }
+                    .testTag("rail_empty"),
+                container = app.tiviate.ui.guide.groupRowColor(true),
+                shape = Tokens.PillShape,
+                scale = 1.02f,
+            ) {
+                app.tiviate.ui.guide.GroupRowContent(app.tiviate.ui.guide.groupIcon(Category.All), t("All channels"), true, null, showIcon = false)
+            }
+        }
         itemsIndexed(shown, key = { i, e -> "$i-${e.hashCode()}" }) { i, entry ->
             if (entry is RailEntry.Header && entry.playlist == null) {
                 Text(
@@ -1323,12 +1418,16 @@ private fun CategoriesRail(
                     .focusRequester(railHandles[i])
                     .then(if (entry is RailEntry.SwitchPlaylist) Modifier.testTag("rail_playlist_${entry.playlist.id}") else Modifier)
                     .then(if (entry is RailEntry.Header) Modifier.testTag("rail_header_${entry.playlist?.id}") else Modifier)
+                    // TV: only while the groups are the active level, so the menu's
+                    // Up/Down focus search can't escape sideways in here.
+                    .focusProperties { canFocus = !leftSide || active }
                     // A section's lists sit a little in from its title.
                     .padding(start = if (tree && entry is RailEntry.Pick) 12.dp else 0.dp)
                     .fillMaxWidth()
                     .onFocusChanged {
                         if (it.isFocused) {
                             focusedRailIndex = i
+                            focusedRailEntry = entry
                             if (entry is RailEntry.Pick) browse.focus(entry.category)
                         }
                     },

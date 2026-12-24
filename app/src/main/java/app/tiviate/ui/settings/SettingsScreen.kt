@@ -96,8 +96,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import app.tiviate.ui.components.GroupedRow
+import app.tiviate.ui.components.LocalTvRowChain
+import app.tiviate.ui.components.TvRowChain
 import app.tiviate.ui.components.leftTo
+import app.tiviate.ui.components.rememberTvRowChainEntry
 import app.tiviate.ui.components.tvMenuRow
+import app.tiviate.ui.components.tvRowChainKeys
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
@@ -686,8 +690,11 @@ private fun PhoneSettings() {
 /** The sections; the list scrolls, so on a short screen (a TV, larger text) the last ones come into view too. */
 @Composable
 private fun SectionList(selectedSection: Section?, first: FocusRequester, modifier: Modifier, spacing: androidx.compose.ui.unit.Dp, expandedSection: Section? = null, expandedContent: (@Composable (Section) -> Unit)? = null, onFocusSection: (Section) -> Unit = {}, onEnterSection: (Section) -> Unit = {}, onPick: (Section) -> Unit) {
+    // First level: Up/Down walk the sections row by row and wrap (see TvRowChain).
+    val chain = remember { TvRowChain() }
     Column(
         modifier
+            .tvRowChainKeys(chain)
             // Back from a section's settings, focus returns to that section, not the one beside the row it left (Reddit,
             // Cool_Preference4053, 7 Dec 2026: Left from General's settings landed on Profiles).
             .then(if (selectedSection == null) Modifier else Modifier.focusProperties { onEnter = { first.requestFocus() } }.focusGroup())
@@ -698,6 +705,7 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
             .padding(horizontal = 5.dp, vertical = 3.dp),
         verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalTvRowChain provides chain) {
         Column(Modifier.fillMaxWidth().background(Color(0xFF303239), RoundedCornerShape(13.dp)).padding(vertical = 4.dp)) {
             ClassicSections.forEachIndexed { i, s ->
                 val selected = s == selectedSection
@@ -722,6 +730,7 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
                     }
                 }
             }
+        }
         }
     }
 }
@@ -1274,7 +1283,7 @@ private class PanelGeometry {
  * returns to the previous level. No arrow is a dead end. Phones are untouched.
  */
 @Composable
-private fun Modifier.tvCycleFocus(onLeftExit: (() -> Unit)? = null): Modifier {
+private fun Modifier.tvCycleFocus(onLeftExit: (() -> Unit)? = null, onRightNext: (() -> Boolean)? = null): Modifier {
     if (!Tokens.IsTv) return this
     val focusManager = LocalFocusManager.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -1294,7 +1303,9 @@ private fun Modifier.tvCycleFocus(onLeftExit: (() -> Unit)? = null): Modifier {
                 // At the top row Up wraps to the bottom row; at the bottom Down wraps to the top.
                 FocusDirection.Up -> wrap { while (focusManager.moveFocus(FocusDirection.Down)) { /* to the last row */ } }
                 FocusDirection.Down -> wrap { while (focusManager.moveFocus(FocusDirection.Up)) { /* to the first row */ } }
-                FocusDirection.Right -> wrap {
+                // Right off a row's right edge goes to the next row: the level's row chain
+                // when it has one (geometric search is what failed inside the submenus).
+                FocusDirection.Right -> if (onRightNext?.invoke() != true) wrap {
                     if (!focusManager.moveFocus(FocusDirection.Down)) {
                         while (focusManager.moveFocus(FocusDirection.Up)) { /* wrap to the first row */ }
                     }
@@ -1350,6 +1361,9 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
     // beside it (see TvSubmenuSlot). The panel only shows once this level holds the focus;
     // previewing the section from the first level shows the same-level list alone.
     val slot = remember { TvSubmenuSlot() }
+    // Second level: Up/Down walk this level's rows (group headers, or a section's own rows)
+    // row by row and wrap (see TvRowChain). The submenu panel beside it has its own chain.
+    val chain = remember { TvRowChain() }
     androidx.compose.runtime.CompositionLocalProvider(
         app.tiviate.ui.components.LocalRowIcon provides ::settingIcon,
         app.tiviate.ui.components.LocalRowLeft provides LocalSectionsFocus.current,
@@ -1366,7 +1380,10 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
                     e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft
                 ) { leftExit(); true } else false
             }
-            .focusRequester(firstRow).tvCycleFocus(leftExit)
+            // While a group is entered (or a field edited) the guard is up and this level
+            // stands aside: the submenu panel's own chain walks its rows.
+            .tvRowChainKeys(chain) { leftGuard.value == 0 }
+            .focusRequester(firstRow).tvCycleFocus(leftExit) { leftGuard.value == 0 && chain.move(1) }
             .verticalScroll(rememberScrollState()).padding(top = if (Tokens.IsTv) 2.dp else 4.dp, bottom = if (Tokens.IsTv) 12.dp else 36.dp).drawBehind {
             val corner = CornerRadius(if (Tokens.IsTv) 11.dp.toPx() else 24.dp.toPx())
             geometry.panels.forEach { (top, bottom) -> drawRoundRect(panel, Offset(0f, top), Size(size.width, bottom - top), corner) }
@@ -1425,7 +1442,11 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
             // Same-level list: full width while every submenu is hidden, a narrow column
             // beside the submenu panel once the remote rests on a group.
             Box(if (shown) Modifier.width(168.dp).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
-                androidx.compose.runtime.key(enterGeneration) { column(Modifier.fillMaxSize()) }
+                androidx.compose.runtime.key(enterGeneration) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalTvRowChain provides chain) {
+                        column(Modifier.fillMaxSize())
+                    }
+                }
             }
             if (shown) {
                 Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFF303239)))
@@ -1451,6 +1472,9 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
             val isTop = index == stack.lastIndex
             androidx.compose.runtime.key(entry.tag) {
                 val panelFocus = remember { FocusRequester() }
+                // This submenu's rows in layout order: Up/Down walk them row by row and wrap,
+                // whatever row type they are (see TvRowChain).
+                val chain = remember { TvRowChain() }
                 // Entering (Right/OK on the header) lands on the panel's topmost row; on a
                 // slow box the rows may not be laid out on the first try, so retry briefly.
                 // Restoring the last operated row after a sub-screen is TwoPaneSettings' job
@@ -1465,7 +1489,9 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                 }
                 // Fresh composition per Right/OK entry: scroll and focus memory restart,
                 // so the landing is the submenu's topmost row, not the row left last time.
-                androidx.compose.runtime.key(entry.enterTick) {
+                // Entered is part of the key too: the preview's not-focusable trap must never
+                // carry over into the entered panel on the same composition.
+                androidx.compose.runtime.key(entry.enterTick, entry.entered) {
                 Column(
                     Modifier.fillMaxSize()
                         .background(Color(0xFF303239), RoundedCornerShape(11.dp))
@@ -1477,8 +1503,15 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                                 e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft
                             ) { entry.onExit(); true } else false
                         }
+                        // Up/Down walk this submenu's rows. The guard stands at depth+1 while
+                        // this level holds the focus; a text field being edited raises it and
+                        // keeps Up/Down for leaving the field, a deeper group takes the keys
+                        // in its own panel (this one is not its ancestor).
+                        .tvRowChainKeys(chain) { isTop && entry.entered && leftGuard.value == entry.depth + 1 }
                         .focusRequester(panelFocus)
-                        .tvCycleFocus { if (isTop && entry.entered) entry.onExit() }
+                        .tvCycleFocus({ if (isTop && entry.entered) entry.onExit() }) {
+                            isTop && entry.entered && leftGuard.value == entry.depth + 1 && chain.move(1)
+                        }
                         .then(
                             when {
                                 // Preview: shown beside the list, never takes the focus.
@@ -1496,7 +1529,9 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                 ) {
                     // No title on top: the same-level list on the left already names this
                     // group; the space goes to its rows.
-                    entry.content()
+                    androidx.compose.runtime.CompositionLocalProvider(LocalTvRowChain provides chain) {
+                        entry.content()
+                    }
                 }
                 }
             }
@@ -2016,9 +2051,12 @@ private fun PlaylistsSection() {
     if (pending != null) {
         val first = remember { FocusRequester() }
         LaunchedEffect(Unit) { focusSoon(first) }
-        Column(Modifier.fillMaxWidth().background(Tokens.Surface, Tokens.Shape).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Delete and Cancel side by side: Up/Down step between them like rows (see TvRowChain).
+        val chain = remember { TvRowChain() }
+        Column(Modifier.fillMaxWidth().tvRowChainKeys(chain).background(Tokens.Surface, Tokens.Shape).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(tf("Delete “%s”?", pending.name), style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
             Caption(t("Its channels, favorites and history on this device are removed."))
+            androidx.compose.runtime.CompositionLocalProvider(LocalTvRowChain provides chain) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ActionButton(t("Delete"), {
                     confirm = null
@@ -2036,6 +2074,7 @@ private fun PlaylistsSection() {
                     }
                 }, Modifier.focusRequester(first), primary = true, tag = "confirm_delete")
                 ActionButton(t("Cancel"), { confirm = null })
+            }
             }
         }
         return
@@ -2110,6 +2149,9 @@ private fun TvPlaylistsSection(
     val submenuFirst = remember { FocusRequester() }
     val submenuScroll = rememberScrollState()
     val leftGuard = remember { mutableStateOf(0) }
+    // Up/Down walk each level's rows row by row and wrap (see TvRowChain).
+    val listChain = remember { TvRowChain() }
+    val submenuChain = remember { TvRowChain() }
 
     LaunchedEffect(keys) {
         if (focusedKey !in keys) {
@@ -2174,10 +2216,12 @@ private fun TvPlaylistsSection(
         Column(
             (if (inSecond) Modifier.width(listWidth) else Modifier.weight(1f))
                 .fillMaxHeight()
+                .tvRowChainKeys(listChain)
                 .tvCycleFocus(leftExit)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 5.dp, vertical = 4.dp),
         ) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalTvRowChain provides listChain) {
             Column(
                 Modifier.fillMaxWidth().background(Color(0xFF303239), RoundedCornerShape(11.dp))
                     .padding(vertical = 4.dp),
@@ -2237,6 +2281,7 @@ private fun TvPlaylistsSection(
                     onLeft = { leftExit?.invoke() },
                 )
             }
+            }
             if (playlists.any { !it.enabled }) {
                 Caption(t("A playlist that is off keeps its channels but is not updated, not offered when switching and not used as a backup."))
             }
@@ -2247,6 +2292,7 @@ private fun TvPlaylistsSection(
                 app.tiviate.ui.components.LocalSettingsMenuLevel provides 3,
                 app.tiviate.ui.components.LocalRowLeft provides rowRequester(focusedKey),
                 app.tiviate.ui.components.LocalSettingsLeftGuard provides leftGuard,
+                LocalTvRowChain provides submenuChain,
             ) {
                 Column(
                     Modifier.weight(1f).fillMaxHeight()
@@ -2256,7 +2302,10 @@ private fun TvPlaylistsSection(
                                 backToList(); true
                             } else false
                         }
-                        .tvCycleFocus { backToList() }
+                        // Up/Down walk the submenu's rows; a text field being edited raises
+                        // the guard and keeps Up/Down for leaving the field.
+                        .tvRowChainKeys(submenuChain) { entered && leftGuard.value == 0 }
+                        .tvCycleFocus({ backToList() }) { entered && leftGuard.value == 0 && submenuChain.move(1) }
                         .then(if (entered) Modifier else Modifier.focusProperties { canFocus = false })
                         .verticalScroll(submenuScroll)
                         .padding(horizontal = 5.dp, vertical = 4.dp),
@@ -2698,6 +2747,9 @@ private fun TvGuideSection(
     val submenuFirst = remember { FocusRequester() }
     val submenuScroll = rememberScrollState()
     val leftGuard = remember { mutableStateOf(0) }
+    // Up/Down walk each level's rows row by row and wrap (see TvRowChain).
+    val listChain = remember { TvRowChain() }
+    val submenuChain = remember { TvRowChain() }
 
     LaunchedEffect(keys) {
         if (focusedKey !in keys) {
@@ -2757,10 +2809,12 @@ private fun TvGuideSection(
         Column(
             (if (inSecond) Modifier.width(listWidth) else Modifier.weight(1f))
                 .fillMaxHeight()
+                .tvRowChainKeys(listChain)
                 .tvCycleFocus(leftExit)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 5.dp, vertical = 4.dp),
         ) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalTvRowChain provides listChain) {
             Column(
                 Modifier.fillMaxWidth().background(Color(0xFF303239), RoundedCornerShape(11.dp))
                     .padding(vertical = 4.dp),
@@ -2824,6 +2878,7 @@ private fun TvGuideSection(
                     onLeft = { leftExit?.invoke() },
                 )
             }
+            }
             if (manualSources > 1) {
                 Caption(t("When two guide links have the same channel, the higher one wins (from the next guide update)."))
             }
@@ -2834,6 +2889,7 @@ private fun TvGuideSection(
                 app.tiviate.ui.components.LocalSettingsMenuLevel provides 3,
                 app.tiviate.ui.components.LocalRowLeft provides rowRequester(focusedKey),
                 app.tiviate.ui.components.LocalSettingsLeftGuard provides leftGuard,
+                LocalTvRowChain provides submenuChain,
             ) {
                 Column(
                     Modifier.weight(1f).fillMaxHeight()
@@ -2844,7 +2900,10 @@ private fun TvGuideSection(
                                 backToList(); true
                             } else false
                         }
-                        .tvCycleFocus { backToList() }
+                        // Up/Down walk the submenu's rows; a text field being edited raises
+                        // the guard and keeps Up/Down for leaving the field.
+                        .tvRowChainKeys(submenuChain) { entered && leftGuard.value == 0 }
+                        .tvCycleFocus({ backToList() }) { entered && leftGuard.value == 0 && submenuChain.move(1) }
                         .then(if (entered) Modifier else Modifier.focusProperties { canFocus = false })
                         .verticalScroll(submenuScroll)
                         .padding(horizontal = 5.dp, vertical = 4.dp),
@@ -3081,7 +3140,13 @@ private fun SportsSection() {
             }
             }
             SettingsGroup(t("Teams you follow"), "setting_sports_teams_group") {
-            if (shownTeams.isEmpty()) Caption(t("None yet: in Sports, hold OK on a game to follow a team."))
+            // Empty list: the note itself takes the focus on TV, so entering this group lands
+            // somewhere and Left/Back step back out (phones keep the plain caption).
+            if (shownTeams.isEmpty()) {
+                if (Tokens.IsTv) Box(Modifier.fillMaxWidth().reachableByRemote().padding(vertical = 6.dp)) {
+                    Caption(t("None yet: in Sports, hold OK on a game to follow a team."))
+                } else Caption(t("None yet: in Sports, hold OK on a game to follow a team."))
+            }
             shownTeams.forEach { team ->
                 val league = app.tiviate.core.sports.Leagues.byId(team.league)?.name?.let(::t) ?: team.league
                 ToggleRow("${team.name} · $league", team in follows, {
@@ -3840,7 +3905,10 @@ private val AboutPanel = RoundedCornerShape(24.dp)
 @Composable
 private fun Modifier.reachableByRemote(): Modifier {
     var focused by remember { mutableStateOf(false) }
-    return onFocusChanged { focused = it.isFocused }
+    // Join the level's row chain too, so Up/Down step onto (and off) this panel like a row;
+    // a group whose only content is such a panel (About, Legal) is then enterable at all.
+    val chainEntry = rememberTvRowChainEntry()
+    return then(chainEntry).onFocusChanged { focused = it.isFocused }
         .focusable()
         .then(if (focused) Modifier.border(Tokens.FocusBorder, Tokens.Cyan, AboutPanel) else Modifier)
 }
@@ -3851,7 +3919,9 @@ private fun LegalText(text: String) = Text(text, style = TextStyle(color = Token
 /** About's header (design A): the app with its version and what it is, then who made it. */
 @Composable
 private fun AboutHero() {
-    Column(Modifier.fillMaxWidth().background(Tokens.Surface, AboutPanel).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    // TV: the About group's only content, so it must take the focus itself (see reachableByRemote);
+    // entering that group otherwise landed nowhere and the arrows did nothing.
+    Column(Modifier.fillMaxWidth().then(if (Tokens.IsTv) Modifier.reachableByRemote() else Modifier).background(Tokens.Surface, AboutPanel).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             // The logo layer of the adaptive icon (as on the welcome screen); the Play build's resources give TVphile's.
             androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(app.tiviate.R.mipmap.ic_launcher_foreground), contentDescription = null, modifier = Modifier.size(84.dp))

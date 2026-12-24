@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -362,6 +365,90 @@ fun Modifier.tvFocusTrap(onLeftExit: (() -> Unit)? = null): Modifier =
             if (requestedFocusDirection == FocusDirection.Left) onLeftExit?.invoke()
         }
     }.focusGroup()
+
+/**
+ * TV settings, one menu level's rows in layout order (top to bottom, then left to right for
+ * controls sharing a line: a stepper's − and +, a guide field and its Add button, flow-row
+ * chips). Up/Down walk this chain row by row and wrap at the ends, instead of relying on
+ * geometric focus search inside the submenu panels: on the box Down did nothing inside an
+ * entered group (Appearance → Groups list's first toggle, Playback → Decoder's radio rows,
+ * every group alike), while the same rows' Left/Right/OK and the levels above moved fine.
+ * Walking an explicit chain cannot be cancelled by a panel boundary or skip a row. Every
+ * [FocusSurface] composed under a chain registers itself (see [rememberTvRowChainEntry]);
+ * headings, captions and info lines never register,
+ * so they are stepped over. Phones never provide a chain and are untouched.
+ */
+class TvRowChain {
+    class Entry(val requester: FocusRequester) {
+        var isFocused = false
+        var hasFocus = false
+        // Layout position, refreshed on every placement (scrolling included): sorting by it at
+        // move time keeps rows that appear in the middle (a field and its Save button, load
+        // choices, an extra toggle) in their visual place, not at the end of the chain.
+        var x = Float.MAX_VALUE
+        var y = Float.MAX_VALUE
+    }
+
+    private val rows = mutableListOf<Entry>()
+
+    fun register(entry: Entry) {
+        if (entry !in rows) rows += entry
+    }
+
+    fun unregister(entry: Entry) {
+        rows -= entry
+    }
+
+    /** Focus the row [delta] steps from the focused one, wrapping at both ends; false when this level holds no focus. */
+    fun move(delta: Int): Boolean {
+        if (rows.isEmpty()) return false
+        val ordered = rows.sortedWith(compareBy<Entry> { it.y }.thenBy { it.x })
+        val current = ordered.indexOfFirst { it.isFocused }.takeIf { it >= 0 }
+            ?: ordered.indexOfFirst { it.hasFocus }.takeIf { it >= 0 }
+            ?: return false
+        val target = ordered[(current + delta).mod(ordered.size)]
+        return runCatching { target.requester.requestFocus() }.getOrDefault(false)
+    }
+}
+
+/** The row chain of the TV menu level being composed; null on phones and outside Settings menus. */
+val LocalTvRowChain = androidx.compose.runtime.compositionLocalOf<TvRowChain?> { null }
+
+/**
+ * Registers the row this modifier is applied to in the current level's [TvRowChain] (TV only).
+ * Applied by [FocusSurface] itself, so toggle, value, nav, radio, header, button and text-field
+ * rows all join the chain without each row type opting in.
+ */
+@Composable
+fun rememberTvRowChainEntry(): Modifier {
+    val chain = LocalTvRowChain.current
+    if (!Tokens.IsTv || chain == null) return Modifier
+    val requester = remember { FocusRequester() }
+    val entry = remember(chain, requester) { TvRowChain.Entry(requester) }
+    DisposableEffect(chain, entry) {
+        chain.register(entry)
+        onDispose { chain.unregister(entry) }
+    }
+    return Modifier.focusRequester(requester)
+        .onFocusChanged { entry.isFocused = it.isFocused; entry.hasFocus = it.hasFocus }
+        .onGloballyPositioned { val at = it.positionInRoot(); entry.x = at.x; entry.y = at.y }
+}
+
+/**
+ * Up/Down walk [chain] row by row (see [TvRowChain]); [enabled] is read at key time, so a level
+ * can stand aside while a text field is being edited (its own Up/Down leave the field) or while
+ * a deeper level holds the focus. Left, Right and OK are not touched. Phones are untouched.
+ */
+fun Modifier.tvRowChainKeys(chain: TvRowChain, enabled: () -> Boolean = { true }): Modifier =
+    if (!Tokens.IsTv) this
+    else onPreviewKeyEvent { e ->
+        if (e.type != KeyEventType.KeyDown || !enabled()) false
+        else when (e.key) {
+            Key.DirectionDown -> chain.move(1)
+            Key.DirectionUp -> chain.move(-1)
+            else -> false
+        }
+    }
 
 @Composable
 fun ToggleRow(label: String, checked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, tag: String? = null, caption: String? = null, icon: ImageVector? = null) {
