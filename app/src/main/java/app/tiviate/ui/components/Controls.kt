@@ -399,6 +399,21 @@ class TvRowChain {
         rows -= entry
     }
 
+    /** True while one of this level's rows holds the focus. */
+    fun hasFocus(): Boolean = rows.any { it.isFocused || it.hasFocus }
+
+    /**
+     * Focus this level's topmost row; false when it is not laid out / not focusable yet.
+     * Entering a submenu retries this until it takes: a single requestFocus() that returns
+     * false (the preview's not-focusable trap still up, rows not laid out on a slow box)
+     * used to be read as success, so Right on a playlist did nothing at all.
+     */
+    fun focusFirst(): Boolean {
+        if (rows.isEmpty()) return false
+        val first = rows.sortedWith(compareBy<Entry> { it.y }.thenBy { it.x }).first()
+        return runCatching { first.requester.requestFocus() }.getOrDefault(false)
+    }
+
     /** Focus the row [delta] steps from the focused one, wrapping at both ends; false when this level holds no focus. */
     fun move(delta: Int): Boolean {
         if (rows.isEmpty()) return false

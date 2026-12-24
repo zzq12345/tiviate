@@ -157,6 +157,7 @@ import app.tiviate.ui.components.FocusSurface
 import app.tiviate.ui.components.ToggleRow
 import app.tiviate.ui.components.TvTextField
 import app.tiviate.ui.player.focusSoon
+import app.tiviate.ui.player.tryFocus
 import app.tiviate.ui.player.withMultiLayout
 import app.tiviate.ui.theme.Tokens
 import java.text.DateFormat
@@ -278,6 +279,19 @@ private val LocalSectionAutoFocus = androidx.compose.runtime.compositionLocalOf 
 
 /** How deep a [Folded] group sits inside another one; nested groups keep their own open state. */
 private val LocalFoldedDepth = androidx.compose.runtime.compositionLocalOf { 0 }
+
+/**
+ * Focus [requester], retrying until it actually takes. requestFocus() returning false
+ * (target not laid out yet, a preview's not-focusable trap still up on a slow box) is not
+ * an exception, so a retry loop reading isSuccess stopped after one failed try and the
+ * remote stayed on the previous level — Right into a submenu appeared to do nothing.
+ */
+private suspend fun focusRetry(requester: FocusRequester) {
+    repeat(60) {
+        if (requester.tryFocus()) return
+        kotlinx.coroutines.delay(16)
+    }
+}
 
 /**
  * TV hidden submenu (no dropdowns): a [Folded] group never expands in place under its header.
@@ -469,7 +483,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     // Focus the first level on entry and on returning from the second; not on every preview swap,
     // which the remote's own move already caused.
-    LaunchedEffect(inSecond) { if (!inSecond) focusSoon(first) }
+    LaunchedEffect(inSecond) { if (!inSecond) focusRetry(first) }
     fun returnFromSecond() {
         if (expanded !in ClassicSections) {
             section = Section.ABOUT
@@ -484,7 +498,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
             // corresponding first-level item (e.g. General), not a stale one.
             expanded?.let { section = it; SettingsMemory.section = it }
             inSecond = false
-            scope.launch { focusSoon(first) }
+            scope.launch { focusRetry(first) }
         }
     }
     androidx.activity.compose.BackHandler(enabled = expanded != null || !inSecond) {
@@ -1297,7 +1311,11 @@ private fun Modifier.tvCycleFocus(onLeftExit: (() -> Unit)? = null, onRightNext:
     }
     return focusProperties {
         onExit = {
-            cancelFocusChange()
+            // An explicit requestFocus() into the next level (Right/OK entering a submenu,
+            // Left returning to its item) is not a directional escape: never cancel it.
+            // Cancelling every exit left the remote on the same-level row — Right on a
+            // playlist showed its submenu preview but focus never moved into it.
+            if (requestedFocusDirection != FocusDirection.Enter) cancelFocusChange()
             if (!wrapping.value) when (requestedFocusDirection) {
                 FocusDirection.Left -> onLeftExit?.invoke()
                 // At the top row Up wraps to the bottom row; at the bottom Down wraps to the top.
@@ -1348,9 +1366,17 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
         ) enterGeneration++
         wasAutoFocus = autoFocus
     }
+    // Second level: Up/Down walk this level's rows (group headers, or a section's own rows)
+    // row by row and wrap (see TvRowChain). The submenu panel beside it has its own chain.
+    val chain = remember { TvRowChain() }
     LaunchedEffect(autoFocus, enterGeneration) {
         if (Tokens.IsTv && autoFocus && app.tiviate.ui.components.TvMenuFocus.lastTag == null) {
-            focusSoon(firstRow) // tries at once, retries per frame only while unlaid-out
+            // Land on this level's topmost row, retrying until it takes (see focusRetry).
+            repeat(60) {
+                if (chain.hasFocus()) return@LaunchedEffect
+                if (chain.focusFirst() || firstRow.tryFocus()) return@LaunchedEffect
+                kotlinx.coroutines.delay(16)
+            }
         }
     }
     val panel = Tokens.Surface
@@ -1360,9 +1386,6 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
     // beside it (see TvSubmenuSlot). The panel only shows once this level holds the focus;
     // previewing the section from the first level shows the same-level list alone.
     val slot = remember { TvSubmenuSlot() }
-    // Second level: Up/Down walk this level's rows (group headers, or a section's own rows)
-    // row by row and wrap (see TvRowChain). The submenu panel beside it has its own chain.
-    val chain = remember { TvRowChain() }
     androidx.compose.runtime.CompositionLocalProvider(
         app.tiviate.ui.components.LocalRowIcon provides ::settingIcon,
         app.tiviate.ui.components.LocalRowLeft provides LocalSectionsFocus.current,
@@ -1481,8 +1504,13 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                 LaunchedEffect(entry.entered, slot.enterTick) {
                     if (!entry.entered || !isTop) return@LaunchedEffect
                     if (!entry.autoFocus && slot.enterTag != entry.tag) return@LaunchedEffect
-                    repeat(30) {
-                        if (runCatching { panelFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+                    // Land on the topmost row itself, retrying until it takes: requestFocus()
+                    // returning false (preview trap still up, rows not laid out) is not an
+                    // exception, so reading isSuccess stopped after one failed try and
+                    // Right on the header appeared to do nothing.
+                    repeat(60) {
+                        if (chain.hasFocus()) return@LaunchedEffect
+                        if (chain.focusFirst() || panelFocus.tryFocus()) return@LaunchedEffect
                         kotlinx.coroutines.delay(16)
                     }
                 }
@@ -2157,7 +2185,7 @@ private fun TvPlaylistsSection(
             focusedKey = keys.first()
             shownKey = focusedKey
             entered = false
-            if (inSecond) focusSoon(rowRequester(focusedKey))
+            if (inSecond) focusRetry(rowRequester(focusedKey))
         }
     }
     // The preview follows once the remote rests, so passing over a playlist composes nothing.
@@ -2181,7 +2209,7 @@ private fun TvPlaylistsSection(
                 entered = false
             }
             if (!(entered && app.tiviate.ui.components.TvMenuFocus.lastTag != null)) {
-                focusSoon(rowRequester(focusedKey))
+                focusRetry(rowRequester(focusedKey))
             }
         } else entered = false
     }
@@ -2191,16 +2219,30 @@ private fun TvPlaylistsSection(
         shownKey = key
         entered = true
         scope.launch {
-            // Right into the submenu lands on its topmost row, scrolled back to the top.
+            // Right/OK into the submenu lands on its topmost row, scrolled back to the top.
+            // Retry until the focus actually takes (requestFocus() returning false is not
+            // an exception): while the preview's not-focusable trap is still up, or the
+            // rows are not laid out yet on a slow box, one try left the remote on this
+            // list and Right appeared to do nothing.
             submenuScroll.scrollTo(0)
-            kotlinx.coroutines.delay(60)
-            focusSoon(submenuFirst)
+            repeat(60) {
+                if (!entered || focusedKey != key || submenuChain.hasFocus()) return@launch
+                if (submenuChain.focusFirst() || submenuFirst.tryFocus()) return@launch
+                kotlinx.coroutines.delay(16)
+            }
         }
     }
     fun backToList() {
         // Left and Back do the same here: one step back to the item that was operated on.
         entered = false
-        scope.launch { focusSoon(rowRequester(focusedKey)) }
+        val key = focusedKey
+        scope.launch {
+            repeat(60) {
+                if (entered || focusedKey != key || listChain.hasFocus()) return@launch
+                if (rowRequester(key).tryFocus()) return@launch
+                kotlinx.coroutines.delay(16)
+            }
+        }
     }
     androidx.activity.compose.BackHandler(enabled = entered && inSecond) { backToList() }
 
@@ -2755,7 +2797,7 @@ private fun TvGuideSection(
             focusedKey = keys.first()
             shownKey = focusedKey
             entered = false
-            if (inSecond) focusSoon(rowRequester(focusedKey))
+            if (inSecond) focusRetry(rowRequester(focusedKey))
         }
     }
     LaunchedEffect(focusedKey, entered, inSecond) {
@@ -2776,7 +2818,7 @@ private fun TvGuideSection(
                 entered = false
             }
             if (!(entered && app.tiviate.ui.components.TvMenuFocus.lastTag != null)) {
-                focusSoon(rowRequester(focusedKey))
+                focusRetry(rowRequester(focusedKey))
             }
         } else entered = false
     }
@@ -2786,14 +2828,26 @@ private fun TvGuideSection(
         shownKey = key
         entered = true
         scope.launch {
+            // Right/OK into the submenu lands on its topmost row; retry until the focus
+            // actually takes, as in Playlists (one failed try left Right doing nothing).
             submenuScroll.scrollTo(0)
-            kotlinx.coroutines.delay(60)
-            focusSoon(submenuFirst)
+            repeat(60) {
+                if (!entered || focusedKey != key || submenuChain.hasFocus()) return@launch
+                if (submenuChain.focusFirst() || submenuFirst.tryFocus()) return@launch
+                kotlinx.coroutines.delay(16)
+            }
         }
     }
     fun backToList() {
         entered = false
-        scope.launch { focusSoon(rowRequester(focusedKey)) }
+        val key = focusedKey
+        scope.launch {
+            repeat(60) {
+                if (entered || focusedKey != key || listChain.hasFocus()) return@launch
+                if (rowRequester(key).tryFocus()) return@launch
+                kotlinx.coroutines.delay(16)
+            }
+        }
     }
     androidx.activity.compose.BackHandler(enabled = entered && inSecond) { backToList() }
 
@@ -3477,7 +3531,8 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
         // parent panel underneath is the top level again when its header takes the focus; the
         // header's focus then shows this group as the preview again.
         preview = depth == 0
-        scope.launch { focusSoon(header) }
+        // Left/Back lands back on this group's header, retrying until it takes (see focusRetry).
+        scope.launch { focusRetry(header) }
     }
     // Back and Left inside do the same one step: back to this group's header (the item that
     // was operated on); the next Back/Left steps up another level.
@@ -3556,7 +3611,7 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
                         entered = false
                         preview = false
                         suppressed = true
-                        if (depth > 0 && parentLeft != null) scope.launch { focusSoon(parentLeft) }
+                        if (depth > 0 && parentLeft != null) scope.launch { focusRetry(parentLeft) }
                         else sectionLeftExit?.invoke()
                         true
                     }
