@@ -158,6 +158,21 @@ fun SeekBar(
                     when {
                         !interactive -> Modifier
                         tv -> Modifier
+                            // Touch too (the TV build on a phone, an air mouse): tap or drag
+                            // the line, as on phones. The remote's Left/Right below is
+                            // unchanged; the tap/drag detectors only answer pointers.
+                            .pointerInput(i.durationMs) { detectTapGestures { seekTo(it.x / size.width) } }
+                            .pointerInput(i.durationMs) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { dragged = (it.x / size.width).coerceIn(0f, 1f); onUse() },
+                                    onDragEnd = { dragged?.let(::seekTo); dragged = null },
+                                    onDragCancel = { dragged = null },
+                                ) { change, _ ->
+                                    change.consume()
+                                    dragged = (change.position.x / size.width).coerceIn(0f, 1f)
+                                    onUse()
+                                }
+                            }
                             .onKeyEvent { e ->
                                 // KeyUp matters here: it is what ends a held arrow's stepping.
                                 when (e.key) {
@@ -211,7 +226,7 @@ fun SeekBar(
         } else {
             Text(
                 right, style = label,
-                modifier = if (i.live && interactive && !tv) Modifier.testTag("seek_live").pointerInput(Unit) { detectTapGestures { seekTo(1f) } } else Modifier,
+                modifier = if (i.live && interactive) Modifier.testTag("seek_live").pointerInput(Unit) { detectTapGestures { seekTo(1f) } } else Modifier,
             )
         }
         if (interactive && !tv) SeekButton(Icons.Rounded.Forward10, t("Forward 10 seconds"), "seek_forward") { jump(STEP_MS) }

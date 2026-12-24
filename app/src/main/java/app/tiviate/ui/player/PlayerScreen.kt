@@ -650,10 +650,15 @@ fun PlayerScreen() {
                 // A tap opens the options with the programme on now (GitHub #48); another tap on the video closes them.
                 detectTapGestures(onTap = { if (overlay == Overlay.None || overlay == Overlay.Banner) openOptions(infoMenu = false) else vm.close() })
             }
-            .sideSwipes(settings.touchSideGestures, onLevel = { sideLevel = it }) { forward ->
-                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.GestureThresholdActivate)
-                vm.zap(forward = forward)
-            },
+            // The middle swipe zaps only in fullscreen: with a menu/panel/picker open it
+            // changed channel behind it. Brightness/volume at the sides still work.
+            .sideSwipes(
+                settings.touchSideGestures, onLevel = { sideLevel = it },
+                onMiddle = if (inFullscreen) { forward ->
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.GestureThresholdActivate)
+                    vm.zap(forward = forward)
+                } else null,
+            ),
     ) {
         val channelKey = current?.let { "${it.playlistId}:${it.stableKey}" }
         // Channel list in preview mode: TV layout has groups/channels/the EPG timetable on the

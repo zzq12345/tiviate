@@ -1,4 +1,5 @@
 package app.tiviate.ui.player
+import androidx.compose.ui.input.pointer.pointerInput
 
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Refresh
@@ -377,7 +378,18 @@ fun OptionsPanel(
                 }
                 Box(
                     Modifier.focusRequester(seekFocus).focusGroup()
-                        .onFocusChanged { if (it.hasFocus) zone = 2 },
+                        .onFocusChanged { if (it.hasFocus) zone = 2 }
+                        // A tap/drag on the seek line also lands the remote there (seen
+                        // first, never consumed, so the line's own tap/drag still seeks):
+                        // otherwise Left/Right kept selecting in the bottom row.
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                    if (zone != 2 && e.changes.any { it.pressed }) focusSeek()
+                                }
+                            }
+                        },
                 ) { top() }
                 // The one bottom row: every visible button, scrolling sideways when more
                 // are switched on than fit. A compact icon and label, focused in a circle.

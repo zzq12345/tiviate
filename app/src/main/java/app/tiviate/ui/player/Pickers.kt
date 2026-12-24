@@ -14,7 +14,9 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -176,7 +178,14 @@ fun ChoiceDialog(
         }
     }
     // TV choices are a single-column menu panel at the far right.
-    Box(Modifier.fillMaxSize().background(Tokens.ScrimSoft).testTag(tag), contentAlignment = Alignment.CenterEnd) {
+    Box(
+        Modifier.fillMaxSize().background(Tokens.ScrimSoft).testTag(tag)
+            // The scrim takes the tap itself (closing where the owner allows it): without
+            // this it fell through to the screen behind — a settings row toggled, or the
+            // player closed the picker and the menu under it in one tap.
+            .pointerInput(onDismiss) { detectTapGestures { onDismiss?.invoke() } },
+        contentAlignment = Alignment.CenterEnd,
+    ) {
         Column(
             Modifier.width(440.dp).fillMaxHeight()
                 .background(if (Tokens.IsTv) Tokens.PanelSlate else Tokens.Surface, if (Tokens.IsTv) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)).padding(24.dp)
@@ -202,7 +211,8 @@ fun ChoiceDialog(
                         ) cancelFocusChange()
                     }
                 }
-                .focusGroup(),
+                .focusGroup()
+                .pointerInput(Unit) { detectTapGestures { } }, // a tap on the panel itself doesn't close it
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             body(Modifier.weight(1f))

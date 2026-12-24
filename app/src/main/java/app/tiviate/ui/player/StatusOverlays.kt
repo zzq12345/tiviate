@@ -1,4 +1,6 @@
 package app.tiviate.ui.player
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 
 import androidx.compose.foundation.background
 import app.tiviate.player.PlaybackIssue
@@ -112,7 +114,15 @@ fun ErrorCard(
         if (tv) repeat(60) { if (first.tryFocus()) return@LaunchedEffect; kotlinx.coroutines.delay(16) }
         else focusSoon(first)
     }
-    Box(Modifier.fillMaxSize().background(Tokens.Scrim).testTag("error_card"), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier.fillMaxSize().background(Tokens.Scrim).testTag("error_card")
+            // The scrim takes the tap itself: without this it fell through to the player
+            // behind and closed the menu the card was over (the card itself stays).
+            .pointerInput(Unit) {
+                detectTapGestures { }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
         Column(
             Modifier
                 .width(640.dp)
