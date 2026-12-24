@@ -37,6 +37,34 @@ import org.xmlpull.v1.XmlPullParser
 data class EpgSyncResult(val programmes: Int, val okSources: Int, val failedSources: Int)
 
 /**
+ * One guide link, one shared source: several playlists carrying the same EPG link (a common
+ * m3u header) share a single row, so it is downloaded and loaded once for all of them.
+ * Links compare by scheme/host (case and default port aside), path and query; a source may
+ * hold several comma-separated links, compared as a set.
+ */
+object EpgUrls {
+    fun key(url: String): String =
+        url.split(',').map { it.trim() }.filter { it.isNotEmpty() }.map(::linkKey).sorted().joinToString(",")
+
+    private fun linkKey(link: String): String {
+        val uri = runCatching { java.net.URI(link) }.getOrNull() ?: return link.lowercase()
+        val scheme = uri.scheme?.lowercase() ?: return link.lowercase()
+        val host = uri.host?.lowercase() ?: return link.lowercase()
+        val port = uri.port.takeIf { it > 0 && it != if (scheme == "https") 443 else 80 }
+        val path = (uri.rawPath ?: "").trimEnd('/').ifEmpty { "/" }
+        return scheme + "://" + host + (port?.let { ":$it" } ?: "") + path + (uri.rawQuery?.let { "?$it" } ?: "")
+    }
+
+    /** Does [playlist] use [source] under its EPG choice (automatic / none / one chosen)? */
+    fun uses(playlist: PlaylistEntity, source: EpgSourceEntity): Boolean = when {
+        playlist.epgSourceId == -1L -> false
+        playlist.epgSourceId != null -> playlist.epgSourceId == source.id
+        else -> source.id == playlist.autoEpgSourceId || source.origin == EpgOrigin.MANUAL ||
+            (source.origin == EpgOrigin.AUTO && source.playlistId == playlist.id)
+    }
+}
+
+/**
  * Refreshes every guide source that applies to a playlist. New programmes are written under the
  * next generation and only become visible when the source's generation is swapped, so the guide
  * never goes empty while a refresh runs (or if it fails half way).
@@ -81,10 +109,17 @@ class EpgSyncer(
     }
 
     private suspend fun syncAll(playlistIds: List<Long>, onProgress: (Int) -> Unit): EpgSyncResult {
-        val playlists = playlistIds.distinct().mapNotNull { db.playlists().get(it) }
+        var playlists = playlistIds.distinct().mapNotNull { db.playlists().get(it) }
         if (playlists.isEmpty()) return EpgSyncResult(0, 0, 0)
         val pastMs = pastDays().coerceIn(1, 14) * DAY
         playlists.forEach { ensureAutoSource(it) }
+        // A choice pointing at a source that is gone (deleted, or a restore that recreated
+        // the guides) falls back to automatic instead of leaving the playlist guideless.
+        val knownSources = db.epg().allSources().map { it.id }.toSet()
+        playlists.forEach { p ->
+            if (p.epgSourceId != null && p.epgSourceId > 0 && p.epgSourceId !in knownSources) db.playlists().setEpgChoice(p.id, null)
+        }
+        playlists = playlists.mapNotNull { db.playlists().get(it.id) } // ensureAutoSource may have pointed them at a shared row
         val sources = playlists.flatMap { db.epg().sourcesFor(it.id) }.distinctBy { it.id }
         // A clock not set yet (GitHub #51: a TV said March 2007) would keep no programmes: the guide stays as it is.
         if (clock() < CLOCK_SET) {
@@ -92,19 +127,22 @@ class EpgSyncer(
             sources.forEach { db.epg().updateSource(it.copy(lastError = CLOCK_WRONG)) }
             return EpgSyncResult(0, 0, sources.size)
         }
-        val everyPlaylist = (db.playlists().all().filter { it.enabled }.map { it.id } + playlists.map { it.id }).distinct()
+        val candidatePlaylists = (db.playlists().all().filter { it.enabled } + playlists).distinctBy { it.id }
+        val everyPlaylist = candidatePlaylists.map { it.id }
         // Channels with an archive keep their programmes for as long as the archive reaches (catch-up).
         val archiveMs = maxOf(pastMs, (everyPlaylist.maxOfOrNull { db.channels().archiveDays(it).first() } ?: 0).coerceAtMost(14) * DAY)
-        var shared: WantedChannels? = null
 
         // Downloads run up to three at a time (links across all sources share the three slots) into
         // temp files, while parsing and database writes stay serial on this background thread: the
         // network waits overlap, but a low-end box never parses three guides at once. At most three
         // downloaded sources wait for the parser, so temp files stay bounded however many sources there are.
+        // A shared source keeps the programmes of every playlist that uses it, so refreshing
+        // one playlist never drops another's guide; it still downloads only once.
         val jobs = sources.mapIndexed { index, source ->
-            val owner = playlists.firstOrNull { source.origin == EpgOrigin.AUTO && it.id == source.playlistId }
-            val wanted = if (owner != null) wantedFor(listOf(owner.id)) else shared ?: wantedFor(everyPlaylist).also { shared = it }
-            SourceJob(index, source, owner, wanted)
+            val users = candidatePlaylists.filter { EpgUrls.uses(it, source) }
+            val owner = users.firstOrNull { u -> playlists.any { it.id == u.id } } ?: users.firstOrNull()
+            val wanted = wantedFor(users.map { it.id }.ifEmpty { playlists.map { it.id } })
+            SourceJob(index, source, owner, wanted, users.map { it.id })
         }
         var total = 0
         var ok = 0
@@ -176,13 +214,7 @@ class EpgSyncer(
         // Incremental: relinking rescans every channel against every guide channel. Only playlists
         // whose guide actually changed (channel list or which channels have programmes) are relinked;
         // a refresh that brought the same guide leaves links and the guide display untouched.
-        val allRelinked = if (shared != null) everyPlaylist else playlists.map { it.id }
-        val changedManual = jobs.any { it.source.id in changed && it.source.origin != EpgOrigin.AUTO }
-        val relinked = when {
-            changed.isEmpty() -> emptyList()
-            changedManual -> allRelinked
-            else -> jobs.filter { it.source.id in changed }.mapNotNull { it.owner?.id }.distinct()
-        }
+        val relinked = jobs.filter { it.source.id in changed }.flatMap { it.userIds }.distinct()
         if (relinked.isNotEmpty()) {
             val loose = looseMatch()
             val idOnly = idOnlyMatch()
@@ -204,6 +236,9 @@ class EpgSyncer(
     }
 
     private suspend fun ensureAutoSource(playlist: PlaylistEntity) {
+        // The viewer deleted this playlist's own guide: it stays deleted (choosing
+        // Automatic again, or editing the playlist's EPG link, brings it back).
+        if (playlist.autoEpgSourceId == -1L) return
         val url = playlist.epgUrl?.takeIf { it.isNotBlank() } ?: playlist.detectedEpgUrl
             // Report 292: an M3U link with the panel's login in it, and no guide named: the panel's own guide.
             ?: playlist.url?.takeIf { playlist.type == app.tiviate.data.db.PlaylistType.M3U_URL }
@@ -213,16 +248,62 @@ class EpgSyncer(
             ?: playlist.url?.takeIf { playlist.type == app.tiviate.data.db.PlaylistType.TVHEADEND }?.let(TvheadendClient::xmltvUrl)
             ?: "$PORTAL_GUIDE${playlist.id}".takeIf { playlist.type == app.tiviate.data.db.PlaylistType.STALKER && stalker != null }
             ?: return
+        // The same link already listed (another playlist's guide, or one added by hand):
+        // share that row instead of downloading the same guide again per playlist.
+        val sameLink = db.epg().allSources().filter { EpgUrls.key(it.url) == EpgUrls.key(url) }
+            .sortedByDescending { it.enabled } // an enabled copy wins over a turned-off one
+        val shared = sameLink.firstOrNull()
+        if (shared != null) {
+            if (playlist.autoEpgSourceId != shared.id) db.playlists().setAutoEpgSource(playlist.id, shared.id)
+            // Rows duplicated before sharing existed merge into the one shared row:
+            // references move over, the copies (and their programmes) go.
+            val duplicates = sameLink.drop(1)
+            if (duplicates.isNotEmpty()) {
+                val affected = HashSet<Long>()
+                for (dup in duplicates) {
+                    for (p in db.playlists().all()) {
+                        if (p.autoEpgSourceId == dup.id) { db.playlists().setAutoEpgSource(p.id, shared.id); affected += p.id }
+                        if (p.epgSourceId == dup.id) { db.playlists().setEpgChoice(p.id, shared.id); affected += p.id }
+                    }
+                    db.channels().clearEpgRefsOfSource(dup.id)
+                    db.channels().clearEpgOverridesOfSource(dup.id)
+                    db.epg().deleteProgrammes(dup.id)
+                    db.epg().deleteChannels(dup.id)
+                    db.epg().deleteSource(dup.id)
+                }
+                val loose = looseMatch()
+                val idOnly = idOnlyMatch()
+                affected.forEach { EpgLinker(db, clock, loose, idOnly).relink(it) }
+            }
+            return
+        }
         val existing = db.epg().autoSource(playlist.id)
         if (existing == null) {
-            db.epg().insertSource(EpgSourceEntity(url = url, name = playlist.name.let { if (it.endsWith("guide", ignoreCase = true)) it else "$it guide" }, origin = EpgOrigin.AUTO, playlistId = playlist.id))
+            val id = db.epg().insertSource(EpgSourceEntity(url = url, name = playlist.name.let { if (it.endsWith("guide", ignoreCase = true)) it else "$it guide" }, origin = EpgOrigin.AUTO, playlistId = playlist.id))
+            db.playlists().setAutoEpgSource(playlist.id, id)
         } else if (existing.url != url) {
-            db.epg().updateSource(existing.copy(url = url))
+            // Its link changed: move the row only when no other playlist shares it,
+            // otherwise this playlist gets a row of its own and the shared one stays.
+            val sharedWithOthers = db.playlists().all().any {
+                it.id != playlist.id && (it.autoEpgSourceId == existing.id || it.epgSourceId == existing.id)
+            }
+            if (sharedWithOthers) {
+                val id = db.epg().insertSource(EpgSourceEntity(url = url, name = playlist.name.let { if (it.endsWith("guide", ignoreCase = true)) it else "$it guide" }, origin = EpgOrigin.AUTO, playlistId = playlist.id))
+                db.playlists().setAutoEpgSource(playlist.id, id)
+            } else {
+                db.epg().updateSource(existing.copy(url = url))
+                if (playlist.autoEpgSourceId != existing.id) db.playlists().setAutoEpgSource(playlist.id, existing.id)
+            }
+        } else if (playlist.autoEpgSourceId != existing.id) {
+            db.playlists().setAutoEpgSource(playlist.id, existing.id)
         }
     }
 
     /** One source to refresh, with the channels it should keep. */
-    private class SourceJob(val index: Int, val source: EpgSourceEntity, val owner: PlaylistEntity?, val wanted: WantedChannels)
+    private class SourceJob(
+        val index: Int, val source: EpgSourceEntity, val owner: PlaylistEntity?,
+        val wanted: WantedChannels, val userIds: List<Long>,
+    )
 
     /** A source's guide links downloaded to temp files ([files] aligns with [links]; null = portal link or a failed link). */
     private class Downloaded(val job: SourceJob, val links: List<String>, val files: List<File?>, val failure: Exception?) {
@@ -545,7 +626,17 @@ class EpgLinker(
 
     suspend fun relink(playlistId: Long) {
         val sources = db.epg().sourcesFor(playlistId)
-        if (sources.isEmpty()) return
+        if (sources.isEmpty()) {
+            // No EPG for this playlist (chosen, or its guide was deleted): matched links
+            // go; a hand-assigned guide channel stays, as it was picked by hand.
+            val updates = db.channels().matchRows(playlistId)
+                .filter { it.epgRef != null && it.epgOverride == null }
+                .map { Triple(it.id, null as String?, null as String?) }
+            if (updates.isNotEmpty()) {
+                withContext(Dispatchers.IO) { db.runInTransaction { for ((id, ref, icon) in updates) db.channels().setEpgBlocking(id, ref, icon) } }
+            }
+            return
+        }
         // A guide with programmes for a channel wins over one that only names it (GitHub issue #9: a playlist's
         // own guides come first, and one of them knowing the name took channels from the guide the viewer added).
         val listed = db.epg().refsWithProgrammesAfter(clock()).toHashSet()

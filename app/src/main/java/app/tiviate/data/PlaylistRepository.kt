@@ -144,7 +144,15 @@ class PlaylistRepository(
 
     /** Saves edited details; the next sync uses them (favorites and history follow the channels' stable keys). */
     suspend fun updateM3uUrl(id: Long, name: String, url: String, epgUrl: String?, userAgent: String?) = db.withTransaction {
-        edit(id) { it.copy(name = name.trim().ifEmpty { it.name }, url = url.trim(), epgUrl = epgUrl.blankToNull(), userAgent = userAgent.blankToNull()) }
+        edit(id) {
+            val guide = epgUrl.blankToNull()
+            val guideChanged = guide != it.epgUrl
+            it.copy(
+                name = name.trim().ifEmpty { it.name }, url = url.trim(), epgUrl = guide, userAgent = userAgent.blankToNull(),
+                epgSourceId = if (guideChanged) null else it.epgSourceId,
+                autoEpgSourceId = if (guideChanged) null else it.autoEpgSourceId,
+            )
+        }
         // A panel link's (get.php) films and series play with its login only. A link without one takes them away now:
         // the next library update may fail and would leave titles that cannot play.
         if (xtreamCredentialsFromM3uUrl(url.trim()) == null) { db.vod().deleteMovies(id); db.vod().deleteSeries(id) }
@@ -189,7 +197,13 @@ class PlaylistRepository(
     }
 
     suspend fun updateM3uFile(id: Long, name: String, uri: String, epgUrl: String?) = edit(id) {
-        it.copy(name = name.trim().ifEmpty { it.name }, url = uri, epgUrl = epgUrl.blankToNull())
+        val guide = epgUrl.blankToNull()
+        val guideChanged = guide != it.epgUrl
+        it.copy(
+            name = name.trim().ifEmpty { it.name }, url = uri, epgUrl = guide,
+            epgSourceId = if (guideChanged) null else it.epgSourceId,
+            autoEpgSourceId = if (guideChanged) null else it.autoEpgSourceId,
+        )
     }
 
     /** [preferHls] / [userAgent] null = keep as is; a blank User-Agent clears it. */
@@ -275,9 +289,33 @@ class PlaylistRepository(
 
     suspend fun addEpgSource(url: String): Long {
         val clean = url.trim()
+        // The same link is already listed (a playlist's guide, or added before): share
+        // that one row — downloaded once — instead of adding a duplicate.
+        val existing = db.epg().allSources().firstOrNull {
+            app.tiviate.data.sync.EpgUrls.key(it.url) == app.tiviate.data.sync.EpgUrls.key(clean)
+        }
+        if (existing != null) {
+            if (!existing.enabled) db.epg().updateSource(existing.copy(enabled = true))
+            return existing.id
+        }
         val name = clean.substringAfter("://").substringBefore('/').ifBlank { "Guide" }
         val priority = (db.epg().observeSources().first().filter { it.origin == EpgOrigin.MANUAL }.maxOfOrNull { it.priority } ?: -1) + 1
         return db.epg().insertSource(EpgSourceEntity(url = clean, name = name, origin = EpgOrigin.MANUAL, priority = priority))
+    }
+
+    /**
+     * A playlist's EPG choice: null automatic (its own guide plus added links), -1 no EPG,
+     * otherwise the one listed source to use. Channels relink at once; choosing Automatic
+     * again also undoes a deleted own guide.
+     */
+    suspend fun setPlaylistEpgChoice(playlistId: Long, sourceId: Long?, loose: Boolean = false, idOnly: Boolean = false) {
+        val playlist = db.playlists().get(playlistId) ?: return
+        if (sourceId != null && sourceId > 0) {
+            db.epg().source(sourceId)?.takeIf { !it.enabled }?.let { db.epg().updateSource(it.copy(enabled = true)) }
+        }
+        db.playlists().setEpgChoice(playlistId, sourceId)
+        if (sourceId == null && playlist.autoEpgSourceId == -1L) db.playlists().setAutoEpgSource(playlistId, null)
+        app.tiviate.data.sync.EpgLinker(db, clock, loose, idOnly).relink(playlistId)
     }
 
     suspend fun renameEpgSource(id: Long, name: String) {
@@ -312,12 +350,26 @@ class PlaylistRepository(
         epgSyncer.syncForPlaylist(playlistId)
     }
 
-    suspend fun deleteEpgSource(id: Long) {
+    /**
+     * Deletes any listed EPG source — a playlist's own guide included; the playlists
+     * themselves stay. Playlists that used it lose it (a deleted own guide is not
+     * recreated on the next update) and their channels relink to what remains.
+     */
+    suspend fun deleteEpgSource(id: Long, loose: Boolean = false, idOnly: Boolean = false) {
+        val source = db.epg().source(id) ?: return
+        val affected = db.playlists().all().filter { app.tiviate.data.sync.EpgUrls.uses(it, source) }
         db.withTransaction {
             db.epg().deleteProgrammes(id)
             db.epg().deleteChannels(id)
             db.epg().deleteSource(id)
+            db.channels().clearEpgRefsOfSource(id)
+            db.channels().clearEpgOverridesOfSource(id)
+            for (p in db.playlists().all()) {
+                if (p.epgSourceId == id) db.playlists().setEpgChoice(p.id, -1L)
+                if (p.autoEpgSourceId == id) db.playlists().setAutoEpgSource(p.id, -1L)
+            }
         }
+        affected.forEach { app.tiviate.data.sync.EpgLinker(db, clock, loose, idOnly).relink(it.id) }
     }
 
     suspend fun channelCount(playlistId: Long): Int = db.channels().count(playlistId)
@@ -446,9 +498,17 @@ class PlaylistRepository(
     private suspend fun deleteRows(playlistId: Long) {
         db.withTransaction {
             db.epg().autoSource(playlistId)?.let { src ->
-                db.epg().deleteProgrammes(src.id)
-                db.epg().deleteChannels(src.id)
-                db.epg().deleteSource(src.id)
+                // Other playlists may share this guide row: it stays for them.
+                val shared = db.playlists().all().any {
+                    it.id != playlistId && (it.autoEpgSourceId == src.id || it.epgSourceId == src.id)
+                }
+                if (shared) {
+                    db.epg().detachSource(src.id)
+                } else {
+                    db.epg().deleteProgrammes(src.id)
+                    db.epg().deleteChannels(src.id)
+                    db.epg().deleteSource(src.id)
+                }
             }
             db.channels().deleteAll(playlistId)
             db.vod().deleteMovies(playlistId)

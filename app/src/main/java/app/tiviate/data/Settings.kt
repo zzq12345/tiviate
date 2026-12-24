@@ -531,7 +531,8 @@ data class AppSettings(
     // --- B2: appearance
     val accent: AccentColor = if (BuildConfig.FORM_FACTOR == "tv") AccentColor.AMBER else AccentColor.CYAN,
     val backgroundTheme: BackgroundTheme = if (BuildConfig.FORM_FACTOR == "tv") BackgroundTheme.BLUE_GREY else BackgroundTheme.DARK,
-    val fontSize: FontSize = FontSize.MEDIUM,
+    /** TV defaults one step larger; a size the viewer picked (stored) is kept as is. */
+    val fontSize: FontSize = if (BuildConfig.FORM_FACTOR == "tv") FontSize.LARGE else FontSize.MEDIUM,
     /** Panel transparency, 0 (solid) to 60 %. */
     val panelTransparency: Int = 0,
     val clockSize: ClockSize = ClockSize.MEDIUM,
@@ -1089,7 +1090,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         goalAlerts = p[GOAL_ALERTS] ?: true,
         accent = enumOr(p[ACCENT], if (BuildConfig.FORM_FACTOR == "tv") AccentColor.AMBER else AccentColor.CYAN),
         backgroundTheme = enumOr(p[BACKGROUND], if (BuildConfig.FORM_FACTOR == "tv") BackgroundTheme.BLUE_GREY else BackgroundTheme.DARK),
-        fontSize = enumOr(p[FONT_SIZE], FontSize.MEDIUM),
+        fontSize = enumOr(p[FONT_SIZE], if (BuildConfig.FORM_FACTOR == "tv") FontSize.LARGE else FontSize.MEDIUM),
         panelTransparency = p[TRANSPARENCY] ?: 0,
         clockSize = enumOr(p[CLOCK_SIZE], ClockSize.MEDIUM),
         clockShowDate = p[CLOCK_DATE] ?: false,
