@@ -262,9 +262,9 @@ class PlaylistRepository(
      * stay "Not updated yet" while the button appeared to do nothing.
      */
     suspend fun refreshAllGuides() = guideLock.withLock {
-        val all = db.playlists().all()
-        val ids = all.filter { it.enabled }.map { it.id }.ifEmpty { all.map { it.id } }
-        epgSyncer.syncPlaylists(ids)
+        // Every playlist (a turned-off one included) and every listed source, then every
+        // playlist re-paired with its automatic/manual EPG choice for display.
+        epgSyncer.syncPlaylists(db.playlists().all().map { it.id }, allSources = true, relinkAll = true)
     }
 
     /** The guide update running now (any of them: Settings, the daily one, a playlist's), null when none. */
@@ -361,9 +361,7 @@ class PlaylistRepository(
         sources.forEach { s -> db.epg().source(s.id)?.let { db.epg().updateSource(it.copy(lastSyncAt = null)) } }
         // Every source was cleared, so every playlist's guide loads again (not only this one,
         // which left the others showing "Not updated yet").
-        val all = db.playlists().all()
-        val ids = (all.filter { it.enabled }.map { it.id } + playlistId).distinct()
-        epgSyncer.syncPlaylists(ids)
+        epgSyncer.syncPlaylists(db.playlists().all().map { it.id }, allSources = true, relinkAll = true)
     }
 
     /**

@@ -109,12 +109,18 @@ class EpgSyncer(
      * the channels that playlist uses; a shared (MANUAL) source keeps the channels of every enabled
      * playlist, so refreshing one playlist never drops another playlist's guide.
      */
-    suspend fun syncPlaylists(playlistIds: List<Long>, onProgress: (Int) -> Unit = {}): EpgSyncResult = withContext(BackgroundSync.dispatcher) {
+    suspend fun syncPlaylists(
+        playlistIds: List<Long>, onProgress: (Int) -> Unit = {},
+        /** "Update guide now": every listed source, even one no playlist currently picks. */
+        allSources: Boolean = false,
+        /** Re-pair every named playlist afterwards, even if a guide's channel list did not change. */
+        relinkAll: Boolean = false,
+    ): EpgSyncResult = withContext(BackgroundSync.dispatcher) {
         progress.value = GuideProgress(null, 0)
-        try { syncAll(playlistIds, onProgress) } finally { progress.value = null }
+        try { syncAll(playlistIds, onProgress, allSources, relinkAll) } finally { progress.value = null }
     }
 
-    private suspend fun syncAll(playlistIds: List<Long>, onProgress: (Int) -> Unit): EpgSyncResult {
+    private suspend fun syncAll(playlistIds: List<Long>, onProgress: (Int) -> Unit, allSources: Boolean, relinkAll: Boolean): EpgSyncResult {
         var playlists = playlistIds.distinct().mapNotNull { db.playlists().get(it) }
         if (playlists.isEmpty()) return EpgSyncResult(0, 0, 0)
         val pastMs = pastDays().coerceIn(1, 14) * DAY
@@ -126,7 +132,8 @@ class EpgSyncer(
             if (p.epgSourceId != null && p.epgSourceId > 0 && p.epgSourceId !in knownSources) db.playlists().setEpgChoice(p.id, null)
         }
         playlists = playlists.mapNotNull { db.playlists().get(it.id) } // ensureAutoSource may have pointed them at a shared row
-        val sources = playlists.flatMap { db.epg().sourcesFor(it.id) }.distinctBy { it.id }
+        val used = playlists.flatMap { db.epg().sourcesFor(it.id) }
+        val sources = (if (allSources) used + db.epg().allSources().filter { it.enabled } else used).distinctBy { it.id }
         // A clock not set yet (GitHub #51: a TV said March 2007) would keep no programmes: the guide stays as it is.
         if (clock() < CLOCK_SET) {
             app.tiviate.data.EventLog.note("Guide", "not updated: the device's clock says ${java.util.Date(clock())}")
@@ -225,7 +232,10 @@ class EpgSyncer(
         // Incremental: relinking rescans every channel against every guide channel. Only playlists
         // whose guide actually changed (channel list or which channels have programmes) are relinked;
         // a refresh that brought the same guide leaves links and the guide display untouched.
-        val relinked = jobs.filter { it.source.id in changed }.flatMap { it.userIds }.distinct()
+        // "Update guide now" relinks every playlist instead: each m3u is re-paired with the guide
+        // its automatic/manual choice names, so a stale or missing pairing cannot survive it.
+        val relinked = if (relinkAll) playlists.map { it.id }
+            else jobs.filter { it.source.id in changed }.flatMap { it.userIds }.distinct()
         if (relinked.isNotEmpty()) {
             val loose = looseMatch()
             val idOnly = idOnlyMatch()

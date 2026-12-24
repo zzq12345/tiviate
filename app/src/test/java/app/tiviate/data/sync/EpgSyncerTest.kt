@@ -614,6 +614,29 @@ class EpgSyncerTest {
         assertEquals(listOf("Added A", "Added B"), titlesForChannel(id, "News One HD"))
     }
 
+    /** "Update guide now": every m3u re-pairs with its automatic/manual EPG choice afterwards. */
+    @Test
+    fun updateGuideNowRepairsEveryPlaylist() = runBlocking {
+        h.routes["/epg.xml.gz"] = { gzipOctet(epg("Own")) }
+        h.routes["/manual.xml"] = { text(epg("Added")) }
+        val auto = setUpPlaylist()
+        val manualPlaylist = playlistWith("B", "9001")
+        val manual = addManualSource()
+        h.repo().setPlaylistEpgChoice(manualPlaylist, manual)
+        h.repo().refreshAllGuides()
+        assertEquals(listOf("Own A", "Own B"), titlesForChannel(auto, "News One HD"))
+        assertEquals(listOf("Added S"), titlesFor(manualPlaylist))
+
+        // Pairings lost (and the guides themselves unchanged, so no source "changed"):
+        // updating again must still pair every playlist back up for display.
+        for (pid in listOf(auto, manualPlaylist)) {
+            for (c in h.db.channels().allInPlaylist(pid)) h.db.channels().setEpgBlocking(c.id, null, null)
+        }
+        h.repo().refreshAllGuides()
+        assertEquals(listOf("Own A", "Own B"), titlesForChannel(auto, "News One HD"))
+        assertEquals(listOf("Added S"), titlesFor(manualPlaylist))
+    }
+
     private suspend fun titlesForChannel(playlistId: Long, name: String): List<String> {
         val ref = h.db.channels().allInPlaylist(playlistId).first { it.name == name }.epgRef ?: return emptyList()
         return h.db.epg().programmesFor(listOf(ref), 0, Long.MAX_VALUE).map { it.title }
