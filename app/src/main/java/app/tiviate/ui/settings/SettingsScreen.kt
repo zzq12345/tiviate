@@ -1278,15 +1278,15 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
                 ) { leftExit(); true } else false
             }
             .focusRequester(firstRow).tvCycleFocus(leftExit)
-            .verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 36.dp).drawBehind {
+            .verticalScroll(rememberScrollState()).padding(top = if (Tokens.IsTv) 2.dp else 4.dp, bottom = if (Tokens.IsTv) 12.dp else 36.dp).drawBehind {
             val corner = CornerRadius(if (Tokens.IsTv) 11.dp.toPx() else 24.dp.toPx())
             geometry.panels.forEach { (top, bottom) -> drawRoundRect(panel, Offset(0f, top), Size(size.width, bottom - top), corner) }
             val inset = if (Tokens.IsTv) 12.dp.toPx() else 22.dp.toPx()
             geometry.lines.forEach { y -> drawLine(line, Offset(inset, y), Offset(size.width - inset, y), 1.dp.toPx()) }
         },
     ) { measurables, constraints ->
-        val pad = if (Tokens.IsTv) 7.dp.roundToPx() else 6.dp.roundToPx()
-        val gap = if (Tokens.IsTv) 6.dp.roundToPx() else 6.dp.roundToPx()
+        val pad = if (Tokens.IsTv) 3.dp.roundToPx() else 6.dp.roundToPx()
+        val gap = if (Tokens.IsTv) 2.dp.roundToPx() else 6.dp.roundToPx()
         val seam = 1.dp.roundToPx().coerceAtLeast(1)
         val width = constraints.maxWidth
         val grouped = measurables.map { it.layoutId == GroupedRow }
@@ -1340,7 +1340,7 @@ internal fun Caption(text: String) {
 @Composable
 internal fun ValueRow(label: String, value: String, tag: String, caption: String? = null, swatch: androidx.compose.ui.graphics.Color? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val badge = if (Tokens.IsTv) null else app.tiviate.ui.components.LocalRowIcon.current(tag)
-    FocusSurface(onClick = onClick, modifier = modifier.tvMenuRow(tag).leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 40.dp else 56.dp).layoutId(GroupedRow).testTag(tag), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
+    FocusSurface(onClick = onClick, modifier = modifier.tvMenuRow(tag).leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 36.dp else 56.dp).layoutId(GroupedRow).testTag(tag), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
         Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 10.dp else 16.dp, vertical = if (Tokens.IsTv) 6.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (Tokens.IsTv) 8.dp else 14.dp)) {
             badge?.let { app.tiviate.ui.components.RowIcon(it) }
             if (Tokens.IsTv) app.tiviate.ui.components.RowText(label, caption ?: value, Modifier.weight(1f)) else SideOrUnder(Modifier.weight(1f), { app.tiviate.ui.components.RowText(label, caption) }) {
@@ -1387,7 +1387,7 @@ private fun SideOrUnder(modifier: Modifier, text: @Composable () -> Unit, minTex
 internal fun NavRow(label: String, onClick: () -> Unit, tag: String? = null, caption: String? = null, danger: Boolean = false, icon: ImageVector? = null, modifier: Modifier = Modifier) {
     FocusSurface(
         onClick = onClick,
-        modifier = modifier.tvMenuRow(tag).leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 40.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        modifier = modifier.tvMenuRow(tag).leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 36.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier),
         shape = Tokens.RowShape,
         scale = if (Tokens.IsTv) 1f else 1.01f,
         container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface,
@@ -1406,7 +1406,7 @@ internal fun NavRow(label: String, onClick: () -> Unit, tag: String? = null, cap
 @Composable
 private fun StepperRow(label: String, labelTag: String, minus: String, minusTag: String, onMinus: () -> Unit, plus: String, plusTag: String, onPlus: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = if (Tokens.IsTv) 40.dp else 56.dp).layoutId(GroupedRow).padding(horizontal = if (Tokens.IsTv) 10.dp else 14.dp, vertical = if (Tokens.IsTv) 6.dp else 7.dp),
+        Modifier.fillMaxWidth().heightIn(min = if (Tokens.IsTv) 36.dp else 56.dp).layoutId(GroupedRow).padding(horizontal = if (Tokens.IsTv) 10.dp else 14.dp, vertical = if (Tokens.IsTv) 6.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1423,7 +1423,7 @@ private fun StepperRow(label: String, labelTag: String, minus: String, minusTag:
 @Composable
 internal fun InfoRow(label: String, caption: String? = null, color: androidx.compose.ui.graphics.Color = Tokens.Text, trailing: (@Composable () -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = if (Tokens.IsTv) 40.dp else 56.dp).layoutId(GroupedRow).padding(horizontal = if (Tokens.IsTv) 9.dp else 14.dp, vertical = if (Tokens.IsTv) 6.dp else 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = if (Tokens.IsTv) 36.dp else 56.dp).layoutId(GroupedRow).padding(horizontal = if (Tokens.IsTv) 9.dp else 14.dp, vertical = if (Tokens.IsTv) 6.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -1827,7 +1827,7 @@ private fun ParentalSection() {
 }
 
 @Composable
-internal fun Heading(text: String) = Text(text, Modifier.padding(start = if (Tokens.IsTv) 8.dp else 4.dp, top = if (Tokens.IsTv) 6.dp else 14.dp, bottom = 2.dp), style = if (Tokens.IsTv) TextStyle(color = Color(0xFF8AB4F8), fontSize = if (LocalFoldedDepth.current > 0) 11.sp else 12.5.sp, fontWeight = FontWeight.Medium) else TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
+internal fun Heading(text: String) = Text(text, Modifier.padding(start = if (Tokens.IsTv) 8.dp else 4.dp, top = if (Tokens.IsTv) 3.dp else 14.dp, bottom = if (Tokens.IsTv) 1.dp else 2.dp), style = if (Tokens.IsTv) TextStyle(color = Color(0xFF8AB4F8), fontSize = if (LocalFoldedDepth.current > 0) 11.sp else 12.5.sp, fontWeight = FontWeight.Medium) else TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
 
 @Composable
 private fun PlaylistsSection() {
@@ -2948,12 +2948,12 @@ private fun PlayerSection() {
                         if (mode == DecoderMode.EXTERNAL) app.tiviate.player.ExternalPlayer.forget(externalDecoderContext)
                         update { it.copy(decoderMode = mode, alwaysExternalPlayer = mode == DecoderMode.EXTERNAL) }
                     },
-                    modifier = Modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = 40.dp)
+                    modifier = Modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 36.dp else 40.dp)
                         .layoutId(app.tiviate.ui.components.GroupedRow).testTag("setting_decoder_${mode.name.lowercase()}"),
                     shape = Tokens.RowShape, scale = 1f, container = Color.Transparent,
                     focusedContainer = Tokens.PanelFocus, focusedBorderColor = Color.Transparent,
                 ) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (Tokens.IsTv) 4.dp else 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
                             Modifier.size(17.dp).border(2.dp, if (selected) Tokens.Selector else Tokens.TextSecondary, CircleShape),
                             contentAlignment = Alignment.Center,
@@ -3258,10 +3258,10 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
                     else -> false
                 }
             }
-            .fillMaxWidth().padding(top = if (Tokens.IsTv) 5.dp else 8.dp).heightIn(min = if (Tokens.IsTv) 40.dp else 56.dp).testTag(tag),
+            .fillMaxWidth().padding(top = if (Tokens.IsTv) 0.dp else 8.dp).heightIn(min = if (Tokens.IsTv) 40.dp else 56.dp).testTag(tag),
         container = Color.Transparent, shape = Tokens.RowShape,
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 9.dp else 16.dp, vertical = if (Tokens.IsTv) 6.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 9.dp else 16.dp, vertical = if (Tokens.IsTv) 4.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (Tokens.IsTv) (if (depth > 0) 12.sp else 14.sp) else 17.sp, lineHeight = if (Tokens.IsTv) (if (depth > 0) 15.sp else 17.5.sp) else 21.sp, fontWeight = FontWeight.Bold))
             Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = Tokens.TextSecondary)
         }
@@ -3294,7 +3294,7 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
                         else if (wasInside) { wasInside = false; entered = false }
                     }
                     .then(if (entered) Modifier else Modifier.focusProperties { canFocus = false })
-                    .background(Color(0xFF303239), RoundedCornerShape(18.dp)).padding(vertical = 6.dp),
+                    .background(Color(0xFF303239), RoundedCornerShape(if (Tokens.IsTv) 11.dp else 18.dp)).padding(vertical = if (Tokens.IsTv) 3.dp else 6.dp),
             ) {
                 Column(Modifier.fillMaxWidth()) { content() }
             }
