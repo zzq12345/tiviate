@@ -34,7 +34,7 @@ class PhoneLink(
     private val onReceive: (Map<String, String>) -> Unit,
 ) {
     /** SYNC: another device on the Wi-Fi syncs with this one (Settings → Sync); it has no page of its own. */
-    enum class Form { PLAYLIST, KEYS, ORGANISE, SYNC, ASK }
+    enum class Form { PLAYLIST, KEYS, ORGANISE, SYNC, ASK, GUIDE }
 
     private val random = SecureRandom()
     private val _code = MutableStateFlow(newCode())
@@ -213,10 +213,14 @@ class PhoneLink(
             Form.KEYS -> field("TMDB", "tmdb") + field("OMDb", "omdb") + field("OpenSubtitles", "opensubtitles") + field(t("AI key"), "ai") +
                 // GitHub #197 (Romerski): the Google key for Sync, long to type with a remote on each TV.
                 field(t("Google Drive client ID"), "drive_id") + field(t("Google Drive client secret"), "drive_secret", "password")
+            Form.GUIDE -> field(t("Add a guide link"), "guide", "url", "http://…/guide.xml.gz")
             Form.ORGANISE, Form.SYNC, Form.ASK -> ""
         }
-        val intro = if (form == Form.PLAYLIST) t("Send a playlist to your TV: your provider's login, a playlist link or an M3U file.")
-            else t("Send your API keys to your TV. Fields you leave empty stay as they are.")
+        val intro = when (form) {
+            Form.PLAYLIST -> t("Send a playlist to your TV: your provider's login, a playlist link or an M3U file.")
+            Form.GUIDE -> t("Add a guide (XMLTV) link to the TV.")
+            else -> t("Send your API keys to your TV. Fields you leave empty stay as they are.")
+        }
         return """<!doctype html><html lang="${h(I18n.current)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${app.tiviate.APP_NAME}</title><style>
 :root{color-scheme:dark}body{margin:0;font-family:system-ui,-apple-system,Roboto,sans-serif;background:#0b1220;color:#e8eef7}

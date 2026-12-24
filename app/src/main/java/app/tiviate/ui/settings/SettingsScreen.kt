@@ -3143,6 +3143,30 @@ private fun AddGuideLinkRows(url: String, onUrl: (String) -> Unit, firstAction: 
             if (link.startsWith("http", ignoreCase = true)) scope.launch { graph.playlists.addEpgSource(link); onUrl("") }
         }, Modifier.padding(bottom = 4.dp), tag = "epg_add")
     }
+    // TV: typing a long guide link with the remote is slow, so the same phone page as
+    // playlists/keys (QR code + code) takes it; the panel is served only while open.
+    if (Tokens.IsTv) {
+        var fromPhone by remember { mutableStateOf(false) }
+        NavRow(
+            if (fromPhone) t("Stop adding from your phone") else t("Add a guide link from your phone"),
+            { fromPhone = !fromPhone }, tag = "epg_add_phone",
+            caption = t("Scan the QR code with your phone and paste the guide link there."),
+        )
+        if (fromPhone) {
+            val inView = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+            var panelHeight by remember { mutableIntStateOf(0) }
+            LaunchedEffect(panelHeight) { if (panelHeight > 0) inView.bringIntoView() }
+            app.tiviate.ui.components.PhonePanel(
+                app.tiviate.data.PhoneLink.Form.GUIDE, { f ->
+                    val link = f["guide"]?.trim().orEmpty()
+                    if (link.startsWith("http://", ignoreCase = true) || link.startsWith("https://", ignoreCase = true)) {
+                        graph.playlists.addEpgSource(link); onUrl("")
+                    } else if (link.isNotEmpty()) onUrl(link)
+                },
+                Modifier.fillMaxWidth().bringIntoViewRequester(inView).onSizeChanged { panelHeight = it.height },
+            )
+        }
+    }
 }
 
 @Composable

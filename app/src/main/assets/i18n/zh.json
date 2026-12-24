@@ -1360,5 +1360,9 @@
 "Save to Downloads": "保存到下载",
 "Saving…": "正在保存…",
 "Saved in %s": "已保存到 %s",
-"Couldn't save: %s": "无法保存：%s"
+"Couldn't save: %s": "无法保存：%s",
+"Add a guide link from your phone": "用手机添加节目指南链接",
+"Stop adding from your phone": "停止用手机添加",
+"Scan the QR code with your phone and paste the guide link there.": "用手机扫描二维码，在手机上粘贴节目指南链接。",
+"Paste the guide link and send it. It is added here.": "粘贴节目指南链接并发送，它会添加到这里。"
 }

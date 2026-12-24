@@ -1360,5 +1360,9 @@
 "Save to Downloads": "儲存到下載",
 "Saving…": "正在儲存…",
 "Saved in %s": "已儲存到 %s",
-"Couldn't save: %s": "無法儲存：%s"
+"Couldn't save: %s": "無法儲存：%s",
+"Add a guide link from your phone": "用手機新增節目指南連結",
+"Stop adding from your phone": "停止用手機新增",
+"Scan the QR code with your phone and paste the guide link there.": "用手機掃描二維碼，在手機上貼上節目指南連結。",
+"Paste the guide link and send it. It is added here.": "貼上節目指南連結並傳送，它會新增到這裡。"
 }
