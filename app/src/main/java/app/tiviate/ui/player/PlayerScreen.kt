@@ -247,7 +247,7 @@ fun PlayerScreen() {
                 vm.lastOptionTag = "option_history"
                 vm.selectCategory(Category.Recent, save = false)
                 panelIndex = 0
-                vm.open(Overlay.Panel(categories = false))
+                vm.open(Overlay.Panel(categoriesFocused = false))
             } else null,
             if (Tokens.IsTv && !kidsOn) OptionItem("option_movies", t("Movies"), null) {
                 vm.close(); app.tiviate.ui.library.LibraryTab.series = false

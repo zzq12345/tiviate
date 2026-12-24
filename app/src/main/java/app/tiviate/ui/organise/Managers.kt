@@ -522,7 +522,7 @@ fun OptionCardsScreen() {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = ListFocusRoom) {
                 item(key = "reorder_buttons") {
                     FocusSurface(
-                        onClick = { focusSoon(first) },
+                        onClick = { scope.launch { focusSoon(first) } },
                         modifier = Modifier.focusRequester(reorderFocus).fillMaxWidth().testTag("cards_reorder"),
                         container = Color.Transparent,
                         scale = 1.01f,
