@@ -88,6 +88,7 @@ import app.tiviate.ui.components.RemoteImage
 import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import app.tiviate.ui.t
 import app.tiviate.ui.tf
@@ -268,21 +269,28 @@ fun ChannelPanel(
     // Autoplay: the channel you rest on starts playing after a short pause. On TV the cursor
     // landing on a channel always starts it (a short debounce, so a fast scroll tunes nothing);
     // the phone keeps its "Play the channel you stop on" setting (0 = off).
-    LaunchedEffect(focused?.id, focused?.stableKey, autoplayDelaySec, categoriesFocused, menuFocused) {
-        val f = focused ?: return@LaunchedEffect
-        if (categoriesFocused || menuFocused) return@LaunchedEffect
-        val waitMs = when {
-            Tokens.IsTv -> 600L
-            autoplayDelaySec > 0 -> autoplayDelaySec * 1_000L
-            else -> return@LaunchedEffect
+    // snapshotFlow, not effect keys: reading `focused` in composition to key the effects
+    // recomposed the whole panel on every Up/Down step. collectLatest keeps the same
+    // debounce (a new focus cancels the pending tune/settle).
+    LaunchedEffect(autoplayDelaySec) {
+        snapshotFlow { listOf(focused?.id, focused?.stableKey, categoriesFocused, menuFocused) }.collectLatest { keys ->
+            val f = focused
+            if (f == null || keys[2] == true || keys[3] == true) return@collectLatest
+            val waitMs = when {
+                Tokens.IsTv -> 600L
+                autoplayDelaySec > 0 -> autoplayDelaySec * 1_000L
+                else -> return@collectLatest
+            }
+            delay(waitMs)
+            onAutoplay(f)
         }
-        delay(waitMs)
-        onAutoplay(f)
     }
-    LaunchedEffect(focused?.id, tvAccordion) {
-        if (!tvAccordion) { settled = focused; return@LaunchedEffect }
-        delay(160)
-        settled = focused
+    LaunchedEffect(tvAccordion) {
+        snapshotFlow { focused }.collectLatest { f ->
+            if (!tvAccordion) { settled = f; return@collectLatest }
+            delay(160)
+            settled = f
+        }
     }
     fun pageRows() = (listState.layoutInfo.visibleItemsInfo.size - 1).coerceAtLeast(1)
 
@@ -392,13 +400,15 @@ fun ChannelPanel(
     // Focus recovery (TV): the error card or channel menu over the panel takes the focus and
     // can hand it to nothing when it goes; take it back to wherever the viewer was. Never
     // while something modal is still up ([focusSuspended]).
-    LaunchedEffect(panelHasFocus, focusSuspended, menuFocused, categoriesFocused, focused?.id) {
-        if (!tvAccordion || focusSuspended || panelHasFocus) return@LaunchedEffect
-        delay(400)
-        when {
-            menuFocused -> repeat(30) { if (menuFocus.tryFocus()) return@LaunchedEffect; delay(16) }
-            categoriesFocused -> railRefocus++
-            else -> focusChannelRow()
+    LaunchedEffect(tvAccordion) {
+        snapshotFlow { listOf(panelHasFocus, focusSuspended, menuFocused, categoriesFocused, focused?.id) }.collectLatest {
+            if (!tvAccordion || focusSuspended || panelHasFocus) return@collectLatest
+            delay(400)
+            when {
+                menuFocused -> repeat(30) { if (menuFocus.tryFocus()) return@collectLatest; delay(16) }
+                categoriesFocused -> railRefocus++
+                else -> focusChannelRow()
+            }
         }
     }
     LaunchedEffect(categoriesFocused, expandedCategory, channels.itemCount, targetLoaded, initialIndex) {

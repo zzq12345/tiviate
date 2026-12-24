@@ -78,6 +78,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -248,14 +249,18 @@ fun OptionsPanel(
         // Focus recovery: the error card over the panel takes the focus and hands it to nothing
         // when it goes (retry worked), which left every arrow dead until Back. Take it back —
         // but never while that card (or anything modal) is still up.
-        LaunchedEffect(panelHasFocus, focusSuspended, zone, hasSeekBar, showBottomMenu) {
-            if (panelHasFocus || focusSuspended) return@LaunchedEffect
-            kotlinx.coroutines.delay(400)
-            when {
-                noButtons && hasSeekBar -> focusSeek()
-                noButtons -> focusPanel()
-                zone == 2 && hasSeekBar -> focusSeek()
-                else -> focusBottom(bottomIndex)
+        // snapshotFlow, not effect keys: keying on `zone` read it in composition, so every
+        // Left/Right step recomposed the whole panel (info bar and every button).
+        LaunchedEffect(hasSeekBar, showBottomMenu) {
+            androidx.compose.runtime.snapshotFlow { listOf(panelHasFocus, focusSuspended, zone) }.collectLatest {
+                if (panelHasFocus || focusSuspended) return@collectLatest
+                kotlinx.coroutines.delay(400)
+                when {
+                    noButtons && hasSeekBar -> focusSeek()
+                    noButtons -> focusPanel()
+                    zone == 2 && hasSeekBar -> focusSeek()
+                    else -> focusBottom(bottomIndex)
+                }
             }
         }
         // The option set changed under the panel (new requesters): put the focus back on the
@@ -339,12 +344,14 @@ fun OptionsPanel(
                     modifier = Modifier.fillMaxWidth().testTag("options_bottom_row"),
                 ) {
                     itemsIndexed(bottomOptions, key = { _, o -> o.tag }) { i, o ->
-                        val focused = focusedTag == o.tag
+                        // Highlight state lives in the button itself: reading a panel-wide
+                        // focusedTag here recomposed every button on each Left/Right step.
+                        var focused by remember(o.tag) { mutableStateOf(false) }
                         FocusSurface(
                             onClick = { onUse(o.tag); o.onClick() },
                             modifier = (if (o.tag == focusTag || (bottomOptions.none { it.tag == focusTag } && i == 0)) Modifier.focusRequester(focus) else Modifier)
                                 .focusRequester(cardFocus.getValue(o.tag))
-                                .onFocusChanged { if (it.isFocused) { focusedCard = i; focusedTag = o.tag; bottomIndex = i; zone = 0 } }
+                                .onFocusChanged { focused = it.isFocused; if (it.isFocused) { focusedCard = i; focusedTag = o.tag; bottomIndex = i; zone = 0 } }
                                 .width(buttonWidth).height(menuRowHeight).testTag(o.tag),
                             container = Color.Transparent,
                             focusedContainer = Color.Transparent,

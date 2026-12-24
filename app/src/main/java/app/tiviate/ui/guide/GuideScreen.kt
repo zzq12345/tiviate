@@ -382,8 +382,13 @@ private fun GuideScreenBody() {
         val channel = channelAt(state.row) ?: return
         val block = state.focused
         // TV: OK on a channel in the guide is that channel's own screen (preview + EPG),
-        // on the programme that was focused; Back returns to the guide.
-        if (Tokens.IsTv) { openList(channel, block?.programme?.startMs); tick++; return }
+        // on the programme that was focused; Back returns to the guide. A cell with no
+        // guide content has nothing to show there, so OK plays the channel fullscreen.
+        if (Tokens.IsTv) {
+            if (block?.programme == null) fullscreenChannel(channel)
+            else { openList(channel, block.programme.startMs); tick++ }
+            return
+        }
         val nowMs = System.currentTimeMillis()
         // A show still to come (the owner: OK played what was on instead of offering a reminder).
         block?.programme?.takeIf { it.startMs > nowMs }?.let { upcoming = channel to it; return }
@@ -780,7 +785,8 @@ private fun GuideScreenBody() {
                     }
                     return@Column
                 }
-                GuideHeader(viewStart, state.windowMs, state.slotMs, stripWidth, dayLabel(viewStart, now) + "  ·  " + categoryLabel(category), channelWidth = channelWidth, nowMs = now, multiColumn = tvLayout && !listView)
+                val headerLabel = remember(viewStart, category, app.tiviate.ui.I18n.current) { dayLabel(viewStart, System.currentTimeMillis()) + "  ·  " + categoryLabel(category) }
+                GuideHeader(viewStart, state.windowMs, state.slotMs, stripWidth, headerLabel, channelWidth = channelWidth, nowMs = now, multiColumn = tvLayout && !listView)
                 // Touch screens (a tablet held sideways) and pointers (an air mouse on a TV box, TOX3 report #70; TVs once
                 // ignored them): drag sideways through time, up and down through channels; a click picks, a second plays.
                 val stripPx = with(androidx.compose.ui.platform.LocalDensity.current) { stripWidth.toPx() }
