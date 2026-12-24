@@ -499,7 +499,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     fun Panel(title: String, width: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, titleSize: androidx.compose.ui.unit.TextUnit = 14.sp, showTitle: Boolean = true, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
         Column(
             modifier.width(width).fillMaxHeight().padding(start = 3.dp, top = 6.dp, end = 6.dp, bottom = 6.dp)
-                .background(Color(0xFF24262B), RoundedCornerShape(12.dp)).padding(vertical = 4.dp),
+                .background(if (Tokens.IsTv) Tokens.PanelSlate else Color(0xFF24262B), RoundedCornerShape(12.dp)).padding(vertical = 4.dp),
             content = {
                 // The second-level panel shows no title: the first level on the left already
                 // names the section, and the space goes to the list.
@@ -706,7 +706,7 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
         verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
         androidx.compose.runtime.CompositionLocalProvider(LocalTvRowChain provides chain) {
-        Column(Modifier.fillMaxWidth().background(Color(0xFF303239), RoundedCornerShape(13.dp)).padding(vertical = 4.dp)) {
+        Column(Modifier.fillMaxWidth().background(if (Tokens.IsTv) Tokens.Surface else Color(0xFF303239), RoundedCornerShape(13.dp)).padding(vertical = 4.dp)) {
             ClassicSections.forEachIndexed { i, s ->
                 val selected = s == selectedSection
                 FocusSurface(
@@ -720,7 +720,7 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
                         }
                         .fillMaxWidth().testTag(s.tag),
                     container = Color.Transparent,
-                    focusedContainer = Color(0xFF454854),
+                    focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Color(0xFF454854),
                     shape = RoundedCornerShape(9.dp),
                     scale = 1f,
                     focusedBorderColor = Color.Transparent,
@@ -1354,8 +1354,8 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
             focusSoon(firstRow)
         }
     }
-    val panel = if (Tokens.IsTv) Color(0xFF303239) else Tokens.Surface
-    val line = if (Tokens.IsTv) Color(0xFF24262B) else Tokens.Background
+    val panel = Tokens.Surface
+    val line = if (Tokens.IsTv) Tokens.PanelSlate else Tokens.Background
     val top = LocalSectionTop.current
     // TV hidden submenu: the same-level list on the left, the focused group's rows in a panel
     // beside it (see TvSubmenuSlot). The panel only shows once this level holds the focus;
@@ -1449,7 +1449,7 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
                 }
             }
             if (shown) {
-                Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFF303239)))
+                Box(Modifier.width(1.dp).fillMaxHeight().background(if (Tokens.IsTv) Tokens.Surface else Color(0xFF303239)))
                 Box(Modifier.weight(1f).fillMaxHeight()) { TvSubmenuPanels(slot, leftGuard) }
             }
         }
@@ -1494,7 +1494,7 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                 androidx.compose.runtime.key(entry.enterTick, entry.entered) {
                 Column(
                     Modifier.fillMaxSize()
-                        .background(Color(0xFF303239), RoundedCornerShape(11.dp))
+                        .background(if (Tokens.IsTv) Tokens.Surface else Color(0xFF303239), RoundedCornerShape(11.dp))
                         .onFocusChanged { entry.onInsideFocus(it.hasFocus) }
                         .onPreviewKeyEvent { e ->
                             // Next level, topmost row included: Left returns to this group's
@@ -2036,7 +2036,7 @@ private fun ParentalSection() {
 }
 
 @Composable
-internal fun Heading(text: String) = Text(text, Modifier.padding(start = if (Tokens.IsTv) 8.dp else 4.dp, top = if (Tokens.IsTv) 3.dp else 14.dp, bottom = if (Tokens.IsTv) 1.dp else 2.dp), style = if (Tokens.IsTv) TextStyle(color = Color(0xFF8AB4F8), fontSize = if (LocalFoldedDepth.current > 0) 12.sp else 13.5.sp, fontWeight = FontWeight.Medium) else TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
+internal fun Heading(text: String) = Text(text, Modifier.padding(start = if (Tokens.IsTv) 8.dp else 4.dp, top = if (Tokens.IsTv) 3.dp else 14.dp, bottom = if (Tokens.IsTv) 1.dp else 2.dp), style = if (Tokens.IsTv) TextStyle(color = Tokens.SectionBlue, fontSize = if (LocalFoldedDepth.current > 0) 12.sp else 13.5.sp, fontWeight = FontWeight.Medium) else TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold))
 
 @Composable
 private fun PlaylistsSection() {
@@ -2223,7 +2223,7 @@ private fun TvPlaylistsSection(
         ) {
             androidx.compose.runtime.CompositionLocalProvider(LocalTvRowChain provides listChain) {
             Column(
-                Modifier.fillMaxWidth().background(Color(0xFF303239), RoundedCornerShape(11.dp))
+                Modifier.fillMaxWidth().background(if (Tokens.IsTv) Tokens.Surface else Color(0xFF303239), RoundedCornerShape(11.dp))
                     .padding(vertical = 4.dp),
             ) {
                 playlists.forEachIndexed { i, p ->
@@ -2287,7 +2287,7 @@ private fun TvPlaylistsSection(
             }
         }
         if (inSecond) {
-            Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFF303239)))
+            Box(Modifier.width(1.dp).fillMaxHeight().background(if (Tokens.IsTv) Tokens.Surface else Color(0xFF303239)))
             androidx.compose.runtime.CompositionLocalProvider(
                 app.tiviate.ui.components.LocalSettingsMenuLevel provides 3,
                 app.tiviate.ui.components.LocalRowLeft provides rowRequester(focusedKey),
@@ -2311,7 +2311,7 @@ private fun TvPlaylistsSection(
                         .padding(horizontal = 5.dp, vertical = 4.dp),
                 ) {
                     Column(
-                        Modifier.fillMaxWidth().background(Color(0xFF303239), RoundedCornerShape(11.dp))
+                        Modifier.fillMaxWidth().background(if (Tokens.IsTv) Tokens.Surface else Color(0xFF303239), RoundedCornerShape(11.dp))
                             .padding(vertical = 4.dp),
                     ) {
                         when {
@@ -2378,7 +2378,7 @@ private fun TvSettingsLevelRow(
                 }
             }
             .fillMaxWidth().heightIn(min = if (Tokens.IsTv) 36.dp else 36.dp).testTag(tag),
-        container = if (selected) Color(0xFF3A3D47) else Color.Transparent,
+        container = if (selected) (if (Tokens.IsTv) Tokens.Raised else Color(0xFF3A3D47)) else Color.Transparent,
         focusedContainer = Tokens.PanelFocus,
         shape = RoundedCornerShape(9.dp),
         scale = 1f,
@@ -2816,7 +2816,7 @@ private fun TvGuideSection(
         ) {
             androidx.compose.runtime.CompositionLocalProvider(LocalTvRowChain provides listChain) {
             Column(
-                Modifier.fillMaxWidth().background(Color(0xFF303239), RoundedCornerShape(11.dp))
+                Modifier.fillMaxWidth().background(if (Tokens.IsTv) Tokens.Surface else Color(0xFF303239), RoundedCornerShape(11.dp))
                     .padding(vertical = 4.dp),
             ) {
                 sources.forEachIndexed { i, source ->
@@ -2884,7 +2884,7 @@ private fun TvGuideSection(
             }
         }
         if (inSecond) {
-            Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFF303239)))
+            Box(Modifier.width(1.dp).fillMaxHeight().background(if (Tokens.IsTv) Tokens.Surface else Color(0xFF303239)))
             androidx.compose.runtime.CompositionLocalProvider(
                 app.tiviate.ui.components.LocalSettingsMenuLevel provides 3,
                 app.tiviate.ui.components.LocalRowLeft provides rowRequester(focusedKey),
@@ -2909,7 +2909,7 @@ private fun TvGuideSection(
                         .padding(horizontal = 5.dp, vertical = 4.dp),
                 ) {
                     Column(
-                        Modifier.fillMaxWidth().background(Color(0xFF303239), RoundedCornerShape(11.dp))
+                        Modifier.fillMaxWidth().background(if (Tokens.IsTv) Tokens.Surface else Color(0xFF303239), RoundedCornerShape(11.dp))
                             .padding(vertical = 4.dp),
                     ) {
                         when {

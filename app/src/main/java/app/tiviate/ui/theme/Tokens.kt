@@ -76,34 +76,38 @@ object Tokens {
     val Background: Color get() = when (ThemeState.background) {
         BackgroundTheme.DARK -> Color(0xFF05080F)
         BackgroundTheme.BLACK -> Color(0xFF000000)
-        BackgroundTheme.BLUE_GREY -> if (IsTv) Color(0xFF1F2A36) else Color(0xFF0F1720)
+        BackgroundTheme.BLUE_GREY -> if (IsTv) Color(0xFF071426) else Color(0xFF0F1720)
     }
     val Surface: Color get() = when (ThemeState.background) {
         BackgroundTheme.DARK -> Color(0xFF0B1220)
         BackgroundTheme.BLACK -> Color(0xFF0B0B0B)
-        BackgroundTheme.BLUE_GREY -> if (IsTv) Color(0xFF283644) else Color(0xFF18232E)
+        BackgroundTheme.BLUE_GREY -> if (IsTv) Color(0xFF0D2138) else Color(0xFF18232E)
     }
     val Raised: Color get() = when (ThemeState.background) {
         BackgroundTheme.DARK -> Color(0xFF121C30)
         BackgroundTheme.BLACK -> Color(0xFF171717)
-        BackgroundTheme.BLUE_GREY -> if (IsTv) Color(0xFF334556) else Color(0xFF223140)
+        BackgroundTheme.BLUE_GREY -> if (IsTv) Color(0xFF16304E) else Color(0xFF223140)
     }
     val Outline: Color get() = when (ThemeState.background) {
         BackgroundTheme.DARK -> Color(0xFF1E2A44)
         BackgroundTheme.BLACK -> Color(0xFF282828)
-        BackgroundTheme.BLUE_GREY -> if (IsTv) Color(0xFF46586A) else Color(0xFF2E3F50)
+        BackgroundTheme.BLUE_GREY -> if (IsTv) Color(0xFF2A4A6B) else Color(0xFF2E3F50)
     }
     val Text = Color(0xFFEAF2FF)
     // Brighter than the first 0xFF8DA2C0: times, descriptions and past shows were hard to read from the sofa (Reddit, 17 Dec).
     val TextSecondary get() = if (IsTv) Color(0xFFB8C4D0) else Color(0xFFA9BBD6)
     val Blue = Color(0xFF2D6BFF)
-    /** TV right-hand panels: dark slate, a lighter title bar, blue switches and section headings. */
+    /** TV panels/buttons: deep navy, gold focus, blue switches (screenshot palette). */
     val IsTv = BuildConfig.FORM_FACTOR == "tv"
-    val PanelSlate = Color(0xFF263238)
-    val PanelTitle = Color(0xFF37474F)
-    val PanelFocus = Color(0xFF607D8B)
-    val SwitchBlue = Color(0xFF42A5F5)
-    val SectionBlue = Color(0xFF42A5F5)
+    val PanelSlate = Color(0xFF0A1E33)
+    val PanelTitle = Color(0xFF123152)
+    val PanelFocus = Color(0xFF1D4E79)
+    val SwitchBlue = Color(0xFF2D9CDB)
+    val SectionBlue = Color(0xFF5DA9E9)
+    /** Gold: focus border, progress and the channel number. */
+    val Gold = Color(0xFFFFB300)
+    /** Info capsules cycle blue / green / purple / orange, as in the screenshot. */
+    val CapsuleColors = listOf(Color(0xFF1565C0), Color(0xFF2E7D32), Color(0xFF6A3FA0), Color(0xFFB26A00))
 
     /** The accent colour (named Cyan for its default). */
     val Cyan: Color get() = ThemeState.accent
@@ -113,14 +117,14 @@ object Tokens {
     /** The playing channel's outline: a light green, so the yellow selection stands out over it. */
     val LiveSoft = Color(0xFF9BEFC0).copy(alpha = 0.6f)
     /** The channel the viewer is moving through with Up/Down in the guide: yellow, noticed at once. */
-    val Selector get() = if (IsTv) Color(0xFFFFC400) else Color(0xFFFFD23F)
+    val Selector get() = if (IsTv) Gold else Color(0xFFFFD23F)
 
     /** Panel backgrounds over video; "UI transparency" makes them more see-through. */
     // Neutral black (not the navy background) so panels over the video never tint the picture blue.
-    val Scrim: Color get() = Color.Black.copy(alpha = 0.86f * (1f - ThemeState.transparency / 100f))
+    val Scrim: Color get() = (if (IsTv) Color(0xFF04101F) else Color.Black).copy(alpha = 0.86f * (1f - ThemeState.transparency / 100f))
     /** Behind the info bar's words: its own transparency (discussion #183), not the panels'. */
-    val InfoScrim: Color get() = Color.Black.copy(alpha = 0.86f * (1f - ThemeState.infoBarTransparency / 100f))
-    val ScrimSoft: Color get() = Color.Black.copy(alpha = 0.58f * (1f - ThemeState.transparency / 100f))
+    val InfoScrim: Color get() = (if (IsTv) Color(0xFF04101F) else Color.Black).copy(alpha = 0.86f * (1f - ThemeState.infoBarTransparency / 100f))
+    val ScrimSoft: Color get() = (if (IsTv) Color(0xFF04101F) else Color.Black).copy(alpha = 0.58f * (1f - ThemeState.transparency / 100f))
 
     val BrandGradient: Brush get() = Brush.horizontalGradient(listOf(Blue, Cyan))
 

@@ -280,7 +280,7 @@ private fun TvProgrammeTile(p: ProgrammeEntity, nowMs: Long, focused: Boolean, r
     val past = p.stopMs <= nowMs
     Box(
         Modifier.fillMaxSize().padding(end = 3.dp).clip(Tokens.SmallShape)
-            .background(if (focused) FOCUSED.compositeOver(Tokens.Background) else if (live) Color(0xFF283644) else Tokens.Surface)
+            .background(if (focused) FOCUSED.compositeOver(Tokens.Background) else if (live) Tokens.Raised else Tokens.Surface)
             .then(if (focused) Modifier.border(3.dp, Tokens.Selector, Tokens.SmallShape).testTag("guide_focused") else Modifier)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.CenterStart,
@@ -526,7 +526,7 @@ private fun ProgrammeBlock(
     val bg = when {
         focused -> FOCUSED.compositeOver(Tokens.Background)
         empty -> Tokens.Background // a gap in the guide: a quiet dashed outline
-        live && highlight == GuideHighlight.ON_AIR -> if (Tokens.IsTv) Color(0xFF283644) else Color(0xFF0F1A2E)
+        live && highlight == GuideHighlight.ON_AIR -> if (Tokens.IsTv) Tokens.Raised else Color(0xFF0F1A2E)
         else -> Tokens.Surface
     }
     val played = if (live && !empty && cluster == null) ((nowMs - startMs).toFloat() / (stopMs - startMs).coerceAtLeast(1)).coerceIn(0f, 1f) else 0f
@@ -637,7 +637,7 @@ fun NowLine(viewStartMs: Long, windowMs: Long, nowMs: Long, stripWidth: Dp, chan
     }
 }
 
-private val ELAPSED get() = if (Tokens.IsTv) Color(0xFF334556) else Color(0xFF16263D)
+private val ELAPSED get() = if (Tokens.IsTv) Tokens.Raised else Color(0xFF16263D)
 
 /** The selected programme: a yellow tint under the yellow frame. */
 private val FOCUSED get() = Tokens.Selector.copy(alpha = 0.14f)

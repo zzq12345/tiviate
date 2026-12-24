@@ -567,7 +567,7 @@ fun TvGuideLeftMenu(
     LaunchedEffect(active) { if (active) focusSoon(focus[initialIndex.coerceIn(0, focus.lastIndex)]) }
     Column(
         Modifier.fillMaxWidth().fillMaxHeight().padding(12.dp)
-            .background(Color(0xFF24262B), RoundedCornerShape(18.dp))
+            .background(Tokens.PanelSlate, RoundedCornerShape(18.dp))
             .padding(horizontal = 10.dp, vertical = 14.dp)
             .onPreviewKeyEvent { e ->
                 if (!active || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -582,7 +582,7 @@ fun TvGuideLeftMenu(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(Modifier.padding(start = 10.dp, bottom = 14.dp)) {
-            Text("xivi", style = TextStyle(color = Color(0xFF42A5F5), fontSize = 26.sp, fontWeight = FontWeight.Bold))
+            Text("xivi", style = TextStyle(color = Tokens.SectionBlue, fontSize = 26.sp, fontWeight = FontWeight.Bold))
             Text("mate", style = TextStyle(color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold))
         }
         entries.forEachIndexed { i, (entry, onClick) ->
