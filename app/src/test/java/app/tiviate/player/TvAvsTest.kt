@@ -1,0 +1,355 @@
+package app.tiviate.player
+
+import androidx.media3.common.C
+import androidx.media3.common.DataReader
+import androidx.media3.common.Format
+import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.ts.TsPayloadReader
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/** TV build: AVS+/AVS2/AVS3 in MPEG-TS, recognised and handed to the box's hardware decoder. */
+@RunWith(RobolectricTestRunner::class)
+class TvAvsTest {
+
+    @Test
+    fun streamTypesNameTheirCodec() {
+        assertEquals(TvAvs.Kind.AVS_PLUS, TvAvs.kindForStreamType(0x42))
+        assertEquals(TvAvs.Kind.AVS2, TvAvs.kindForStreamType(0xD2))
+        assertEquals(TvAvs.Kind.AVS3, TvAvs.kindForStreamType(0xD4))
+        assertEquals(null, TvAvs.kindForStreamType(0x1B))
+    }
+
+    @Test
+    fun csdCarriesSequenceHeaderPlusExtensionsOnly() {
+        fun unit(code: Int, payload: Int) = byteArrayOf(0, 0, 1, code.toByte(), payload.toByte())
+        val data = unit(0xB0, 0x11) + unit(0xB5, 0x22) + unit(0xB5, 0x33) +
+            unit(0xB2, 0x44) + unit(0xB3, 0x55)
+        // Sequence header + following 0xB5 extensions; user data and the
+        // intra picture stay out. 0xB5 is an extension, 0xB6 an inter
+        // picture: neither is a keyframe start code.
+        assertTrue(AvsStartCodes.csdBytes(data)!!.contentEquals(data.copyOfRange(0, 15)))
+        assertEquals(0xB5, AvsStartCodes.EXTENSION)
+        assertEquals(0xB6, AvsStartCodes.INTER_PICTURE)
+    }
+
+    @Test
+    fun registrationDescriptorNamesPrivateAvs() {
+        fun reg(id: String) = byteArrayOf(0x05, 4) + id.toByteArray(Charsets.US_ASCII)
+        // Private data (0x06) named only by the registration descriptor.
+        assertEquals(TvAvs.Kind.AVS_PLUS, TvAvs.kindForPmt(0x06, reg("AVSV")))
+        assertEquals(TvAvs.Kind.AVS_PLUS, TvAvs.kindForPmt(0x06, reg("CAVS")))
+        assertEquals(TvAvs.Kind.AVS2, TvAvs.kindForPmt(0x06, reg("AVS2")))
+        assertEquals(TvAvs.Kind.AVS3, TvAvs.kindForPmt(0x86, reg("avs3")))
+        // A standard AVS stream_type wins over the generic AVSV identifier.
+        assertEquals(TvAvs.Kind.AVS2, TvAvs.kindForPmt(0xD2, reg("AVSV")))
+        assertEquals(TvAvs.Kind.AVS3, TvAvs.kindForPmt(0xD4, reg("AVSV")))
+        // Other registrations and truncated descriptors name nothing.
+        assertEquals(null, TvAvs.kindForPmt(0x06, reg("AC-3")))
+        assertEquals(null, TvAvs.kindForPmt(0x06, byteArrayOf(0x05, 4, 0x41)))
+        assertEquals(null, TvAvs.kindForPmt(0x06, null))
+        // Descriptor after another descriptor is still found.
+        val after = byteArrayOf(0x0A, 4, 0x63, 0x68, 0x69, 0x00) + reg("AVS2")
+        assertEquals(TvAvs.Kind.AVS2, TvAvs.kindForPmt(0x06, after))
+    }
+
+    @Test
+    fun formatLabelNamesTheKindUnderAUnifiedMime() {
+        // One unified video/avs hardware decoder: the label says which kind it is.
+        assertEquals(TvAvs.Kind.AVS2, TvAvs.kindForFormat("AVS2", "video/avs"))
+        assertEquals(TvAvs.Kind.AVS3, TvAvs.kindForFormat("AVS3 HDR Vivid", "video/avs"))
+        assertEquals(TvAvs.Kind.AVS_PLUS, TvAvs.kindForFormat("AVS+", "video/avs"))
+        assertEquals(TvAvs.Kind.AVS2, TvAvs.kindForFormat(null, "video/avs2"))
+        assertEquals(TvAvs.Kind.AVS_PLUS, TvAvs.kindForFormat(null, "video/cavs"))
+        assertEquals(null, TvAvs.kindForFormat(null, "video/avc"))
+        assertEquals(null, TvAvs.kindForFormat("H.264", "video/avc"))
+    }
+
+    @Test
+    fun forcedSoftwareRelabelsCanonical() {
+        try {
+            assertTrue(TvAvs.forceSoftware(TvAvs.Kind.AVS_PLUS))
+            assertTrue(!TvAvs.forceSoftware(TvAvs.Kind.AVS_PLUS)) // already forced: no second rebuild
+            assertTrue(TvAvs.isSoftwareForced(TvAvs.Kind.AVS_PLUS))
+            assertEquals("video/avs", TvAvs.mimeFor(TvAvs.Kind.AVS_PLUS))
+            // AVS2/AVS3 software decoding is cancelled: hardware-only, never forced.
+            assertTrue(!TvAvs.forceSoftware(TvAvs.Kind.AVS2))
+            assertTrue(!TvAvs.forceSoftware(TvAvs.Kind.AVS3))
+            assertTrue(!TvAvs.isSoftwareForced(TvAvs.Kind.AVS2))
+        } finally {
+            TvAvs.clearSoftwareForced()
+        }
+        assertTrue(!TvAvs.anySoftwareForced())
+    }
+
+    @Test
+    fun canonicalMimesNameTheSoftwareFallback() {
+        // Canonical labels: AVS+ so the bundled FFmpeg cavs decoder can take it;
+        // AVS2/AVS3 are hardware-only but keep their canonical label when the
+        // box registered no decoder, instead of the picture being dropped.
+        assertEquals("video/avs", TvAvs.Kind.AVS_PLUS.canonicalMime)
+        assertEquals("video/avs2", TvAvs.Kind.AVS2.canonicalMime)
+        assertEquals("video/avs3", TvAvs.Kind.AVS3.canonicalMime)
+        assertEquals(TvAvs.Kind.AVS_PLUS.canonicalMime, TvAvs.mimeFor(TvAvs.Kind.AVS_PLUS))
+    }
+
+    @Test
+    fun sequenceHeaderGivesThePictureSize() {
+        val seq = AvsStartCodes.sequenceHeader(sequenceHeader(width = 1920, height = 1080, frameRateCode = 6))
+        assertEquals(1920, seq?.width)
+        assertEquals(1080, seq?.height)
+        assertEquals(50f, seq?.frameRate)
+    }
+
+    @Test
+    fun picturesWaitForASequenceHeaderAndAKeyframe() {
+        val output = Output()
+        val reader = AvsElementaryReader(TvAvs.Kind.AVS2, "video/avs2")
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+
+        fun packet(timeUs: Long, data: ByteArray) {
+            reader.packetStarted(timeUs, 0)
+            reader.consume(ParsableByteArray(data))
+            reader.packetFinished()
+        }
+
+        packet(0, picture(intra = false)) // no sequence header yet, and not a keyframe
+        assertTrue(output.formats.isEmpty())
+        assertTrue(output.samples.isEmpty())
+
+        packet(40_000, sequenceHeader(1920, 1080, 6) + picture(intra = true))
+        assertEquals(listOf("video/avs2"), output.formats.map { it.sampleMimeType })
+        assertEquals(1920, output.formats.single().width)
+        // csd-0 carries the sequence header for vendor decoders that ignore it in-band.
+        assertTrue(output.formats.single().initializationData.single().isNotEmpty())
+
+        packet(80_000, picture(intra = false)) // next PTS flushes the keyframe
+        assertEquals(1, output.samples.size)
+        assertEquals(40_000L, output.samples.single().first)
+        assertTrue(output.samples.single().second and C.BUFFER_FLAG_KEY_FRAME != 0)
+
+        reader.endOfInputReached()
+        assertEquals(2, output.samples.size)
+        assertEquals(0, output.samples.last().second and C.BUFFER_FLAG_KEY_FRAME)
+    }
+
+    @Test
+    fun aSequenceHeaderInItsOwnPacketRidesWithTheKeyframe() {
+        val output = Output()
+        val reader = AvsElementaryReader(TvAvs.Kind.AVS3, "video/avs3")
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+
+        fun packet(timeUs: Long, data: ByteArray) {
+            reader.packetStarted(timeUs, 0)
+            reader.consume(ParsableByteArray(data))
+            reader.packetFinished()
+        }
+
+        packet(0, sequenceHeader(1280, 720, 5))
+        packet(33_333, picture(intra = true))
+        reader.endOfInputReached()
+        assertEquals(1, output.samples.size)
+        assertTrue(AvsStartCodes.has(output.sampleBytes.single(), AvsStartCodes.SEQUENCE_HEADER))
+        assertTrue(AvsStartCodes.has(output.sampleBytes.single(), AvsStartCodes.INTRA_PICTURE))
+    }
+
+    @Test
+    fun hdrVividExtensionInItsOwnPacketRidesWithThePicture() {
+        val output = Output()
+        val reader = AvsElementaryReader(TvAvs.Kind.AVS3, "video/avs3")
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        fun packet(timeUs: Long, data: ByteArray) {
+            reader.packetStarted(timeUs, 0)
+            reader.consume(ParsableByteArray(data))
+            reader.packetFinished()
+        }
+        packet(0, sequenceHeader(3840, 2160, 6))
+        // hdr_dynamic_metadata_extension alone in a PES packet: kept, not dropped.
+        packet(20_000, byteArrayOf(0, 0, 1, 0xB5.toByte(), 0x55, 0x26, 0x00, 0x04, 0x00, 0x05, 0x01))
+        packet(40_000, picture(intra = true))
+        reader.endOfInputReached()
+        assertEquals(1, output.samples.size)
+        assertTrue(AvsStartCodes.has(output.sampleBytes.single(), AvsStartCodes.EXTENSION))
+        assertEquals("AVS3 HDR Vivid", output.formats.last().label)
+        assertEquals(androidx.media3.common.C.COLOR_TRANSFER_ST2084, output.formats.last().colorInfo?.colorTransfer)
+    }
+
+    @Test
+    fun unifiedAvsDecoderStillServesAvs2() {
+        // A chip that decodes AVS2 but registers one unified decoder as video/avs only:
+        // labelling the track video/avs2 left it decoderless in native-hardware mode.
+        val hardware = listOf("OMX.vendor.avs2.decoder" to listOf("video/avs"))
+        assertEquals("video/avs", TvAvs.chooseMime(TvAvs.Kind.AVS2, hardware))
+        val generic = listOf("OMX.vendor.avs.decoder" to listOf("video/avs"))
+        assertEquals("video/avs", TvAvs.chooseMime(TvAvs.Kind.AVS2, generic))
+        val exact = listOf("OMX.vendor.avs2.decoder" to listOf("video/avs2"))
+        assertEquals("video/avs2", TvAvs.chooseMime(TvAvs.Kind.AVS2, exact))
+        assertEquals(null, TvAvs.chooseMime(TvAvs.Kind.AVS2, emptyList()))
+    }
+
+    @Test
+    fun picturesPackedAndSplitAcrossPesAreReassembled() {
+        val output = Output()
+        val reader = AvsElementaryReader(TvAvs.Kind.AVS2, "video/avs2")
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        fun packet(timeUs: Long, data: ByteArray) {
+            reader.packetStarted(timeUs, 0)
+            reader.consume(ParsableByteArray(data))
+            reader.packetFinished()
+        }
+        // Two pictures in one PES: split, second PTS interpolated at 50 fps.
+        packet(0, sequenceHeader(1920, 1080, 6) + picture(intra = true) + picture(intra = false))
+        assertEquals(1, output.samples.size)
+        // One picture split over two PES packets with the same PTS: joined, not flushed half.
+        packet(40_000, picture(intra = false))
+        packet(40_000, byteArrayOf(0x44, 0x55))
+        assertEquals(2, output.samples.size)
+        assertEquals(20_000L, output.samples[1].first)
+        reader.endOfInputReached()
+        assertEquals(3, output.samples.size)
+        assertEquals(40_000L, output.samples[2].first)
+        assertTrue(output.sampleBytes[2].takeLast(2).toByteArray().contentEquals(byteArrayOf(0x44, 0x55)))
+    }
+
+    @Test
+    fun keyframeWithoutSequenceHeaderGetsTheLatestOne() {
+        val output = Output()
+        val reader = AvsElementaryReader(TvAvs.Kind.AVS2, "video/avs2")
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        fun packet(timeUs: Long, data: ByteArray) {
+            reader.packetStarted(timeUs, 0)
+            reader.consume(ParsableByteArray(data))
+            reader.packetFinished()
+        }
+        // Sequence header rides with a dropped inter picture; the keyframe arrives bare.
+        packet(0, sequenceHeader(1920, 1080, 6) + picture(intra = false))
+        packet(40_000, picture(intra = true))
+        reader.endOfInputReached()
+        assertEquals(1, output.samples.size)
+        assertTrue(AvsStartCodes.has(output.sampleBytes.single(), AvsStartCodes.SEQUENCE_HEADER))
+    }
+
+    @Test
+    fun interlacedFieldPairStaysInOneAccessUnit() {
+        // AVS+ CAVS broadcast is 1080i: one frame is two field pictures in one PES under
+        // one PTS. Splitting them fed the box decoder lone fields and came out green.
+        val output = Output()
+        val reader = AvsElementaryReader(TvAvs.Kind.AVS_PLUS, "video/avs")
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        fun packet(timeUs: Long, data: ByteArray) {
+            reader.packetStarted(timeUs, 0)
+            reader.consume(ParsableByteArray(data))
+            reader.packetFinished()
+        }
+        packet(0, sequenceHeader(1920, 1080, 3, progressive = false) +
+            picture(intra = true) + picture(intra = true))
+        packet(40_000, picture(intra = false) + picture(intra = false))
+        reader.endOfInputReached()
+        assertEquals(2, output.samples.size)
+        assertEquals(listOf(0L, 40_000L), output.samples.map { it.first })
+        // Both field picture headers ride in the first AU.
+        assertEquals(2, AvsStartCodes.scan(output.sampleBytes[0])
+            .count { it.second == AvsStartCodes.INTRA_PICTURE })
+        assertTrue(output.samples[0].second and C.BUFFER_FLAG_KEY_FRAME != 0)
+    }
+
+    @Test
+    fun extensionAfterPictureStaysWithThatPicture() {
+        // Units must not be reordered: an extension/user-data unit after picture data used
+        // to be moved to the head of the next AU, so the AU no longer started with a
+        // picture start code and the vendor decoder answered green.
+        val output = Output()
+        val reader = AvsElementaryReader(TvAvs.Kind.AVS_PLUS, "video/avs")
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        fun packet(timeUs: Long, data: ByteArray) {
+            reader.packetStarted(timeUs, 0)
+            reader.consume(ParsableByteArray(data))
+            reader.packetFinished()
+        }
+        val extension = byteArrayOf(0, 0, 1, 0xB5.toByte(), 0x21, 0x22)
+        packet(0, sequenceHeader(1920, 1080, 3) + picture(intra = true) + extension)
+        packet(40_000, picture(intra = false))
+        reader.endOfInputReached()
+        assertEquals(2, output.samples.size)
+        assertTrue(AvsStartCodes.has(output.sampleBytes[0], AvsStartCodes.EXTENSION))
+        assertTrue(!AvsStartCodes.has(output.sampleBytes[1], AvsStartCodes.EXTENSION))
+        // The second AU starts with its picture start code, nothing before it.
+        assertEquals(AvsStartCodes.INTER_PICTURE, AvsStartCodes.scan(output.sampleBytes[1]).first().second)
+        assertEquals(0, AvsStartCodes.scan(output.sampleBytes[1]).first().first)
+    }
+
+    @Test
+    fun sequenceStuffingVariationDoesNotReemitFormat() {
+        // The sequence unit runs to the next start code and can carry varying stuffing
+        // per GOP; that must not re-emit the format and restart the decoder (green flash).
+        val output = Output()
+        val reader = AvsElementaryReader(TvAvs.Kind.AVS_PLUS, "video/avs")
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        fun packet(timeUs: Long, data: ByteArray) {
+            reader.packetStarted(timeUs, 0)
+            reader.consume(ParsableByteArray(data))
+            reader.packetFinished()
+        }
+        val seq = sequenceHeader(1920, 1080, 3)
+        packet(0, seq + picture(intra = true))
+        packet(40_000, seq + byteArrayOf(0x80.toByte(), 0, 0) + picture(intra = true))
+        packet(80_000, seq + byteArrayOf(0x80.toByte(), 0x80.toByte(), 0, 0, 0) + picture(intra = true))
+        reader.endOfInputReached()
+        assertEquals(1, output.formats.size)
+        assertEquals(3, output.samples.size)
+        // Keyframes still carry a sequence header (prepended when it rode with the prior AU).
+        assertTrue(output.sampleBytes.all { AvsStartCodes.has(it, AvsStartCodes.SEQUENCE_HEADER) })
+    }
+
+    companion object {
+        /** 00 00 01 B0, then profile/level/progressive/width/height/chroma/precision/aspect/frame-rate. */
+        fun sequenceHeader(width: Int, height: Int, frameRateCode: Int, progressive: Boolean = true): ByteArray {
+            val bits = StringBuilder()
+            fun put(value: Int, count: Int) {
+                for (i in count - 1 downTo 0) bits.append(if (value shr i and 1 != 0) '1' else '0')
+            }
+            put(0x20, 8) // profile
+            put(0x10, 8) // level
+            put(if (progressive) 1 else 0, 1) // progressive_sequence
+            put(width, 14)
+            put(height, 14)
+            put(1, 2) // chroma_format
+            put(1, 3) // sample_precision
+            put(1, 4) // aspect_ratio
+            put(frameRateCode, 4)
+            while (bits.length % 8 != 0) bits.append('0')
+            val body = bits.chunked(8).map { it.toInt(2).toByte() }.toByteArray()
+            return byteArrayOf(0, 0, 1, 0xB0.toByte()) + body
+        }
+
+        fun picture(intra: Boolean): ByteArray =
+            byteArrayOf(0, 0, 1, if (intra) 0xB3.toByte() else 0xB6.toByte(), 0x11, 0x22, 0x33)
+    }
+
+    private class Output : ExtractorOutput {
+        val formats = mutableListOf<Format>()
+        val samples = mutableListOf<Pair<Long, Int>>()
+        val sampleBytes = mutableListOf<ByteArray>()
+        override fun track(id: Int, type: Int): TrackOutput = object : TrackOutput {
+            override fun format(format: Format) { formats += format }
+            override fun sampleData(input: DataReader, length: Int, allowEndOfInput: Boolean, sampleDataPart: Int): Int =
+                input.read(ByteArray(length), 0, length)
+            override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
+                val bytes = ByteArray(length)
+                data.readBytes(bytes, 0, length)
+                sampleBytes += bytes
+            }
+            override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
+                samples += timeUs to flags
+            }
+        }
+        override fun endTracks() {}
+        override fun seekMap(seekMap: SeekMap) {}
+    }
+}
