@@ -258,6 +258,49 @@ class SettingsTest {
         assertNull("back to the country's leagues", store.settings.first().sportsLeagues)
     }
 
+    /** Discussion #184 (drnks1-rgb): the viewer's order of the leagues is kept, and Sports follows it; the rest come after. */
+    @Test
+    fun theLeaguesKeepTheViewersOrder() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = SettingsStore.forFile(File(context.filesDir, "settings-leagues-${System.nanoTime()}.preferences_pb"))
+        store.update { it.copy(sportsLeagues = setOf("soccer/eng.1", "basketball/nba", "hockey/nhl"), sportsLeagueOrder = listOf("hockey/nhl", "soccer/eng.1")) }
+        val s = store.settings.first()
+        assertEquals(listOf("hockey/nhl", "soccer/eng.1"), s.sportsLeagueOrder)
+        assertEquals(listOf("hockey/nhl", "soccer/eng.1", "basketball/nba"), SportsScores.orderedLeagues(s, "US").map { it.id })
+    }
+
+    /** GitHub #197: keys sent from a phone replace the ones given, the Drive key included; empty fields leave the rest. */
+    @Test
+    fun keysFromAPhoneReplaceOnlyTheOnesGiven() {
+        val before = AppSettings(tmdbKey = "old-tmdb", aiKey = "old-ai", syncDriveClientId = "old-id")
+        val after = before.withPhoneKeys(mapOf("drive_id" to " new-id ", "drive_secret" to "new-secret", "tmdb" to "", "ai" to "new-ai"))
+        assertEquals("new-id", after.syncDriveClientId)
+        assertEquals("new-secret", after.syncDriveClientSecret)
+        assertEquals("new-ai", after.aiKey)
+        assertEquals("an empty field leaves the key", "old-tmdb", after.tmdbKey)
+    }
+
+    /** GitHub #198: the side menu's order and hidden entries, and the Back path, are kept; entries added later appear. */
+    @Test
+    fun theSideMenuAndTheBackPathPersist() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = SettingsStore.forFile(File(context.filesDir, "settings-menu-${System.nanoTime()}.preferences_pb"))
+        store.settings.first().let {
+            assertEquals(DEFAULT_MENU_ENTRIES, it.menuEntries)
+            assertTrue(it.hiddenMenuEntries.isEmpty())
+            assertFalse(it.backThroughMenus)
+        }
+        val order = listOf("rail_tv", "rail_library", "rail_search", "rail_assistant", "rail_sports", "rail_radar", "rail_recordings")
+        store.update { it.copy(menuEntries = order, hiddenMenuEntries = setOf("rail_assistant", "rail_recordings"), backThroughMenus = true) }
+        store.settings.first().let {
+            assertEquals(order, it.menuEntries)
+            assertEquals(setOf("rail_assistant", "rail_recordings"), it.hiddenMenuEntries)
+            assertTrue(it.backThroughMenus)
+        }
+        // An entry an update adds lands in its default place.
+        assertEquals(listOf("rail_search", "rail_new", "rail_tv"), mergeCardOrder(listOf("rail_search", "rail_tv"), listOf("rail_search", "rail_new", "rail_tv")))
+    }
+
     @Test
     fun failoverToOtherPlaylistsIsOnByDefaultAndPersists() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
