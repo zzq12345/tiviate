@@ -816,11 +816,6 @@ private fun GuideScreenBody() {
                     }
                     }
                 }
-                // Multi-column guide: the focused programme's details under the grid (no preview column).
-                if (tvLayout && !listView) {
-                    val focusedChannel = withTick(tick) { channelAt(state.row) }
-                    withTick(tick) { GuideFocusDetailBar(state.focused, focusedChannel, now) }
-                }
             }
         }
     }
@@ -1008,41 +1003,6 @@ internal fun dayLabel(ms: Long, now: Long): String = when {
     DateUtils.isToday(ms - DateUtils.DAY_IN_MILLIS) -> t("Tomorrow")
     DateUtils.isToday(ms + DateUtils.DAY_IN_MILLIS) -> t("Yesterday")
     else -> java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date(ms))
-}
-
-/** Multi-column TV guide: focused programme details in a bar under the grid (channel, title, times, description). */
-@Composable
-private fun GuideFocusDetailBar(block: FocusBlock?, channel: app.tiviate.data.db.ChannelEntity?, now: Long) {
-    val p = block?.programme
-    val live = block != null && block.startMs <= now && now < block.stopMs
-    Row(
-        Modifier.fillMaxWidth().height(78.dp).padding(top = 8.dp).clip(RoundedCornerShape(12.dp))
-            .background(Tokens.Surface).padding(horizontal = 16.dp, vertical = 10.dp).testTag("guide_focus_detail"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                channel?.name?.let {
-                    Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
-                }
-                if (block != null) Text(
-                    "${formatTime(block.startMs)} – ${formatTime(block.stopMs)}" +
-                        (if (live) "  ·  " + tf("%d min left", minutesLeft(block.stopMs, now)) else "") +
-                        (p?.episode?.let { "  ·  $it" } ?: ""),
-                    maxLines = 1, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize),
-                )
-            }
-            Text(
-                p?.title ?: t("No programme information"), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold),
-            )
-            p?.description?.takeIf { it.isNotBlank() }?.let {
-                Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
-            }
-        }
-        if (live && block != null) ProgressLine(progressOf(block.startMs, block.stopMs, now), Modifier.width(200.dp))
-    }
 }
 
 @Composable
