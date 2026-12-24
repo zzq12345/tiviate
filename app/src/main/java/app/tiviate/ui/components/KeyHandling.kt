@@ -53,12 +53,12 @@ class HoldStepper(private val step: (Int) -> Unit) {
         job = scope.launch {
             // TV: a held arrow starts repeating sooner and steps faster, so menus answer at once.
             val tv = app.tiviate.ui.theme.Tokens.IsTv
-            delay(if (tv) 170 else 450)
-            var every = if (tv) 64L else 150L
+            delay(if (tv) 130 else 450)
+            var every = if (tv) 56L else 150L
             while (true) {
                 step(delta)
                 delay(every)
-                every = (every * 3 / 4).coerceAtLeast(if (tv) 30 else 55)
+                every = (every * 3 / 4).coerceAtLeast(if (tv) 24 else 55)
             }
         }
     }

@@ -143,8 +143,13 @@ fun RemoteImage(url: String?, modifier: Modifier = Modifier, contentScale: Conte
     val candidates = remember(url) { ImageHosts.shared.order(imageCandidates(url)) }
     var index by remember(candidates) { mutableIntStateOf(0) }
     val current = candidates.getOrNull(index) ?: return
+    val context = LocalPlatformContext.current
+    // TV: decode at most design-canvas size, never the poster's full resolution (low-end GPU/memory).
+    val model: Any = remember(current) {
+        if (Tokens.IsTv) ImageRequest.Builder(context).data(current).size(960, 540).build() else current
+    }
     AsyncImage(
-        model = current, contentDescription = null, contentScale = contentScale, modifier = modifier,
+        model = model, contentDescription = null, contentScale = contentScale, modifier = modifier,
         onError = { ImageHosts.shared.failed(current); index++ },
         onSuccess = { ImageHosts.shared.worked(current) },
     )
@@ -178,7 +183,7 @@ fun ChannelLogo(channel: ChannelEntity, baseSize: Dp, modifier: Modifier = Modif
     val px = with(LocalDensity.current) { size.roundToPx() }
     val context = LocalPlatformContext.current
     // Decoded at twice the tile size: the TV scales the whole picture up to 4K, so small logos stay crisp.
-    val request = remember(url, px) { url?.let { ImageRequest.Builder(context).data(it).size(px * 2).build() } }
+    val request = remember(url, px) { url?.let { ImageRequest.Builder(context).data(it).size(if (Tokens.IsTv) px else px * 2).build() } } // TV: display-size decode, not 2x
     // The grey tile is only a placeholder: a logo that arrived stands on its own (report #184, Sofiane).
     Box(modifier.size(size).clip(Tokens.LogoShape).background(if (loaded) Color.Transparent else Tokens.Raised), contentAlignment = Alignment.Center) {
         if (showMonogram && !loaded) Monogram(channel.name, size)
@@ -187,7 +192,7 @@ fun ChannelLogo(channel: ChannelEntity, baseSize: Dp, modifier: Modifier = Modif
                 model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
-                filterQuality = FilterQuality.High,
+                filterQuality = if (Tokens.IsTv) FilterQuality.Medium else FilterQuality.High,
                 modifier = Modifier.fillMaxSize().padding(2.dp),
                 onSuccess = { loaded = true; LogoUrls.worked(url!!) },
                 onError = { LogoUrls.failed(url!!); index++ },
@@ -198,7 +203,7 @@ fun ChannelLogo(channel: ChannelEntity, baseSize: Dp, modifier: Modifier = Modif
 
 @Composable
 fun Monogram(name: String, size: Dp) {
-    Box(Modifier.fillMaxSize().background(Tokens.BrandGradient, alpha = 0.55f), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().then(if (Tokens.IsTv) Modifier.background(Tokens.PanelFocus) else Modifier.background(Tokens.BrandGradient, alpha = 0.55f)), contentAlignment = Alignment.Center) { // TV: solid tile, no gradient blend per row
         Text(
             monogramInitials(name),
             color = Tokens.Text,

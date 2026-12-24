@@ -157,7 +157,7 @@ object Tokens {
 
     /** All UI motion stays short and simple so TV GPUs never drop frames. */
     val MotionMs: Int get() = if (IsTv) 50 else 140
-    fun <T> motion(): FiniteAnimationSpec<T> = if (ThemeState.animations) tween(durationMillis = MotionMs, easing = FastOutSlowInEasing) else snap()
+    fun <T> motion(): FiniteAnimationSpec<T> = if (IsTv || !ThemeState.animations) snap() else tween(durationMillis = MotionMs, easing = FastOutSlowInEasing) // TV: no UI animation at all (low-end boxes)
 
     // TV builds: larger type, readable from the sofa with fewer, clearer rows (simple classic TV look).
     private val tv = BuildConfig.FORM_FACTOR == "tv"
