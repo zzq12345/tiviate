@@ -348,6 +348,15 @@ private fun GuideScreenBody() {
         return false
     }
 
+    /** TV This channel: OK always takes this channel live fullscreen, whatever programme (or none) is focused. */
+    fun fullscreenChannel(channel: app.tiviate.data.db.ChannelEntity) {
+        when {
+            channel.stableKey == current?.stableKey -> nav.back() // already playing: no reconnect
+            settings.alwaysExternalPlayer -> app.tiviate.player.ExternalPlayer.open(activity ?: return, channel.streamUrl, channel.name, useRemembered = true)
+            else -> { vm.tune(channel); nav.back() }
+        }
+    }
+
     fun onOk() {
         val channel = channelAt(state.row) ?: return
         val block = state.focused
@@ -396,19 +405,25 @@ private fun GuideScreenBody() {
         sheet = SheetTarget(ch.playlistId, ch, category, p?.title, p?.startMs, p?.stopMs)
     }
 
-    // "This channel" (and the phone tabs above the guide): Up and Down move, OK plays (what aired from the archive), long OK: menu.
+    /** Long OK / Menu in This channel: a future programme keeps reminder/record; otherwise the channel menu. */
+    fun listMenu() {
+        val p = listProgrammes.getOrNull(listIndex)
+        val ch = listChannel
+        if (Tokens.IsTv && ch != null && p != null && p.startMs > System.currentTimeMillis()) upcoming = ch to p else listSheet()
+    }
+
+    // "This channel" (and the phone tabs above the guide): TV OK is always this channel live fullscreen
+    // (even with no programme information); long OK/Menu keeps reminder/record and the channel menu.
+    // On the phone OK plays (what aired from the archive), long OK: menu.
     fun handleListKey(native: AndroidKeyEvent): Boolean {
         val code = native.keyCode
         if (!tabsFocused && (code == AndroidKeyEvent.KEYCODE_DPAD_CENTER || code == AndroidKeyEvent.KEYCODE_ENTER)) {
             when (okPress.onKey(native)) {
-                KeyAction.Short -> listProgrammes.getOrNull(listIndex)?.let { p ->
-                    listChannel?.let { ch ->
-                        // TV: OK on a show still to come offers reminder/record, as the grid did.
-                        if (Tokens.IsTv && p.startMs > System.currentTimeMillis()) upcoming = ch to p
-                        else okOn(ch, FocusBlock(p.startMs, p.stopMs, p))
-                    }
+                KeyAction.Short -> listChannel?.let { ch ->
+                    if (Tokens.IsTv) fullscreenChannel(ch)
+                    else listProgrammes.getOrNull(listIndex)?.let { p -> okOn(ch, FocusBlock(p.startMs, p.stopMs, p)) }
                 }
-                KeyAction.Long -> listSheet()
+                KeyAction.Long -> listMenu()
                 KeyAction.None -> Unit
             }
             return true
@@ -436,7 +451,7 @@ private fun GuideScreenBody() {
                 tabsFocused && !listView -> openList(current ?: channelAt(state.row))
                 tabsFocused && listView -> tabsFocused = false
             }
-            AndroidKeyEvent.KEYCODE_MENU -> if (!tabsFocused) listSheet()
+            AndroidKeyEvent.KEYCODE_MENU -> if (!tabsFocused) listMenu()
             AndroidKeyEvent.KEYCODE_GUIDE -> if (listView) nav.back() else openList()
             else -> return false
         }
@@ -716,7 +731,7 @@ private fun GuideScreenBody() {
                     ChannelProgrammes(listChannel, listProgrammes, now, listIndex.takeIf { !tabsFocused }, programmeList, guessCatchup = settings.catchupGuess, modifier = Modifier.fillMaxSize()) { p ->
                         val i = listProgrammes.indexOf(p)
                         if (i == listIndex && !tabsFocused) listChannel?.let { ch ->
-                            if (Tokens.IsTv && p.startMs > System.currentTimeMillis()) upcoming = ch to p
+                            if (Tokens.IsTv) fullscreenChannel(ch)
                             else okOn(ch, FocusBlock(p.startMs, p.stopMs, p))
                         } else listIndex = i
                         tabsFocused = false
