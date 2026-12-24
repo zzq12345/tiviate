@@ -81,6 +81,7 @@ fun FileBrowser(
     // leaving the focus on an entry that no longer exists.
     val firstEntry = remember { FocusRequester() }
     val cancelButton = remember { FocusRequester() }
+    val systemButton = remember { FocusRequester() }
     val hasEntries = (dir != root && dir.parentFile != null) || drives.any { it != dir } || entries.isNotEmpty()
     LaunchedEffect(dir, granted) {
         if (Tokens.IsTv) app.tiviate.ui.player.focusSoon(if (hasEntries) firstEntry else cancelButton)
@@ -98,9 +99,23 @@ fun FileBrowser(
             ActionButton(
                 t("Cancel"), onClick = onCancel,
                 modifier = Modifier.focusRequester(cancelButton)
-                    .then(if (Tokens.IsTv && hasEntries) Modifier.focusProperties { right = firstEntry } else Modifier),
+                    // Right walks the actions row first, then into the list: pointing Cancel
+                    // straight at the list left "Choose a file…" unreachable on TV.
+                    .then(
+                        when {
+                            Tokens.IsTv && systemPicker != null -> Modifier.focusProperties { right = systemButton }
+                            Tokens.IsTv && hasEntries -> Modifier.focusProperties { right = firstEntry }
+                            else -> Modifier
+                        },
+                    ),
             )
-            systemPicker?.let { ActionButton(t("Choose a file…"), onClick = it, tag = "browser_system_picker") }
+            systemPicker?.let {
+                ActionButton(
+                    t("Choose a file…"), onClick = it, tag = "browser_system_picker",
+                    modifier = Modifier.focusRequester(systemButton)
+                        .then(if (Tokens.IsTv) Modifier.focusProperties { left = cancelButton; if (hasEntries) right = firstEntry } else Modifier),
+                )
+            }
         }
     }
     val files: @Composable (Modifier) -> Unit = { modifier ->

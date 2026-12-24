@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -145,6 +146,7 @@ fun WelcomeScreen() {
             // "Add playlist" expands its source types below; "Settings" opens Settings.
             var expanded by remember { mutableStateOf(false) }
             var addFocused by remember { mutableStateOf(false) }
+            val settingsFocus = remember { FocusRequester() }
             Box(
                 Modifier.fillMaxSize().background(Color(0xFF101114)),
                 contentAlignment = Alignment.Center,
@@ -176,8 +178,22 @@ fun WelcomeScreen() {
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        PillButton(t("Add playlist"), Icons.Rounded.PlaylistAdd, Modifier.focusRequester(first).testTag("welcome_sources_menu"), onFocused = { addFocused = it }) { expanded = !expanded }
-                        PillButton(t("Settings"), Icons.Rounded.Settings, Modifier.testTag("welcome_settings")) { nav.push(Screen.Settings) }
+                        // Collapsed, the two pills are the whole menu: Up/Down step between them
+                        // (and wrap) as Left/Right do. Expanded, Down goes to the source rows
+                        // below and Up from the first row comes back here, so no override then.
+                        PillButton(
+                            t("Add playlist"), Icons.Rounded.PlaylistAdd,
+                            Modifier.focusRequester(first)
+                                .then(if (expanded) Modifier else Modifier.focusProperties { up = settingsFocus; down = settingsFocus })
+                                .testTag("welcome_sources_menu"),
+                            onFocused = { addFocused = it },
+                        ) { expanded = !expanded }
+                        PillButton(
+                            t("Settings"), Icons.Rounded.Settings,
+                            Modifier.focusRequester(settingsFocus)
+                                .then(if (expanded) Modifier else Modifier.focusProperties { up = first; down = first })
+                                .testTag("welcome_settings"),
+                        ) { nav.push(Screen.Settings) }
                     }
                     if (expanded) {
                         Column(Modifier.fillMaxWidth().widthIn(max = 480.dp).padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -321,6 +321,8 @@ fun ManageLibraryGroupsScreen(playlistId: Long, series: Boolean) {
     var locking by remember { mutableStateOf(false) }
     val settings by graph.settings.screenSettings.collectAsState(initial = graph.settings.latest)
     var pinFor by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var wasPin by remember { mutableStateOf(false) }
+    val modeFocus = remember { FocusRequester() }
     var note by remember { mutableStateOf<String?>(null) }
     fun toggleLock(name: String?) {
         val key = app.tiviate.data.Parental.libraryGroupKey(playlistId, series, name)
@@ -345,6 +347,13 @@ fun ManageLibraryGroupsScreen(playlistId: Long, series: Boolean) {
     fun setHidden(names: List<String?>, hidden: Boolean) { scope.launch { graph.library.setGroupsHidden(playlistId, series, names, hidden) } }
     var filter by remember { mutableStateOf("") }
     val shown = remember(groups, filter, other) { matching(groups, filter) { it.name ?: other } }
+    // The PIN pad took the focus and handed it to nothing when it closed (right PIN or
+    // Cancel), leaving the arrows dead on this screen. Land back on the list (or the mode
+    // button when the filter lets no group through).
+    LaunchedEffect(pinFor) {
+        if (pinFor == null && wasPin && Tokens.IsTv) focusSoon(if (shown.isNotEmpty()) first else modeFocus)
+        wasPin = pinFor != null
+    }
     ManagerFrame(
         t("Manage groups"),
         when {
@@ -354,7 +363,7 @@ fun ManageLibraryGroupsScreen(playlistId: Long, series: Boolean) {
         },
         "manage_library_groups",
         actions = {
-            ActionButton(if (reorder) t("Show or hide groups") else t("Reorder groups"), { reorder = !reorder; locking = false }, tag = "library_groups_mode")
+            ActionButton(if (reorder) t("Show or hide groups") else t("Reorder groups"), { reorder = !reorder; locking = false }, modifier = Modifier.focusRequester(modeFocus), tag = "library_groups_mode")
             if (!reorder) ActionButton(if (locking) t("Show or hide groups") else t("Lock groups"), { locking = !locking; note = null }, tag = "library_groups_lock_mode")
             if (reorder) ActionButton(t("Reset order"), { scope.launch { graph.library.resetGroupOrder(playlistId, series); reorder = false } }, tag = "library_groups_reset")
             if (!reorder && !locking) {
@@ -636,7 +645,14 @@ fun RemoteButtonsScreen() {
     var picking by remember { mutableStateOf<Int?>(null) } // the button whose presses are listed
     var kind by remember { mutableStateOf<app.tiviate.ui.player.RemotePress.Kind?>(null) } // the press whose action is picked
     var warning by remember { mutableStateOf(false) }
+    var wasWarning by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { focusSoon(rows.getValue(buttons.KEYS.first().first)) }
+    // The warning dialog took the focus and handed it to nothing when it closed (Turn on or
+    // Cancel), leaving the arrows dead here. Land back on the Advanced row that opened it.
+    LaunchedEffect(warning) {
+        if (!warning && wasWarning && Tokens.IsTv) focusSoon(advancedRow)
+        wasWarning = warning
+    }
     fun actionsOf(s: app.tiviate.data.AppSettings, k: app.tiviate.ui.player.RemotePress.Kind) = when (k) {
         app.tiviate.ui.player.RemotePress.Kind.SINGLE -> s.buttonActions
         app.tiviate.ui.player.RemotePress.Kind.DOUBLE -> s.buttonDoubleActions
