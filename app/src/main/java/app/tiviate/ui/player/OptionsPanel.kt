@@ -311,8 +311,8 @@ fun OptionsPanel(
                 Modifier.fillMaxWidth().padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // Bottom menu scale (Settings → Appearance): 100% is now 75% of the former
-                // doubled size (1.5× the old compact size); the setting still steps 50–100%.
+                // Bottom menu scale (Settings → Appearance): 100% is 1.5× the old compact size;
+                // the setting still steps 50–100%. Type follows the smaller TV text scale.
                 // If every visible button would not fit the screen width at that size, the
                 // whole row shrinks proportionally so no button is cut off at the edge.
                 val menuScale = bottomMenuScalePercent.coerceIn(50, 100) / 100f * 1.5f
@@ -324,7 +324,7 @@ fun OptionsPanel(
                 val buttonWidth = minOf(desiredButtonWidth, fitButtonWidth).coerceAtLeast(48.dp)
                 val fitScale = (buttonWidth / desiredButtonWidth).coerceIn(0.55f, 1f)
                 val contentScale = menuScale * fitScale
-                val menuRowHeight = (panelMaxHeight * 0.10f).coerceIn(44.dp, 58.dp) * contentScale
+                val menuRowHeight = (panelMaxHeight * 0.10f).coerceIn(38.dp, 50.dp) * contentScale
                 channel?.let { ChannelInfo(it, info, playback, showNumber, now, source = source, catchup = catchup, number = number) }
                 Box(
                     Modifier.focusRequester(seekFocus).focusGroup()

@@ -2020,7 +2020,7 @@ private fun TvSettingsLevelRow(
                     else -> false
                 }
             }
-            .fillMaxWidth().heightIn(min = 36.dp).testTag(tag),
+            .fillMaxWidth().heightIn(min = if (Tokens.IsTv) 32.dp else 36.dp).testTag(tag),
         container = if (selected) Color(0xFF3A3D47) else Color.Transparent,
         focusedContainer = Tokens.PanelFocus,
         shape = RoundedCornerShape(9.dp),
@@ -2820,14 +2820,14 @@ private fun PlayerSection() {
                         if (mode == DecoderMode.EXTERNAL) app.tiviate.player.ExternalPlayer.forget(externalDecoderContext)
                         update { it.copy(decoderMode = mode, alwaysExternalPlayer = mode == DecoderMode.EXTERNAL) }
                     },
-                    modifier = Modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = 48.dp)
+                    modifier = Modifier.leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = 40.dp)
                         .layoutId(app.tiviate.ui.components.GroupedRow).testTag("setting_decoder_${mode.name.lowercase()}"),
                     shape = Tokens.RowShape, scale = 1f, container = Color.Transparent,
                     focusedContainer = Tokens.PanelFocus, focusedBorderColor = Color.Transparent,
                 ) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
-                            Modifier.size(19.dp).border(2.dp, if (selected) Tokens.Selector else Tokens.TextSecondary, CircleShape),
+                            Modifier.size(17.dp).border(2.dp, if (selected) Tokens.Selector else Tokens.TextSecondary, CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (selected) Box(Modifier.size(9.dp).background(Tokens.Selector, CircleShape))
