@@ -163,9 +163,16 @@ internal object FlvTags {
     }
 }
 
-/** Media3's extractors, with FLV's read through [FlvFlagsFix]; every setting passed on to [inner]. */
+/**
+ * Media3's extractors, with FLV's read through [FlvFlagsFix]; every setting passed on to [inner].
+ * On the TV build ([tv]) FLV goes to [TvFlvExtractor] instead, which reads HEVC/AV1/VVC/AVS and
+ * Enhanced RTMP tags Media3's extractor leaves out.
+ */
 @OptIn(UnstableApi::class)
-internal class FlvFixingExtractors(private val inner: ExtractorsFactory) : ExtractorsFactory {
+internal class FlvFixingExtractors(
+    private val inner: ExtractorsFactory,
+    private val tv: Boolean = false,
+) : ExtractorsFactory {
     override fun createExtractors(): Array<Extractor> = fix(inner.createExtractors())
 
     override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> =
@@ -184,5 +191,13 @@ internal class FlvFixingExtractors(private val inner: ExtractorsFactory) : Extra
         apply { inner.setParseHagcMetadata(parseHagcMetadata) }
 
     private fun fix(extractors: Array<Extractor>): Array<Extractor> =
-        Array(extractors.size) { i -> extractors[i].let { if (it is FlvExtractor) FlvFlagsFix(it) else it } }
+        Array(extractors.size) { i ->
+            extractors[i].let {
+                when {
+                    it !is FlvExtractor -> it
+                    tv -> TvFlvExtractor()
+                    else -> FlvFlagsFix(it)
+                }
+            }
+        }
 }

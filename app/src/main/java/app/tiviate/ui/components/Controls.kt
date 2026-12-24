@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -109,13 +110,19 @@ fun TvTextField(
     var editing by remember { mutableStateOf(false) }
     var rowFocused by remember { mutableStateOf(false) }
     val input = remember { FocusRequester() }
+    // The field's own row (TV): where focus lands when leaving the editor finds nothing that way.
+    val row = remember { FocusRequester() }
     val closeKeyboard = { keyboard?.hide(); Unit }
-    val finish = {
+    // Leave the editor that way; with nothing there (the first/last field, a trapped panel edge) the
+    // move fails and focus would stay on the input, which stops being focusable once editing ends,
+    // leaving nothing focused at all. Fall back to the field's row instead.
+    val leave = { direction: FocusDirection ->
         editing = false
         closeKeyboard()
-        focusManager.moveFocus(FocusDirection.Down)
-        Unit
+        // On touch the row requester is unattached, so this reports the move as it did before.
+        focusManager.moveFocus(direction) || runCatching { row.requestFocus() }.getOrDefault(false)
     }
+    val finish = { leave(FocusDirection.Down); Unit }
     LaunchedEffect(editing) { if (editing) runCatching { input.requestFocus() } }
 
     val field = @Composable { fieldModifier: Modifier ->
@@ -134,7 +141,8 @@ fun TvTextField(
                 keyboardActions = KeyboardActions(
                     onNext = { finish() },
                     onDone = { finish() },
-                    onSearch = { closeKeyboard(); editing = false; onSearch?.invoke() },
+                    // Back on the row first (the input stops being focusable), then the search may move focus itself.
+                    onSearch = { closeKeyboard(); editing = false; runCatching { row.requestFocus() }; onSearch?.invoke() },
                 ),
                 modifier = fieldModifier
                     .focusRequester(input)
@@ -145,8 +153,8 @@ fun TvTextField(
                     .onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (e.key) {
-                            Key.DirectionDown -> { editing = false; focusManager.moveFocus(FocusDirection.Down) }
-                            Key.DirectionUp -> { editing = false; focusManager.moveFocus(FocusDirection.Up) }
+                            Key.DirectionDown -> leave(FocusDirection.Down)
+                            Key.DirectionUp -> leave(FocusDirection.Up)
                             else -> false
                         }
                     }
@@ -213,7 +221,7 @@ fun TvTextField(
         } else {
             FocusSurface(
                 onClick = { editing = true },
-                modifier = Modifier.fillMaxWidth().then(if (tag != null) Modifier.testTag(tag) else Modifier),
+                modifier = Modifier.fillMaxWidth().focusRequester(row).then(if (tag != null) Modifier.testTag(tag) else Modifier),
                 shape = shape,
                 scale = 1f,
                 // Raised, as on phones: in a dialog (Surface on Surface) an empty field didn't show at all. Search's pill
@@ -300,13 +308,29 @@ fun InfoChip(icon: ImageVector, text: String, tint: Color = Tokens.TextSecondary
 val LocalRowLeft = androidx.compose.runtime.compositionLocalOf<FocusRequester?> { null }
 
 /** [LocalRowLeft] as this row's Left, when there is one. */
-fun Modifier.leftTo(row: FocusRequester?): Modifier = if (row == null) this else focusProperties { left = row }
+fun Modifier.leftTo(row: FocusRequester?): Modifier =
+    if (row == null || !Tokens.IsTv) this else focusProperties { left = row }
+
+/**
+ * TV menu panels (a settings section, a dialog, the options sheet): directional focus stays inside
+ * the panel instead of escaping to the screen behind it, where the highlight is invisible and the
+ * arrows move things the viewer cannot see. [onLeftExit], when given, is the one way out: Left at
+ * the panel's left edge goes back a level, as Back does. Phones are untouched.
+ */
+fun Modifier.tvFocusTrap(onLeftExit: (() -> Unit)? = null): Modifier =
+    if (!Tokens.IsTv) this
+    else focusProperties {
+        onExit = {
+            cancelFocusChange()
+            if (requestedFocusDirection == FocusDirection.Left) onLeftExit?.invoke()
+        }
+    }.focusGroup()
 
 @Composable
 fun ToggleRow(label: String, checked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, tag: String? = null, caption: String? = null, icon: ImageVector? = null) {
-    val badge = icon ?: LocalRowIcon.current(tag)
-    FocusSurface(onClick = onToggle, modifier = modifier.leftTo(LocalRowLeft.current).fillMaxWidth().heightIn(min = 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier), shape = Tokens.RowShape, scale = 1.01f) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    val badge = if (Tokens.IsTv) null else icon ?: LocalRowIcon.current(tag)
+    FocusSurface(onClick = onToggle, modifier = modifier.leftTo(LocalRowLeft.current).fillMaxWidth().heightIn(min = 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 20.dp else 16.dp, vertical = if (Tokens.IsTv) 14.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             badge?.let { RowIcon(it) }
             RowText(label, caption, Modifier.weight(1f))
             Switch(checked, Modifier.semantics { stateDescription = if (checked) t("On") else t("Off") })
@@ -349,18 +373,18 @@ fun Switch(checked: Boolean, modifier: Modifier = Modifier) {
     Box(
         modifier
             .size(width = 52.dp, height = 32.dp)
-            .background(if (checked) Tokens.Cyan else Tokens.Raised, Tokens.PillShape)
-            .then(if (checked) Modifier else Modifier.border(2.dp, Tokens.Outline, Tokens.PillShape)),
+            .background(if (checked) (if (Tokens.IsTv) Tokens.SwitchBlue else Tokens.Cyan) else if (Tokens.IsTv) Color(0xFF546E7A) else Tokens.Raised, Tokens.PillShape)
+            .then(if (checked || Tokens.IsTv) Modifier else Modifier.border(2.dp, Tokens.Outline, Tokens.PillShape)),
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(
             Modifier
                 .offset(x = knobX)
                 .size(knob)
-                .background(if (checked) Tokens.Background else Tokens.TextSecondary, androidx.compose.foundation.shape.CircleShape),
+                .background(if (Tokens.IsTv) Color.White else if (checked) Tokens.Background else Tokens.TextSecondary, androidx.compose.foundation.shape.CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            if (checked) Icon(Icons.Rounded.Check, contentDescription = null, tint = Tokens.Cyan, modifier = Modifier.size(14.dp))
+            if (checked && !Tokens.IsTv) Icon(Icons.Rounded.Check, contentDescription = null, tint = Tokens.Cyan, modifier = Modifier.size(14.dp))
         }
     }
 }

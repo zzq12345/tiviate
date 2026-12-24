@@ -11,6 +11,8 @@ class TsSegmenter(
     private val targetUs: Long = 2_000_000,
     /** Past this a segment ends at the next picture, keyframe or not; at twice this with nowhere to cut, it is dropped. */
     private val maxBytes: Int = 16 * 1024 * 1024,
+    /** TV build: AVS3 (stream type 0xD4) counts as the video stream to cut on, like AVS+/AVS2. */
+    private val tvAvs3: Boolean = false,
     /** A finished segment, written straight from its buffer (report 297: a copy of it ran a Fire TV out of memory). */
     private val onSegment: (segment: ByteArrayOutputStream, durationUs: Long) -> Unit,
 ) {
@@ -107,8 +109,14 @@ class TsSegmenter(
             val type = p[at].toInt() and 0xFF
             val pid = ((p[at + 1].toInt() and 0x1F) shl 8) or (p[at + 2].toInt() and 0xFF)
             if (first < 0) first = pid
-            if (type in VIDEO_TYPES) { mainPid = pid; return true }
-            at += 5 + (((p[at + 3].toInt() and 0x0F) shl 8) or (p[at + 4].toInt() and 0xFF))
+            val esInfoLength = ((p[at + 3].toInt() and 0x0F) shl 8) or (p[at + 4].toInt() and 0xFF)
+            // TV: AVS3 (0xD4), and private-data AVS named only by a registration
+            // descriptor, count as the video stream to cut on, like AVS+/AVS2.
+            val descriptorAvs = tvAvs3 && TvAvs.kindForPmt(
+                type, p.copyOfRange(at + 5, minOf(at + 5 + esInfoLength, end)),
+            ) != null
+            if (type in VIDEO_TYPES || (tvAvs3 && type == 0xD4) || descriptorAvs) { mainPid = pid; return true }
+            at += 5 + esInfoLength
         }
         mainPid = first
         return true
@@ -126,7 +134,7 @@ class TsSegmenter(
         const val SYNC = 0x47.toByte()
         const val PTS_MASK = (1L shl 33) - 1
         const val MAX_SEGMENT_US = 60_000_000L
-        /** MPEG-1/2, MPEG-4 part 2, H.264, H.265, AVS2/3. */
+        /** MPEG-1/2, MPEG-4 part 2, H.264, H.265, AVS+, AVS2. AVS3 (0xD4) joins on the TV build. */
         val VIDEO_TYPES = setOf(0x01, 0x02, 0x10, 0x1B, 0x24, 0x42, 0xD2)
     }
 }

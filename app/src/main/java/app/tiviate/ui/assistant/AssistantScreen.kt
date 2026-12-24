@@ -99,6 +99,8 @@ fun AssistantScreen() {
         if (q.isEmpty() || asking != null) return
         text = ""
         asking = q
+        // TV: picking a suggestion removes it (and its focus) — land back in the field, not nowhere.
+        if (tv) graph.appScope.launch { focusSoon(field) }
         graph.appScope.launch {
             val turn = assistant.ask(q, onScreen = "Ask Tiviate", device = if (tv) "a TV" else "a phone or tablet")
             asking = null
@@ -141,10 +143,13 @@ fun AssistantScreen() {
             }
             // TVs: questions typed or spoken on the phone (Fire TV keeps its microphone for Alexa).
             if (tv && ready) ActionButton(if (phone) t("Hide") else t("Type on your phone"), { phone = !phone }, tag = "assistant_phone")
-            if (turns.isNotEmpty() && asking == null) ActionButton(t("New conversation"), { assistant.newConversation() }, tag = "assistant_new")
+            // TV: the button removes itself with the turns — hand the focus to the field first.
+            if (turns.isNotEmpty() && asking == null) ActionButton(t("New conversation"), { assistant.newConversation(); if (tv) graph.appScope.launch { focusSoon(field) } }, tag = "assistant_new")
         }
         if (!ready) {
-            SetUp { app.tiviate.ui.settings.settingsOpenSection("AI assistant"); nav.push(Screen.Settings) }
+            // TV: the field the screen focuses on open isn't composed here; its requester goes on
+            // the setup button instead, or nothing on the screen has the focus.
+            SetUp(if (tv) Modifier.focusRequester(field) else Modifier) { app.tiviate.ui.settings.settingsOpenSection("AI assistant"); nav.push(Screen.Settings) }
             return@Column
         }
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -243,7 +248,7 @@ object AssistantDraft {
 }
 
 @Composable
-private fun SetUp(onSetUp: () -> Unit) {
+private fun SetUp(buttonModifier: Modifier = Modifier, onSetUp: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().background(Tokens.Surface, RoundedCornerShape(24.dp)).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -253,7 +258,7 @@ private fun SetUp(onSetUp: () -> Unit) {
             t("Ask Tiviate in your own words: play a channel, find what's on, record, change a setting, or ask how something works and why a channel won't play. It uses your own AI key, so each question costs a little on that AI account."),
             style = TextStyle(color = Tokens.TextSecondary, fontSize = 15.sp, lineHeight = 21.sp),
         )
-        ActionButton(t("Set up the AI assistant"), onSetUp, primary = true, tag = "assistant_setup")
+        ActionButton(t("Set up the AI assistant"), onSetUp, buttonModifier, primary = true, tag = "assistant_setup")
     }
 }
 

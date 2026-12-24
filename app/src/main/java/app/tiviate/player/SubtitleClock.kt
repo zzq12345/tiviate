@@ -23,6 +23,7 @@ import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import androidx.media3.extractor.ts.PesReader
 import androidx.media3.extractor.ts.TsExtractor
 import androidx.media3.extractor.ts.TsPayloadReader
 import java.io.EOFException
@@ -39,6 +40,10 @@ import java.io.EOFException
 internal class SubtitleClockPayloadReaderFactory(
     flags: Int,
     subtitleFormats: List<Format>,
+    /** TV build: AVS+/AVS2/AVS3 pictures go to the box's own decoder (see TvAvs.kt). */
+    private val tvAvs: Boolean = false,
+    /** The subtitle clock guard itself; off still observes, so AVS can ride this factory alone. */
+    private val guardSubtitles: Boolean = true,
 ) : TsPayloadReader.Factory {
 
     private val delegate = DefaultTsPayloadReaderFactory(flags, subtitleFormats)
@@ -49,9 +54,47 @@ internal class SubtitleClockPayloadReaderFactory(
     override fun createInitialPayloadReaders(): SparseArray<TsPayloadReader> = delegate.createInitialPayloadReaders()
 
     override fun createPayloadReader(streamType: Int, esInfo: TsPayloadReader.EsInfo): TsPayloadReader? {
+        if (tvAvs) {
+            // AV3A / Audio Vivid (0xD5, or private stream 0x06 registered "av3a"):
+            // to the box's hardware decoder; no software AV3A decoder is bundled.
+            if (streamType == TvAv3a.STREAM_TYPE ||
+                (streamType == 0x06 && TvAv3a.declaredInDescriptors(esInfo.descriptorBytes))
+            ) {
+                return ClockFixingReader(
+                    PesReader(Av3aElementaryReader(TvAv3a.mimeFor(), TvAv3a.languageInDescriptors(esInfo.descriptorBytes))),
+                    clock, isSubtitle = false,
+                )
+            }
+            // DRA audio (private data named "DRA1", or the 0xA0 DRA descriptor):
+            // box hardware decoder when registered, else FFmpeg libdra software.
+            if (TvDra.declaredInPmt(streamType, esInfo.descriptorBytes)) {
+                return ClockFixingReader(
+                    PesReader(DraElementaryReader(TvDra.mimeFor(), TvAv3a.languageInDescriptors(esInfo.descriptorBytes))),
+                    clock, isSubtitle = false,
+                )
+            }
+            // Standard AVS stream types, plus private-data entries named only by a
+            // registration descriptor ("AVSV"/"AVS2"/"AVS3"/"CAVS"): see TvAvs.kindForPmt.
+            TvAvs.kindForPmt(streamType, esInfo.descriptorBytes)?.let { kind ->
+                if (TvAvs.kindForStreamType(streamType) == null) {
+                    app.tiviate.data.EventLog.note(
+                        "Player",
+                        "${kind.label}: PMT stream_type 0x${streamType.toString(16)} named by registration descriptor",
+                    )
+                }
+                val mime = TvAvs.mimeFor(kind)
+                // PMT registration "cuvv" declares HDR Vivid before the first picture's metadata.
+                val vivid = TvHdrVivid.inTsDescriptors(esInfo.descriptorBytes)
+                return ClockFixingReader(PesReader(AvsElementaryReader(kind, mime, vivid)), clock, isSubtitle = false)
+            }
+        }
         val reader = delegate.createPayloadReader(streamType, esInfo) ?: return null
-        val isSubtitle = streamType == TsExtractor.TS_STREAM_TYPE_DVBSUBS
-        return ClockFixingReader(reader, clock, isSubtitle)
+        val isSubtitle = guardSubtitles && streamType == TsExtractor.TS_STREAM_TYPE_DVBSUBS
+        // TV: HEVC samples pass to the chip decoder untouched (SEI included); watch for the CUVA
+        // HDR Vivid SEI only to log that it is there, and the PMT "cuvv" registration likewise.
+        val vividDeclared = tvAvs && TvHdrVivid.inTsDescriptors(esInfo.descriptorBytes)
+        if (vividDeclared) app.tiviate.data.EventLog.note("Player", "HDR Vivid declared in the PMT (cuvv): metadata passed to the box decoder unchanged")
+        return ClockFixingReader(reader, clock, isSubtitle, watchVividSei = tvAvs && !vividDeclared)
     }
 
     /**
@@ -62,6 +105,7 @@ internal class SubtitleClockPayloadReaderFactory(
         private val reader: TsPayloadReader,
         private val clock: SubtitleStreamClock,
         private val isSubtitle: Boolean,
+        private val watchVividSei: Boolean = false,
     ) : TsPayloadReader {
 
         override fun init(timestampAdjuster: TimestampAdjuster, output: ExtractorOutput, idGenerator: TsPayloadReader.TrackIdGenerator) {
@@ -70,7 +114,8 @@ internal class SubtitleClockPayloadReaderFactory(
                 object : ExtractorOutput {
                     override fun track(id: Int, type: Int): TrackOutput {
                         val track = output.track(id, type)
-                        return if (isSubtitle && type == C.TRACK_TYPE_TEXT) FixingTrackOutput(track) else ObservingTrackOutput(track)
+                        return if (isSubtitle && type == C.TRACK_TYPE_TEXT) FixingTrackOutput(track)
+                        else ObservingTrackOutput(track, watchVividSei && type == C.TRACK_TYPE_VIDEO)
                     }
 
                     override fun endTracks() = output.endTracks()
@@ -94,7 +139,31 @@ internal class SubtitleClockPayloadReaderFactory(
                 track.sampleMetadata(clock.fix(timeUs), flags, size, offset, cryptoData)
         }
 
-        private inner class ObservingTrackOutput(private val track: TrackOutput) : TrackOutput by track {
+        private inner class ObservingTrackOutput(
+            private val track: TrackOutput,
+            private val watchVividSei: Boolean = false,
+        ) : TrackOutput by track {
+            private var hevc = false
+            private var vividNoted = false
+            private var samplesWatched = 0
+
+            override fun format(format: Format) {
+                hevc = format.sampleMimeType == MimeTypes.VIDEO_H265
+                track.format(format)
+            }
+
+            override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
+                // Look, don't touch: the sample (CUVA SEI included) goes to the decoder as it arrived.
+                if (watchVividSei && hevc && !vividNoted && samplesWatched++ < 120) {
+                    val bytes = data.data.copyOfRange(data.position, data.position + minOf(length, data.bytesLeft()))
+                    if (TvHdrVivid.inHevc(bytes)) {
+                        vividNoted = true
+                        app.tiviate.data.EventLog.note("Player", "HEVC HDR Vivid metadata (CUVA SEI): passed to the box decoder unchanged")
+                    }
+                }
+                track.sampleData(data, length, sampleDataPart)
+            }
+
             override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
                 clock.observe(timeUs)
                 track.sampleMetadata(timeUs, flags, size, offset, cryptoData)
@@ -155,6 +224,8 @@ internal class SubtitleClockExtractorsFactory(
     private val delegate: ExtractorsFactory,
     private val tsPayloadReaderFlags: Int,
     private val tsSubtitleFormats: List<Format>,
+    private val tvAvs: Boolean = false,
+    private val guardSubtitles: Boolean = true,
 ) : ExtractorsFactory {
 
     private var subtitleParserFactory: SubtitleParser.Factory = DefaultSubtitleParserFactory()
@@ -199,7 +270,7 @@ internal class SubtitleClockExtractorsFactory(
                 // single PMT and the default timestamp search, as EXTRACTORS in Media3Engine uses.
                 TsExtractor(
                     TsExtractor.MODE_SINGLE_PMT, extractorFlags, parserFactory, TimestampAdjuster(0),
-                    SubtitleClockPayloadReaderFactory(tsPayloadReaderFlags, tsSubtitleFormats),
+                    SubtitleClockPayloadReaderFactory(tsPayloadReaderFlags, tsSubtitleFormats, tvAvs, guardSubtitles),
                     TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES,
                 )
             } else {
@@ -219,6 +290,8 @@ internal class SubtitleClockExtractorsFactory(
 internal class SubtitleClockHlsExtractorFactory(
     /** Second try for playlists that name only the video codec; see Media3Engine's HLS retry. */
     private val ignorePlaylistCodecs: Boolean = false,
+    private val tvAvs: Boolean = false,
+    private val guardSubtitles: Boolean = true,
 ) : HlsExtractorFactory {
 
     private val fallback = DefaultHlsExtractorFactory()
@@ -298,7 +371,7 @@ internal class SubtitleClockHlsExtractorFactory(
         }
         return TsExtractor(
             TsExtractor.MODE_HLS, extractorFlags, parserFactory, timestampAdjuster,
-            SubtitleClockPayloadReaderFactory(flags, captionFormats),
+            SubtitleClockPayloadReaderFactory(flags, captionFormats, tvAvs, guardSubtitles),
             TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES,
         )
     }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import androidx.compose.runtime.staticCompositionLocalOf
+import app.tiviate.BuildConfig
 
 /** What kind of screen Tiviate is on; each screen picks its layout from it. */
 enum class FormFactor { TV, TABLET, PHONE }
@@ -29,3 +30,6 @@ fun isTvDevice(context: Context): Boolean {
 @Volatile var forcedFormFactor: FormFactor? = null
 
 val LocalFormFactor = staticCompositionLocalOf { FormFactor.TV }
+
+/** The build flavor decides the layout: phone builds always use the phone layout, tv builds the TV wide layout. */
+val flavorFormFactor: FormFactor = if (BuildConfig.FORM_FACTOR == "tv") FormFactor.TV else FormFactor.PHONE

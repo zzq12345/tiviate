@@ -32,7 +32,9 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.PlayerView
+import app.tiviate.BuildConfig
 import app.tiviate.data.AppSettings
+import app.tiviate.data.DecoderMode
 import app.tiviate.data.StereoUpmixMode
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,6 +65,10 @@ class Media3Engine(
         val forcedMime: String? = null,
         /** The other format (.ts <-> .m3u8) was already tried for this channel. */
         val triedOtherFormat: Boolean = false,
+        /** The link was already retried as FLV after HLS parsing failed on it (TV build). */
+        val triedFlv: Boolean = false,
+        /** The link was already retried under a User-Agent without ExoPlayerLib (TV build). */
+        val triedPlainAgent: Boolean = false,
         /** The channel's own link from the playlist (url may be the other format, after a fallback). */
         val originalUrl: String = url,
         /** The stream has played at least once: later errors reconnect to the same link, no format guessing. */
@@ -254,13 +260,20 @@ class Media3Engine(
                 }
                 // Tunnelled video shows frames the app can't check for a frozen picture; a software decoder in use has nothing to fall back to.
                 val video = p.videoFormat
-                if (video != null && !softwareVideo && !settings.preferSoftwareDecoder && !settings.useTunneling) {
+                if (video != null && !softwareVideo && !settings.preferSoftwareVideo && !settings.useTunneling) {
                     val shown = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount.toLong() }
                     if (shown != null && frozenPicture.onSample(SystemClock.elapsedRealtime(), p.isPlaying, shown, p.currentPosition)) {
-                        softwareVideo = true
-                        request?.channelKey?.let(softwareVideoChannels::add)
-                        app.tiviate.data.EventLog.note("Player", "The picture stopped while the sound played (${video.sampleMimeType} ${video.width}×${video.height}): software video decoder for this channel")
-                        rebuildAndResume()
+                        // AVS: the box decoder opened but shows nothing (black/frozen
+                        // while the sound plays) -- route to FFmpeg software instead
+                        // of staying black. Hardware was tried first.
+                        if (!avsSoftwareFallback(video, "hardware decoder produced no picture")) {
+                            if (settings.softwareFallbackAllowed && (BuildConfig.FORM_FACTOR != "tv" || hasSoftwareVideo(video.sampleMimeType))) {
+                                softwareVideo = true
+                                request?.channelKey?.let(softwareVideoChannels::add)
+                                app.tiviate.data.EventLog.note("Player", "The picture stopped while the sound played (${video.sampleMimeType} ${video.width}×${video.height}): software video decoder for this channel")
+                                rebuildAndResume()
+                            }
+                        }
                     }
                 }
                 // Tunnelled frames never reach frameRateMeter: count them instead, for "Match refresh rate".
@@ -366,6 +379,9 @@ class Media3Engine(
             }
             val video = tracks.selectedFormat(C.TRACK_TYPE_VIDEO)
             val audio = tracks.selectedFormat(C.TRACK_TYPE_AUDIO)
+            // TV HDR (incl. HDR Vivid): the metadata only works if the box/display pipeline does;
+            // log what Android says the display can do (it has no HDR Vivid type of its own).
+            if (BuildConfig.FORM_FACTOR == "tv" && TvHdrVivid.hdrLabel(video) != null) noteDisplayHdr()
             _state.update {
                 it.copy(
                     frameRate = video?.frameRate?.takeIf { f -> f > 0 } ?: it.frameRate, audioLabel = audio?.let(::audioBadge),
@@ -386,7 +402,13 @@ class Media3Engine(
             eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long,
         ) {
             videoDecoderName = decoderName
-            noteDecoder("video $decoderName")
+            val kind = if (BuildConfig.FORM_FACTOR == "tv") {
+                val mime = player.videoFormat?.sampleMimeType
+                val hw = mime?.let { runCatching { MediaCodecUtil.getDecoderInfos(it, false, false) }.getOrDefault(emptyList()) }
+                    ?.firstOrNull { it.name == decoderName }?.hardwareAccelerated
+                " (${settings.decoderMode.name.lowercase()}, ${when (hw) { true -> "native hardware"; false -> "software"; null -> "kind unknown" }})"
+            } else ""
+            noteDecoder("video $decoderName$kind")
         }
 
         override fun onAudioDecoderInitialized(
@@ -402,6 +424,25 @@ class Media3Engine(
         override fun onDroppedVideoFrames(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
             this@Media3Engine.droppedFrames += droppedFrames
         }
+    }
+
+    private fun noteDisplayHdr() {
+        if (!decodersNoted.add("display-hdr")) return
+        val types = runCatching {
+            val display = (context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager)
+                ?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+            @Suppress("DEPRECATION")
+            display?.hdrCapabilities?.supportedHdrTypes?.joinToString(",") { type ->
+                when (type) {
+                    android.view.Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION -> "DolbyVision"
+                    android.view.Display.HdrCapabilities.HDR_TYPE_HDR10 -> "HDR10"
+                    android.view.Display.HdrCapabilities.HDR_TYPE_HLG -> "HLG"
+                    android.view.Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS -> "HDR10+"
+                    else -> "type$type"
+                }
+            }
+        }.getOrNull()
+        app.tiviate.data.EventLog.note("Player", "Display HDR types: ${types?.ifEmpty { "none" } ?: "unknown"} (Android lists no HDR Vivid type; Vivid needs the box/display pipeline itself)")
     }
 
     private fun noteDecoder(what: String) {
@@ -428,8 +469,9 @@ class Media3Engine(
             .setPreferredAudioLanguages(*listOfNotNull(s.preferredAudioLanguage).toTypedArray())
             .setPreferredTextLanguages(*listOfNotNull(s.preferredTextLanguage.takeIf { s.subtitlesForAll }).toTypedArray())
             .setSelectUndeterminedTextLanguage(s.subtitlesForAll)
-            // Highest quality by default; "automatic" lets the stream drop to a lower one on a slow connection.
-            .setForceHighestSupportedBitrate(s.highestQuality)
+            // TV: automatic quality always prefers the highest supported quality, even if an older
+            // install stored the toggle off. Phone keeps the viewer's highest-quality choice.
+            .setForceHighestSupportedBitrate(s.highestQuality || BuildConfig.FORM_FACTOR == "tv")
         // A channel's own subtitle choice (on or off) is in force while it plays: changing an unrelated
         // preference (audio language, quality) must not turn it back off or on.
         val ownPick = keepOverrides && !textDefaultChanged && request?.channelKey?.let { textPicks.containsKey(it) } == true
@@ -445,8 +487,25 @@ class Media3Engine(
         player.trackSelectionParameters = builder.build()
     }
 
+    /** TV decoder choice; null on the phone build, which keeps its own switches. */
+    private val AppSettings.tvDecoderMode get() = if (BuildConfig.FORM_FACTOR == "tv") decoderMode else null
+
+    /** Runtime fall to a software video decoder is allowed except in the two "always" TV modes. */
+    private val AppSettings.softwareFallbackAllowed get() =
+        tvDecoderMode == null || tvDecoderMode == DecoderMode.DEFAULT || tvDecoderMode == DecoderMode.EXO || tvDecoderMode == DecoderMode.SYSTEM_VIEW
+
+    // Tunneling needs the hardware decoder writing to a SurfaceView: off for the software,
+    // system-view (TextureView) and external choices, whatever the tunneling switch says.
     // Hardware tunneling bypasses PCM processing. Preserve the user's preference for later.
-    private val AppSettings.useTunneling get() = tunneling && !videoTextureView && !stereoUpmix && volumeBoostDb == 0 && !nightMode && !speedChanged
+    private val AppSettings.useTunneling get() = tunneling && !stereoUpmix && volumeBoostDb == 0 && !nightMode && !speedChanged &&
+        (tvDecoderMode?.let { it == DecoderMode.HARDWARE || it == DecoderMode.DEFAULT || it == DecoderMode.EXO }
+            ?: !videoTextureView)
+
+    // Phone: the stored switch. TV: only the "always software" choice; the default is the
+    // box chip's own native hardware decoder (see the selector in buildPlayer).
+    // softwareVideo remains the runtime escape hatch where the mode allows it.
+    private val AppSettings.preferSoftwareVideo get() =
+        if (BuildConfig.FORM_FACTOR == "tv") decoderMode == DecoderMode.SOFTWARE else preferSoftwareDecoder
 
     private fun buildPlayer(s: AppSettings): ExoPlayer {
         val renderers = object : DefaultRenderersFactory(context) {
@@ -475,6 +534,67 @@ class Media3Engine(
                 }
             }
 
+            // Native hardware first, FFmpeg software only as fallback: extension renderers stay
+            // behind the MediaCodec ones for video whatever the audio preference says (the
+            // extension mode below used to flip both together). "Always native hardware"
+            // removes the software video renderers, so an AVS picture the chip cannot decode
+            // fails there instead of quietly going soft; other choices keep FFmpeg as the
+            // AVS+ fallback for boxes with no hardware AVS+ decoder. AVS2/AVS3 are
+            // hardware-only (software cancelled 2026-12-24).
+            override fun buildVideoRenderers(
+                context: Context, extensionRendererMode: Int,
+                mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+                enableDecoderFallback: Boolean, eventHandler: Handler,
+                eventListener: androidx.media3.exoplayer.video.VideoRendererEventListener,
+                allowedVideoJoiningTimeMs: Long, out: java.util.ArrayList<Renderer>,
+            ) {
+                super.buildVideoRenderers(
+                    context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
+                    eventHandler, eventListener, allowedVideoJoiningTimeMs, out,
+                )
+                if (BuildConfig.FORM_FACTOR == "tv") {
+                    // FFmpeg AVS+ software (Actions-built) only; AVS2/AVS3 have
+                    // no software renderer. Normally behind the MediaCodec
+                    // renderer, so the chip decoder
+                    // wins whenever the box has one. In front only when a kind was
+                    // forced to software after its hardware decoder failed, or the
+                    // viewer chose "always software": renderer order is what routes
+                    // the track, and supportsFormat stays kind-precise either way.
+                    val claimAll = s.tvDecoderMode == DecoderMode.SOFTWARE
+                    val soft = listOf(
+                        TvAvsSoftRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, 50, claimAll),
+                    )
+                    if (claimAll || TvAvs.anySoftwareForced()) out.addAll(0, soft) else out.addAll(soft)
+                }
+                if (s.tvDecoderMode == DecoderMode.HARDWARE) TvAvs.stripSoftwareVideoRenderers(out)
+            }
+
+            override fun buildAudioRenderers(
+                context: Context, extensionRendererMode: Int,
+                mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+                enableDecoderFallback: Boolean, audioSink: AudioSink, eventHandler: Handler,
+                eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener,
+                out: java.util.ArrayList<Renderer>,
+            ) {
+                super.buildAudioRenderers(
+                    context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
+                    audioSink, eventHandler, eventListener, out,
+                )
+                // TV: DRA audio software fallback (FFmpeg libdra) behind the MediaCodec
+                // renderer; it claims only when the box has no hardware DRA decoder,
+                // or under "always software" (then in front).
+                if (BuildConfig.FORM_FACTOR == "tv") {
+                    val dra = TvDraSoftRenderer(eventHandler, eventListener, audioSink, s.tvDecoderMode == DecoderMode.SOFTWARE)
+                    if (s.tvDecoderMode == DecoderMode.SOFTWARE) out.add(0, dra) else out.add(dra)
+                }
+                // The software-audio preference moves only the FFmpeg audio renderer forward.
+                if (s.preferSoftwareAudio || softwareAudio) {
+                    val ffmpeg = out.filter { it.javaClass.name.endsWith("FfmpegAudioRenderer") }
+                    out.removeAll(ffmpeg)
+                    out.addAll(0, ffmpeg)
+                }
+            }
+
             // GitHub #172: DVB subtitles (pictures, in MPEG-TS) reach the text renderer undecoded, and nothing was drawn.
             // Legacy decoding hands them to Media3's own DVB decoder; other subtitles take the same path as before.
             // Found by rodvieirasilva (PR #136).
@@ -486,16 +606,48 @@ class Media3Engine(
             }
         }
             .setEnableDecoderFallback(true)
-            // FFmpeg audio only when the device has no decoder for the track (AC3/DTS on many TV chips).
+            // FFmpeg audio only when the device has no decoder for the track (AC3/DTS on many TV chips),
+            // or first when the viewer prefers software audio; AVS soft renderers are added separately.
             .setExtensionRendererMode(if (s.preferSoftwareAudio || softwareAudio) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-        val softwareFirst = s.preferSoftwareDecoder || softwareVideo
+        val softwareFirst = s.preferSoftwareVideo || (softwareVideo && s.softwareFallbackAllowed)
+        val tvMode = s.tvDecoderMode
         renderers.setMediaCodecSelector { mimeType, secure, tunneling ->
             val all = MediaCodecUtil.getDecoderInfos(mimeType, secure, tunneling)
-            // Reports 327 and 336 (Galaxy S24/S25): every Full HD channel with MP2 sound stayed loading on Samsung's own MP2
-            // decoder, while 720p channels with AAC played. FFmpeg's takes MP2 there, as VLC and Kodi decode it.
-            if (mimeType == MimeTypes.AUDIO_MPEG_L2 && FFMPEG_MP2) return@setMediaCodecSelector all.filterNot { it.name.startsWith(SAMSUNG_CODEC) }
-            val ordered = if (softwareFirst) all.sortedBy { it.hardwareAccelerated } else all
-            ordered.filterNot { it.name in avoidedDecoders }.ifEmpty { ordered }
+            if (!MimeTypes.isVideo(mimeType)) {
+                // Reports 327 and 336 (Galaxy S24/S25): every Full HD channel with MP2 sound stayed loading on Samsung's own MP2
+                // decoder, while 720p channels with AAC played. FFmpeg's takes MP2 there, as VLC and Kodi decode it.
+                if (mimeType == MimeTypes.AUDIO_MPEG_L2 && FFMPEG_MP2) return@setMediaCodecSelector all.filterNot { it.name.startsWith(SAMSUNG_CODEC) }
+                // AV3A / Audio Vivid: the box chip's hardware decoder first, always --
+                // there is no bundled software AV3A decoder to fall back to, and a
+                // software MediaCodec entry must not shadow the hardware one.
+                if (TvAv3a.isAv3aMime(mimeType) || TvDra.isDraMime(mimeType)) {
+                    return@setMediaCodecSelector all.sortedBy { !it.hardwareAccelerated }
+                        .filterNot { it.name in avoidedDecoders }.ifEmpty { all }
+                }
+                // Sound keeps the platform order and its own fallback.
+                return@setMediaCodecSelector all.filterNot { it.name in avoidedDecoders }.ifEmpty { all }
+            }
+            // Stable order: the vendor's own order stays within hardware (and within software).
+            val ordered = when {
+                // Always native hardware: only the box chip's own MediaCodec decoders are
+                // offered, in the vendor's order. No software decoder is ever substituted;
+                // a codec the chip has no hardware decoder for fails instead of going soft.
+                tvMode == DecoderMode.HARDWARE && !softwareFirst -> all.filter { it.hardwareAccelerated }.ifEmpty {
+                    // Priority: (1) the native chip decoder, (2) Media3 ExoPlayer calling the
+                    // hardware again without tunneling. Software is never substituted.
+                    if (tunneling) MediaCodecUtil.getDecoderInfos(mimeType, secure, false).filter { it.hardwareAccelerated } else emptyList()
+                }
+                // Always software: only software (e.g. c2.android.*) video decoders.
+                tvMode == DecoderMode.SOFTWARE -> all.filter { !it.hardwareAccelerated }
+                softwareFirst -> all.sortedBy { it.hardwareAccelerated }
+                // Default / ExoPlayer / system view / external: the platform's own order,
+                // which on a TV box already puts the chip decoder first for most codecs.
+                else -> all
+            }
+            val usable = ordered.filterNot { it.name in avoidedDecoders }
+            // In an "always" mode an empty list stays empty (no silent switch of kind);
+            // otherwise a decoder that failed before is still better than none.
+            if (tvMode == DecoderMode.HARDWARE || tvMode == DecoderMode.SOFTWARE) usable else usable.ifEmpty { ordered }
         }
 
         val preset = s.bufferPreset
@@ -508,7 +660,9 @@ class Media3Engine(
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         val trackSelector = DefaultTrackSelector(context).apply {
-            setParameters(buildUponParameters().setTunnelingEnabled(s.useTunneling)) // tunnelling needs a SurfaceView
+            // Tunnelling needs the hardware decoder writing to a SurfaceView; the
+            // AVS software renderer cannot tunnel, so it is off while forced.
+            setParameters(buildUponParameters().setTunnelingEnabled(s.useTunneling && !TvAvs.anySoftwareForced()))
         }
         return ExoPlayer.Builder(context, renderers)
             .setLoadControl(loadControl)
@@ -549,6 +703,7 @@ class Media3Engine(
     fun reconfigure(newSettings: AppSettings) {
         val needsRebuild = newSettings.bufferPreset != settings.bufferPreset ||
             newSettings.preferSoftwareDecoder != settings.preferSoftwareDecoder ||
+            newSettings.decoderMode != settings.decoderMode ||
             newSettings.preferSoftwareAudio != settings.preferSoftwareAudio ||
             newSettings.audioPassthrough != settings.audioPassthrough ||
             newSettings.stereoUpmixMode != settings.stereoUpmixMode ||
@@ -565,6 +720,11 @@ class Media3Engine(
             newSettings.preferredTextLanguage != settings.preferredTextLanguage ||
             newSettings.highestQuality != settings.highestQuality
         val subtitlesForAllChanged = newSettings.subtitlesForAll != settings.subtitlesForAll
+        if (newSettings.decoderMode != settings.decoderMode) {
+            softwareVideo = false; avoidedDecoders.clear(); decodersNoted.clear()
+            // A new decoder choice gives the hardware another chance.
+            TvAvs.clearSoftwareForced()
+        }
         audioOffsetUs = newSettings.audioOffsetMs * 1_000L
         watchdog.bufferingLimitMs = newSettings.stuckRestartSec * 1_000L
         rearSpeakerPercent = newSettings.rearSpeakerPercent
@@ -685,12 +845,13 @@ class Media3Engine(
                 .withAdditionalHeaders(app.tiviate.data.stalker.StalkerLinks.headers(spec.uri.toString()))
         }
         // Rewind live TV: an ordinary live link plays from the buffer once it has a few seconds (else as usual).
+        val tv = BuildConfig.FORM_FACTOR == "tv"
         val local = if (bufferable(r)) bufferedLocal?.takeIf { bufferedLink == r.url && liveBuffer?.alive == true } ?: run { startBuffer(r); return } else null
         // What plays now isn't buffered (an archive, a film, DRM): the buffer of the channel before it lets go of its connection.
         if (local == null) dropBuffer()
         val item = MediaItem.Builder()
             .setUri(local ?: r.url)
-            .setMimeType(if (local != null) androidx.media3.common.MimeTypes.APPLICATION_M3U8 else r.forcedMime ?: r.manifestMime ?: StreamType.mimeFromUrl(r.url))
+            .setMimeType(if (local != null) androidx.media3.common.MimeTypes.APPLICATION_M3U8 else r.forcedMime ?: r.manifestMime ?: StreamType.mimeFromUrl(r.url, tv))
             .setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
             .apply {
                 r.subtitle?.let { s ->
@@ -706,28 +867,45 @@ class Media3Engine(
             .build()
         val live = archiveSpan == null && !r.channelKey.startsWith(VOD_KEY) && StreamType.lengthIsMadeUp(r.url)
         // Beta setting (Settings → Playback): off keeps main's extractors exactly; on adds the subtitle clock guard (SubtitleClock.kt).
+        // The TV build always reads TS through that factory too, for AVS+/AVS2/AVS3 pictures the
+        // box decodes itself (TvAvs.kt), and FLV through its own extractor (TvFlvExtractor.kt).
         val syncSubtitleClock = settings.syncDvbSubtitles
-        val extractors = FlvFixingExtractors(if (syncSubtitleClock) GUARDED_EXTRACTORS else EXTRACTORS)
+        val extractors = FlvFixingExtractors(when {
+            tv -> SubtitleClockExtractorsFactory(EXTRACTORS, TS_PAYLOAD_READER_FLAGS, TS_SUBTITLE_FORMATS, tvAvs = true, guardSubtitles = syncSubtitleClock)
+            syncSubtitleClock -> GUARDED_EXTRACTORS
+            else -> EXTRACTORS
+        }, tv)
         val factory = DefaultMediaSourceFactory(if (live) androidx.media3.datasource.DataSource.Factory { LengthUnknown(dataSource.createDataSource()) } else dataSource, extractors)
         r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network); factory.setDrmSessionManagerProvider { manager } }
         // A kind of link this build has no player part for (rtsp://, Smooth Streaming): the error card, not a crash (report #132).
         val isHls = item.localConfiguration?.mimeType == androidx.media3.common.MimeTypes.APPLICATION_M3U8
+        val isDash = item.localConfiguration?.mimeType == androidx.media3.common.MimeTypes.APPLICATION_MPD
         // Reports 278, 279, 330 (setting, off by default): a live HLS channel read as one TS stream, so every sound PID is a track.
         // Not archives, films, DRM or the rewind buffer; a link that failed so before it played goes back to the HLS player.
         allAudioPath = settings.hlsAllAudio && isHls && live && local == null && r.drm == null && allAudioFailed != r.url
         val source = try {
-            if (allAudioPath) {
+            if (tv && isDash && r.subtitle == null) {
+                // TV: a manifest with raw "&" in its URLs (not "&amp;") is repaired and read
+                // anyway instead of failing as Manifest Malformed (TvDashManifest.kt). DRM keeps
+                // the same session manager the default factory would have used.
+                androidx.media3.exoplayer.dash.DashMediaSource.Factory(
+                    if (live) androidx.media3.datasource.DataSource.Factory { LengthUnknown(dataSource.createDataSource()) } else dataSource,
+                ).setManifestParser(TvDashManifestParser())
+                    .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network); setDrmSessionManagerProvider { manager } } }
+                    .createMediaSource(item)
+            } else if (allAudioPath) {
                 androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory({ HlsAsTsDataSource(dataSource.createDataSource()) }, extractors)
                     .createMediaSource(item.buildUpon().setMimeType(MimeTypes.VIDEO_MP2T).build())
             } else if (hlsReadStream == r.url && r.drm == null && isHls) {
                 // Second try without trusting the playlist's CODECS; the subtitle clock guard when the setting is on.
                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource).setAllowChunklessPreparation(false)
-                    .setExtractorFactory(if (syncSubtitleClock) SubtitleClockHlsExtractorFactory(ignorePlaylistCodecs = true) else HlsIgnoringPlaylistCodecs)
+                    .setExtractorFactory(if (tv || syncSubtitleClock) SubtitleClockHlsExtractorFactory(ignorePlaylistCodecs = true, tvAvs = tv, guardSubtitles = syncSubtitleClock) else HlsIgnoringPlaylistCodecs)
                     .createMediaSource(item)
-            } else if (syncSubtitleClock && isHls && r.drm == null) {
-                // HLS segments get the subtitle clock guard (see SubtitleClock.kt); DRM keeps the default path.
+            } else if ((tv || syncSubtitleClock) && isHls && r.drm == null) {
+                // HLS segments get the subtitle clock guard (see SubtitleClock.kt) and, on TV,
+                // AVS pictures for the box's decoder; DRM keeps the default path.
                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource)
-                    .setExtractorFactory(SubtitleClockHlsExtractorFactory()).createMediaSource(item)
+                    .setExtractorFactory(SubtitleClockHlsExtractorFactory(tvAvs = tv, guardSubtitles = syncSubtitleClock)).createMediaSource(item)
             } else factory.createMediaSource(item)
         } catch (e: IllegalStateException) {
             val kind = android.net.Uri.parse(r.url).scheme ?: "?"
@@ -743,7 +921,9 @@ class Media3Engine(
     /** Live (not a film or an archive), a web link with no DRM or DASH, and not already found unbufferable. */
     private fun bufferable(r: Request): Boolean = settings.liveRewind && !isFilm() && r.drm == null && unbufferable != r.url &&
         r.manifestMime != androidx.media3.common.MimeTypes.APPLICATION_MPD && (r.url.startsWith("http://") || r.url.startsWith("https://")) &&
-        !r.url.substringBefore('?').endsWith(".mpd") && UdpProxy.rewrite(r.url, settings.udpProxy) == r.url
+        !r.url.substringBefore('?').endsWith(".mpd") && UdpProxy.rewrite(r.url, settings.udpProxy) == r.url &&
+        // The rewind buffer only understands HLS/MPEG-TS; a TV FLV link plays directly instead.
+        !(BuildConfig.FORM_FACTOR == "tv" && (StreamType.isFlvUrl(r.url) || r.forcedMime == StreamType.FLV_MIME))
 
     /** The rewind buffer stops downloading and forgets what it kept: one-connection accounts need the connection back. */
     private fun dropBuffer() {
@@ -797,6 +977,11 @@ class Media3Engine(
         return of("picture", p.videoDecoderCounters) + ", " + of("sound", p.audioDecoderCounters)
     }
 
+    /** A software decoder exists for this picture codec; AVS usually has none, so "software from now on" would only hurt later channels. */
+    private fun hasSoftwareVideo(mime: String?): Boolean = mime != null && runCatching {
+        MediaCodecUtil.getDecoderInfos(mime, false, false)
+    }.getOrDefault(emptyList()).any { !it.hardwareAccelerated }
+
     /**
      * Report 318 (Galaxy S25 Ultra, FHD channels with Dolby sound): "Stuck loading" with 13 s of the stream downloaded, so
      * it isn't the network: a decoder isn't taking the data. The one stuck gives way to the software one, for this run of
@@ -808,12 +993,18 @@ class Media3Engine(
         // The picture waits for the sound's clock: one stuck in the device's Dolby decoder stops both, and kaczi99 found
         // "Prefer software video decoder" didn't help. Sound the device decodes itself, other than AAC, goes first.
         val ownSound = !softwareAudio && !settings.preferSoftwareAudio && p.audioFormat?.sampleMimeType in DEVICE_DECODED_SOUND
+        // AVS picture stuck with data downloaded: the box decoder took the
+        // stream and gave no pictures -- FFmpeg software, before blaming sound.
+        if (pictureStuck && !settings.useTunneling &&
+            avsSoftwareFallback(p.videoFormat, "hardware decoder stuck with no pictures out")) return true
         when {
             ownSound -> {
                 softwareAudio = true
                 app.tiviate.data.EventLog.note("Player", "Stuck with the stream downloaded: Tiviate's own sound decoder (${p.audioFormat?.sampleMimeType}) from now on")
             }
-            pictureStuck && !softwareVideo && !settings.preferSoftwareDecoder && !settings.useTunneling -> {
+            pictureStuck && !softwareVideo && !settings.preferSoftwareVideo && !settings.useTunneling &&
+                settings.softwareFallbackAllowed &&
+                (BuildConfig.FORM_FACTOR != "tv" || hasSoftwareVideo(p.videoFormat?.sampleMimeType)) -> {
                 softwareVideo = true
                 request?.channelKey?.let(softwareVideoChannels::add)
                 app.tiviate.data.EventLog.note("Player", "Stuck with the stream downloaded and no pictures out: software video decoder for this channel")
@@ -824,6 +1015,79 @@ class Media3Engine(
             }
             else -> return false
         }
+        rebuildAndResume()
+        return true
+    }
+
+    /**
+     * Route an AVS kind to the FFmpeg software renderer after its hardware
+     * decoder failed (open/configure error, or opened and produced no
+     * picture), and rebuild. Media3's decoder fallback has already tried
+     * every other decoder in the selector list by the time an error surfaces,
+     * so this is not a retry of the same decoder. Applies in every TV decoder
+     * mode except "always software" (already software) and external: the
+     * default "always native hardware" is exactly where a registered-but-
+     * broken box decoder used to reconnect into itself forever. False when
+     * the format is not AVS, no software decoder is linked in, or the kind
+     * is already on software (its failure is then the ordinary error path).
+     */
+    private fun avsSoftwareFallback(format: Format?, reason: String): Boolean {
+        if (BuildConfig.FORM_FACTOR != "tv") return false
+        if (settings.tvDecoderMode == DecoderMode.SOFTWARE || settings.tvDecoderMode == DecoderMode.EXTERNAL) return false
+        val kind = TvAvs.kindForFormat(format?.label, format?.sampleMimeType) ?: return false
+        if (!TvAvsSoft.availableFor(kind)) {
+            // AVS2/AVS3 (or AVS+ in a build without the FFmpeg prefix):
+            // no software route; say so once in the event log.
+            TvAvs.noteNoSoftwareFallback(kind, reason)
+            return false
+        }
+        if (!TvAvs.forceSoftware(kind)) return false
+        videoDecoderName?.let { avoidedDecoders.add(it) }
+        app.tiviate.data.EventLog.note(
+            "Player",
+            "${kind.label}: $reason (${videoDecoderName ?: "box decoder"}); FFmpeg software decoder from now on",
+        )
+        rebuildAndResume()
+        return true
+    }
+
+    /**
+     * A video decoder errored: avoid it for this run and rebuild on the next one. Returns false
+     * when no other decoder exists, so the ordinary reconnect/error path still decides.
+     */
+    private fun videoDecoderFallback(error: PlaybackException): Boolean {
+        val format = (error as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat
+        val mime = format?.sampleMimeType ?: return false
+        // AVS hardware open/configure/decode failure: straight to FFmpeg
+        // software. The alternatives below are MediaCodec entries only, and
+        // in "always native hardware" mode there is usually no second one --
+        // returning false there reconnected into the same failing decoder.
+        if (avsSoftwareFallback(format, "hardware decoder failed (${error.errorCodeName})")) return true
+        // Already on the AVS software renderer and it failed too: do not bounce
+        // back to the hardware decoder that failed first (that would loop).
+        val avsKind = TvAvs.kindForFormat(format?.label, mime)
+        if (avsKind != null && TvAvs.isSoftwareForced(avsKind)) return false
+        val failed = videoDecoderName
+        val alternatives = runCatching {
+            MediaCodecUtil.getDecoderInfos(mime, request?.drm != null, settings.useTunneling)
+        }.getOrDefault(emptyList()).filter { it.name != failed && it.name !in avoidedDecoders }
+            // "Always" modes stay in kind: next hardware decoder, or next software one.
+            .filter {
+                when (settings.tvDecoderMode) {
+                    DecoderMode.HARDWARE -> it.hardwareAccelerated
+                    DecoderMode.SOFTWARE -> !it.hardwareAccelerated
+                    else -> true
+                }
+            }
+        if (alternatives.isEmpty()) return false
+        if (failed != null) avoidedDecoders.add(failed)
+        // No hardware left to try: the software decoder takes over where the mode allows it
+        // (and the frozen-picture watchdog stands down, as there is nothing further to fall back to).
+        if (alternatives.none { it.hardwareAccelerated } && settings.softwareFallbackAllowed) softwareVideo = true
+        app.tiviate.data.EventLog.note(
+            "Player",
+            "Video decoder ${failed ?: "?"} failed (${error.errorCodeName}): trying ${alternatives.first().name} from now on",
+        )
         rebuildAndResume()
         return true
     }
@@ -868,6 +1132,22 @@ class Media3Engine(
             return
         }
         when {
+            // TV: an https link to a plain-HTTP port (live FLV dispatchers do this) fails the TLS
+            // handshake before any stream arrives; the same link over http plays. Once only: the
+            // retried link is http, so this cannot loop.
+            BuildConfig.FORM_FACTOR == "tv" && !r.played && StreamFallback.tlsFailed(error) &&
+                StreamFallback.plainHttp(r.url) != null -> {
+                val plain = StreamFallback.plainHttp(r.url)!!
+                app.tiviate.data.EventLog.note("Player", "TLS failed on an https link: retrying over plain http")
+                request = r.copy(url = plain, originalUrl = plain, forcedMime = null)
+                workingUrl[r.channelKey] = plain
+                startCurrent()
+                return
+            }
+            // The chip's video decoder failed: try the next decoder (another hardware one first,
+            // then software) instead of reconnecting into the same failure. Decoder fallback inside
+            // Media3 already had its chance; this rebuild is the last resort, once per decoder.
+            videoDecoderFailed(error) && videoDecoderFallback(error) -> return
             audioDecoderFailed(error) && !softwareAudio && !settings.preferSoftwareAudio -> {
                 // GitHub #88 (Fire TV Stick 4K Max): MPEG Layer 2 sound that the box's decoder can't take. The same
                 // channel again with the software decoder, as "Prefer software audio decoder" would.
@@ -901,11 +1181,48 @@ class Media3Engine(
                 startCurrent(keepPlace = true)
                 return
             }
-            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && r.forcedMime == null && !r.played -> {
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && r.forcedMime == null && !r.played &&
+                !(BuildConfig.FORM_FACTOR == "tv" && StreamType.isFlvUrl(r.url)) -> {
                 // URL without an extension that is actually HLS: retry once as HLS. Logged: when the HLS try failed too, only
                 // "does not start with #EXTM3U" was left in the log, not why the stream itself wasn't read (GitHub #174).
                 app.tiviate.data.EventLog.note("Player", "${app.tiviate.data.Logs.archiveForm(r.url)}: not a stream the player reads (${generateSequence<Throwable>(error) { it.cause }.last().message?.take(160)}); trying it as an HLS list")
                 request = r.copy(forcedMime = MimeTypes.APPLICATION_M3U8)
+                startCurrent()
+                return
+            }
+            // TV: the link was taken for HLS (a ".m3u8" path, the playlist's manifest_type, or the
+            // retry above) but what came back doesn't start with #EXTM3U: a resolver (.php, no
+            // extension) that redirects to a live FLV does exactly this, and the FLV extractor
+            // never got a chance because the HLS parser claimed the stream first. Retry once as
+            // progressive FLV: the extractor sniffs the FLV header itself, so a genuinely broken
+            // playlist fails as container-unsupported instead of looping.
+            BuildConfig.FORM_FACTOR == "tv" && !r.played && !r.triedFlv && r.drm == null &&
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED &&
+                player.currentMediaItem?.localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8 -> {
+                app.tiviate.data.EventLog.note("Player", "Not an HLS playlist after all: retrying as FLV")
+                unbufferable = r.url // the rewind buffer only understands HLS/MPEG-TS
+                request = r.copy(forcedMime = StreamType.FLV_MIME, triedFlv = true)
+                startCurrent()
+                return
+            }
+            // TV: format guessing exhausted and what came back still isn't a stream. A dispatcher
+            // may be refusing the User-Agent itself: Fengshows' FLV dispatcher answers an agent
+            // naming ExoPlayerLib with a download web page (HTML sniffs as neither HLS nor FLV),
+            // while the same link under a plain agent is the FLV stream. Retry once stripped,
+            // guessing the format afresh.
+            BuildConfig.FORM_FACTOR == "tv" && !r.played && !r.triedPlainAgent && r.drm == null &&
+                (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED) &&
+                (StreamFallback.plainAgent(r.userAgent) != null ||
+                    r.headers.any { (k, v) -> k.equals("User-Agent", ignoreCase = true) && StreamFallback.plainAgent(v) != null }) -> {
+                app.tiviate.data.EventLog.note("Player", "Not a stream under this User-Agent: retrying without ExoPlayerLib")
+                request = r.copy(
+                    userAgent = StreamFallback.plainAgent(r.userAgent) ?: r.userAgent,
+                    headers = r.headers.mapValues { (k, v) ->
+                        if (k.equals("User-Agent", ignoreCase = true)) StreamFallback.plainAgent(v) ?: v else v
+                    },
+                    forcedMime = null, triedFlv = false, triedPlainAgent = true,
+                )
                 startCurrent()
                 return
             }
@@ -1287,6 +1604,8 @@ class Media3Engine(
         val builder = player.trackSelectionParameters.buildUpon()
         if (option == null) {
             builder.clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            // Returning to Automatic on TV re-asserts highest-quality-first.
+            builder.setForceHighestSupportedBitrate(settings.highestQuality || BuildConfig.FORM_FACTOR == "tv")
         } else {
             val (group, index) = findTrack(option, C.TRACK_TYPE_VIDEO) ?: return
             builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
@@ -1313,6 +1632,7 @@ class Media3Engine(
             bufferedMs = player.totalBufferedDuration,
             droppedFrames = player.videoDecoderCounters?.droppedBufferCount ?: 0,
             bandwidthKbps = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(context).bitrateEstimate / 1000,
+            hdrFormat = if (BuildConfig.FORM_FACTOR == "tv") TvHdrVivid.hdrLabel(v) else null,
         )
     }
 
@@ -1510,7 +1830,7 @@ class Media3Engine(
             MimeTypes.AUDIO_MPEG -> "MP3"
             MimeTypes.AUDIO_MPEG_L2 -> "MP2"
             MimeTypes.AUDIO_OPUS -> "Opus"
-            else -> null
+            else -> if (TvAv3a.isAv3aMime(f.sampleMimeType)) "AV3A" else if (TvDra.isDraMime(f.sampleMimeType)) "DRA" else null
         }
 
         fun undecodedName(encoding: Int): String = when (encoding) {
@@ -1523,7 +1843,7 @@ class Media3Engine(
         }
 
         fun audioChannels(f: Format): String? = when (f.channelCount) {
-            1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; Format.NO_VALUE -> null; else -> "${f.channelCount}ch"
+            1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; 10 -> "7.1.2"; Format.NO_VALUE -> null; else -> "${f.channelCount}ch"
         }
     }
 }
@@ -1540,6 +1860,11 @@ internal fun hlsTracksMismatch(error: PlaybackException): Boolean =
 internal fun audioDecoderFailed(error: PlaybackException): Boolean =
     error is androidx.media3.exoplayer.ExoPlaybackException && error.type == androidx.media3.exoplayer.ExoPlaybackException.TYPE_RENDERER &&
         error.rendererFormat?.sampleMimeType?.let(MimeTypes::isAudio) == true
+
+/** A decoder of the picture (not the sound) failed to start or to decode. */
+internal fun videoDecoderFailed(error: PlaybackException): Boolean =
+    error is androidx.media3.exoplayer.ExoPlaybackException && error.type == androidx.media3.exoplayer.ExoPlaybackException.TYPE_RENDERER &&
+        error.rendererFormat?.sampleMimeType?.let(MimeTypes::isVideo) == true
 
 internal fun shiftAudioClock(positionUs: Long, offsetUs: Long): Long =
     if (positionUs == AudioSink.CURRENT_POSITION_NOT_SET) positionUs else (positionUs + offsetUs).coerceAtLeast(0)
@@ -1672,7 +1997,7 @@ internal fun describeTracks(tracks: Tracks): String {
             val f = g.getTrackFormat(i)
             val mime = f.sampleMimeType?.substringAfter('/')?.uppercase(Locale.ROOT) ?: "?"
             val about = when (type) {
-                C.TRACK_TYPE_VIDEO -> listOfNotNull(mime, "${f.width}×${f.height}".takeIf { f.width > 0 && f.height > 0 })
+                C.TRACK_TYPE_VIDEO -> listOfNotNull(mime, "${f.width}×${f.height}".takeIf { f.width > 0 && f.height > 0 }, TvHdrVivid.hdrLabel(f))
                 C.TRACK_TYPE_AUDIO -> listOfNotNull(Media3Engine.audioCodec(f) ?: mime, Media3Engine.audioChannels(f), f.language)
                 else -> listOf(f.language ?: mime)
             }

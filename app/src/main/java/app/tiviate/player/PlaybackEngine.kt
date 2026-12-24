@@ -26,6 +26,8 @@ data class PlaybackStats(
     val bufferedMs: Long = 0,
     val droppedFrames: Int = 0,
     val bandwidthKbps: Long = 0,
+    /** "HDR Vivid", "HDR10/PQ" or "HLG" when the playing picture is HDR; null for SDR. */
+    val hdrFormat: String? = null,
 )
 
 data class PlaybackState(

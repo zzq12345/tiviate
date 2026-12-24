@@ -3,6 +3,7 @@ package app.tiviate.player
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import app.tiviate.BuildConfig
 import app.tiviate.data.AppSettings
 import app.tiviate.data.ChannelRepository
 import app.tiviate.data.PlaylistChannel
@@ -43,6 +44,9 @@ class PlayerController(
     private val _previous = MutableStateFlow<ChannelEntity?>(null)
     /** The channel watched before the current one ("Previous channel"). */
     val previous: StateFlow<ChannelEntity?> = _previous
+
+    /** Forget the in-memory last channel too when TV recent channels are cleared. */
+    fun clearPrevious() { _previous.value = null }
 
     /** True while the fullscreen player is on screen (picture-in-picture on Home only applies there). */
     /** The video is in view (fullscreen, or on top of the phone's Live screen): Home may switch to picture-in-picture. */
@@ -196,7 +200,7 @@ class PlayerController(
         markTried(channel.streamUrl)
         engine.play(
             channel.streamUrl, headers(channel), userAgent(channel, playlistUserAgent), channel.stableKey,
-            drm = DrmSupport.of(channel), manifestMime = DrmSupport.mime(channel.manifestType),
+            drm = DrmSupport.of(channel), manifestMime = DrmSupport.mime(channel.manifestType, BuildConfig.FORM_FACTOR == "tv"),
         )
     }
 
@@ -210,7 +214,7 @@ class PlayerController(
         copies++
         engine.play(
             c.streamUrl, headers(c), userAgent(c, copy.playlist.userAgent), "${c.playlistId}:${c.stableKey}",
-            drm = DrmSupport.of(c), manifestMime = DrmSupport.mime(c.manifestType), quick = true,
+            drm = DrmSupport.of(c), manifestMime = DrmSupport.mime(c.manifestType, BuildConfig.FORM_FACTOR == "tv"), quick = true,
         )
     }
 
@@ -219,7 +223,7 @@ class PlayerController(
         _playingFrom.value = null
         markTried(url)
         app.tiviate.data.EventLog.note("Player", "Trying the playlist's backup address ${runCatching { java.net.URI(url).host }.getOrNull()}")
-        engine.play(url, headers(own), userAgent(own, lastUserAgent), own.stableKey, drm = DrmSupport.of(own), manifestMime = DrmSupport.mime(own.manifestType), quick = true)
+        engine.play(url, headers(own), userAgent(own, lastUserAgent), own.stableKey, drm = DrmSupport.of(own), manifestMime = DrmSupport.mime(own.manifestType, BuildConfig.FORM_FACTOR == "tv"), quick = true)
     }
 
     /** Plays one of the channel's sources the viewer picked by hand: the picked link stays until the next tune. */
@@ -242,7 +246,7 @@ class PlayerController(
         copies = 0
     }
 
-    internal fun allowed(c: ChannelEntity) = unlocked.value || !app.tiviate.data.Parental.locked(settings, c)
+    private fun allowed(c: ChannelEntity) = unlocked.value || !app.tiviate.data.Parental.locked(settings, c)
 
     /**
      * The engine gave up on the live channel: the same channel from another playlist plays, or the own link once

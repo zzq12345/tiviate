@@ -184,15 +184,35 @@ class OutOfOrderWatch(private val limit: Int = 20, private val windowUs: Long = 
 }
 
 object StreamType {
-    /** Picks the media type from the URL path; null lets ExoPlayer detect progressive formats (e.g. MPEG-TS). */
-    fun mimeFromUrl(url: String): String? {
+    /**
+     * Picks the media type from the URL path; null lets ExoPlayer detect progressive formats
+     * (e.g. MPEG-TS). The TV build also names FLV, so its extractor is chosen first instead of
+     * the stream being guessed at (and, on failure, retried as HLS).
+     */
+    const val FLV_MIME = "video/x-flv"
+
+    fun mimeFromUrl(url: String, tv: Boolean = false): String? {
         val path = url.substringBefore('?').substringBefore('#').lowercase()
         return when {
+            // A resolver link (fenghuangshow.php?id=fhzw) names no container at all, and some
+            // state it in the query instead (?type=flv); the redirect target is only known once
+            // the stream is opened, so the engine also retries by sniffing (see Media3Engine).
+            tv && isFlvUrl(url) -> FLV_MIME
             path.endsWith(".m3u8") || path.endsWith(".m3u") -> MimeTypes.APPLICATION_M3U8
             path.endsWith(".mpd") -> MimeTypes.APPLICATION_MPD
             else -> null
         }
     }
+
+    /** True for a link that says FLV: a ".flv" path (also mid-path) or a type/format query. */
+    fun isFlvUrl(url: String): Boolean {
+        val path = url.substringBefore('?').substringBefore('#').lowercase()
+        if (path.endsWith(".flv") || ".flv/" in path) return true
+        val query = url.substringAfter('?', "").substringBefore('#').lowercase()
+        return query.split('&').any { it.substringBefore('=') in FLV_QUERY_KEYS && it.substringAfter('=', "") == "flv" }
+    }
+
+    private val FLV_QUERY_KEYS = setOf("type", "format", "container", "streamtype", "stream_type")
 
     /**
      * True for a live channel's link whose length the player should not believe (report #234): many servers give a live
@@ -210,6 +230,18 @@ object StreamType {
     /** True when the first bytes of a response are an HLS playlist (used when a URL has no extension). */
     fun looksLikeHls(firstBytes: ByteArray): Boolean =
         firstBytes.toString(Charsets.UTF_8).trimStart('﻿', ' ', '\t', '\r', '\n').startsWith("#EXTM3U")
+
+    /** True when the first bytes are an FLV header, whatever the URL or Content-Type claimed. */
+    fun looksLikeFlv(firstBytes: ByteArray): Boolean =
+        firstBytes.size >= 3 && firstBytes[0] == 'F'.code.toByte() &&
+            firstBytes[1] == 'L'.code.toByte() && firstBytes[2] == 'V'.code.toByte()
+
+    /** True when a response says FLV: its Content-Type, or the link it landed on after redirects. */
+    fun responseIsFlv(contentType: String?, finalUrl: String?): Boolean =
+        contentType.orEmpty().substringBefore(';').trim().lowercase() in FLV_CONTENT_TYPES ||
+            (finalUrl != null && isFlvUrl(finalUrl))
+
+    private val FLV_CONTENT_TYPES = setOf(FLV_MIME, "video/flv", "application/x-flv", "flv-application/octet-stream")
 }
 
 /**
@@ -283,6 +315,29 @@ class Reconnector(
  * kind of error, the same link in the other format (.ts <-> .m3u8) is tried once before the error shows.
  */
 object StreamFallback {
+    /**
+     * Some resolvers hand out an https:// link to a port that only speaks plain HTTP (a live FLV
+     * dispatch port, say): the TLS handshake fails before a byte of stream arrives. The same link
+     * over http is the stream the provider meant. Null when the link is not https.
+     */
+    fun plainHttp(url: String): String? =
+        if (url.startsWith("https://", ignoreCase = true)) "http://" + url.substring(8) else null
+
+    /**
+     * The same User-Agent without its ExoPlayerLib token, or null when it carries none. Some
+     * live dispatchers (Fengshows' FLV one) answer an agent naming ExoPlayerLib with a download
+     * web page instead of the stream; the same link under a plain agent is the stream itself.
+     */
+    fun plainAgent(userAgent: String): String? {
+        if (!userAgent.contains("ExoPlayerLib", ignoreCase = true)) return null
+        val plain = userAgent.replace(Regex("""\s*ExoPlayerLib/\S+""", RegexOption.IGNORE_CASE), "").trim()
+        return plain.ifEmpty { "okhttp/4.12.0" }
+    }
+
+    /** True when [error]'s cause chain is a TLS failure: https spoken to a plain-HTTP port. */
+    fun tlsFailed(error: Throwable): Boolean =
+        generateSequence(error) { it.cause }.any { it is javax.net.ssl.SSLException }
+
     fun otherFormat(url: String): String? {
         val q = url.indexOf('?').let { if (it < 0) url.length else it }
         val path = url.substring(0, q)

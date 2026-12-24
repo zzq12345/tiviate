@@ -36,9 +36,11 @@ object DrmSupport {
     }
 
     /** The stream type a playlist states (`manifest_type`), for links that don't show it. */
-    fun mime(manifestType: String?): String? = when (manifestType?.lowercase()) {
+    fun mime(manifestType: String?, tv: Boolean = false): String? = when (manifestType?.lowercase()) {
         "mpd", "dash" -> MimeTypes.APPLICATION_MPD
         "hls" -> MimeTypes.APPLICATION_M3U8
+        // Stated FLV on a link that doesn't show it (a .php resolver): TV build only.
+        "flv" -> StreamType.FLV_MIME.takeIf { tv }
         else -> null
     }
 

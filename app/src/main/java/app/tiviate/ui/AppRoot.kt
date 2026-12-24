@@ -51,7 +51,7 @@ fun AppRoot() {
     val nav = remember { Navigator(Screen.Loading) }
     // Which layouts to use: TV, or the touch layouts on phones and upright tablets.
     val config = androidx.compose.ui.platform.LocalConfiguration.current
-    val formFactor = forcedFormFactor ?: remember(config.smallestScreenWidthDp) { formFactorOf(isTvDevice(context), config.smallestScreenWidthDp) }
+    val formFactor = forcedFormFactor ?: flavorFormFactor
     val portrait = config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
     val phoneLayout = usesPhoneLayout(formFactor, portrait)
     // Seen upright once: this device can leave fullscreen by turning (a car's screen never does, GitHub #155).
@@ -62,23 +62,7 @@ fun AppRoot() {
     // "Show the status bar when the phone is upright" off (GitHub #73, Sofiane by email): hidden on every screen, kept hidden
     // after fullscreen video too (showing all bars on the way back brought it back).
     val statusBar by remember { graph.settings.settings.map { it.statusBarUpright } }.collectAsState(true)
-    // The owner, 25 Dec: now and then the time and battery stayed over a film held sideways. The bars were hidden once, as
-    // the player opened; whatever brought them back (Home and back, the notification shade, a call, an app on top, the
-    // window losing focus) left them there. They are hidden again on every return and every turn of the screen.
-    var barsAgain by remember { mutableStateOf(0) }
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    androidx.compose.runtime.DisposableEffect(lifecycle, context) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) barsAgain++ }
-        lifecycle.addObserver(observer)
-        val decor = (context as? android.app.Activity)?.window?.decorView
-        val focus = android.view.ViewTreeObserver.OnWindowFocusChangeListener { has -> if (has) barsAgain++ }
-        decor?.viewTreeObserver?.addOnWindowFocusChangeListener(focus)
-        onDispose {
-            lifecycle.removeObserver(observer)
-            decor?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnWindowFocusChangeListener(focus)
-        }
-    }
-    LaunchedEffect(immersive, formFactor, statusBar, config.orientation, barsAgain) {
+    LaunchedEffect(immersive, formFactor, statusBar) {
         if (formFactor == FormFactor.TV) return@LaunchedEffect
         val window = (context as? android.app.Activity)?.window ?: return@LaunchedEffect
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -112,7 +96,16 @@ fun AppRoot() {
             if (!settings.guideScreen) app.tiviate.ui.phone.PhoneHomeView.current = app.tiviate.ui.phone.PhoneView.CHANNELS
             if (settings.startFullscreen) (context as? android.app.Activity)?.let { app.tiviate.ui.phone.Rotation.fullscreen(it, on = true) }
         }
-        if (graph.playlists.needsStartSync(settings.playlistUpdate, settings.updateOnStart)) {
+        if (Tokens.IsTv) {
+            // TV: programme sources and the EPG update automatically on every start
+            // (Settings → Playlists → Updates, on by default), in the background after
+            // a few seconds so the first channel is never held up by the download.
+            if (settings.updateOnStart) SyncScheduler.syncNow(
+                context, atStart = true,
+                delaySec = if (playlists.any { it.lastSyncAt == null }) 0 else SyncScheduler.TV_START_DELAY_SEC,
+                forceStart = true,
+            )
+        } else if (graph.playlists.needsStartSync(settings.playlistUpdate, settings.updateOnStart)) {
             // A playlist that never loaded goes now; a routine refresh waits until the viewer has settled in.
             SyncScheduler.syncNow(context, atStart = true, delaySec = if (playlists.any { it.lastSyncAt == null }) 0 else 45)
         }
@@ -191,7 +184,7 @@ fun AppRoot() {
             val playInSettings by remember { graph.settings.screenSettings.map { it.playInSettings } }.collectAsState(false)
             // Only the player, the guide, search and sports let the video show through; every other screen is opaque.
             val opaque = nav.current != Screen.Player && nav.current != Screen.Guide && nav.current != Screen.Search && nav.current != Screen.Sports && nav.current != Screen.Radar &&
-                nav.current !is Screen.VodPlayer && !(nav.current == Screen.Settings && playInSettings)
+                nav.current !is Screen.VodPlayer && !(nav.current == Screen.Settings && (playInSettings || formFactor == FormFactor.TV))
             // Live TV stops on screens without the video (Settings, Movies & Series…) and plays again on the way back.
             // Films and multi-view play video of their own.
             LaunchedEffect(nav.current) {
@@ -199,7 +192,7 @@ fun AppRoot() {
                 when {
                     screen is Screen.VodPlayer || screen == Screen.MultiView -> Unit
                     // "Keep the channel playing in Settings" holds for its own screens too (Remote buttons, Option cards…; Reddit).
-                    playInSettings && screen.isPartOfSettings() -> Unit
+                    (playInSettings || formFactor == FormFactor.TV) && screen.isPartOfSettings() -> Unit
                     opaque -> graph.player.pauseForScreen()
                     else -> graph.player.resumeAfterScreen()
                 }
@@ -314,7 +307,6 @@ fun AppRoot() {
                 is Screen.ManageGroups -> app.tiviate.ui.organise.ManageGroupsScreen(screen.playlistId)
                 is Screen.ManageLibraryGroups -> app.tiviate.ui.organise.ManageLibraryGroupsScreen(screen.playlistId, screen.series)
                 Screen.OptionCards -> app.tiviate.ui.organise.OptionCardsScreen()
-                Screen.SideMenu -> app.tiviate.ui.organise.SideMenuScreen()
                 Screen.RemoteButtonSettings -> app.tiviate.ui.organise.RemoteButtonsScreen()
                 Screen.Settings -> SettingsScreen(playInSettings)
                 Screen.Library -> Kept(screen) { app.tiviate.ui.library.LibraryScreen() }
