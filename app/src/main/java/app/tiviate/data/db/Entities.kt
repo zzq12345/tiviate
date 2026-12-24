@@ -29,6 +29,16 @@ data class PlaylistEntity(
     val epgUrl: String? = null,
     /** EPG URL found in the playlist header or derived from Xtream. */
     val detectedEpgUrl: String? = null,
+    /**
+     * The viewer's EPG choice for this playlist: null = automatic (its own guide plus added
+     * links), -1 = no EPG, otherwise the one [EpgSourceEntity] id to use.
+     */
+    val epgSourceId: Long? = null,
+    /**
+     * The shared source row holding this playlist's own guide (the same link from several
+     * playlists is one row, downloaded once); -1 = the viewer deleted it, don't recreate it.
+     */
+    val autoEpgSourceId: Long? = null,
     val lastSyncAt: Long? = null,
     val lastError: String? = null,
     val enabled: Boolean = true,

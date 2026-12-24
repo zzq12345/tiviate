@@ -146,5 +146,19 @@ object Migrations {
         }
     }
 
-    val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+    /** v12: each playlist's EPG choice (automatic / none / one shared source) and its own guide's shared row. */
+    val MIGRATION_11_12 = object : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `playlist` ADD COLUMN `epgSourceId` INTEGER")
+            db.execSQL("ALTER TABLE `playlist` ADD COLUMN `autoEpgSourceId` INTEGER")
+            // Point each playlist at the guide row it already had; identical links are merged
+            // into one shared row on the next guide update.
+            db.execSQL(
+                "UPDATE `playlist` SET `autoEpgSourceId` = " +
+                    "(SELECT `id` FROM `epg_source` WHERE `origin` = 'AUTO' AND `playlistId` = `playlist`.`id` LIMIT 1)",
+            )
+        }
+    }
+
+    val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
 }

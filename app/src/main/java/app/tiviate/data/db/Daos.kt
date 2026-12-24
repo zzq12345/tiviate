@@ -34,6 +34,12 @@ interface PlaylistDao {
     suspend fun setError(id: Long, error: String?)
 
     @Query("UPDATE playlist SET enabled = :on WHERE id = :id") suspend fun setEnabled(id: Long, on: Boolean)
+
+    /** The viewer's EPG choice: null automatic, -1 none, otherwise one shared source id. */
+    @Query("UPDATE playlist SET epgSourceId = :sourceId WHERE id = :id") suspend fun setEpgChoice(id: Long, sourceId: Long?)
+
+    /** The shared row holding the playlist's own guide; -1 = deleted by the viewer, don't recreate. */
+    @Query("UPDATE playlist SET autoEpgSourceId = :sourceId WHERE id = :id") suspend fun setAutoEpgSource(id: Long, sourceId: Long?)
     @Query("UPDATE playlist SET sortIndex = :index WHERE id = :id") suspend fun setSortIndex(id: Long, index: Int)
     @Query("SELECT * FROM playlist ORDER BY sortIndex, id") fun observeAll(): Flow<List<PlaylistEntity>>
     @Query("SELECT * FROM playlist ORDER BY sortIndex, id") suspend fun all(): List<PlaylistEntity>
@@ -179,6 +185,13 @@ interface ChannelDao {
 
     @Query("UPDATE channel SET epgOverride = :ref, epgRef = :ref, logoFallback = :logo WHERE id = :id")
     suspend fun setEpgOverride(id: Long, ref: String?, logo: String?)
+
+    /** A deleted EPG source: its links (matched and hand-assigned) go, channels relink to what remains. */
+    @Query("UPDATE channel SET epgRef = NULL, logoFallback = NULL WHERE epgRef LIKE :sourceId || ':%'")
+    suspend fun clearEpgRefsOfSource(sourceId: Long)
+
+    @Query("UPDATE channel SET epgOverride = NULL WHERE epgOverride LIKE :sourceId || ':%'")
+    suspend fun clearEpgOverridesOfSource(sourceId: Long)
 
     /** "No guide": never matched again ([app.tiviate.data.sync.EpgLinker.NO_GUIDE]). */
     @Query("UPDATE channel SET epgOverride = 'none', epgRef = NULL, logoFallback = NULL WHERE id = :id")
@@ -440,11 +453,23 @@ interface EpgDao {
     @Query("UPDATE epg_source SET priority = :priority WHERE id = :id") suspend fun setSourcePriority(id: Long, priority: Int)
     @Query("SELECT * FROM epg_source WHERE id = :id") suspend fun source(id: Long): EpgSourceEntity?
     @Query("SELECT * FROM epg_source ORDER BY origin, priority, id") fun observeSources(): Flow<List<EpgSourceEntity>>
+    @Query("SELECT * FROM epg_source ORDER BY origin, priority, id") suspend fun allSources(): List<EpgSourceEntity>
 
-    /** The playlist's AUTO source plus every MANUAL source, in priority order. */
+    /** Its playlist was deleted but other playlists share the row: it stays, ownerless. */
+    @Query("UPDATE epg_source SET playlistId = NULL WHERE id = :id") suspend fun detachSource(id: Long)
+
+    /**
+     * The sources a playlist uses, by its EPG choice: one chosen source, none, or automatic —
+     * its own (shared) guide first, then every added link, in priority order.
+     */
     @Query(
-        """SELECT * FROM epg_source WHERE enabled = 1 AND ((origin = 'AUTO' AND playlistId = :playlistId) OR origin = 'MANUAL')
-           ORDER BY CASE origin WHEN 'AUTO' THEN 0 ELSE 1 END, priority, id""",
+        """SELECT s.* FROM epg_source s JOIN playlist p ON p.id = :playlistId
+           WHERE s.enabled = 1 AND (
+             (p.epgSourceId IS NOT NULL AND p.epgSourceId > 0 AND s.id = p.epgSourceId)
+             OR (p.epgSourceId IS NULL AND (s.id = p.autoEpgSourceId OR s.origin = 'MANUAL'
+                 OR (s.origin = 'AUTO' AND s.playlistId = :playlistId)))
+           )
+           ORDER BY CASE WHEN s.id = p.autoEpgSourceId OR s.id = p.epgSourceId THEN 0 ELSE 1 END, s.priority, s.id""",
     )
     suspend fun sourcesFor(playlistId: Long): List<EpgSourceEntity>
 
