@@ -3184,15 +3184,27 @@ private fun UpdateGuideRows(
     val scope = rememberCoroutineScope()
     val guide by graph.playlists.guideProgress.collectAsStateWithLifecycle()
     val updating = guide != null
+    // The result stays under the row: progress alone flashed by (or never showed when the
+    // active playlist used no guide), so a press looked like it did nothing.
+    var result by remember { mutableStateOf<String?>(null) }
     NavRow(guide?.let { g -> g.percent?.let { tf("Updating guide… %d%%", it) } ?: tf("Updating guide… %d programmes", g.programmes) } ?: t("Update guide now"), {
-        val pid = settings.activePlaylistId ?: return@NavRow
         val link = url.trim().takeIf { it.startsWith("http", ignoreCase = true) }
         if (link != null) onUrl("")
         if (!updating) graph.appScope.launch {
+            result = t("Updating guide…")
             link?.let { graph.playlists.addEpgSource(it) }
-            runCatching { graph.playlists.refreshGuide(pid) }
+            result = runCatching { graph.playlists.refreshAllGuides() }.fold(
+                onSuccess = { r ->
+                    when {
+                        r.okSources == 0 && r.failedSources == 0 -> t("No guide source to update. Add a guide link or pick an EPG for a playlist.")
+                        r.failedSources > 0 -> tf("Guide update finished: %d programmes, %d sources failed. See the source list for the error.", r.programmes, r.failedSources)
+                        else -> tf("Guide updated: %d programmes from %d sources.", r.programmes, r.okSources)
+                    }
+                },
+                onFailure = { e -> tf("Guide update failed: %s", e.message ?: e.javaClass.simpleName) },
+            )
         }
-    }, tag = "epg_refresh", modifier = firstAction)
+    }, tag = "epg_refresh", modifier = firstAction, caption = result)
     settings.activePlaylistId?.let { pid ->
         NavRow(if (unguided == null) t("Channels without a guide") else t("Hide the list"), {
             scope.launch { onUnguided(if (unguided == null) graph.db.channels().withoutGuide(pid) else null) }
