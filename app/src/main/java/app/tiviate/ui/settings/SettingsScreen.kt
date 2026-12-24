@@ -330,7 +330,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                             expanded = picked
                         }
                     },
-                    onEnter = { picked ->
+                    onEnterSection = { picked ->
                         section = picked
                         SettingsMemory.section = picked
                         expanded = picked
@@ -440,7 +440,7 @@ private fun PhoneSettings() {
 
 /** The sections; the list scrolls, so on a short screen (a TV, larger text) the last ones come into view too. */
 @Composable
-private fun SectionList(selectedSection: Section?, first: FocusRequester, modifier: Modifier, spacing: androidx.compose.ui.unit.Dp, expandedSection: Section? = null, expandedContent: (@Composable (Section) -> Unit)? = null, onFocusSection: (Section) -> Unit = {}, onEnter: (Section) -> Unit = {}, onPick: (Section) -> Unit) {
+private fun SectionList(selectedSection: Section?, first: FocusRequester, modifier: Modifier, spacing: androidx.compose.ui.unit.Dp, expandedSection: Section? = null, expandedContent: (@Composable (Section) -> Unit)? = null, onFocusSection: (Section) -> Unit = {}, onEnterSection: (Section) -> Unit = {}, onPick: (Section) -> Unit) {
     Column(
         modifier
             // Back from a section's settings, focus returns to that section, not the one beside the row it left (Reddit,
@@ -463,7 +463,7 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
                         .onFocusChanged { if (Tokens.IsTv && it.isFocused) onFocusSection(s) }
                         .onPreviewKeyEvent { e ->
                             // TV: Right enters the focused section's second level; focus alone shows it.
-                            if (Tokens.IsTv && e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight) { onEnter(s); true } else false
+                            if (Tokens.IsTv && e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight) { onEnterSection(s); true } else false
                         }
                         .fillMaxWidth().testTag(s.tag),
                     container = Color.Transparent,
