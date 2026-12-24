@@ -99,6 +99,9 @@ internal object TvHdrVivid {
             if (i >= rbsp.size) return false
             payloadSize += rbsp[i++].toInt() and 0xFF
             if (payloadType == 4 && rbsp.startsWith(signature, i)) return true
+            // A run of 0xFF size bytes in a large sample could overflow Int here and
+            // wrap the walk back into the buffer; a payload past the end ends the walk.
+            if (payloadSize > rbsp.size - i) return false
             i += payloadSize
         }
         return false

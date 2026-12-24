@@ -34,7 +34,9 @@ internal object TvHdr {
         val label: String get() = "Dolby Vision P$profile"
     }
 
-    private val DV_CODEC = Regex("""^(dvhe|dvh1|dva1|dav1)\.(\d{1,2})\.(\d{1,2})""")
+    // Codecs strings may list several codecs ("mp4a.40.2,dvhe.08.06"); the DV entry is not
+    // always first, so it is searched for, not anchored.
+    private val DV_CODEC = Regex("""(?:^|[\s,])(dvhe|dvh1|dva1|dav1)\.(\d{1,2})\.(\d{1,2})""")
 
     fun dvProfile(format: Format?): DvProfile? {
         if (format == null) return null
@@ -64,7 +66,13 @@ internal object TvHdr {
         if (label.contains("HDR Vivid", ignoreCase = true)) return "HDR Vivid"
         if (label.contains("HDR10+", ignoreCase = true) || label.contains("HDR10Plus", ignoreCase = true)) return "HDR10+"
         return when (format.colorInfo?.colorTransfer) {
-            C.COLOR_TRANSFER_ST2084 -> detectedLabel?.takeIf { it == "HDR10+" || it == "HDR Vivid" } ?: "HDR10"
+            // PQ alone is not HDR10: HDR10 is BT.2020 primaries with PQ. A PQ/BT.709 stream
+            // (some cameras/encoders) labelled HDR10 sent the viewer hunting a TV setting
+            // that was never going to light up. Unset primaries keep the old label.
+            C.COLOR_TRANSFER_ST2084 -> detectedLabel?.takeIf { it == "HDR10+" || it == "HDR Vivid" }
+                ?: if (format.colorInfo?.colorSpace == C.COLOR_SPACE_BT709 ||
+                    format.colorInfo?.colorSpace == C.COLOR_SPACE_BT601
+                ) "PQ" else "HDR10"
             C.COLOR_TRANSFER_HLG -> "HLG"
             else -> detectedLabel
         }

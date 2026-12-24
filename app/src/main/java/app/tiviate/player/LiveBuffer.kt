@@ -1,6 +1,5 @@
 package app.tiviate.player
 
-import app.tiviate.BuildConfig
 import app.tiviate.data.record.Hls
 import java.io.File
 import java.io.IOException
@@ -93,9 +92,9 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         // A resolver link with no extension can land on a live FLV (its final URL or Content-Type
         // says so, or the bytes do): the buffer only understands HLS/MPEG-TS, so hand the channel
         // back to play directly instead of cutting FLV up as TS or reading it as a playlist.
-        if (BuildConfig.FORM_FACTOR == "tv" &&
-            (StreamType.looksLikeFlv(headBytes) || StreamType.responseIsFlv(first.header("Content-Type"), first.request.url.toString()))
-        ) { first.close(); throw IOException("FLV isn't kept") }
+        if (StreamType.looksLikeFlv(headBytes) || StreamType.responseIsFlv(first.header("Content-Type"), first.request.url.toString())) {
+            first.close(); throw IOException("FLV isn't kept")
+        }
         val claimsHls = url.substringBefore('?').endsWith(".m3u8") || first.header("Content-Type").orEmpty().contains("mpegurl", ignoreCase = true)
         // Report #178: a ".m3u8" link that streams video (TS packets start with 'G', 0x47) isn't a list; read as one it
         // grew to 272 MB and ran out of memory. A list is also never read past 2 MB.
@@ -121,7 +120,7 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
             if (r != null) {
                 // Each connection gets its own cutter: the stream's clock may start over, so the next segment says so.
                 synchronized(lock) { newConnection = segments.isNotEmpty() }
-                val segmenter = TsSegmenter(TARGET_US, tvAvs3 = BuildConfig.FORM_FACTOR == "tv") { segment, us -> add("ts", us) { out -> segment.writeTo(out) }; onAdded() }
+                val segmenter = TsSegmenter(TARGET_US, tvAvs3 = true) { segment, us -> add("ts", us) { out -> segment.writeTo(out) }; onAdded() }
                 try {
                     val input = r.body.byteStream()
                     while (true) {

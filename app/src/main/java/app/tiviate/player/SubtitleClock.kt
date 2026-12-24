@@ -40,7 +40,7 @@ import java.io.EOFException
 internal class SubtitleClockPayloadReaderFactory(
     flags: Int,
     subtitleFormats: List<Format>,
-    /** TV build: AVS+/AVS2/AVS3 pictures go to the box's own decoder (see TvAvs.kt). */
+    /** AVS+/AVS2/AVS3 pictures go to the device's own decoder, phone and TV (see TvAvs.kt). */
     private val tvAvs: Boolean = false,
     /** The subtitle clock guard itself; off still observes, so AVS can ride this factory alone. */
     private val guardSubtitles: Boolean = true,
@@ -58,7 +58,8 @@ internal class SubtitleClockPayloadReaderFactory(
             // AV3A / Audio Vivid (0xD5, or private stream 0x06 registered "av3a"):
             // to the box's hardware decoder; no software AV3A decoder is bundled.
             if (streamType == TvAv3a.STREAM_TYPE ||
-                (streamType == 0x06 && TvAv3a.declaredInDescriptors(esInfo.descriptorBytes))
+                ((streamType == 0x06 || streamType in 0x80..0xFF) &&
+                    TvAv3a.declaredInDescriptors(esInfo.descriptorBytes))
             ) {
                 return ClockFixingReader(
                     PesReader(Av3aElementaryReader(TvAv3a.mimeFor(), TvAv3a.languageInDescriptors(esInfo.descriptorBytes))),

@@ -165,8 +165,8 @@ internal object FlvTags {
 
 /**
  * Media3's extractors, with FLV's read through [FlvFlagsFix]; every setting passed on to [inner].
- * On the TV build ([tv]) FLV goes to [TvFlvExtractor] instead, which reads HEVC/AV1/VVC/AVS and
- * Enhanced RTMP tags Media3's extractor leaves out.
+ * With [tv] set (now phone and TV alike) FLV goes to [TvFlvExtractor] instead, which reads
+ * HEVC/AV1/VVC/AVS and Enhanced RTMP tags Media3's extractor leaves out.
  */
 @OptIn(UnstableApi::class)
 internal class FlvFixingExtractors(
