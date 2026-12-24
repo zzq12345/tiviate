@@ -1,4 +1,6 @@
 package app.tiviate.ui.components
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -100,8 +102,22 @@ fun UpdateDialog(release: Release, onClose: () -> Unit) {
     }
     // Trapped on TV like the other dialogs: at the buttons' edges the arrows used to escape
     // to the screen behind, moving an invisible highlight there.
-    Box(Modifier.fillMaxSize().background(Tokens.Scrim).testTag("update_dialog").tvFocusTrap(), contentAlignment = Alignment.CenterEnd) {
-        Column(Modifier.width(560.dp).fillMaxHeight().background(Tokens.Surface).padding(28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { body() }
+    Box(
+        Modifier.fillMaxSize().background(Tokens.Scrim).testTag("update_dialog").tvFocusTrap()
+            // The scrim takes the tap itself and closes, as Back does, instead of letting
+            // it fall through to the screen behind the dialog.
+            .pointerInput(onClose) {
+                detectTapGestures { onClose() }
+            },
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        Column(
+            Modifier.width(560.dp).fillMaxHeight().background(Tokens.Surface).padding(28.dp)
+                .pointerInput(Unit) {
+                    detectTapGestures { } // a tap on the panel itself doesn't close it
+                },
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) { body() }
     }
 }
 

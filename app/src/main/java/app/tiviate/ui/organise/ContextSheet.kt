@@ -1,4 +1,6 @@
 package app.tiviate.ui.organise
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -437,9 +439,22 @@ fun ChannelSheet(
     if (app.tiviate.ui.components.usesBottomSheets()) {
         app.tiviate.ui.components.BottomSheet(onClose, "channel_sheet") { list(Modifier.fillMaxWidth().weight(1f, fill = false)) }
     } else {
-        Box(Modifier.fillMaxSize().background(Tokens.ScrimSoft).testTag("channel_sheet"), contentAlignment = Alignment.CenterEnd) {
+        Box(
+            Modifier.fillMaxSize().background(Tokens.ScrimSoft).testTag("channel_sheet")
+                // The scrim takes the tap itself and closes, as Back does, instead of
+                // letting it fall through to the guide/player behind the sheet.
+                .pointerInput(onClose) {
+                    detectTapGestures { onClose() }
+                },
+            contentAlignment = Alignment.CenterEnd,
+        ) {
             // Trapped on TV: Left/Right at the sheet's edges used to escape to the guide/player behind it.
-            list(Modifier.width(440.dp).fillMaxHeight().tvFocusTrap().background(if (Tokens.IsTv) Tokens.PanelSlate else Tokens.Surface))
+            list(
+                Modifier.width(440.dp).fillMaxHeight().tvFocusTrap().background(if (Tokens.IsTv) Tokens.PanelSlate else Tokens.Surface)
+                    .pointerInput(Unit) {
+                        detectTapGestures { } // a tap on the sheet itself doesn't close it
+                    },
+            )
         }
     }
 }

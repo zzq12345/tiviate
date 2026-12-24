@@ -2,6 +2,8 @@ package app.tiviate.ui.organise
 
 import app.tiviate.ui.components.ListFocusRoom
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,9 +71,16 @@ fun DialogFrame(title: String, tag: String, width: Int = 620, onDismiss: (() -> 
     // the panel's first focusable. Callers that name their own first row ask for the same place.
     val panel = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (Tokens.IsTv) focusSoon(panel) }
-    Box(Modifier.fillMaxSize().background(Tokens.ScrimSoft).testTag(tag), contentAlignment = Alignment.CenterEnd) {
+    Box(
+        Modifier.fillMaxSize().background(Tokens.ScrimSoft).testTag(tag)
+            // The scrim takes the tap itself (closing where the owner allows it), instead
+            // of letting it fall through to the screen behind the dialog.
+            .pointerInput(onDismiss) { detectTapGestures { onDismiss?.invoke() } },
+        contentAlignment = Alignment.CenterEnd,
+    ) {
         Column(
             Modifier.width(width.coerceAtMost(560).dp).fillMaxHeight().focusRequester(panel).tvFocusTrap()
+                .pointerInput(Unit) { detectTapGestures { } } // a tap on the panel itself doesn't close it
                 .background(if (Tokens.IsTv) Tokens.PanelSlate else Tokens.Surface, if (Tokens.IsTv) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

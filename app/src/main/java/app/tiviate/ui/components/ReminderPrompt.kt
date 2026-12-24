@@ -1,4 +1,6 @@
 package app.tiviate.ui.components
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -51,10 +53,21 @@ fun ReminderPrompt(reminder: Reminder, onWatch: () -> Unit, onDismiss: () -> Uni
     }
     Box(
         Modifier.fillMaxSize().testTag("reminder_prompt")
+            // The area around the prompt takes the tap itself and dismisses, as Back does,
+            // instead of letting it fall through to the player behind it.
+            .pointerInput(onDismiss) {
+                detectTapGestures { onDismiss() }
+            }
             .focusProperties { onExit = { cancelFocusChange() } }.focusGroup(),
         contentAlignment = Alignment.CenterEnd,
     ) {
-        Column(Modifier.width(440.dp).fillMaxHeight().background(Tokens.Surface).padding(24.dp), verticalArrangement = Arrangement.Center) { ReminderBody(reminder, watch, onWatch, onDismiss, autoSwitch) }
+        Column(
+            Modifier.width(440.dp).fillMaxHeight().background(Tokens.Surface).padding(24.dp)
+                .pointerInput(Unit) {
+                    detectTapGestures { } // a tap on the panel itself doesn't dismiss
+                },
+            verticalArrangement = Arrangement.Center,
+        ) { ReminderBody(reminder, watch, onWatch, onDismiss, autoSwitch) }
     }
 }
 

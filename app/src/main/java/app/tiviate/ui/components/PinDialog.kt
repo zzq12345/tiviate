@@ -1,4 +1,6 @@
 package app.tiviate.ui.components
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -117,6 +119,11 @@ fun PinDialog(title: String, onPin: (String) -> Boolean, onCancel: () -> Unit) {
     }
     Box(
         Modifier.fillMaxSize().background(Tokens.Scrim).testTag("pin_dialog")
+            // The scrim takes the tap itself and cancels, as Back does, instead of letting
+            // it fall through to the screen behind the PIN pad.
+            .pointerInput(onCancel) {
+                detectTapGestures { onCancel() }
+            }
             .focusProperties { onExit = { cancelFocusChange() } }
             .focusGroup()
             .onPreviewKeyEvent { e ->
@@ -131,7 +138,13 @@ fun PinDialog(title: String, onPin: (String) -> Boolean, onCancel: () -> Unit) {
             },
         contentAlignment = Alignment.CenterEnd,
     ) {
-        Column(Modifier.width(440.dp).fillMaxHeight().background(Tokens.Surface).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { pad() }
+        Column(
+            Modifier.width(440.dp).fillMaxHeight().background(Tokens.Surface).padding(24.dp)
+                .pointerInput(Unit) {
+                    detectTapGestures { } // a tap on the panel itself doesn't cancel
+                },
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+        ) { pad() }
     }
 }
 
