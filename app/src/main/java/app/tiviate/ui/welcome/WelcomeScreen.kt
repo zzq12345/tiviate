@@ -148,7 +148,7 @@ fun WelcomeScreen() {
             var addFocused by remember { mutableStateOf(false) }
             val settingsFocus = remember { FocusRequester() }
             Box(
-                Modifier.fillMaxSize().background(Color(0xFF101114)),
+                Modifier.fillMaxSize().background(Tokens.Background),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(
@@ -286,7 +286,7 @@ private fun PillButton(title: String, icon: ImageVector, modifier: Modifier = Mo
         onClick = onClick,
         modifier = modifier.onFocusChanged { focused = it.isFocused; onFocused(it.isFocused) },
         shape = CircleShape,
-        container = if (focused) Color.White else Color(0xFF2A2C30),
+        container = if (focused) Color.White else Tokens.Raised,
         focusedContainer = Color.White,
         focusedBorderColor = Color.White,
         scale = 1f,
@@ -314,7 +314,7 @@ private fun SourceRow(icon: ImageVector, title: String, subtitle: String, tag: S
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.then(if (tag != null) Modifier.testTag(tag) else Modifier),
         shape = Tokens.RowShape,
-        container = if (focused) Color.White else Color(0xFF24262B),
+        container = if (focused) Color.White else Tokens.Surface,
         focusedContainer = Color.White,
         focusedBorderColor = Color.White,
         scale = 1f,

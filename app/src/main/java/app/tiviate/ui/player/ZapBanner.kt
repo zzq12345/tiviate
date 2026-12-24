@@ -132,11 +132,13 @@ private fun Badges(p: PlaybackState) = BadgeRow(streamBadges(p), Modifier.testTa
 internal fun BadgeRow(labels: List<String>, modifier: Modifier = Modifier) {
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     androidx.compose.foundation.layout.FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        labels.forEach {
+        labels.forEachIndexed { i, label ->
+            // TV: coloured info capsules (blue / green / purple / orange), as in the screenshot.
+            val capsule = if (Tokens.IsTv) Tokens.CapsuleColors[i % Tokens.CapsuleColors.size] else null
             Text(
-                it,
-                style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium),
-                modifier = Modifier.background(Tokens.Raised, Tokens.SmallShape).padding(horizontal = 8.dp, vertical = 2.dp),
+                label,
+                style = TextStyle(color = if (capsule != null) Color.White else Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium),
+                modifier = Modifier.background(capsule?.copy(alpha = 0.75f) ?: Tokens.Raised, if (capsule != null) Tokens.PillShape else Tokens.SmallShape).padding(horizontal = 8.dp, vertical = 2.dp),
             )
         }
     }

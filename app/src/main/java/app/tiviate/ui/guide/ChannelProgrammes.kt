@@ -41,7 +41,7 @@ import app.tiviate.ui.t
 import app.tiviate.ui.theme.Tokens
 
 private const val DAY = 86_400_000L
-private val ON_AIR get() = if (Tokens.IsTv) Color(0xFF283644) else Color(0xFF0F1A2E)
+private val ON_AIR get() = if (Tokens.IsTv) Tokens.Raised else Color(0xFF0F1A2E)
 
 /**
  * [channel]'s programmes, from as far back as its archive (or [pastDays] of guide) reaches to two days ahead.
