@@ -175,6 +175,9 @@ internal val PREVIOUS_TV_OPTION_CARDS = listOf(
 
 /** TV bottom menu scale choices (Settings → Appearance); 100% is twice the old compact size. */
 val BOTTOM_MENU_SCALE_STEPS = listOf(100, 90, 80, 70, 60, 50)
+/** The TV side menu's entries that can be hidden or moved, in their default order (GitHub #198). The playlist, the
+ *  profile and Settings stay where they are. */
+val DEFAULT_MENU_ENTRIES = listOf("rail_search", "rail_assistant", "rail_tv", "rail_sports", "rail_radar", "rail_library", "rail_recordings")
 
 /** How the TV guide marks programmes on air. */
 enum class GuideHighlight(override val english: String) : Labelled { ON_AIR("On-air programmes"), PROGRESS("Progress only"), NONE("None") }
@@ -255,6 +258,8 @@ data class AppSettings(
     val confirmExit: Boolean = true,
     /** Back in the TV guide goes to the playing channel instead of leaving Tiviate (GitHub #63, trmdi). */
     val guideBackToVideo: Boolean = false,
+    /** Back in the TV guide opens the groups, then the side menu, then leaves Tiviate (GitHub #198). */
+    val backThroughMenus: Boolean = false,
     val upDownMode: UpDownMode = UpDownMode.UP_NEXT_DOWN_OPTIONS,
     /** Left/Right in fullscreen switch to the previous/next channel (instead of groups / TV guide). */
     val leftRightZap: Boolean = false,
@@ -338,6 +343,9 @@ data class AppSettings(
     // --- B2: player
     val optionCards: List<String> = DEFAULT_OPTION_CARDS,
     val hiddenOptionCards: Set<String> = DEFAULT_HIDDEN_OPTION_CARDS,
+    /** The TV side menu's entries in the viewer's order, and the hidden ones (GitHub #198); TV always shows. */
+    val menuEntries: List<String> = DEFAULT_MENU_ENTRIES,
+    val hiddenMenuEntries: Set<String> = emptySet(),
     /** TV: the bottom playback menu row (Settings → Remote control); off leaves only the info and seek bar. */
     val showBottomMenu: Boolean = true,
     /** TV bottom menu scale percent (Settings → Appearance); 100 = twice the old compact size. */
@@ -538,6 +546,8 @@ data class AppSettings(
     val playlistSections: Boolean = true,
     /** The leagues picked (ids from [app.tiviate.core.sports.Leagues]); null = the device country's, empty = none. */
     val sportsLeagues: Set<String>? = null,
+    /** Discussion #184 (drnks1-rgb): the leagues in the viewer's order (live ones still come first); the rest after, as listed. */
+    val sportsLeagueOrder: List<String> = emptyList(),
     /** Followed teams, each "league␟teamId␟name" (␟ = \u001F). */
     val sportsTeams: Set<String> = emptySet(),
     /** A game's channels list 4K first, then FHD, HD, the untagged and SD, as their names say. */
@@ -695,6 +705,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p.setOrRemove(PHONE_FIXED_CODE, next.phoneFixedCode)
             p[CONFIRM_EXIT] = next.confirmExit
             p[GUIDE_BACK_TO_VIDEO] = next.guideBackToVideo
+            p[BACK_THROUGH_MENUS] = next.backThroughMenus
             p[UP_DOWN] = next.upDownMode.name
             p[LEFT_RIGHT_ZAP] = next.leftRightZap
             p[INVERT_CHANNEL_KEYS] = next.invertChannelKeys
@@ -745,6 +756,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[AUTOPLAY] = next.autoplayDelaySec
             p[OPTION_CARDS] = next.optionCards.joinToString(",")
             p[HIDDEN_CARDS] = next.hiddenOptionCards
+            p[MENU_ENTRIES] = next.menuEntries.joinToString(",")
+            p[HIDDEN_MENU] = next.hiddenMenuEntries
             p[PREFER_SURROUND] = next.preferSurround
             p[PREFER_AAC] = next.preferAac
             p[ENGLISH_SUBTITLES] = next.englishSubtitles
@@ -859,6 +872,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[GROUP_COUNTS] = next.groupCounts
             p[PLAYLIST_SECTIONS] = next.playlistSections
             p.setOrRemove(SPORTS_LEAGUES, next.sportsLeagues)
+            p[SPORTS_LEAGUE_ORDER] = next.sportsLeagueOrder.joinToString(",")
             p[SPORTS_TEAMS] = next.sportsTeams
             p[SPORTS_BEST_QUALITY] = next.sportsBestQuality
             p[SPORTS_HIDE_SCORES] = next.sportsHideScores.name
@@ -936,6 +950,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         phoneFixedCode = p[PHONE_FIXED_CODE],
         confirmExit = p[CONFIRM_EXIT] ?: true,
         guideBackToVideo = p[GUIDE_BACK_TO_VIDEO] ?: false,
+        backThroughMenus = p[BACK_THROUGH_MENUS] ?: false,
         upDownMode = p[UP_DOWN]?.let { runCatching { UpDownMode.valueOf(it) }.getOrNull() } ?: UpDownMode.UP_NEXT_DOWN_OPTIONS,
         leftRightZap = p[LEFT_RIGHT_ZAP] ?: false,
         invertChannelKeys = p[INVERT_CHANNEL_KEYS] ?: false,
@@ -998,6 +1013,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             savedOrder = p[OPTION_CARDS]?.split(',')?.filter { it.isNotBlank() },
             savedHidden = p[HIDDEN_CARDS],
         ),
+        menuEntries = p[MENU_ENTRIES]?.split(',')?.filter { it.isNotBlank() }?.let { mergeCardOrder(it, DEFAULT_MENU_ENTRIES) } ?: DEFAULT_MENU_ENTRIES,
+        hiddenMenuEntries = p[HIDDEN_MENU] ?: emptySet(),
         preferSurround = p[PREFER_SURROUND] ?: false,
         preferAac = p[PREFER_AAC] ?: false,
         englishSubtitles = p[ENGLISH_SUBTITLES] ?: true,
@@ -1112,6 +1129,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         groupCounts = p[GROUP_COUNTS] ?: true,
         playlistSections = p[PLAYLIST_SECTIONS] ?: true,
         sportsLeagues = p[SPORTS_LEAGUES],
+        sportsLeagueOrder = p[SPORTS_LEAGUE_ORDER]?.split(',')?.filter { it.isNotBlank() } ?: emptyList(),
         sportsTeams = p[SPORTS_TEAMS] ?: emptySet(),
         sportsBestQuality = p[SPORTS_BEST_QUALITY] ?: true,
         sportsHideScores = enumOr(p[SPORTS_HIDE_SCORES], ScoreSpoilers.OFF),
@@ -1182,6 +1200,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val PHONE_FIXED_CODE = stringPreferencesKey("phone_fixed_code")
         private val CONFIRM_EXIT = booleanPreferencesKey("confirm_exit")
         private val GUIDE_BACK_TO_VIDEO = booleanPreferencesKey("guide_back_to_video")
+        private val BACK_THROUGH_MENUS = booleanPreferencesKey("back_through_menus")
         private val UP_DOWN = stringPreferencesKey("up_down_mode")
         private val LEFT_RIGHT_ZAP = booleanPreferencesKey("left_right_zap")
         private val INVERT_CHANNEL_KEYS = booleanPreferencesKey("invert_channel_keys")
@@ -1232,6 +1251,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val AUTOPLAY = intPreferencesKey("autoplay_delay_sec")
         private val OPTION_CARDS = stringPreferencesKey("option_cards")
         private val HIDDEN_CARDS = stringSetPreferencesKey("hidden_option_cards")
+        private val MENU_ENTRIES = stringPreferencesKey("menu_entries")
+        private val HIDDEN_MENU = stringSetPreferencesKey("hidden_menu_entries")
         private val PREFER_SURROUND = booleanPreferencesKey("prefer_surround")
         private val PREFER_AAC = booleanPreferencesKey("prefer_aac")
         private val ENGLISH_SUBTITLES = booleanPreferencesKey("english_subtitles")
@@ -1362,6 +1383,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val REPEATS_AS_SOURCES = booleanPreferencesKey("repeats_as_sources")
         private val SPORTS_SCORES = booleanPreferencesKey("sports_scores")
         private val SPORTS_LEAGUES = stringSetPreferencesKey("sports_leagues")
+        private val SPORTS_LEAGUE_ORDER = stringPreferencesKey("sports_league_order")
         private val SPORTS_TEAMS = stringSetPreferencesKey("sports_teams")
         private val SPORTS_BEST_QUALITY = booleanPreferencesKey("sports_best_quality")
         private val SPORTS_HIDE_SCORES = stringPreferencesKey("sports_hide_scores")
@@ -1421,6 +1443,18 @@ internal fun migratedHiddenOptionCards(savedOrder: List<String>?, savedHidden: S
 }
 
 /** The viewer's card order, with cards added in an update slotted in at their default position. */
+/**
+ * Keys sent from a phone ("Easier with your phone"): each field filled in replaces the saved key, the empty ones leave it.
+ * Every screen with that panel saves them all, so a key typed on the page isn't lost on the "wrong" screen.
+ */
+fun AppSettings.withPhoneKeys(fields: Map<String, String>): AppSettings {
+    fun given(name: String) = fields[name]?.trim()?.ifEmpty { null }
+    return copy(
+        tmdbKey = given("tmdb") ?: tmdbKey, omdbKey = given("omdb") ?: omdbKey, openSubtitlesKey = given("opensubtitles") ?: openSubtitlesKey,
+        aiKey = given("ai") ?: aiKey, syncDriveClientId = given("drive_id") ?: syncDriveClientId, syncDriveClientSecret = given("drive_secret") ?: syncDriveClientSecret,
+    )
+}
+
 fun mergeCardOrder(saved: List<String>, defaults: List<String>): List<String> {
     // An untouched legacy TV order takes the new screenshot default order.
     if ((saved == LEGACY_TV_OPTION_CARDS || saved == PREVIOUS_TV_OPTION_CARDS ||
