@@ -171,6 +171,8 @@
 "Edit": "编辑",
 "Names editor": "名称编辑器",
 "TV guide sources": "电视节目指南来源",
+"from playlist": "来自播放列表",
+"Downloads": "下载",
 "The guide from your playlist is added automatically. Add more XMLTV links (plain, .gz or .xz) to fill gaps.": "播放列表自带的节目指南会自动添加。可添加更多 XMLTV 链接（普通、.gz 或 .xz）来补全缺失内容。",
 "Updated %s": "更新于 %s",
 "Not updated yet": "尚未更新",

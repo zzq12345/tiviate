@@ -89,7 +89,7 @@ internal fun SyncSection() {
         }
     }
     SectionColumn {
-        Heading(t("Sync between devices"))
+        SettingsGroup(t("Sync between devices"), "setting_sync_group") {
         Caption(t("Keeps your playlists, favourites, groups, watch progress and settings the same on your devices, without an account with us. When both devices changed since the last sync, the one you sync from wins."))
         ValueRow(t("Way to sync"), modeLabel(settings.syncMode), "setting_sync_mode") {
             graph.appScope.launch {
@@ -118,6 +118,7 @@ internal fun SyncSection() {
         (message ?: last?.takeIf { settings.syncLastAt > 0 }?.let {
             it + " · " + android.text.format.DateUtils.getRelativeTimeSpanString(settings.syncLastAt)
         })?.let { Text(it, modifier = Modifier.testTag("setting_sync_status"), style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold)) }
+        }
     }
 }
 
