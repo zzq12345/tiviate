@@ -795,6 +795,12 @@ class Media3Engine(
                     context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
                     eventHandler, eventListener, allowedVideoJoiningTimeMs, out,
                 )
+                // AVS 1080 on vendor firmware whose declared capabilities reject it
+                // (E900V22C): the chip decoder is offered anyway (TvAvs.kt).
+                TvAvs.installVideoRenderer(
+                    out, context, mediaCodecSelector, enableDecoderFallback,
+                    eventHandler, eventListener, allowedVideoJoiningTimeMs,
+                )
                 // Phone and TV: FFmpeg AVS+ software (Actions-built) only; AVS2/AVS3 have
                 // no software renderer. Normally behind the MediaCodec renderer, so the
                 // chip decoder wins whenever the device has one. In front only when AVS+
@@ -932,6 +938,29 @@ class Media3Engine(
                     all.filterNot { it.name in avoidedDecoders }.ifEmpty { all },
                     s.preferredAudioDecoder,
                 )
+            }
+            // AVS: the box vendor's decoder is the hardware decoder, whatever
+            // Media3's hardwareAccelerated flag says on Android 9 firmware
+            // (E900V22C), and it is never tunnelled -- that firmware does not
+            // declare tunneled AVS playback, so a tunneling query came back
+            // empty and the 1080 picture was dropped. Software mode keeps
+            // only software; every other mode offers the chip decoder first.
+            if (TvAvs.isAvsMime(mimeType)) {
+                val pool = if (tunneling) {
+                    all.ifEmpty {
+                        runCatching { MediaCodecUtil.getDecoderInfos(mimeType, secure, false) }
+                            .getOrDefault(emptyList())
+                    }
+                } else all
+                val chip = pool.filter { it.hardwareAccelerated || TvAvs.isVendorDecoder(it.name) }
+                val inMode = when {
+                    tvMode == DecoderMode.SOFTWARE -> pool.filterNot { it in chip }
+                    softwareFirst -> pool.sortedBy { it in chip }
+                    else -> chip.ifEmpty { pool }
+                }
+                val usable = inMode.filterNot { it.name in avoidedDecoders }
+                    .ifEmpty { if (tvMode == DecoderMode.HARDWARE || tvMode == DecoderMode.SOFTWARE) emptyList() else inMode }
+                return@setMediaCodecSelector TvHdr.preferredFirst(usable, s.preferredVideoDecoder)
             }
             // Stable order: the vendor's own order stays within hardware (and within software).
             val ordered = when {
@@ -1387,6 +1416,11 @@ class Media3Engine(
         // recovery, and never learned. (The viewer's own tunneling switch is untouched.)
         if (isDashRequest()) return false
         if (!settings.tunnelingAllowed) return false
+        // AVS is never tunnelled: vendor firmware (E900V22C) does not declare
+        // tunneled AVS playback, and the 1080-line rule tunnelling an AVS+
+        // 1080i / AVS2 1080 picture left it black with sound. The chip
+        // decoder deinterlaces on the normal surface path instead.
+        if (TvAvs.kindForFormat(player.videoFormat?.label, player.videoFormat?.sampleMimeType) != null) return false
         val mime = player.videoFormat?.sampleMimeType
         if (TvAvs.anySoftwareForced() && TvAvs.kindForFormat(player.videoFormat?.label, mime) == null) {
             TvAvs.clearSoftwareForced()

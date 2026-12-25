@@ -1,13 +1,20 @@
 package app.tiviate.player
 
+import android.content.Context
 import android.media.MediaCodecList
+import android.os.Handler
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.RendererCapabilities
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
+import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
+import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.ExtractorOutput
 import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.ts.ElementaryStreamReader
@@ -200,15 +207,64 @@ internal object TvAvs {
         }
     }
 
+    /**
+     * Whether a decoder name is the box vendor's own (chip) decoder rather than a
+     * software one. Android 9 boxes (E900V22C / S905L3A) predate
+     * `isHardwareAccelerated`, and Media3's name heuristic does not flag every
+     * vendor OMX component, so a registered AVS chip decoder was probed as
+     * "no hardware decoder" and the 1080 picture never reached it.
+     */
+    internal fun isVendorDecoder(name: String): Boolean {
+        val n = name.lowercase()
+        return !n.startsWith("omx.google.") && !n.startsWith("c2.android.") &&
+            !n.startsWith("c2.google.") && ".sw." !in n && "ffmpeg" !in n
+    }
+
     private fun probe(kind: Kind): String? {
-        // Hardware decoders only: a software AVS decoder would not keep up with a TV picture.
+        // Chip decoders only: a software AVS decoder would not keep up with a TV
+        // picture. ALL_CODECS, not REGULAR: some vendor firmware registers the
+        // AVS component only as an alias, which REGULAR_CODECS hides.
         val hardware = runCatching {
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-                .filter { !it.isEncoder }
+            MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
+                .filter { !it.isEncoder && isVendorDecoder(it.name) }
                 .map { it.name to it.supportedTypes.map { type -> type.lowercase() } }
-                .filter { (_, types) -> types.any { type -> decodersFor(type).any { it.hardwareAccelerated } } }
+                .filter { (_, types) -> types.any { isAvsMime(it) } }
         }.getOrDefault(emptyList())
+        if (hardware.isNotEmpty()) {
+            app.tiviate.data.EventLog.note(
+                "Player",
+                "${kind.label}: box AVS decoders " +
+                    hardware.joinToString { (name, types) -> "$name ${types.filter { isAvsMime(it) }}" },
+            )
+        }
         return chooseMime(kind, hardware)
+    }
+
+    /**
+     * Replace the factory's plain [MediaCodecVideoRenderer] in [out] with
+     * [TvAvsVideoRenderer], keeping its place (ahead of the software
+     * renderers). Extension renderers behind it are untouched.
+     */
+    fun installVideoRenderer(
+        out: MutableList<Renderer>,
+        context: Context,
+        mediaCodecSelector: MediaCodecSelector,
+        enableDecoderFallback: Boolean,
+        eventHandler: Handler,
+        eventListener: VideoRendererEventListener,
+        allowedVideoJoiningTimeMs: Long,
+    ) {
+        val index = out.indexOfFirst { it is MediaCodecVideoRenderer }
+        if (index < 0) return
+        out[index] = TvAvsVideoRenderer(
+            MediaCodecVideoRenderer.Builder(context)
+                .setMediaCodecSelector(mediaCodecSelector)
+                .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
+                .setEnableDecoderFallback(enableDecoderFallback)
+                .setEventHandler(eventHandler)
+                .setEventListener(eventListener)
+                .setMaxDroppedFramesToNotify(50),
+        )
     }
 
     /**
@@ -268,6 +324,43 @@ internal object TvAvs {
 
     fun hasSoftwareDecoder(mime: String?): Boolean =
         mime != null && decodersFor(mime).any { !it.hardwareAccelerated }
+}
+
+/**
+ * The MediaCodec video renderer, with AVS format support decided by the
+ * presence of the box's own AVS decoder instead of its declared capability
+ * table. Vendor firmware (E900V22C / S905L3A, Android 9) declares AVS
+ * capabilities that reject 1920x1080 at broadcast frame rates, so Media3
+ * marked the track FORMAT_EXCEEDS_CAPABILITIES and never opened the chip
+ * decoder that decodes AVS+ 1080i and AVS2 1080 fine: sound, black screen.
+ * When the selector offers a vendor AVS decoder the format is handled;
+ * tunneling is never claimed for AVS (the same firmware does not declare
+ * tunneled playback for it, and a tunnelled AVS picture stays black), so
+ * the 1080-line tunneling rule cannot take the picture away either.
+ * Non-AVS formats keep the stock judgement exactly.
+ */
+@OptIn(UnstableApi::class)
+internal class TvAvsVideoRenderer(builder: Builder) : MediaCodecVideoRenderer(builder) {
+
+    protected override fun supportsFormat(mediaCodecSelector: MediaCodecSelector, format: Format): Int {
+        val kind = TvAvs.kindForFormat(format.label, format.sampleMimeType)
+        val mime = format.sampleMimeType
+        if (kind != null && mime != null && !TvAvs.isSoftwareForced(kind)) {
+            val decoders = runCatching {
+                mediaCodecSelector.getDecoderInfos(mime, false, false)
+            }.getOrDefault(emptyList())
+            if (decoders.any { it.hardwareAccelerated || TvAvs.isVendorDecoder(it.name) }) {
+                return RendererCapabilities.create(
+                    C.FORMAT_HANDLED,
+                    RendererCapabilities.ADAPTIVE_NOT_SEAMLESS,
+                    RendererCapabilities.TUNNELING_NOT_SUPPORTED,
+                    RendererCapabilities.HARDWARE_ACCELERATION_SUPPORTED,
+                    RendererCapabilities.DECODER_SUPPORT_PRIMARY,
+                )
+            }
+        }
+        return super.supportsFormat(mediaCodecSelector, format)
+    }
 }
 
 /** What an AVS sequence header says about the picture. */

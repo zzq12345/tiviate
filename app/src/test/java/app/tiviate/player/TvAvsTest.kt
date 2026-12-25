@@ -205,6 +205,19 @@ class TvAvsTest {
     }
 
     @Test
+    fun vendorAvsDecoderIsChipDecoderOnAndroid9() {
+        // E900V22C (S905L3A, Android 9): the Amlogic AVS components are the
+        // chip decoders even when hardwareAccelerated misses them; Google /
+        // FFmpeg software components are not.
+        assertTrue(TvAvs.isVendorDecoder("OMX.amlogic.avs.decoder"))
+        assertTrue(TvAvs.isVendorDecoder("OMX.amlogic.avs2.decoder"))
+        assertTrue(TvAvs.isVendorDecoder("c2.amlogic.avs2.decoder.hw"))
+        assertEquals(false, TvAvs.isVendorDecoder("OMX.google.h264.decoder"))
+        assertEquals(false, TvAvs.isVendorDecoder("c2.android.avc.decoder"))
+        assertEquals(false, TvAvs.isVendorDecoder("OMX.ffmpeg.avs.decoder"))
+    }
+
+    @Test
     fun picturesPackedAndSplitAcrossPesAreReassembled() {
         val output = Output()
         val reader = AvsElementaryReader(TvAvs.Kind.AVS2, "video/avs2")
