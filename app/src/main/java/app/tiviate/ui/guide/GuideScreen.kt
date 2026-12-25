@@ -649,7 +649,9 @@ private fun GuideScreenBody() {
     LaunchedEffect(side) { if (side == SideNav.GRID) vm.rememberGroup() }
 
     // Overlay mode: the guide sits over the full-screen video instead of next to a preview window.
-    if (settings.guideOverlay) {
+    // TV This channel always keeps its preview window (the owner: 缺少视频窗口), overlay or not.
+    val thisChannelPreview = Tokens.IsTv && listView && side != SideNav.RAIL
+    if (settings.guideOverlay && !thisChannelPreview) {
         VideoSlot(settings.displayModeFor(current?.let { "${it.playlistId}:${it.stableKey}" }), settings.zoomPercent, Modifier.fillMaxSize())
     }
     var previewRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
@@ -679,7 +681,7 @@ private fun GuideScreenBody() {
     val tvLayout = Tokens.IsTv
     Row(
         Modifier.fillMaxSize().then(
-            if (settings.guideOverlay) Modifier.background(Tokens.Background.copy(alpha = 0.82f * (1f - app.tiviate.ui.theme.ThemeState.transparency / 100f)))
+            if (settings.guideOverlay && !thisChannelPreview) Modifier.background(Tokens.Background.copy(alpha = 0.82f * (1f - app.tiviate.ui.theme.ThemeState.transparency / 100f)))
             else Modifier.backgroundWithHole(Tokens.Background, { if (tvLayout && (!listView || side == SideNav.RAIL)) null else previewRect }, cornerRadius = 10.dp),
         ),
     ) {
@@ -947,7 +949,7 @@ private fun GuideScreenBody() {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 if (!Tokens.IsTv || app.tiviate.ui.theme.ThemeState.showClock) Clock(TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Medium))
             }
-            if (!settings.guideOverlay) Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).testTag("guide_preview"), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).testTag("guide_preview"), contentAlignment = Alignment.Center) {
                 val playback by graph.player.engine.state.collectAsStateWithLifecycle()
                 VideoSlot(DisplayMode.FIT, 100, Modifier.fillMaxSize(), onBounds = { previewRect = it })
                 when {
