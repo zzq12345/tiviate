@@ -45,8 +45,9 @@ object SyncScheduler {
     private const val PERIODIC = "tiviate-sync-periodic"
     private const val NOW = "tiviate-sync-now"
     const val STALE_MS = 12 * 3_600_000L
-    /** TV start update begins almost at once (background work, playback is not blocked). */
-    const val TV_START_DELAY_SEC = 5L
+    /** TV start update begins at once: M3U sources and the EPG load automatically on
+     *  every start, in the background, so playback is not blocked waiting for them. */
+    const val TV_START_DELAY_SEC = 0L
 
     /**
      * "Update when Tiviate starts": refresh unless it was updated within the last hour. A playlist

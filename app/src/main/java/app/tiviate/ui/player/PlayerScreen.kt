@@ -800,6 +800,7 @@ fun PlayerScreen() {
                     wrap = settings.wrapLists,
                     favorites = favorites,
                     nowNext = vm.nowNext,
+                    preloadedProgrammes = vm.channelProgrammes,
                     showNumbers = settings.showChannelNumbers,
                     numberFromOne = fromOne,
                     showProgramme = settings.listShowProgramme,

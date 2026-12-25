@@ -218,6 +218,7 @@ class TiviateActivity : ComponentActivity() {
         if (wasHidden) lifecycleScope.launch {
             // TV: coming back counts as a start — sources and EPG update again,
             // each under its own switch. Phone keeps its schedule.
+            graph.settings.turnOnNewDefaults()
             val s = graph.settings.settings.first()
             if (BuildConfig.FORM_FACTOR == "tv") {
                 if (s.sourceUpdateOnStart || s.epgUpdateOnStart) SyncScheduler.syncNow(this@TiviateActivity, atStart = true, delaySec = SyncScheduler.TV_START_DELAY_SEC, forceStart = true)

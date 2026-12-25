@@ -186,6 +186,15 @@ class ChannelRepository(
     suspend fun list(playlistId: Long, category: Category, includeHidden: Boolean = false): List<ChannelEntity> =
         db.channels().listRaw(ChannelQuery.select(playlistId, category, sortFor(category), includeHidden = includeHidden))
 
+    /**
+     * Every guide link in [category], in list order, each once. The TV lists preload the whole
+     * category's EPG from this when they open, so moving the remote never waits for a query.
+     * Only the link column is read: loading every channel row just to preload would stall the list.
+     */
+    suspend fun epgRefs(playlistId: Long, category: Category): List<String> =
+        db.channels().stringsRaw(ChannelQuery.select(playlistId, category, sortFor(category), columns = "c.epgRef"))
+            .filterNotNull().distinct()
+
     suspend fun first(playlistId: Long, category: Category): ChannelEntity? =
         orderedIds(playlistId, category).firstOrNull()?.let { db.channels().byId(it) }
 

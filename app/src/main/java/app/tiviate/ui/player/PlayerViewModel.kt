@@ -132,8 +132,14 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
     /** The picture height each source played at this session (Sources shows SD/HD/FHD, discussion #167). */
     val seenHeights = mutableStateMapOf<String, Int>()
 
-    /** Now/next per guide reference; filled lazily for the rows that are on screen. */
+    /**
+     * Now/next per guide reference. On TV the whole category is preloaded when the channel
+     * list opens ([preloadCategoryEpg]); the visible-rows request stays as a safety net.
+     */
     val nowNext = mutableStateMapOf<String, NowNext>()
+
+    /** TV: the timetable beside the list, preloaded for every channel of the open category. */
+    val channelProgrammes = mutableStateMapOf<String, List<app.tiviate.data.db.ProgrammeEntity>>()
 
     val favoriteKeys: StateFlow<Set<String>> = _playlist.filterNotNull()
         .flatMapLatest { repo.favoriteKeys(it.id) }
@@ -322,6 +328,8 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
     fun selectCategory(category: Category, save: Boolean = true) {
         _category.value = category
         if (save) rememberGroup()
+        // Browsing to another group with the list up: that group's EPG preloads whole too.
+        if (_overlay.value is Overlay.Panel) preloadCategoryEpg()
     }
 
     private var savedGroup: String? = null
@@ -355,18 +363,77 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
     /** The guide links recently on screen (newest last); only these are kept and refreshed. */
     private val recentRefs = LinkedHashSet<String>()
 
+    /** Guide links of the category the TV channel list has open: all preloaded, never evicted. */
+    private var preloadedRefs: Set<String> = emptySet()
+    private var preloadJob: Job? = null
+    private var preloadKey: Pair<Long, Category>? = null
+    private var preloadDoneAt = 0L
+
     fun loadNowNext(refs: Collection<String>) {
         for (r in refs) { recentRefs.remove(r); recentRefs.add(r) }
         if (recentRefs.size > RECENT_REFS) {
             val drop = recentRefs.size - RECENT_REFS
             val iter = recentRefs.iterator()
             repeat(drop) { iter.next(); iter.remove() }
-            nowNext.keys.retainAll(recentRefs)
-            nowNextApplied.keys.retainAll(recentRefs)
+            // The preloaded category stays whole: evicting it here put the remote back to
+            // waiting for a query on every channel it had not rested on yet.
+            val keep = recentRefs + preloadedRefs
+            nowNext.keys.retainAll(keep)
+            nowNextApplied.keys.retainAll(keep)
         }
         val now = System.currentTimeMillis()
         val missing = refs.filter { nowNext[it]?.isStaleAt(now) ?: true }
         if (missing.isNotEmpty()) reloadNowNext(missing)
+    }
+
+    /**
+     * TV: as soon as the channel list is up, load the EPG of every channel in the category —
+     * now/next for the rows and the timetable beside them — in large batches, instead of
+     * querying each channel as the remote lands on it. Batches are as big as the SQLite
+     * variable limit allows (900 links a query, see chunkedIn); they run one after another
+     * off the UI thread and fill the maps as they land, so the first rows show at once and
+     * the rest are already there when the remote reaches them. Switching category or closing
+     * the list cancels the remainder. [force] reloads after a guide refresh swapped the data.
+     */
+    private fun preloadCategoryEpg(force: Boolean = false) {
+        if (app.tiviate.BuildConfig.FORM_FACTOR != "tv") return
+        val pid = _playlist.value?.id ?: return
+        val category = _category.value
+        val key = pid to category
+        // Already loading this category, or loaded it moments ago (Left/Right between the
+        // list's levels reopens the panel): the EPG on screen is that load's, keep it.
+        if (!force && preloadKey == key &&
+            (preloadJob?.isActive == true || System.currentTimeMillis() - preloadDoneAt < PRELOAD_FRESH_MS)
+        ) return
+        preloadKey = key
+        preloadJob?.cancel()
+        preloadJob = viewModelScope.launch {
+            val refs = runCatching { repo.epgRefs(pid, category) }.getOrDefault(emptyList())
+            if (!isActive || _playlist.value?.id != pid || _category.value != category) return@launch
+            preloadedRefs = refs.toSet()
+            // The previous category's timetable goes; its now/next may stay for the banner.
+            channelProgrammes.keys.retainAll(preloadedRefs)
+            val now = System.currentTimeMillis()
+            val seq = ++nowNextSeq
+            for (chunk in refs.chunked(PRELOAD_BATCH)) {
+                // Closed or switched away mid-load: the next open starts its own preload.
+                if (_overlay.value !is Overlay.Panel || _playlist.value?.id != pid || _category.value != category) return@launch
+                val loaded = runCatching { repo.programmes(chunk, now, now + 24 * 3_600_000L) }.getOrDefault(emptyMap())
+                if (!isActive) return@launch
+                for (ref in chunk) {
+                    val list = loaded[ref].orEmpty()
+                    if (channelProgrammes[ref] != list) channelProgrammes[ref] = list
+                    if ((nowNextApplied[ref] ?: 0L) <= seq) {
+                        nowNextApplied[ref] = seq
+                        val current = list.firstOrNull { it.startMs <= now && it.stopMs > now }
+                        val next = list.firstOrNull { it.startMs >= (current?.stopMs ?: now) && it !== current }
+                        val fresh = NowNext(current, next)
+                        if (nowNext[ref] != fresh) nowNext[ref] = fresh
+                    }
+                }
+            }
+            preloadDoneAt = System.currentTimeMillis()
+        }
     }
 
     // Reloads race (stale check vs guide refresh): a slower older query must not
@@ -417,8 +484,10 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
                     pendingAll = false
                     pending.clear()
                     reloadNowNext(nowNext.keys.filter { ref ->
-                        ref in recentRefs && (all || ref.substringBefore(':').toLongOrNull() in ids)
+                        (ref in recentRefs || ref in preloadedRefs) && (all || ref.substringBefore(':').toLongOrNull() in ids)
                     })
+                    // The timetable cache holds the old guide too: reload it whole while the list is up.
+                    if (_overlay.value is Overlay.Panel) preloadCategoryEpg(force = true)
                 }
             }
         }
@@ -513,6 +582,8 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
         bannerJob?.cancel()
         canPeek = false
         _overlay.value = overlay
+        // The channel list is up: its whole category's EPG loads now, not channel by channel.
+        if (overlay is Overlay.Panel) preloadCategoryEpg()
     }
 
     fun close() {
@@ -559,6 +630,10 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
         /** Channels scrolled past long ago are dropped: refreshing thousands every half hour stalled zapping. */
         private const val RECENT_REFS = 200
         private const val NOW_NEXT_CHECK_MS = 30_000L
+        /** Guide links per preload query: the most one IN list may bind (999 variables, API <= 30). */
+        private const val PRELOAD_BATCH = 900
+        /** A category preloaded this recently is not preloaded again on a panel level change. */
+        private const val PRELOAD_FRESH_MS = 5 * 60_000L
 
         fun factory(graph: AppGraph): ViewModelProvider.Factory = viewModelFactory { initializer { PlayerViewModel(graph) } }
     }

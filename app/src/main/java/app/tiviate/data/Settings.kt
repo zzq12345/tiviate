@@ -692,18 +692,26 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
     suspend fun turnOnNewDefaults() {
         store.edit { p ->
             val version = p[DEFAULTS_VERSION] ?: 0
-            if (version >= 2) return@edit
+            if (version >= 3) return@edit
             if (version < 1) {
                 for (key in listOf(SEARCH_FAVORITES_FIRST, SHOW_CATCHUP, PLAIN_NAMES, LOOSE_GUIDE, SPORTS_BEST_QUALITY, HOME_WATCH_NEXT, FILM_SPEED, DOWNLOADS)) p[key] = true
             }
             // Owner (25 Dec): TV font size defaults to Medium and the channel counts beside the groups are off.
             // An earlier install saved Large/on with every other setting, so both are set once here; a size or
             // switch the viewer picks afterwards stays. The phone keeps its own defaults untouched.
-            if (BuildConfig.FORM_FACTOR == "tv") {
+            if (version < 2 && BuildConfig.FORM_FACTOR == "tv") {
                 p[FONT_SIZE] = FontSize.MEDIUM.name
                 p[GROUP_COUNTS] = false
             }
-            p[DEFAULTS_VERSION] = 2
+            // Owner (26 Dec): on TV the M3U programme sources and the EPG load
+            // automatically at every start. An earlier install may have saved either
+            // switch off (or inherited the old single switch's off), so both are set
+            // on once here; turning one off afterwards stays off. Phone untouched.
+            if (BuildConfig.FORM_FACTOR == "tv") {
+                p[SOURCE_UPDATE_ON_START] = true
+                p[EPG_UPDATE_ON_START] = true
+            }
+            p[DEFAULTS_VERSION] = 3
         }
     }
 

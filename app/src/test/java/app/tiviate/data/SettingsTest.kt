@@ -83,6 +83,31 @@ class SettingsTest {
         }
     }
 
+    /** Owner (26 Dec): TV loads the M3U sources and the EPG automatically at every start — also on earlier installs, once. */
+    @Test
+    fun tvSourcesAndEpgLoadOnStartAlsoForEarlierInstallsOnce() = runBlocking {
+        val tv = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val fresh = SettingsStore.forFile(File(context.filesDir, "settings-start-${System.nanoTime()}.preferences_pb"))
+        assertTrue(fresh.settings.first().sourceUpdateOnStart)
+        assertTrue(fresh.settings.first().epgUpdateOnStart)
+
+        val earlier = SettingsStore.forFile(File(context.filesDir, "settings-start-old-${System.nanoTime()}.preferences_pb"))
+        earlier.importRaw(mapOf("source_update_on_start" to false, "epg_update_on_start" to false, "defaults_version" to 2))
+        earlier.turnOnNewDefaults()
+        if (tv) {
+            assertTrue(earlier.settings.first().sourceUpdateOnStart)
+            assertTrue(earlier.settings.first().epgUpdateOnStart)
+            earlier.update { it.copy(sourceUpdateOnStart = false, epgUpdateOnStart = false) } // the viewer turns them off again
+            earlier.turnOnNewDefaults()
+            assertFalse("not turned on twice", earlier.settings.first().sourceUpdateOnStart)
+            assertFalse("not turned on twice", earlier.settings.first().epgUpdateOnStart)
+        } else {
+            assertFalse("the phone is untouched", earlier.settings.first().sourceUpdateOnStart)
+            assertFalse("the phone is untouched", earlier.settings.first().epgUpdateOnStart)
+        }
+    }
+
     /**
      * Reddit (Cool_Preference4053, 7 Dec 2026): Settings drew its switches from the defaults first and the saved values a
      * moment later. The store remembers what it read last, for a screen's first frame.

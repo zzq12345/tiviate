@@ -417,7 +417,7 @@ class EpgSyncer(
 
     /**
      * One download per link across every source in a refresh, however many sources list it.
-     * The first source to ask downloads it (under the shared three slots); the others wait for
+     * The first source to ask downloads it (under the shared download slots); the others wait for
      * that file and parse it for their own source. A file is deleted when the last source
      * listing it has been parsed, so a source still queued keeps its guide.
      */
@@ -524,7 +524,7 @@ class EpgSyncer(
 
     /**
      * Downloads every link of one source to a temp file. Link downloads across all sources share the
-     * [downloads] slots (three at a time); a link that fails doesn't stop the source's other links,
+     * [downloads] slots (six at a time); a link that fails doesn't stop the source's other links,
      * and one source failing never cancels the others.
      */
     private suspend fun downloadSource(
@@ -572,7 +572,7 @@ class EpgSyncer(
                                             val size = response.body.contentLength()
                                             response.body.byteStream().use { input ->
                                                 FileOutputStream(file).use { out ->
-                                                    val buffer = ByteArray(64 * 1024)
+                                                    val buffer = ByteArray(256 * 1024)
                                                     var read = 0L
                                                     while (true) {
                                                         val n = input.read(buffer)
@@ -768,10 +768,11 @@ class EpgSyncer(
             private set
 
         // Parsing and writing overlap: the parser fills the next batch while one
-        // background thread inserts the previous. The queue holds one batch, so
-        // memory stays bounded (filling + queued + writing = three batches) and a
-        // slow disk back-pressures the parser instead of piling rows up.
-        private val writeQueue = ArrayBlockingQueue<List<ProgrammeEntity>>(1)
+        // background thread inserts the previous. The queue holds two batches, so a
+        // slow insert rarely stalls the parser, yet memory stays bounded (filling +
+        // two queued + writing = four batches) and a slow disk still back-pressures
+        // the parser instead of piling rows up without limit.
+        private val writeQueue = ArrayBlockingQueue<List<ProgrammeEntity>>(2)
         private val writeFailure = AtomicReference<Throwable?>()
         @Volatile private var writeThread: Thread? = null
         private var writesFinished = false
@@ -982,17 +983,17 @@ class EpgSyncer(
         // shortcut: two days ahead, as Kodi's add-on asks a day at a time (more can run a portal out of memory); more if asked.
         private const val PORTAL_GUIDE_HOURS = 48
         /** Guide links downloaded at once, across all sources; parsing/writing stays serial. */
-        private const val DOWNLOAD_THREADS = 3
+        private const val DOWNLOAD_THREADS = 6
         /**
          * Programmes per insert transaction. Room binds rows one by one, so this
          * is not the 999-variable SQLite limit (that binds a whole IN list): 1,000
-         * was needlessly small. 4,000 keeps a transaction short on a low-end box
-         * while cutting transaction and statement overhead fourfold; with the
-         * write pipeline at most three batches are in memory at once.
+         * (and then 4,000) was needlessly small. 16,000 cuts transaction, statement
+         * and WAL-checkpoint overhead to a sixteenth of the old 1,000-row batches;
+         * with the write pipeline at most four batches are in memory at once.
          */
-        private const val BATCH = 4000
+        private const val BATCH = 16000
         /** Guide channels per insert (same reasoning; a guide can name tens of thousands). */
-        private const val CHANNEL_BATCH = 2000
+        private const val CHANNEL_BATCH = 8000
         /** Settings progress updates: twice a second is plenty to read. */
         private const val PROGRESS_INTERVAL_MS = 500L
         /** The guide's error while the device's clock isn't set (Settings shows it translated). */

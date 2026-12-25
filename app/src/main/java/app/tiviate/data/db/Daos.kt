@@ -176,6 +176,9 @@ interface ChannelDao {
 
     @RawQuery suspend fun idsRaw(query: SupportSQLiteQuery): List<Long>
 
+    /** One text column of a raw query (the guide links of a whole list, for EPG preload). */
+    @RawQuery suspend fun stringsRaw(query: SupportSQLiteQuery): List<String?>
+
     // One transaction: a long list is read in several cursor windows, and a guide update rewriting channel links in
     // between made the windows disagree ("Row too big to fit into CursorWindow", crash report on 9,365 channels).
     @Transaction @RawQuery suspend fun listRaw(query: SupportSQLiteQuery): List<ChannelEntity>
@@ -546,8 +549,8 @@ interface EpgDao {
     @Transaction
     suspend fun replaceChannels(sourceId: Long, rows: List<EpgChannelEntity>) {
         deleteChannels(sourceId)
-        // Room binds rows one by one (no IN list), so 2,000 is well inside SQLite limits.
-        rows.chunked(2000).forEach { insertChannels(it) }
+        // Room binds rows one by one (no IN list), so 8,000 is well inside SQLite limits.
+        rows.chunked(8000).forEach { insertChannels(it) }
     }
 
     @Query(

@@ -296,6 +296,11 @@ private fun GuideScreenBody() {
     LaunchedEffect(visibleRefs, viewStartKey, state.windowMs) {
         vm.ensureProgrammes(visibleRefs, viewStartKey, viewStartKey + state.windowMs)
     }
+    // TV: the whole category's EPG preloads as soon as the guide is up (and on a group
+    // change), so no row waits for its programmes when the remote reaches it.
+    LaunchedEffect(ready, playlist?.id, category, state.windowMs) {
+        if (ready) vm.preloadAllProgrammes(viewStartKey, viewStartKey + state.windowMs)
+    }
 
     // When the focused row's programmes arrive after the focus was set, snap onto the real programme.
     val focusedRowProgrammes = channelAt(state.row)?.epgRef?.let { vm.programmes[it] }

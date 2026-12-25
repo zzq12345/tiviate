@@ -158,39 +158,71 @@ class GuideViewModel(private val graph: AppGraph) : ViewModel() {
         }
     }
 
+    /** Guide links of the open category, preloaded whole; the scroll eviction never drops them. */
+    private var preloadedRefs: Set<String> = emptySet()
+    private var preloadJob: Job? = null
+
+    /**
+     * TV: as soon as the guide opens (or the group changes), load every channel's programmes
+     * for the shown window in the largest batches one query may bind (900 links), instead of
+     * loading each row as the remote reaches it. Batches land one after another, so the rows
+     * on screen fill first and the rest are ready before the remote gets there.
+     */
+    fun preloadAllProgrammes(fromMs: Long, toMs: Long) {
+        if (app.tiviate.BuildConfig.FORM_FACTOR != "tv") return
+        val pid = _playlist.value?.id ?: return
+        val category = _category.value
+        preloadJob?.cancel()
+        preloadJob = viewModelScope.launch {
+            val refs = runCatching { repo.epgRefs(pid, category) }.getOrDefault(emptyList())
+            if (!isActive || _playlist.value?.id != pid || _category.value != category) return@launch
+            preloadedRefs = refs.toSet()
+            // The previous group's rows go, so memory holds one category, not every visited one.
+            loadedFrom.keys.retainAll(preloadedRefs); loadedTo.keys.retainAll(preloadedRefs)
+            programmes.keys.retainAll(preloadedRefs); appliedSeq.keys.retainAll(preloadedRefs)
+            for (chunk in refs.chunked(PRELOAD_BATCH)) {
+                if (_playlist.value?.id != pid || _category.value != category) return@launch
+                fetchProgrammes(chunk, fromMs, toMs)
+            }
+        }
+    }
+
     /** Loads programmes for [refs] so that [fromMs, toMs] is covered, with a margin for scrolling. */
     fun ensureProgrammes(refs: Collection<String>, fromMs: Long, toMs: Long) {
         if (loadedFrom.size > 300) {
-            // Long scrolls kept every channel's programmes in memory; keep the rows on screen.
-            val keep = refs.toSet()
+            // Long scrolls kept every channel's programmes in memory; keep the rows on
+            // screen and the preloaded category (dropping it undid the whole preload).
+            val keep = refs.toSet() + preloadedRefs
             loadedFrom.keys.retainAll(keep); loadedTo.keys.retainAll(keep); programmes.keys.retainAll(keep); appliedSeq.keys.retainAll(keep)
         }
+        viewModelScope.launch { fetchProgrammes(refs, fromMs, toMs) }
+    }
+
+    private suspend fun fetchProgrammes(refs: Collection<String>, fromMs: Long, toMs: Long) {
         val need = refs.filter { ref -> (loadedFrom[ref] ?: Long.MAX_VALUE) > fromMs || (loadedTo[ref] ?: Long.MIN_VALUE) < toMs }
         if (need.isEmpty()) return
         val from = fromMs - 2 * HOUR
         val to = toMs + 4 * HOUR
         need.forEach { loadedFrom[it] = from; loadedTo[it] = to }
         val seq = ++loadSeq
-        viewModelScope.launch {
-            val loaded = try {
-                repo.programmes(need, from, to)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // The markers above were set before the query: clear them (where still
-                // ours) so the next ask retries instead of showing no guide for ever.
-                for (ref in need) {
-                    if (loadedFrom[ref] == from && loadedTo[ref] == to) { loadedFrom.remove(ref); loadedTo.remove(ref) }
-                }
-                return@launch
-            }
+        val loaded = try {
+            repo.programmes(need.toList(), from, to)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The markers above were set before the query: clear them (where still
+            // ours) so the next ask retries instead of showing no guide for ever.
             for (ref in need) {
-                // Evicted, or a newer load (window or guide swap) already landed: keep that.
-                if (loadedFrom[ref] != from || loadedTo[ref] != to) continue
-                if ((appliedSeq[ref] ?: 0L) > seq) continue
-                appliedSeq[ref] = seq
-                programmes[ref] = loaded[ref].orEmpty()
+                if (loadedFrom[ref] == from && loadedTo[ref] == to) { loadedFrom.remove(ref); loadedTo.remove(ref) }
             }
+            return
+        }
+        for (ref in need) {
+            // Evicted, or a newer load (window or guide swap) already landed: keep that.
+            if (loadedFrom[ref] != from || loadedTo[ref] != to) continue
+            if ((appliedSeq[ref] ?: 0L) > seq) continue
+            appliedSeq[ref] = seq
+            programmes[ref] = loaded[ref].orEmpty()
         }
     }
 
@@ -255,6 +287,8 @@ class GuideViewModel(private val graph: AppGraph) : ViewModel() {
 
     companion object {
         private const val HOUR = 3_600_000L
+        /** Guide links per preload query: the most one IN list may bind (999 variables, API <= 30). */
+        private const val PRELOAD_BATCH = 900
         fun factory(graph: AppGraph): ViewModelProvider.Factory = viewModelFactory { initializer { GuideViewModel(graph) } }
     }
 }

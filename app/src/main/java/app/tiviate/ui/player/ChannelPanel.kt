@@ -231,6 +231,8 @@ fun ChannelPanel(
     railEntries: List<RailEntry>,
     favorites: Set<String>,
     nowNext: Map<String, NowNext>,
+    /** TV: every channel's timetable, preloaded whole when the list opened (see PlayerViewModel). */
+    preloadedProgrammes: Map<String, List<app.tiviate.data.db.ProgrammeEntity>> = emptyMap(),
     showNumbers: Boolean,
     /** Number the rows 1, 2, 3… instead of the channels' own numbers ("Number favorites", in Favorites). */
     numberFromOne: Boolean = false,
@@ -283,10 +285,9 @@ fun ChannelPanel(
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (initialIndex - 3).coerceAtLeast(0))
     val rowFocus = remember { FocusRequester() }
     var focused by remember { mutableStateOf<ChannelEntity?>(current) }
-    // TV remote smoothness (N1): the programmes column and details beside the list follow the
-    // channel the focus rests on (~160 ms), not every channel passed over — recomposing the
-    // timetable per Up/Down step made the list stutter. Right into the programmes (below)
-    // settles it at once, so it always opens the focused channel's programmes.
+    // The programmes column and details beside the list follow the focused channel at once:
+    // the whole category's EPG is preloaded when the list opens, so following the remote is
+    // a cache read, not a query to wait for.
     var settled by remember { mutableStateOf<ChannelEntity?>(current) }
     // Each row's focus handle, to give the focus back to the row the channel menu was opened on.
     val rowHandles = remember(category) { HashMap<Long, FocusRequester>() }
@@ -333,11 +334,7 @@ fun ChannelPanel(
         }
     }
     LaunchedEffect(tvAccordion) {
-        snapshotFlow { focused }.collectLatest { f ->
-            if (!tvAccordion) { settled = f; return@collectLatest }
-            delay(100)
-            settled = f
-        }
+        snapshotFlow { focused }.collectLatest { f -> settled = f }
     }
     fun pageRows() = (listState.layoutInfo.visibleItemsInfo.size - 1).coerceAtLeast(1)
 
@@ -372,8 +369,10 @@ fun ChannelPanel(
     androidx.compose.runtime.DisposableEffect(hold) { onDispose { hold.stop() } }
 
     LaunchedEffect(listState, channels) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.map { it.index } }
-            .debounce(120)
+        // TV: no debounce — the visible rows ask at once (a priority lane ahead of the
+        // whole-category preload); the phone keeps its settle delay.
+        val visible = snapshotFlow { listState.layoutInfo.visibleItemsInfo.map { it.index } }
+        (if (tvAccordion) visible else visible.debounce(120))
             // The list may have shrunk (category switch) since these indices were measured.
             .collect { indices -> requestNowNext(indices.filter { it < channels.itemCount }.mapNotNull { i -> channels.peek(i)?.epgRef }) }
     }
@@ -723,6 +722,7 @@ fun ChannelPanel(
                         // one described in detail under the preview on the right.
                         ProgrammeColumn(
                             ch, now, programmeFocus, false, { playable(ch, it) }, { onProgramme(ch, it) },
+                            cached = ch.epgRef?.let(preloadedProgrammes::get),
                             onLeft = { focusChannelRow() },
                             onAbout = { about = it },
                             onRight = { openMenu("programmes") },
@@ -922,19 +922,26 @@ private fun ProgrammeColumn(
     active: Boolean = true,
     /** TV: attached to the programme row that last had the focus (menu return). */
     returnFocus: FocusRequester? = null,
+    /** TV: this channel's timetable from the whole-category preload; shown at once, no query wait. */
+    cached: List<app.tiviate.data.db.ProgrammeEntity>? = null,
     modifier: Modifier = Modifier,
 ) {
     val graph = app.tiviate.ui.LocalGraph.current
     val archive = app.tiviate.core.catchup.Catchup.supported(channel.catchupType, channel.catchupSource)
-    // Emptied only for another channel: the reload every 5 minutes keeps the rows (and the focus on one of them).
-    var list by remember(channel.epgRef) { mutableStateOf(emptyList<app.tiviate.data.db.ProgrammeEntity>()) }
-    LaunchedEffect(channel.epgRef, now / 300_000) {
+    // The preloaded timetable shows at once. A query still runs only where the preload
+    // cannot serve: an archive channel (its aired programmes are not preloaded) or a
+    // channel the preload has not reached yet. Its result replaces the cache in place;
+    // a failed query keeps what is shown instead of blanking the column.
+    var queried by remember(channel.epgRef) { mutableStateOf(emptyList<app.tiviate.data.db.ProgrammeEntity>()) }
+    LaunchedEffect(channel.epgRef, now / 300_000, cached == null) {
         val ref = channel.epgRef ?: return@LaunchedEffect
-        delay(250) // held Up/Down in the channels: only the row the focus rests on asks the guide
+        if (cached != null && !archive) return@LaunchedEffect
+        if (!Tokens.IsTv) delay(250) // phone: held Up/Down, only the rested row asks the guide
         val back = if (archive) (channel.catchupDays?.takeIf { it > 0 } ?: app.tiviate.core.catchup.Catchup.DEFAULT_DAYS).coerceAtMost(7) * 86_400_000L else 0L
-        list = runCatching { graph.db.epg().programmesFor(listOf(ref), now - back, now + 24 * 3_600_000L) }
-            .getOrDefault(emptyList()) // the empty row (OK/Left back) instead of a crash
+        queried = runCatching { graph.db.epg().programmesFor(listOf(ref), now - back, now + 24 * 3_600_000L) }
+            .getOrDefault(queried)
     }
+    val list = queried.ifEmpty { cached.orEmpty() }
     // GitHub #153: while an archived programme of this channel plays, the list starts on it, not on what's live.
     val playing by graph.player.current.collectAsState()
     val catchup by graph.player.catchup.collectAsState()
@@ -1265,7 +1272,7 @@ private fun DetailsCard(channel: ChannelEntity, info: NowNext?, now: Long, showD
                 // while the new query waits, and it must not show under this channel.
                 val loadedLater by androidx.compose.runtime.produceState<Pair<String?, List<app.tiviate.data.db.ProgrammeEntity>>>(null to emptyList(), channel.epgRef, now / 300_000) {
                     val ref = channel.epgRef ?: return@produceState
-                    delay(250) // held Up/Down: only the row the focus rests on asks the guide
+                    if (!Tokens.IsTv) delay(250) // phone: held Up/Down, only the rested row asks the guide
                     value = ref to runCatching { graph.db.epg().programmesFor(listOf(ref), now, now + 12 * 3_600_000L) }
                         .getOrDefault(emptyList()).filter { it.startMs > now }.drop(1).take(5)
                 }

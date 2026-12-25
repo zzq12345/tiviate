@@ -136,6 +136,15 @@ class ChannelRepositoryTest {
         assertEquals("A", repo.neighbor(pid, Category.Group("News"), b, forward = true)?.name)
     }
 
+    /** TV preload: every guide link of the category, in list order, each once. */
+    @Test
+    fun epgRefsListsTheWholeCategoryOnce() = runBlocking {
+        val pid = seed()
+        assertEquals(listOf("1:A", "1:B", "1:C", "1:D"), repo.epgRefs(pid, Category.All))
+        assertEquals(listOf("1:A", "1:C", "1:D"), repo.epgRefs(pid, Category.Group("News")))
+        assertEquals(listOf("1:B"), repo.epgRefs(pid, Category.Group("Sports")))
+    }
+
     @Test
     fun nowNextReturnsTwoPerChannel() = runBlocking {
         val pid = seed()

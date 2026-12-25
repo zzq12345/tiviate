@@ -101,6 +101,9 @@ fun AppRoot() {
             nav.replaceAll(Screen.Welcome)
             return@LaunchedEffect
         }
+        // One-time defaults (TV: M3U + EPG auto-load on start) land before the switches
+        // below are read, or the first start after updating could still see them off.
+        graph.settings.turnOnNewDefaults()
         val settings = graph.settings.settings.first()
         val active = playlists.firstOrNull { it.id == settings.activePlaylistId } ?: playlists.first()
         if (settings.activePlaylistId != active.id) graph.settings.update { it.copy(activePlaylistId = active.id) }
@@ -116,7 +119,7 @@ fun AppRoot() {
         if (Tokens.IsTv) {
             // TV: programme sources and the EPG each update automatically on every
             // start under their own switch (Playlists / EPG settings, on by default),
-            // in the background after a few seconds so the first channel is never held up.
+            // in the background at once so the first channel is never held up.
             if (settings.sourceUpdateOnStart || settings.epgUpdateOnStart) SyncScheduler.syncNow(
                 context, atStart = true,
                 delaySec = if (playlists.any { it.lastSyncAt == null }) 0 else SyncScheduler.TV_START_DELAY_SEC,
