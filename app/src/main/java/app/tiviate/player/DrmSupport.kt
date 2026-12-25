@@ -9,6 +9,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.DrmSessionEventListener
+import androidx.media3.exoplayer.drm.ExoMediaDrm
 import androidx.media3.exoplayer.drm.DrmSessionManager
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
@@ -49,7 +50,17 @@ object DrmSupport {
     fun unrecordable(channel: ChannelEntity): Boolean =
         channel.drmScheme != null || mime(channel.manifestType) == MimeTypes.APPLICATION_MPD || StreamType.mimeFromUrl(channel.streamUrl) == MimeTypes.APPLICATION_MPD
 
-    fun sessionManager(spec: DrmSpec, http: DataSource.Factory): DrmSessionManager {
+    /**
+     * [stage] is the DRM retry stage (see drmRetryStage): 0/1 as before (multi-session, the
+     * device's own security level; stage 1 is the fresh-player retry); 2 one session only,
+     * for old DRM that refuses the extra per-track sessions with a CryptoException; 3 one
+     * session with Widevine forced to security level L3, for firmware whose L1 path is
+     * broken (Phicomm N1, Android 7:
+     * ERROR_CODE_DRM_SYSTEM_ERROR on MPDs other players play by asking for L3). The level
+     * is set on the fresh MediaDrm before any session opens, and read back into the log so
+     * a report shows what the box actually granted.
+     */
+    fun sessionManager(spec: DrmSpec, http: DataSource.Factory, stage: Int = 0): DrmSessionManager {
         val uuid = when (spec.scheme) {
             Drm.WIDEVINE -> C.WIDEVINE_UUID
             Drm.PLAYREADY -> C.PLAYREADY_UUID
@@ -67,9 +78,19 @@ object DrmSupport {
             // The playlist's licence server wins over one a manifest may name.
             HttpMediaDrmCallback(spec.license.url, true, http).apply { spec.license.headers.forEach { (k, v) -> setKeyRequestProperty(k, v) } }
         }
+        val forceL3 = stage >= 3 && spec.scheme == Drm.WIDEVINE
+        val provider = if (!forceL3) FrameworkMediaDrm.DEFAULT_PROVIDER else ExoMediaDrm.Provider { id ->
+            FrameworkMediaDrm.newInstance(id).apply {
+                runCatching { setPropertyString("securityLevel", "L3") }
+                val level = runCatching { getPropertyString("securityLevel") }.getOrNull()
+                runCatching {
+                    app.tiviate.data.EventLog.note("Player", "Widevine security level forced to L3 (box reports ${level ?: "?"})")
+                }
+            }
+        }
         val manager = DefaultDrmSessionManager.Builder()
-            .setUuidAndExoMediaDrmProvider(uuid, FrameworkMediaDrm.DEFAULT_PROVIDER)
-            .setMultiSession(true)
+            .setUuidAndExoMediaDrmProvider(uuid, provider)
+            .setMultiSession(stage <= 1)
             .build(callback)
         // Many ClearKey streams only say "ClearKey" in their manifest, without the key IDs the session
         // needs to start: name the playlist's key IDs for it. A SAMPLE-AES playlist names no key ID, so

@@ -59,6 +59,23 @@ class PlaybackIssueTest {
     fun everyIssueHasFriendlyCopy() {
         PlaybackIssue.entries.forEach { assertTrue(it.title.isNotBlank() && it.body.isNotBlank()) }
     }
+
+    @Test
+    fun drmSystemErrorRetriesThroughTheStagesThenStops() {
+        // Phicomm N1 (Android 7) MPD: ERROR_CODE_DRM_SYSTEM_ERROR / CryptoException.
+        // Fresh player, then one session, then one session at Widevine L3, then the card.
+        val code = PlaybackException.ERROR_CODE_DRM_SYSTEM_ERROR
+        assertEquals(1, drmRetryStage(code, spent = 0))
+        assertEquals(2, drmRetryStage(code, spent = 1))
+        assertEquals(3, drmRetryStage(code, spent = 2))
+        assertNull(drmRetryStage(code, spent = 3))
+        assertEquals(1, drmRetryStage(PlaybackException.ERROR_CODE_DRM_DEVICE_REVOKED, spent = 0))
+        assertEquals(1, drmRetryStage(PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED, spent = 0))
+        // Keys that do not match the content are not fixed by another session or level.
+        assertNull(drmRetryStage(PlaybackException.ERROR_CODE_DRM_CONTENT_ERROR, spent = 0))
+        assertNull(drmRetryStage(PlaybackException.ERROR_CODE_DRM_LICENSE_EXPIRED, spent = 0))
+        assertNull(drmRetryStage(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, spent = 0))
+    }
 }
 
 /** Report #240: a decoder that stops showing frames while the sound (the clock) carries on. */

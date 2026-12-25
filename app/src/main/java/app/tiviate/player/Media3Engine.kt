@@ -78,6 +78,8 @@ class Media3Engine(
         val triedPlainDash: Boolean = false,
         /** Fresh-player retries spent on a decoder that failed to initialise (Now News: picture, then init failed). */
         val decoderInitRetries: Int = 0,
+        /** DRM retry stage spent (see drmRetryStage): 1 fresh player, 2 single session, 3 single session at Widevine L3. */
+        val drmRetries: Int = 0,
         /** The channel's own link from the playlist (url may be the other format, after a fallback). */
         val originalUrl: String = url,
         /** The stream has played at least once: later errors reconnect to the same link, no format guessing. */
@@ -1081,6 +1083,9 @@ class Media3Engine(
         request = Request(
             workingUrl[channelKey]?.takeIf { StreamFallback.otherFormat(it) == url } ?: url, headers, userAgent, channelKey,
             originalUrl = url, startAtMs = startAtMs, drm = drm, manifestMime = manifestMime, alternatives = alternatives, subtitle = subtitle,
+            // A channel that only played at a DRM retry stage goes straight there next tune
+            // instead of failing through the earlier stages again (this run of the app).
+            drmRetries = if (drm == null) 0 else drmStages[channelKey] ?: 0,
         )
         reconnector.reset()
         reconnector.quick = quick
@@ -1216,7 +1221,7 @@ class Media3Engine(
             tv = true,
         )
         val factory = DefaultMediaSourceFactory(if (live) androidx.media3.datasource.DataSource.Factory { LengthUnknown(dataSource.createDataSource()) } else dataSource, extractors)
-        r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network); factory.setDrmSessionManagerProvider { manager } }
+        r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network, r.drmRetries); factory.setDrmSessionManagerProvider { manager } }
         // A kind of link this build has no player part for (rtsp://, Smooth Streaming): the error card, not a crash (report #132).
         val isHls = item.localConfiguration?.mimeType == androidx.media3.common.MimeTypes.APPLICATION_M3U8
         val isDash = item.localConfiguration?.mimeType == androidx.media3.common.MimeTypes.APPLICATION_MPD
@@ -1238,7 +1243,7 @@ class Media3Engine(
                     androidx.media3.exoplayer.dash.DefaultDashChunkSource.Factory(androidx.media3.exoplayer.source.chunk.BundledChunkExtractor.Factory(), dashDataSource, 5),
                     dashDataSource,
                 ).setManifestParser(TvDashManifestParser())
-                    .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network); setDrmSessionManagerProvider { manager } } }
+                    .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network, r.drmRetries); setDrmSessionManagerProvider { manager } } }
                     .createMediaSource(item)
             } else if (allAudioPath) {
                 androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory({ HlsAsTsDataSource(dataSource.createDataSource()) }, extractors)
@@ -1248,7 +1253,7 @@ class Media3Engine(
                 // DRM (e.g. SAMPLE-AES) keeps its session manager on this factory too.
                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource).setAllowChunklessPreparation(false)
                     .setExtractorFactory(SubtitleClockHlsExtractorFactory(ignorePlaylistCodecs = true, tvAvs = true, guardSubtitles = syncSubtitleClock))
-                    .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network); setDrmSessionManagerProvider { manager } } }
+                    .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network, r.drmRetries); setDrmSessionManagerProvider { manager } } }
                     .createMediaSource(item)
             } else if (isHls && (r.drm == null || r.subtitle == null)) {
                 // HLS segments get the subtitle clock guard (see SubtitleClock.kt) and AVS
@@ -1257,7 +1262,7 @@ class Media3Engine(
                 // instead of losing the extractor factory on the default path.
                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource)
                     .setExtractorFactory(SubtitleClockHlsExtractorFactory(tvAvs = true, guardSubtitles = syncSubtitleClock))
-                    .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network); setDrmSessionManagerProvider { manager } } }
+                    .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network, r.drmRetries); setDrmSessionManagerProvider { manager } } }
                     .createMediaSource(item)
             } else factory.createMediaSource(item)
         } catch (e: IllegalStateException) {
@@ -1323,6 +1328,9 @@ class Media3Engine(
      * software decoder until Tiviate restarted, and a TV then played them all slowly and with greyish colours.
      */
     private val softwareVideoChannels = mutableSetOf<String>()
+
+    /** The DRM retry stage each protected channel needed (see drmRetryStage), this run of the app. */
+    private val drmStages = HashMap<String, Int>()
     private val frozenPicture = FrozenPictureWatch()
 
     /** The video decoder gave its pictures out of order (1080i50 fields): next decoder, or tunneling. */
@@ -1666,6 +1674,27 @@ class Media3Engine(
             return
         }
         when {
+            // DRM refused by the box itself (Phicomm N1, Android 7, Now/Catchplay MPD:
+            // ERROR_CODE_DRM_SYSTEM_ERROR / CryptoException "Unknown Error", and the
+            // DRM_REFUSED card with no retry at all). Stage 1: fresh player (the old
+            // player's sessions close first). Stage 2: a single DRM session instead of one
+            // per track. Stage 3: the same at Widevine security level L3, as the players
+            // that play these MPDs on the box ask. Only then the card.
+            r.drm != null && drmRetryStage(error.errorCode, r.drmRetries) != null -> {
+                val stage = drmRetryStage(error.errorCode, r.drmRetries)!!
+                request = r.copy(drmRetries = stage)
+                drmStages[r.channelKey] = stage
+                app.tiviate.data.EventLog.note(
+                    "Player",
+                    "DRM failed (${error.errorCodeName}): fresh player" + when (stage) {
+                        1 -> " (closing the old DRM sessions first)"
+                        2 -> ", one DRM session only"
+                        else -> ", one DRM session at Widevine security level L3"
+                    },
+                )
+                rebuildAndResume()
+                return
+            }
             // TV: an https link to a plain-HTTP port (live FLV dispatchers do this) fails the TLS
             // handshake before any stream arrives; the same link over http plays. Once only: the
             // retried link is http, so this cannot loop.
@@ -1862,9 +1891,11 @@ class Media3Engine(
             r.copy(
                 url = workingUrl[r.channelKey] ?: r.originalUrl, forcedMime = null,
                 triedOtherFormat = false, triedFlv = false, triedPlainAgent = false, triedPlainDash = false, played = false,
-                decoderInitRetries = 0,
+                decoderInitRetries = 0, drmRetries = 0,
             )
         }
+        // "Try again" also gives the box's own DRM security level another chance.
+        request?.channelKey?.let { drmStages.remove(it) }
         failedAudioSignatures.clear()
         audioGuardSignature = null
         // Sound disabled after a decoder failure comes back too, as on a fresh play.

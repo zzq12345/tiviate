@@ -85,6 +85,28 @@ enum class PlaybackIssue(val title: String, val body: String, val retry: RetryPo
 }
 
 /**
+ * The next DRM retry stage after a DRM failure, or null when the stages are spent (the
+ * DRM_REFUSED card then shows). Stage 1: a fresh player, so the preview's or previous
+ * channel's sessions are closed before new ones open. Stage 2: a single DRM session — a
+ * multi-session manager opens a session per track (Now News: video plus four sound
+ * tracks), and an old box's DRM (Phicomm N1, Android 7) answers the extra sessions with
+ * ERROR_CODE_DRM_SYSTEM_ERROR / CryptoException "Unknown Error". Stage 3: the same,
+ * with Widevine forced to security level L3 — the box's L1 (secure decoder / TEE) path
+ * is the broken one on such firmware, while other players, which ask for L3, play the
+ * same MPD. Content and licence-expiry errors are not retried: a new session at another
+ * level cannot fix keys that do not match the content.
+ */
+internal fun drmRetryStage(errorCode: Int, spent: Int): Int? {
+    val retryable = errorCode == PlaybackException.ERROR_CODE_DRM_SYSTEM_ERROR ||
+        errorCode == PlaybackException.ERROR_CODE_DRM_UNSPECIFIED ||
+        errorCode == PlaybackException.ERROR_CODE_DRM_DEVICE_REVOKED ||
+        errorCode == PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED ||
+        errorCode == PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED
+    if (!retryable || spent >= 3) return null
+    return spent + 1
+}
+
+/**
  * Detects streams that are stuck: buffering for longer than [bufferingLimitMs], or "playing" while the
  * position hasn't moved for [frozenLimitMs] (a frozen picture). Fed once per second by the engine.
  */
