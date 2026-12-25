@@ -295,16 +295,29 @@ class Media3Engine(
                     Thread { runCatching { app.tiviate.data.stalker.StalkerLinks.stillHere(playing) } }.start()
                 }
                 // Tunnelled video shows frames the app can't check for a frozen picture; a software decoder in use has nothing to fall back to.
+                // Tunneling forced for this channel (stutter recovery) is still checked: the rendered count advances
+                // tunnelled (see tunnelledRate), and a picture frozen even tunnelled must fall through to the next route.
                 val video = p.videoFormat
-                if (video != null && !softwareVideo && !settings.preferSoftwareVideo && !settings.useTunneling) {
+                if (video != null && !softwareVideo && !settings.preferSoftwareVideo && (!settings.useTunneling || tunnelingForced)) {
                     val shown = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount.toLong() }
                     if (shown != null && frozenPicture.onSample(SystemClock.elapsedRealtime(), p.isPlaying, shown, p.currentPosition)) {
                         // AVS: the box decoder opened but shows nothing (black/frozen
                         // while the sound plays) -- route to FFmpeg software instead
                         // of staying black. Hardware was tried first.
                         if (!avsSoftwareFallback(video, "hardware decoder produced no picture")) {
-                            if (settings.softwareFallbackAllowed && (BuildConfig.FORM_FACTOR != "tv" || hasSoftwareVideo(video.sampleMimeType))) {
+                            // Chip first: tunneling (deinterlace/order in hardware) before any software
+                            // decoder, which on 1080i broadcast is a slideshow. Only a picture frozen
+                            // even tunnelled, or tunneling unavailable, goes software below.
+                            if (!tunnelingForced && settings.tunnelingAllowed && forceTunneling("picture frozen on the hardware decoder")) {
+                                // rebuildAndResume already ran inside forceTunneling
+                            } else if (settings.softwareFallbackAllowed && (BuildConfig.FORM_FACTOR != "tv" || hasSoftwareVideo(video.sampleMimeType))) {
                                 softwareVideo = true
+                                // Frozen even tunnelled: unlearn tunneling for this channel, or the
+                                // track selector would keep offering only tunnelled hardware.
+                                if (tunnelingForced) {
+                                    tunnelingForced = false
+                                    if (request?.channelKey?.let(tunnelingChannels::remove) == true) persistLearned()
+                                }
                                 request?.channelKey?.let(softwareVideoChannels::add)
                                 app.tiviate.data.EventLog.note("Player", "The picture stopped while the sound played (${video.sampleMimeType} ${video.width}×${video.height}): software video decoder for this channel")
                                 rebuildAndResume()
@@ -313,7 +326,11 @@ class Media3Engine(
                     }
                 }
                 // 1080i50 stutter with data buffered: decoder/deinterlace path, not network.
-                if (video != null && !settings.useTunneling && !softwareVideo && !settings.preferSoftwareVideo) {
+                // Also watched while a software decoder is in use: that is exactly the slideshow
+                // (Sony, Hong Kong DTMB), and stutterFallback routes back to the chip from there.
+                // Effective tunneling only: useTunneling can be on while an AVS software forcing
+                // silently disables it in the track selector, which must not blind this watch.
+                if (video != null && !(settings.useTunneling && !TvAvs.anySoftwareForced()) && !settings.preferSoftwareVideo) {
                     val shown = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount.toLong() }
                     if (shown != null && droppedWatch.onSample(SystemClock.elapsedRealtime(), p.isPlaying, droppedFrames, shown, p.totalBufferedDuration)) {
                         stutterFallback("dropped $droppedFrames frames with ${p.totalBufferedDuration} ms buffered")
@@ -702,7 +719,9 @@ class Media3Engine(
                 val dvInMode = when (tvMode) {
                     DecoderMode.HARDWARE -> dv.filter { it.hardwareAccelerated }
                     DecoderMode.SOFTWARE -> dv.filterNot { it.hardwareAccelerated }
-                    else -> if (softwareFirst) dv.sortedBy { it.hardwareAccelerated } else dv
+                    // Hardware first, always: getDecoderInfos returns the platform list order,
+                    // which on some TVs (Sony) puts a software decoder ahead of the chip's.
+                    else -> if (softwareFirst) dv.sortedBy { it.hardwareAccelerated } else dv.sortedBy { !it.hardwareAccelerated }
                 }
                 if (dvInMode.isNotEmpty()) {
                     val usable = dvInMode.filterNot { it.name in avoidedDecoders }
@@ -764,11 +783,23 @@ class Media3Engine(
                 // Always software: only software (e.g. c2.android.*) video decoders.
                 tvMode == DecoderMode.SOFTWARE -> all.filter { !it.hardwareAccelerated }
                 softwareFirst -> all.sortedBy { it.hardwareAccelerated }
-                // Default / ExoPlayer / system view / external: the platform's own order,
-                // which on a TV box already puts the chip decoder first for most codecs.
-                else -> all
+                // Default / ExoPlayer / system view / external / phone: hardware first, stable
+                // within each kind. getDecoderInfos returns the platform list order unsorted
+                // (the hardware-first sort lives in MediaCodecSelector.DEFAULT, which this
+                // custom selector replaces); on some TVs (Sony) that order puts c2.android.*
+                // software ahead of the chip decoder, and 1080i broadcast then plays as a
+                // slideshow with no hardware decoder ever called.
+                else -> all.sortedBy { !it.hardwareAccelerated }
             }
-            val usable = ordered.filterNot { it.name in avoidedDecoders }
+            // A learned avoidance must never leave only software (or nothing) while a hardware
+            // decoder exists: avoiding the chip decoder for one stuttering channel used to put
+            // every later channel on the software decoder. Restore the hardware decoders then;
+            // stutter recovery now tunnels first instead of avoiding (see stutterFallback).
+            val usable = ordered.filterNot { it.name in avoidedDecoders }.let { left ->
+                if (!softwareFirst && tvMode != DecoderMode.SOFTWARE &&
+                    left.none { it.hardwareAccelerated } && ordered.any { it.hardwareAccelerated }
+                ) ordered.filter { it.hardwareAccelerated } else left
+            }
             // In an "always" mode an empty list stays empty (no silent switch of kind);
             // otherwise a decoder that failed before is still better than none.
             val result = if (tvMode == DecoderMode.HARDWARE || tvMode == DecoderMode.SOFTWARE) usable else usable.ifEmpty { ordered }
@@ -1135,17 +1166,56 @@ class Media3Engine(
     private fun decoderOutOfOrder() = stutterFallback("pictures out of order")
 
     /**
-     * Interlaced stutter recovery. Another decoder in the mode's kind first; with only one
-     * hardware decoder (most TV boxes) avoiding it would leave none and loop, so instead
-     * tunneling hands deinterlacing and picture order to the chip for this channel.
+     * Force tunneling for this channel (chip deinterlaces and orders the pictures), learned
+     * across restarts. False when tunneling is not allowed here. An AVS+ software forcing from
+     * an earlier channel silently disables tunneling in the track selector; for a non-AVS
+     * picture it is cleared, or the forced tunneling would never actually engage.
+     */
+    private fun forceTunneling(reason: String): Boolean {
+        if (!settings.tunnelingAllowed) return false
+        val mime = player.videoFormat?.sampleMimeType
+        if (TvAvs.anySoftwareForced() && TvAvs.kindForFormat(player.videoFormat?.label, mime) == null) {
+            TvAvs.clearSoftwareForced()
+        }
+        tunnelingForced = true
+        if (request?.channelKey?.let(tunnelingChannels::add) == true) persistLearned()
+        app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on ${videoDecoderName ?: "?"}: tunneling for this channel (chip deinterlaces)")
+        rebuildAndResume()
+        return true
+    }
+
+    /**
+     * Interlaced stutter recovery, hardware first. Tunneling before avoiding any decoder:
+     * avoiding the chip decoder is learned globally and used to leave later channels on a
+     * software decoder (1080i slideshow, no hardware called). A software decoder found in
+     * use goes straight back to the chip. Only stutter that survives tunneling tries the
+     * next hardware decoder; software is substituted only when no hardware decoder exists.
      */
     private fun stutterFallback(reason: String) {
         val name = videoDecoderName ?: return
-        if (settings.useTunneling) return
+        if (settings.preferSoftwareVideo) return
         val mime = player.videoFormat?.sampleMimeType
-        val alternatives = mime?.let {
+        val decoders = mime?.let {
             runCatching { MediaCodecUtil.getDecoderInfos(it, request?.drm != null, false) }.getOrDefault(emptyList())
-        }.orEmpty().filter { it.name != name && it.name !in avoidedDecoders }.filter {
+        }.orEmpty()
+        val currentHardware = decoders.firstOrNull { it.name == name }?.hardwareAccelerated
+        val hardware = decoders.filter { it.hardwareAccelerated }
+        // Slideshow on a software decoder while the chip has one: back to hardware at once,
+        // tunneling for this channel, and un-avoid the chip decoders that led here.
+        if ((softwareVideo || currentHardware == false) && hardware.isNotEmpty()) {
+            softwareVideo = false
+            request?.channelKey?.let(softwareVideoChannels::remove)
+            if (avoidedDecoders.removeAll(hardware.map { it.name }.toSet())) persistLearned()
+            app.tiviate.data.EventLog.note(
+                "Player",
+                "Stutter ($reason) on software decoder $name: back to hardware ${hardware.first().name} for this channel",
+            )
+            if (!forceTunneling(reason)) rebuildAndResume()
+            return
+        }
+        val effectiveTunneling = settings.useTunneling && !TvAvs.anySoftwareForced()
+        if (!effectiveTunneling && forceTunneling(reason)) return
+        val alternatives = decoders.filter { it.name != name && it.name !in avoidedDecoders }.filter {
             when (settings.tvDecoderMode) {
                 DecoderMode.HARDWARE -> it.hardwareAccelerated
                 DecoderMode.SOFTWARE -> !it.hardwareAccelerated
@@ -1154,25 +1224,18 @@ class Media3Engine(
         }
         val hardwareAlternative = alternatives.firstOrNull { it.hardwareAccelerated }
         when {
-            // Software H.264 1080i is worse than chip tunneling: only a hardware
-            // alternative jumps ahead of tunneling.
             hardwareAlternative != null && avoidedDecoders.add(name) -> {
                 persistLearned()
                 app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on $name: trying ${hardwareAlternative.name} from now on")
                 rebuildAndResume()
             }
-            settings.tunnelingAllowed && !tunnelingForced -> {
-                tunnelingForced = true
-                if (request?.channelKey?.let(tunnelingChannels::add) == true) persistLearned()
-                app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on $name, no other decoder: tunneling for this channel (chip deinterlaces)")
-                rebuildAndResume()
-            }
-            alternatives.isNotEmpty() && avoidedDecoders.add(name) -> {
+            // No hardware decoder exists at all for this codec: the next software one.
+            hardware.isEmpty() && alternatives.isNotEmpty() && avoidedDecoders.add(name) -> {
                 persistLearned()
                 app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on $name: trying ${alternatives.first().name} from now on")
                 rebuildAndResume()
             }
-            else -> app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on $name: no other decoder and tunneling unavailable")
+            else -> app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on $name: no other hardware decoder and tunneling unavailable")
         }
     }
 
@@ -1203,6 +1266,9 @@ class Media3Engine(
         // stream and gave no pictures -- FFmpeg software, before blaming sound.
         if (pictureStuck && !settings.useTunneling &&
             avsSoftwareFallback(p.videoFormat, "hardware decoder stuck with no pictures out")) return true
+        // Chip first again: tunneling before a software video decoder (1080i slideshow).
+        if (pictureStuck && !softwareVideo && !settings.preferSoftwareVideo && !tunnelingForced &&
+            forceTunneling("stuck with the stream downloaded and no pictures out")) return true
         when {
             ownSound -> {
                 softwareAudio = true

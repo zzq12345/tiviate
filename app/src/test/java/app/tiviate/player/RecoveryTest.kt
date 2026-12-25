@@ -132,6 +132,14 @@ class DroppedFrameWatchTest {
     }
 
     @Test
+    fun liveBufferStutterTriggers() {
+        // Live channels sit near their 1.5 s start buffer; the old 3 s gate never fired live.
+        val w = DroppedFrameWatch()
+        assertFalse(w.onSample(0, playing = true, dropped = 0, shown = 0, bufferedMs = 1_500))
+        assertTrue(w.onSample(10_000, playing = true, dropped = 40, shown = 210, bufferedMs = 1_500))
+    }
+
+    @Test
     fun lowBufferOrFewDropsDoNot() {
         val w = DroppedFrameWatch()
         w.onSample(0, playing = true, dropped = 0, shown = 0, bufferedMs = 5_000)

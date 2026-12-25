@@ -187,13 +187,15 @@ class OutOfOrderWatch(private val limit: Int = 20, private val windowUs: Long = 
  * Interlaced broadcast (1080i50, e.g. Hong Kong DTMB H.264) stuttering while data is buffered:
  * the decoder/deinterlacer path, not the network. True once when, over [windowMs] of playing
  * with at least [minBufferedMs] buffered, dropped frames reach [minDropped] and exceed an
- * eighth of the frames shown. Low buffer (network) never triggers: more buffer is the viewer's
- * buffer preset, not a decoder switch.
+ * eighth of the frames shown. The buffer gate is 1 s, not 3: live data arrives in real time,
+ * so a live channel sits around its start/restart buffer (1.5–3 s) and a 3 s gate meant this
+ * watch never fired on live TV (Sony, Hong Kong DTMB slideshow). Samples only count while
+ * playing, so a starved network (buffering, not playing) still never triggers.
  */
 class DroppedFrameWatch(
     private val windowMs: Long = 10_000,
     private val minDropped: Int = 25,
-    private val minBufferedMs: Long = 3_000,
+    private val minBufferedMs: Long = 1_000,
 ) {
     private var startMs = -1L
     private var startDropped = 0
