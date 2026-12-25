@@ -37,7 +37,11 @@ class PlaybackIssueTest {
     fun classifiesPlayerErrorCodes() {
         assertEquals(PlaybackIssue.NO_CONNECTION, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
         assertEquals(PlaybackIssue.NO_CONNECTION, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT))
-        assertEquals(PlaybackIssue.UNSUPPORTED_FORMAT, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED))
+        // Now News: a picture in the preview, then the decoder failed to initialise. That is a
+        // transient refusal, not an undecodable format: it reconnects instead of the error card.
+        assertEquals(PlaybackIssue.UNKNOWN, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED))
+        assertEquals(PlaybackIssue.UNKNOWN, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED))
+        assertEquals(PlaybackIssue.UNSUPPORTED_FORMAT, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED))
         assertEquals(PlaybackIssue.UNSUPPORTED_FORMAT, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED))
         assertEquals(PlaybackIssue.UNKNOWN, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_UNSPECIFIED))
     }
@@ -437,6 +441,37 @@ class FormatFallbackTest {
     }
 }
 
+/** Android 7, Now Finance: picture playing, sound decoder fed, nothing rendered, no error. */
+class SilentAudioWatchTest {
+
+    @Test
+    fun fedButSilentSoundTriggersOnce() {
+        val w = SilentAudioWatch()
+        assertFalse(w.onSample(0, playing = true, videoShown = 100, audioQueued = 50, audioRendered = 0))
+        assertFalse(w.onSample(1_000, playing = true, videoShown = 150, audioQueued = 90, audioRendered = 0))
+        assertTrue(w.onSample(7_000, playing = true, videoShown = 450, audioQueued = 330, audioRendered = 0))
+        assertFalse("once per episode", w.onSample(14_000, playing = true, videoShown = 800, audioQueued = 600, audioRendered = 0))
+    }
+
+    @Test
+    fun renderingSoundNeverTriggers() {
+        val w = SilentAudioWatch()
+        assertFalse(w.onSample(0, playing = true, videoShown = 100, audioQueued = 50, audioRendered = 40))
+        assertFalse(w.onSample(7_000, playing = true, videoShown = 450, audioQueued = 330, audioRendered = 320))
+        assertFalse(w.onSample(14_000, playing = true, videoShown = 800, audioQueued = 600, audioRendered = 590))
+    }
+
+    @Test
+    fun bufferingOrFrozenPictureNeverTriggers() {
+        val w = SilentAudioWatch()
+        assertFalse(w.onSample(0, playing = false, videoShown = 100, audioQueued = 50, audioRendered = 0))
+        assertFalse(w.onSample(7_000, playing = false, videoShown = 100, audioQueued = 90, audioRendered = 0))
+        val frozen = SilentAudioWatch()
+        assertFalse(frozen.onSample(0, playing = true, videoShown = 100, audioQueued = 50, audioRendered = 0))
+        assertFalse(frozen.onSample(7_000, playing = true, videoShown = 100, audioQueued = 330, audioRendered = 0))
+    }
+}
+
 class AudioGuardPickTest {
 
     private fun track(mime: String, channels: Int, language: String? = "yue", supported: Boolean = true, selected: Boolean = false) =
@@ -452,6 +487,15 @@ class AudioGuardPickTest {
             track(MimeTypes.AUDIO_E_AC3, 6),
         )
         assertEquals(2, audioGuardPick(tracks))
+    }
+
+    @Test
+    fun unsupportedSelectedSwitchesToStereo() {
+        val tracks = listOf(
+            track(MimeTypes.AUDIO_AAC, 2, supported = false, selected = true),
+            track(MimeTypes.AUDIO_AAC, 2, language = "aaa"),
+        )
+        assertEquals(1, audioGuardPick(tracks))
     }
 
     @Test

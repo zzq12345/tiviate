@@ -68,9 +68,15 @@ enum class PlaybackIssue(val title: String, val body: String, val retry: RetryPo
             errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                 errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                 errorCode == PlaybackException.ERROR_CODE_TIMEOUT -> NO_CONNECTION
+            // Decoder init/query failure is not "this format can't be decoded": Now News showed a
+            // picture in the preview, then the secure decoder failed to initialise (busy after the
+            // previous channel/preview, a transient resource refusal) and the viewer got the
+            // "can't play this channel" card with no retry at all. It reconnects on the ordinary
+            // schedule instead; the engine's own fallback (fresh player, next decoder, software)
+            // runs first, so this only decides what happens when those are spent.
             errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
-                errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
-                errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
+                errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED -> UNKNOWN
+            errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
                 errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
                 errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> UNSUPPORTED_FORMAT
             else -> UNKNOWN
@@ -279,6 +285,49 @@ class LowFrameRateWatch(
     }
 }
 
+/**
+ * Picture playing, sound decoder fed but giving nothing out (Android 7 box, Now Finance DASH:
+ * image with no sound and no error -- the chip AAC decoder takes the 32 kHz track and never
+ * renders). True once when, while playing, the picture renders new frames and the sound
+ * decoder queues new input for [limitMs] without rendering one output buffer. A decoder that
+ * renders silence still advances its output count and is not caught here; the multi-audio
+ * guard covers that shape on old Android. Buffering/paused samples never trigger.
+ */
+class SilentAudioWatch(private val limitMs: Long = 6_000) {
+    private var sinceMs = -1L
+    private var startVideoShown = 0L
+    private var startAudioQueued = 0L
+    private var lastAudioRendered = -1L
+    private var reported = false
+
+    fun reset() { sinceMs = -1L; lastAudioRendered = -1L; reported = false }
+
+    fun onSample(
+        nowMs: Long, playing: Boolean, videoShown: Long, audioQueued: Long, audioRendered: Long,
+    ): Boolean {
+        if (!playing || audioQueued <= 0) { sinceMs = -1L; lastAudioRendered = audioRendered; return false }
+        if (audioRendered != lastAudioRendered) {
+            // Sound is coming out (or the counters restarted after a rebuild): re-arm.
+            lastAudioRendered = audioRendered
+            sinceMs = -1L
+            reported = false
+            return false
+        }
+        if (reported) return false
+        if (sinceMs < 0) {
+            sinceMs = nowMs; startVideoShown = videoShown; startAudioQueued = audioQueued
+            return false
+        }
+        if (nowMs - sinceMs < limitMs) return false
+        val pictureMoved = videoShown > startVideoShown
+        val soundFed = audioQueued > startAudioQueued
+        sinceMs = nowMs; startVideoShown = videoShown; startAudioQueued = audioQueued
+        if (!pictureMoved || !soundFed) return false
+        reported = true
+        return true
+    }
+}
+
 /** 1080-line broadcast at field rate (1080i50/60, reported 50/60 fps): the chip should deinterlace via tunneling from the start. */
 internal fun interlacedBroadcast(height: Int, frameRate: Float): Boolean =
     height in 1_000..1_100 && frameRate in 48f..62f
@@ -303,7 +352,7 @@ internal data class AudioTrackChoice(
 internal fun audioGuardPick(tracks: List<AudioTrackChoice>): Int? {
     val selected = tracks.indexOfFirst { it.selected }
     val sel = tracks.getOrNull(selected)
-    val risky = sel == null || sel.channelCount == 4 || sel.mimeType == MimeTypes.AUDIO_AC4
+    val risky = sel == null || !sel.supported || sel.channelCount == 4 || sel.mimeType == MimeTypes.AUDIO_AC4
     if (!risky) return null
     val stereo = tracks.withIndex().filter { (i, t) -> i != selected && t.supported && t.channelCount <= 2 }
     if (stereo.isEmpty()) {

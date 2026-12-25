@@ -76,6 +76,8 @@ class Media3Engine(
         val triedPlainAgent: Boolean = false,
         /** A DASH link that failed through the manifest-repair path was already retried the plain previous way. */
         val triedPlainDash: Boolean = false,
+        /** Fresh-player retries spent on a decoder that failed to initialise (Now News: picture, then init failed). */
+        val decoderInitRetries: Int = 0,
         /** The channel's own link from the playlist (url may be the other format, after a fallback). */
         val originalUrl: String = url,
         /** The stream has played at least once: later errors reconnect to the same link, no format guessing. */
@@ -150,6 +152,7 @@ class Media3Engine(
     private val outOfOrder = OutOfOrderWatch()
     private val droppedWatch = DroppedFrameWatch()
     private val lowRateWatch = LowFrameRateWatch()
+    private val silentAudioWatch = SilentAudioWatch()
     private var interlacedTriedKey: String? = null
     /**
      * Channels whose interlaced picture stuttered until the chip took over via tunneling (deinterlace/order in
@@ -221,6 +224,22 @@ class Media3Engine(
             }
         }
         if (choices.isEmpty()) return
+        // Android 7 boxes (N1): Now's DASH sound is four 32 kHz AAC tracks with no channel
+        // count stated, and the chip AAC decoder renders silence/no output for them -- picture
+        // with no sound and no error to recover from (Now Finance). FFmpeg software sound
+        // decodes them; once on, it stays for the run, as after a sound decoder failure.
+        val selected = choices.firstOrNull { it.selected }
+        if (android.os.Build.VERSION.SDK_INT <= 25 && choices.size > 1 && selected != null &&
+            selected.channelCount <= 0 && !softwareAudio && !settings.preferSoftwareAudio
+        ) {
+            softwareAudio = true
+            app.tiviate.data.EventLog.note(
+                "Player",
+                "Sound guard: Android ${android.os.Build.VERSION.SDK_INT}, ${choices.size} sound tracks with no channel count (${selected.mimeType}): software sound decoder from now on",
+            )
+            rebuildAndResume()
+            return
+        }
         val pick = audioGuardPick(choices) ?: return
         val signature = key + "|" + choices.joinToString(",") { "${it.mimeType}/${it.channelCount}/${it.language}/${it.selected}" } + ">" + pick
         if (signature == audioGuardSignature) return
@@ -403,6 +422,30 @@ class Media3Engine(
                     val shown = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount.toLong() }
                     if (shown != null && lowRateWatch.onSample(SystemClock.elapsedRealtime(), p.isPlaying, shown, p.totalBufferedDuration, video.frameRate)) {
                         stutterFallback("picture shown far slower than ${video.frameRate} fps with ${p.totalBufferedDuration} ms buffered")
+                    }
+                }
+                // Picture playing, sound decoder fed but rendering nothing (Android 7, Now
+                // Finance: image, no sound, no error): FFmpeg software sound first, then
+                // another of the channel's sound tracks. Never while sound is off by choice
+                // of the recovery path, and the watch re-arms once sound renders again.
+                if (!soundOff && p.audioFormat != null) {
+                    val a = p.audioDecoderCounters?.also { it.ensureUpdated() }
+                    val shown = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount.toLong() }
+                    if (a != null && shown != null && silentAudioWatch.onSample(
+                            SystemClock.elapsedRealtime(), p.isPlaying, shown,
+                            a.queuedInputBufferCount.toLong(), a.renderedOutputBufferCount.toLong(),
+                        )
+                    ) {
+                        val failed = p.audioFormat
+                        when {
+                            !softwareAudio && !settings.preferSoftwareAudio -> {
+                                softwareAudio = true
+                                app.tiviate.data.EventLog.note("Player", "Picture playing but the sound decoder renders nothing (${failed?.sampleMimeType} ${failed?.channelCount}ch): software sound decoder from now on")
+                                rebuildAndResume()
+                            }
+                            failed != null && switchOtherAudioTrack(failed) -> Unit
+                            else -> app.tiviate.data.EventLog.note("Player", "Picture playing but no sound renders (${failed?.sampleMimeType}); no other sound route left")
+                        }
                     }
                 }
                 // Tunnelled frames never reach frameRateMeter: count them instead, for "Match refresh rate".
@@ -780,7 +823,7 @@ class Media3Engine(
             // FFmpeg audio only when the device has no decoder for the track (AC3/DTS on many TV chips),
             // or first when the viewer prefers software audio; AVS soft renderers are added separately.
             .setExtensionRendererMode(if (s.preferSoftwareAudio || softwareAudio) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-        val softwareFirst = s.preferSoftwareVideo || (softwareVideo && s.softwareFallbackAllowed)
+        val softwareFirst = s.preferSoftwareVideo || decoderInitSoftwareEscape || (softwareVideo && s.softwareFallbackAllowed)
         val tvMode = s.tvDecoderMode
         renderers.setMediaCodecSelector { mimeType, secure, tunneling ->
             // Dolby Vision (phone and TV): the viewer's policy decides which decoders are
@@ -796,9 +839,10 @@ class Media3Engine(
                 // The six decoder modes apply to Dolby Vision too: "always software" used
                 // to be handed the chip's DV decoder, and "always native hardware" a
                 // software one, because this branch returned before the mode filter below.
-                val dvInMode = when (tvMode) {
-                    DecoderMode.HARDWARE -> dv.filter { it.hardwareAccelerated }
-                    DecoderMode.SOFTWARE -> dv.filterNot { it.hardwareAccelerated }
+                val dvInMode = when {
+                    decoderInitSoftwareEscape -> dv.sortedBy { it.hardwareAccelerated }
+                    tvMode == DecoderMode.HARDWARE -> dv.filter { it.hardwareAccelerated }
+                    tvMode == DecoderMode.SOFTWARE -> dv.filterNot { it.hardwareAccelerated }
                     // Hardware first, always: getDecoderInfos returns the platform list order,
                     // which on some TVs (Sony) puts a software decoder ahead of the chip's.
                     else -> if (softwareFirst) dv.sortedBy { it.hardwareAccelerated } else dv.sortedBy { !it.hardwareAccelerated }
@@ -818,9 +862,10 @@ class Media3Engine(
                 // Note the selector sees only the mime, not the DV profile: a profile 5
                 // stream (no compatible base) may be refused by the base decoder or show
                 // wrong colours -- it cannot be told apart here, and is not claimed fixed.
-                val hardwareBase = when (tvMode) {
-                    DecoderMode.HARDWARE -> base.filter { it.hardwareAccelerated }
-                    DecoderMode.SOFTWARE -> base.filterNot { it.hardwareAccelerated }
+                val hardwareBase = when {
+                    decoderInitSoftwareEscape -> base.sortedBy { it.hardwareAccelerated }
+                    tvMode == DecoderMode.HARDWARE -> base.filter { it.hardwareAccelerated }
+                    tvMode == DecoderMode.SOFTWARE -> base.filterNot { it.hardwareAccelerated }
                     else -> if (softwareFirst) base.sortedBy { it.hardwareAccelerated }
                         else base.filter { it.hardwareAccelerated }.ifEmpty { base }
                 }
@@ -986,7 +1031,7 @@ class Media3Engine(
             avoidedDecoders.addAll(newSettings.avoidedDecoders)
             tunnelingChannels.addAll(newSettings.tunnelingChannels)
         } else if (newSettings.decoderMode != settings.decoderMode) {
-            softwareVideo = false; avoidedDecoders.clear(); decodersNoted.clear(); tunnelingChannels.clear(); tunnelingForced = false
+            softwareVideo = false; decoderInitSoftwareEscape = false; avoidedDecoders.clear(); decodersNoted.clear(); tunnelingChannels.clear(); tunnelingForced = false
             // A new decoder choice gives the hardware another chance; the cleared sets are saved too,
             // or the restore above would bring them back at the next start.
             persistLearned()
@@ -1066,6 +1111,8 @@ class Media3Engine(
         // The video decoder this channel needed (the device's or the software one): a new player when it differs.
         val wantSoftware = channelKey in softwareVideoChannels
         if (wantSoftware != softwareVideo) { softwareVideo = wantSoftware; rebuildBeforeStart = true }
+        // The init-failure software escape was for the last channel only: hardware first again.
+        if (decoderInitSoftwareEscape) { decoderInitSoftwareEscape = false; rebuildBeforeStart = true }
         // A DASH channel never inherits learned tunneling (see StreamType.isDash): channels
         // learned while the 1080-line rule tunnelled every 1080p50 MPD play as before again.
         val wantTunneling = channelKey in tunnelingChannels && !isDashRequest(request)
@@ -1077,6 +1124,7 @@ class Media3Engine(
         failedAudioSignatures.clear()
         droppedWatch.reset()
         lowRateWatch.reset()
+        silentAudioWatch.reset()
         interlacedTriedKey = null
         _state.value = PlaybackState(channelKey = channelKey, isBuffering = true)
         startCurrent()
@@ -1260,6 +1308,15 @@ class Media3Engine(
 
     /** The box's own video decoder froze the picture: the software one from now on, for this run of the app (report #240). */
     private var softwareVideo = false
+
+    /**
+     * The hardware video decoder failed to initialise and no other hardware decoder exists
+     * (Now News, Widevine DASH: a picture in the preview, then ERROR_CODE_DECODER_INIT_FAILED
+     * and the "can't play" card). Software first for this channel only, even in the "always
+     * native hardware" mode: a software picture beats no picture. Cleared on the next channel,
+     * on "Try again", and when the viewer changes the decoder mode.
+     */
+    private var decoderInitSoftwareEscape = false
 
     /**
      * The channels that needed the software video decoder. GitHub #172: one stalled channel switched every channel to the
@@ -1451,7 +1508,11 @@ class Media3Engine(
         // back to the hardware decoder that failed first (that would loop).
         val avsKind = TvAvs.kindForFormat(format?.label, mime)
         if (avsKind != null && TvAvs.isSoftwareForced(avsKind)) return false
-        val failed = videoDecoderName
+        // The decoder that actually failed, from the error itself: videoDecoderName is only set
+        // once a decoder initialised, so on an init failure it is null or the previous channel's
+        // decoder -- avoiding that name persistently punished the wrong decoder, and the failed
+        // one stayed first in the list to fail again (Now News).
+        val failed = failedDecoderName(error) ?: videoDecoderName
         val alternatives = runCatching {
             MediaCodecUtil.getDecoderInfos(mime, request?.drm != null, settings.useTunneling)
         }.getOrDefault(emptyList()).filter { it.name != failed && it.name !in avoidedDecoders }
@@ -1463,7 +1524,39 @@ class Media3Engine(
                     else -> true
                 }
             }
-        if (alternatives.isEmpty()) return false
+        if (alternatives.isEmpty()) {
+            // No other decoder of the allowed kind (the usual case: one chip decoder, and in
+            // "always native hardware" no software offered). An init failure is often transient
+            // -- the secure decoder was still held by the preview/previous channel -- so once,
+            // a fresh player tries the same decoder again instead of the "can't play" card.
+            val r = request
+            if (error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED && r != null && r.decoderInitRetries == 0) {
+                request = r.copy(decoderInitRetries = 1)
+                app.tiviate.data.EventLog.note(
+                    "Player",
+                    "Video decoder ${failed ?: "?"} failed to initialise: fresh player, same decoder once more",
+                )
+                rebuildAndResume()
+                return true
+            }
+            // Still failing: a software decoder for this channel, even in "always native
+            // hardware" -- a software picture beats the error card. Queried without the secure
+            // requirement too: a Widevine L3 session decodes through a non-secure decoder.
+            val software = runCatching {
+                MediaCodecUtil.getDecoderInfos(mime, false, false)
+            }.getOrDefault(emptyList()).filter { !it.hardwareAccelerated && it.name != failed && it.name !in avoidedDecoders }
+            if (software.isNotEmpty() && !decoderInitSoftwareEscape && settings.tvDecoderMode != DecoderMode.SOFTWARE) {
+                decoderInitSoftwareEscape = true
+                softwareVideo = true
+                app.tiviate.data.EventLog.note(
+                    "Player",
+                    "Video decoder ${failed ?: "?"} failed (${error.errorCodeName}) and no other hardware decoder exists: software decoder ${software.first().name} for this channel",
+                )
+                rebuildAndResume()
+                return true
+            }
+            return false
+        }
         if (failed != null && avoidedDecoders.add(failed)) persistLearned()
         // No hardware left to try: the software decoder takes over where the mode allows it
         // (and the frozen-picture watchdog stands down, as there is nothing further to fall back to).
@@ -1478,6 +1571,7 @@ class Media3Engine(
 
     /** A new player with the decoders chosen now, carrying on where the stream was. */
     private fun rebuildAndResume() {
+        silentAudioWatch.reset()
         player.removeListener(listener)
         player.release()
         player = buildPlayer(settings)
@@ -1514,6 +1608,11 @@ class Media3Engine(
      */
     private fun tryOtherAudioTrack(error: PlaybackException): Boolean {
         val failed = (error as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat ?: return false
+        return switchOtherAudioTrack(failed)
+    }
+
+    /** Switch away from [failed] (decoder error, or fed-but-silent) to an untried supported sound track. */
+    private fun switchOtherAudioTrack(failed: Format): Boolean {
         failedAudioSignatures += audioSignature(failed)
         request?.channelKey?.let { key ->
             val pick = audioPicks[key] ?: return@let
@@ -1542,7 +1641,7 @@ class Media3Engine(
         ).firstOrNull() ?: return false
         app.tiviate.data.EventLog.note(
             "Player",
-            "Sound decoder failed (${failed.sampleMimeType} ${failed.channelCount}ch): trying ${pick.third.sampleMimeType} ${pick.third.channelCount}ch instead",
+            "Sound track unusable (${failed.sampleMimeType} ${failed.channelCount}ch ${failed.language}): trying ${pick.third.sampleMimeType} ${pick.third.channelCount}ch ${pick.third.language} instead",
         )
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
@@ -1763,6 +1862,7 @@ class Media3Engine(
             r.copy(
                 url = workingUrl[r.channelKey] ?: r.originalUrl, forcedMime = null,
                 triedOtherFormat = false, triedFlv = false, triedPlainAgent = false, triedPlainDash = false, played = false,
+                decoderInitRetries = 0,
             )
         }
         failedAudioSignatures.clear()
@@ -1774,7 +1874,9 @@ class Media3Engine(
         }
         reconnector.reset()
         _state.update { it.copy(error = null, issue = null, issueDetail = null, isBuffering = true) }
-        startCurrent(keepPlace = true)
+        // "Try again" gives the hardware decoder another chance before any software escape:
+        // the player was built software-first, so it is rebuilt, not just restarted.
+        if (decoderInitSoftwareEscape) { decoderInitSoftwareEscape = false; rebuildAndResume() } else startCurrent(keepPlace = true)
     }
 
     /**
@@ -2414,6 +2516,15 @@ internal fun audioDecoderFailed(error: PlaybackException): Boolean =
 internal fun videoDecoderFailed(error: PlaybackException): Boolean =
     error is androidx.media3.exoplayer.ExoPlaybackException && error.type == androidx.media3.exoplayer.ExoPlaybackException.TYPE_RENDERER &&
         error.rendererFormat?.sampleMimeType?.let(MimeTypes::isVideo) == true
+
+/**
+ * The decoder named by a decoder-init failure, or null. The engine's remembered decoder name is
+ * only set on successful initialisation, so it cannot name the one that failed to initialise.
+ */
+internal fun failedDecoderName(error: PlaybackException): String? =
+    generateSequence<Throwable>(error) { it.cause }
+        .filterIsInstance<androidx.media3.exoplayer.mediacodec.MediaCodecRenderer.DecoderInitializationException>()
+        .firstNotNullOfOrNull { it.decoderName }
 
 internal fun shiftAudioClock(positionUs: Long, offsetUs: Long): Long =
     if (positionUs == AudioSink.CURRENT_POSITION_NOT_SET) positionUs else (positionUs + offsetUs).coerceAtLeast(0)

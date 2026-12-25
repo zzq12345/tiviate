@@ -7,6 +7,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +26,15 @@ class AudioDecoderFallbackTest {
         val mismatch = PlaybackException("x", IllegalStateException("Unable to bind a sample queue to TrackGroup with MIME type video/hevc."), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
         assertTrue(hlsTracksMismatch(mismatch))
         assertFalse(hlsTracksMismatch(PlaybackException("x", java.io.IOException("Response code: 403"), PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)))
+    }
+
+    /** Now News: picture in the preview, then ERROR_CODE_DECODER_INIT_FAILED and the error card. */
+    @Test
+    fun aPictureDecoderThatFailsToInitialiseIsRecoverable() {
+        assertTrue(videoDecoderFailed(rendererError(MimeTypes.VIDEO_H264)))
+        assertFalse(videoDecoderFailed(rendererError(MimeTypes.AUDIO_AAC)))
+        // No decoder-init cause in the chain: no name to avoid (the remembered name is stale then).
+        assertNull(failedDecoderName(rendererError(MimeTypes.VIDEO_H264)))
     }
 
     @Test
