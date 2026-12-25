@@ -20,6 +20,50 @@ class MigrationTest {
     @get:Rule
     val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), TiviateDatabase::class.java)
 
+    /** v13 (#202): channels gain their quality-variant fold key and rank, filled from the stored name. */
+    @Test
+    fun channelsGainQualityVariantFolding() {
+        val v12 = "migration-v12-test.db"
+        helper.createDatabase(v12, 12).apply {
+            execSQL("INSERT INTO playlist (id, name, type, preferHls, enabled, sortIndex) VALUES (1, 'Home', 'M3U_URL', 0, 1, 0)")
+            execSQL(
+                "INSERT INTO channel (id, playlistId, stableKey, number, name, originalName, groupName, streamUrl, sortIndex, syncStamp, hidden, addedAt, renamed) " +
+                    "VALUES (7, 1, 'k7', 1, 'BBC One FHD', 'BBC One FHD', 'News', 'http://x/7', 1, 1, 0, 1, 0)",
+            )
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(v12, 13, true, Migrations.MIGRATION_12_13)
+        db.query("SELECT foldKey, foldRank FROM channel WHERE id = 7").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("bbc one", c.getString(0))
+            assertEquals(3, c.getInt(1))
+        }
+        db.close()
+    }
+
+    /** v14 (upstream 0.9.27's v12): per-title subtitle sync delay starts unset on existing title_pref rows. */
+    @Test
+    fun migration13To14AddsSubtitleOffsetToTitlePref() {
+        val v13 = "migration-v13-test.db"
+        helper.createDatabase(v13, 13).apply {
+            execSQL("INSERT INTO title_pref (playlistId, titleKey, audioLang, textLang) VALUES (1, 'movie:42', 'en', 'es')")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(v13, 14, true, Migrations.MIGRATION_13_14)
+        db.query("SELECT audioLang, textLang, subtitleOffsetMs FROM title_pref WHERE playlistId = 1 AND titleKey = 'movie:42'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("en", c.getString(0))
+            assertEquals("es", c.getString(1))
+            assertTrue(c.isNull(2))
+        }
+        db.execSQL("UPDATE title_pref SET subtitleOffsetMs = -500 WHERE playlistId = 1 AND titleKey = 'movie:42'")
+        db.query("SELECT subtitleOffsetMs FROM title_pref WHERE playlistId = 1 AND titleKey = 'movie:42'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(-500, c.getInt(0))
+        }
+        db.close()
+    }
+
     /** v11 (0.9.5): channels gain request headers from the playlist, empty until the next sync. */
     @Test
     fun channelsGainRequestHeaders() {
