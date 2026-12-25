@@ -701,7 +701,7 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
                 // previous segment extractors, as DefaultMediaSourceFactory would have built it.
                 setMediaSource(
                     androidx.media3.exoplayer.dash.DashMediaSource.Factory(
-                        androidx.media3.exoplayer.dash.DefaultDashChunkSource.Factory(androidx.media3.exoplayer.source.chunk.DefaultChunkExtractor.Factory(tileExtractors), dataSource, 5),
+                        androidx.media3.exoplayer.dash.DefaultDashChunkSource.Factory(androidx.media3.exoplayer.source.chunk.BundledChunkExtractor.Factory(), dataSource, 5),
                         dataSource,
                     )
                         .setManifestParser(app.tiviate.player.TvDashManifestParser())

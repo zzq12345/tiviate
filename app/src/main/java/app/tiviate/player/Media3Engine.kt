@@ -1235,7 +1235,7 @@ class Media3Engine(
                 val dashDataSource =
                     if (live) androidx.media3.datasource.DataSource.Factory { LengthUnknown(dataSource.createDataSource()) } else dataSource
                 androidx.media3.exoplayer.dash.DashMediaSource.Factory(
-                    androidx.media3.exoplayer.dash.DefaultDashChunkSource.Factory(androidx.media3.exoplayer.source.chunk.DefaultChunkExtractor.Factory(extractors), dashDataSource, 5),
+                    androidx.media3.exoplayer.dash.DefaultDashChunkSource.Factory(androidx.media3.exoplayer.source.chunk.BundledChunkExtractor.Factory(), dashDataSource, 5),
                     dashDataSource,
                 ).setManifestParser(TvDashManifestParser())
                     .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network); setDrmSessionManagerProvider { manager } } }
@@ -2524,7 +2524,7 @@ internal fun videoDecoderFailed(error: PlaybackException): Boolean =
 internal fun failedDecoderName(error: PlaybackException): String? =
     generateSequence<Throwable>(error) { it.cause }
         .filterIsInstance<androidx.media3.exoplayer.mediacodec.MediaCodecRenderer.DecoderInitializationException>()
-        .firstNotNullOfOrNull { it.decoderName }
+        .firstNotNullOfOrNull { it.codecInfo?.name ?: it.fallbackDecoderInitializationException?.codecInfo?.name }
 
 internal fun shiftAudioClock(positionUs: Long, offsetUs: Long): Long =
     if (positionUs == AudioSink.CURRENT_POSITION_NOT_SET) positionUs else (positionUs + offsetUs).coerceAtLeast(0)
