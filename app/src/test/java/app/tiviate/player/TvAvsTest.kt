@@ -236,6 +236,39 @@ class TvAvsTest {
     }
 
     @Test
+    fun tcl4kAvs2PicksThe4kComponentAndTunnels() {
+        // TCL 75V2: DIYP's native path decodes AVS2 3840x2160, Xivimate
+        // showed nothing. The generic route must engage for MStar's actual
+        // component spelling (OMX.MS.*, no "mstar" in the name), must pick
+        // the 4K-capable instance over the 1080-capped one listed first,
+        // and only a 4K AVS picture may tunnel (1080 AVS never does).
+        val generic = listOf(
+            "OMX.MS.HEVC.Decoder" to listOf("video/avc", "video/hevc"),
+            "OMX.MS.VIDEO.Decoder" to listOf("video/avc", "video/hevc", "video/mpeg2"),
+        )
+        val sizes = mapOf(
+            "OMX.MS.HEVC.Decoder" to (1920 to 1080),
+            "OMX.MS.VIDEO.Decoder" to (3840 to 2160),
+        )
+        assertEquals(
+            "video/hevc" to "OMX.MS.VIDEO.Decoder",
+            TvAvs.chooseDecoder(TvAvs.Kind.AVS2, generic, allowGenericVendor = true, maxSizes = sizes),
+        )
+        // Same for an exact AVS registration with a secure instance first.
+        val exact = listOf(
+            "OMX.vendor.avs2.decoder.secure" to listOf("video/avs2"),
+            "OMX.vendor.avs2.decoder" to listOf("video/avs2"),
+        )
+        assertEquals(
+            "video/avs2" to "OMX.vendor.avs2.decoder",
+            TvAvs.chooseDecoder(TvAvs.Kind.AVS2, exact),
+        )
+        assertTrue(TvAvs.avsTunnelingSupported(3840, 2160))
+        assertEquals(false, TvAvs.avsTunnelingSupported(1920, 1080))
+        assertEquals(false, TvAvs.avsTunnelingSupported(1280, 720))
+    }
+
+    @Test
     fun vendorAvsDecoderIsChipDecoderOnAndroid9() {
         // E900V22C (S905L3A, Android 9): the Amlogic AVS components are the
         // chip decoders even when hardwareAccelerated misses them; Google /

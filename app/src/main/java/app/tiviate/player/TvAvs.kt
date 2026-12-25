@@ -246,12 +246,28 @@ internal object TvAvs {
         // MIME type (or only a component name that says avs2), so filtering by
         // MIME type first found nothing and the HTTP TS picture stayed black
         // on a television that decodes the same stream natively over RTP.
-        val hardware = runCatching {
+        val codecInfos = runCatching {
             MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
                 .filter { !it.isEncoder && isVendorDecoder(it.name) }
-                .map { it.name to it.supportedTypes.map { type -> type.lowercase() } }
-                .filter { (_, types) -> types.any { it.startsWith("video/") } }
         }.getOrDefault(emptyList())
+        val hardware = codecInfos
+            .map { it.name to it.supportedTypes.map { type -> type.lowercase() } }
+            .filter { (_, types) -> types.any { it.startsWith("video/") } }
+        // Declared maximum picture size per component. A TV often registers
+        // several instances of the same decoder (a 1080-capped one beside the
+        // 4K one); choosing by list order alone sent a 3840x2160 AVS2 picture
+        // to a component that cannot take it -- black on a set whose native
+        // player decodes the same stream (TCL 75V2, DIYP native).
+        val maxSizes = codecInfos.associate { info ->
+            val sizes = info.supportedTypes.filter { it.startsWith("video/") }.mapNotNull { type ->
+                runCatching {
+                    val video = info.getCapabilitiesForType(type).videoCapabilities
+                    if (video == null) null
+                    else video.supportedWidths.upper to video.supportedHeights.upper
+                }.getOrNull()
+            }
+            info.name to (sizes.maxByOrNull { it.first.toLong() * it.second } ?: (0 to 0))
+        }
         val relevant = hardware.filter { (name, types) ->
             types.any { isAvsMime(it) } || nameNamesKind(name, kind)
         }
@@ -259,10 +275,13 @@ internal object TvAvs {
             app.tiviate.data.EventLog.note(
                 "Player",
                 "${kind.label}: box AVS decoders " +
-                    relevant.joinToString { (name, types) -> "$name ${types.filter { it.startsWith("video/") }}" },
+                    relevant.joinToString { (name, types) ->
+                        "$name ${types.filter { it.startsWith("video/") }}" +
+                            (maxSizes[name]?.takeIf { it.first > 0 }?.let { " max ${it.first}x${it.second}" } ?: "")
+                    },
             )
         }
-        val chosen = chooseDecoder(kind, hardware, allowGenericVendor = tvDevice)
+        val chosen = chooseDecoder(kind, hardware, allowGenericVendor = tvDevice, maxSizes = maxSizes)
         if (chosen == null && hardware.isNotEmpty()) {
             // No route found: name what the box does register, so the next
             // report shows whether an AVS component exists under a spelling
@@ -295,6 +314,17 @@ internal object TvAvs {
         tvDevice = (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)?.currentModeType ==
             Configuration.UI_MODE_TYPE_TELEVISION ||
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        if (tvDevice) {
+            // A probe that ran before the television was known (extractor or
+            // settings first) cached "no decoder" without the generic vendor
+            // fallback, and that answer stuck for the whole run: the AVS2
+            // track stayed canonical and decoderless on a TV that decodes it.
+            // Forget only the empty answers; a found decoder stays found.
+            synchronized(this) {
+                val empty = probed.filterValues { it == null }.keys.toList()
+                empty.forEach { probed.remove(it); probedDecoder.remove(it) }
+            }
+        }
         val index = out.indexOfFirst { it is MediaCodecVideoRenderer }
         if (index < 0) return
         out[index] = TvAvsVideoRenderer(
@@ -337,43 +367,81 @@ internal object TvAvs {
         kind: Kind,
         hardware: List<Pair<String, List<String>>>,
         allowGenericVendor: Boolean = false,
+        maxSizes: Map<String, Pair<Int, Int>> = emptyMap(),
     ): Pair<String, String>? {
+        // Among instances of one decoder prefer the plain (non-secure,
+        // non-tunnelled) component with the largest declared picture: the
+        // 1080-capped or secure instance listed first cannot take a
+        // 3840x2160 AVS2 picture the 4K instance beside it decodes fine.
+        fun score(name: String): Int {
+            val n = name.lowercase()
+            var score = 0
+            if ("secure" !in n) score += 100
+            if ("tunnel" !in n) score += 50
+            val (width, height) = maxSizes[name] ?: (0 to 0)
+            if (width >= 3840 && height >= 2160) score += 40
+            else if (width >= 1920 && height >= 1080) score += 20
+            else if (width > 0) score += 5
+            return score
+        }
+        fun best(candidates: List<Pair<String, List<String>>>) =
+            candidates.maxByOrNull { score(it.first) }
         val types = hardware.flatMap { it.second }.distinct()
         for (mime in (kind.candidates + types.filter { namesCodec(it, kind) }).distinct()) {
-            hardware.firstOrNull { mime in it.second }?.let { return mime to it.first }
+            best(hardware.filter { mime in it.second })?.let { return mime to it.first }
         }
-        hardware.firstOrNull { (name, _) -> nameNamesKind(name, kind) }?.let { (name, supported) ->
+        best(hardware.filter { (name, _) -> nameNamesKind(name, kind) })?.let { (name, supported) ->
             aliasMime(supported)?.let { return it to name }
         }
         if (kind != Kind.AVS_PLUS) {
             for (mime in listOf("video/avs", "video/cavs", "video/avst", "video/x-cavs")) {
-                hardware.firstOrNull { mime in it.second }?.let { return mime to it.first }
+                best(hardware.filter { mime in it.second })?.let { return mime to it.first }
             }
         }
         if (allowGenericVendor) {
             hardware
                 .filter { (name, supported) ->
                     val n = name.lowercase()
-                    "decoder" in n && "secure" !in n && "tunnel" !in n &&
-                        TV_VENDOR_TOKENS.any { it in n } &&
+                    // Any vendor component, whatever the SoC vendor calls
+                    // itself: the token list missed spellings such as
+                    // OMX.MS.HEVC.Decoder (MStar) and c2.vendor.*, and the
+                    // generic route then never engaged on that television.
+                    // Google/FFmpeg software stays out via isVendorDecoder.
+                    isVendorDecoder(name) &&
+                        ("decoder" in n || "dec" in n || "vdec" in n) &&
+                        "secure" !in n && "tunnel" !in n &&
                         supported.any { it == MimeTypes.VIDEO_H265 || it == MimeTypes.VIDEO_H264 }
                 }
                 .maxByOrNull { (name, supported) ->
-                    var score = 0
-                    if (MimeTypes.VIDEO_H265 in supported) score += 2
-                    if (MimeTypes.VIDEO_H264 in supported) score += 2
-                    if (MimeTypes.VIDEO_MPEG2 in supported) score += 1
-                    if ("video" in name.lowercase()) score += 1
-                    score
+                    var total = score(name)
+                    if (MimeTypes.VIDEO_H265 in supported) total += 2
+                    if (MimeTypes.VIDEO_H264 in supported) total += 2
+                    if (MimeTypes.VIDEO_MPEG2 in supported) total += 1
+                    if ("video" in name.lowercase()) total += 1
+                    if (TV_VENDOR_TOKENS.any { it in name.lowercase() }) total += 1
+                    total
                 }
                 ?.let { (name, supported) -> aliasMime(supported)?.let { return it to name } }
         }
         return null
     }
 
+    /**
+     * Whether an AVS picture of this size may be tunnelled. Below 4K never:
+     * E900V22C firmware does not declare tunneled AVS playback and a
+     * tunnelled 1080 AVS picture stayed black there. At 3840x2160 the
+     * opposite holds on TV firmware (TCL): the native player reaches the
+     * chip through the tunnelled/display-plane path, and the plain surface
+     * path shows nothing, so 4K AVS2/AVS3 claim tunneling support and the
+     * engine forces it for the channel (Media3Engine).
+     */
+    internal fun avsTunnelingSupported(width: Int, height: Int): Boolean =
+        width >= 3840 || height >= 2160
+
     /** TV SoC vendors whose native player decodes AVS through a unified VPU component. */
     private val TV_VENDOR_TOKENS = listOf(
-        "mstar", "mediatek", "mtk", "realtek", "tcl", "hisilicon", "hisi", "novatek", "amlogic",
+        "mstar", "omx.ms", "c2.ms", "sigmastar", "mediatek", "mtk", "realtek", "tcl",
+        "hisilicon", "hisi", "novatek", "amlogic",
     )
 
     /** The registered type to configure a named/generic AVS component under. */
@@ -455,9 +523,11 @@ internal object TvAvs {
  * on firmware that registers no AVS MIME type (TCL/MStar) the probed
  * component is forced for the AVS-labelled track even though the track
  * carries its AVC/HEVC alias type, and no other AVC/HEVC decoder may take
- * it. Tunneling is never claimed for AVS (the same firmware does not declare
- * tunneled playback for it, and a tunnelled AVS picture stays black), so
- * the 1080-line tunneling rule cannot take the picture away either.
+ * it. Tunneling is claimed only for 4K AVS (3840x2160), where TV firmware
+ * reaches the chip through the tunnelled display-plane path its native
+ * player uses; below 4K it is never claimed (E900V22C firmware does not
+ * declare tunneled AVS playback, and a tunnelled 1080 picture stays black),
+ * so the 1080-line tunneling rule cannot take that picture away either.
  * Non-AVS formats keep the stock judgement exactly.
  */
 @OptIn(UnstableApi::class)
@@ -472,11 +542,18 @@ internal class TvAvsVideoRenderer(
         val mime = format.sampleMimeType
         if (kind != null && mime != null && !TvAvs.isSoftwareForced(kind)) {
             val chosen = if (allowHardwareAvs) TvAvs.decoderInfoFor(kind, false) else null
+            // 4K AVS only: tunnelled (display-plane) output, the path the
+            // TV's native player uses; 1080 AVS stays non-tunnelled (E900V22C).
+            val tunneling = if (TvAvs.avsTunnelingSupported(format.width, format.height)) {
+                RendererCapabilities.TUNNELING_SUPPORTED
+            } else {
+                RendererCapabilities.TUNNELING_NOT_SUPPORTED
+            }
             if (chosen != null && chosen.name !in avoidedDecoders()) {
                 return RendererCapabilities.create(
                     C.FORMAT_HANDLED,
                     RendererCapabilities.ADAPTIVE_NOT_SEAMLESS,
-                    RendererCapabilities.TUNNELING_NOT_SUPPORTED,
+                    tunneling,
                     RendererCapabilities.HARDWARE_ACCELERATION_SUPPORTED,
                     RendererCapabilities.DECODER_SUPPORT_PRIMARY,
                 )
@@ -496,7 +573,7 @@ internal class TvAvsVideoRenderer(
                 return RendererCapabilities.create(
                     C.FORMAT_HANDLED,
                     RendererCapabilities.ADAPTIVE_NOT_SEAMLESS,
-                    RendererCapabilities.TUNNELING_NOT_SUPPORTED,
+                    tunneling,
                     RendererCapabilities.HARDWARE_ACCELERATION_SUPPORTED,
                     RendererCapabilities.DECODER_SUPPORT_PRIMARY,
                 )
@@ -881,6 +958,13 @@ internal class AvsElementaryReader(
                 .setHeight(seq.height)
                 .apply {
                     if (seq.frameRate > 0) setFrameRate(seq.frameRate)
+                    // A 3840x2160 AVS2 keyframe in the owner's sample is
+                    // ~625 KB at 37 Mb/s; under an HEVC alias type Media3's
+                    // own max-input-size estimate can undersize the input
+                    // buffers for such a picture. State a size that fits.
+                    if (TvAvs.avsTunnelingSupported(seq.width, seq.height)) {
+                        setMaxInputSize(seq.width * seq.height / 2)
+                    }
                     // csd-0: several vendor AVS decoders initialise only from codec-specific
                     // data and ignore an in-band sequence header, staying black without it.
                     sequenceBytes?.let { setInitializationData(listOf(it)) }

@@ -160,6 +160,8 @@ class Media3Engine(
     private val lowRateWatch = LowFrameRateWatch()
     private val silentAudioWatch = SilentAudioWatch()
     private var interlacedTriedKey: String? = null
+    /** Channel whose 4K AVS picture was already routed to tunneling once (see the tick rule). */
+    private var avs4kTriedKey: String? = null
     /**
      * Channels whose interlaced picture stuttered until the chip took over via tunneling (deinterlace/order in
      * hardware), by engine channel key. Learned and kept across restarts, like [avoidedDecoders] (#170).
@@ -452,6 +454,23 @@ class Media3Engine(
                 ) {
                     interlacedTriedKey = request?.channelKey
                     forceTunneling("1080-line field-rate broadcast, chip deinterlace from the start")
+                }
+                // 4K AVS2/AVS3 on a television (TCL 75V2): the set's native
+                // player decodes it through the tunnelled display-plane path,
+                // while the plain surface path shows nothing. Route a
+                // 3840x2160 AVS picture to tunneling from the start, once per
+                // channel; a frozen tunnelled picture unlearns it above.
+                // Below 4K AVS is never tunnelled (E900V22C 1080 stays as
+                // verified), and a local 4K file takes the same route.
+                if (video != null && BuildConfig.FORM_FACTOR == "tv" && p.isPlaying &&
+                    !(settings.useTunneling && !TvAvs.anySoftwareForced()) && !settings.preferSoftwareVideo &&
+                    settings.tunnelingAllowed &&
+                    TvAvs.kindForFormat(video.label, video.sampleMimeType) != null &&
+                    TvAvs.avsTunnelingSupported(video.width, video.height) &&
+                    avs4kTriedKey != (request?.channelKey ?: request?.url)
+                ) {
+                    avs4kTriedKey = request?.channelKey ?: request?.url
+                    forceTunneling("4K AVS picture, chip display-plane path like the TV native player")
                 }
                 // Shown far slower than the stream rate with data buffered (half-rate
                 // deinterlace counts no drops): same hardware route.
@@ -1211,6 +1230,7 @@ class Media3Engine(
         lowRateWatch.reset()
         silentAudioWatch.reset()
         interlacedTriedKey = null
+        avs4kTriedKey = null
         _state.value = PlaybackState(channelKey = channelKey, isBuffering = true)
         startCurrent()
     }
@@ -1431,11 +1451,17 @@ class Media3Engine(
         // recovery, and never learned. (The viewer's own tunneling switch is untouched.)
         if (isDashRequest()) return false
         if (!settings.tunnelingAllowed) return false
-        // AVS is never tunnelled: vendor firmware (E900V22C) does not declare
-        // tunneled AVS playback, and the 1080-line rule tunnelling an AVS+
-        // 1080i / AVS2 1080 picture left it black with sound. The chip
-        // decoder deinterlaces on the normal surface path instead.
-        if (TvAvs.kindForFormat(player.videoFormat?.label, player.videoFormat?.sampleMimeType) != null) return false
+        // AVS below 4K is never tunnelled: vendor firmware (E900V22C) does
+        // not declare tunneled AVS playback, and the 1080-line rule
+        // tunnelling an AVS+ 1080i / AVS2 1080 picture left it black with
+        // sound; the chip decoder deinterlaces on the normal surface path
+        // instead. A 3840x2160 AVS2/AVS3 picture is the opposite case on TV
+        // firmware (TCL): only the tunnelled display-plane path the native
+        // player uses reaches the chip, so 4K AVS may tunnel.
+        val avsVideo = player.videoFormat
+        if (TvAvs.kindForFormat(avsVideo?.label, avsVideo?.sampleMimeType) != null &&
+            !TvAvs.avsTunnelingSupported(avsVideo?.width ?: 0, avsVideo?.height ?: 0)
+        ) return false
         val mime = player.videoFormat?.sampleMimeType
         if (TvAvs.anySoftwareForced() && TvAvs.kindForFormat(player.videoFormat?.label, mime) == null) {
             TvAvs.clearSoftwareForced()
