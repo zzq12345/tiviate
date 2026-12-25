@@ -565,7 +565,8 @@ fun StatsOverlay(engine: PlaybackEngine) {
             statsLines(stats).forEach { (k, v) ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(k, modifier = Modifier.width(120.dp), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
-                    Text(v, style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium))
+                    // Decoder names are long: cap the value so the card stays on a TV screen.
+                    Text(v, modifier = Modifier.widthIn(max = 440.dp), style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium))
                 }
             }
         }
@@ -586,6 +587,10 @@ fun statsLines(s: PlaybackStats): List<Pair<String, String>> = buildList {
         when (s.audioChannels) { 0 -> null; 1 -> "mono"; 2 -> "stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> "${s.audioChannels} ch" },
         s.sampleRate.takeIf { it > 0 }?.let { "${it / 1000} kHz" },
     ).joinToString(" · ").ifEmpty { "—" })
+    s.streamKind?.let { add(t("Stream") to it) }
+    s.videoDecoder?.let { add(t("Video decoder") to it) }
+    s.audioDecoder?.let { add(t("Audio decoder") to it) }
+    s.tuneMs?.let { add(t("Channel change") to if (it < 1000) "$it ms" else "%.1f s".format(it / 1000f)) }
     add(t("Buffer") to "%.1f s".format(s.bufferedMs / 1000f))
     add(t("Dropped") to "${s.droppedFrames} frames")
     add(t("Connection") to if (s.bandwidthKbps > 0) "%.1f Mbps".format(s.bandwidthKbps / 1000f) else "—")

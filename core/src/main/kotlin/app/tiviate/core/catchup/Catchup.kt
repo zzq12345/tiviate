@@ -6,8 +6,10 @@ import java.util.TimeZone
 
 /**
  * Archive ("catch-up") links for programmes that already aired. Covers the formats IPTV playlists use:
- * `catchup="default"` / `"append"` with a `catchup-source` template, `"shift"`, `"flussonic"`, and
- * `"xc"` (Xtream Codes timeshift, also used for Xtream accounts).
+ * `catchup="default"` / `"append"` with a `catchup-source` template, `"shift"`, `"flussonic"`,
+ * `"xc"` (Xtream Codes timeshift, also used for Xtream accounts), and the alias spellings some
+ * lists use for the same thing: `"timeshift"` / `"archive"` (a template when one is given, else
+ * the link-shape probe) and `"ott"` / `"ott-navigator"` (its `${(b)…}` template, else the probe).
  */
 object Catchup {
 
@@ -38,7 +40,10 @@ object Catchup {
 
     /** Whether the channel's playlist entry describes an archive Tiviate can play. */
     fun supported(type: String?, source: String?): Boolean =
-        type?.trim()?.lowercase() in setOf("xc", "shift", "flussonic", "flussonic-hls", "flussonic-ts", "fs", "auto", STALKER) || !source.isNullOrBlank()
+        type?.trim()?.lowercase() in setOf(
+            "xc", "shift", "flussonic", "flussonic-hls", "flussonic-ts", "fs", "auto", STALKER,
+            "timeshift", "archive", "ott", "ott-navigator",
+        ) || !source.isNullOrBlank()
 
     /**
      * The archive links for the programme from [startMs] to [endMs], best first (empty when the channel has
@@ -61,6 +66,12 @@ object Catchup {
             "auto" -> auto(liveUrl, t, zone, local)
             "flussonic", "flussonic-hls", "flussonic-ts", "fs" -> flussonic(liveUrl, t, preferTs = kind == "flussonic-ts" || kind == "fs")
             "append" -> listOf(joinQuery(liveUrl, expand(source!!, t, local)))
+            // Alias spellings: with a template they mean "default" (a relative template is appended
+            // to the live link, as OTT Navigator writes it); without one the link shape decides,
+            // exactly as "auto" does. Never source!! here: these types arrive template-less.
+            "timeshift", "archive", "ott", "ott-navigator" ->
+                if (source.isNullOrBlank()) auto(liveUrl, t, zone, local)
+                else listOf(expand(source, t, local).let { if (it.contains("://")) it else joinQuery(liveUrl, it) })
             // "default" (or no type): the source is the whole link; a relative one is added to the stream link.
             else -> listOf(expand(source!!, t, local).let { if (it.contains("://")) it else joinQuery(liveUrl, it) })
         }
@@ -172,9 +183,9 @@ object Catchup {
         val divisor = arg.toLongOrNull()?.takeIf { it > 0 }
         fun time(sec: Long) = if (arg.isNotEmpty() && divisor == null) format(sec, arg, UTC) else sec.toString()
         when (name) {
-            "utc", "start", "timestamp-start" -> time(t.start)
-            "utcend", "end" -> time(t.end)
-            "lutc", "now", "timestamp" -> time(t.now)
+            "utc", "start", "timestamp-start", "utc-start", "begin" -> time(t.start)
+            "utcend", "end", "timestamp-end", "utc-end" -> time(t.end)
+            "lutc", "now", "timestamp", "timestamp-now" -> time(t.now)
             // Local time, for archives that read the box's own clock (GitHub issue #21): {local:YmdHMS}, {localend:…}, {localnow:…}.
             "local", "localstart" -> format(t.start, arg.ifEmpty { "YmdHMS" }, local)
             "localend" -> format(t.end, arg.ifEmpty { "YmdHMS" }, local)

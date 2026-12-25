@@ -212,4 +212,25 @@ class CatchupTest {
         assertEquals("a pattern that isn't one is left as written", "http://cdn/a?x=\${(b)not-a-pattern-q}",
             Catchup.urls("default", "http://cdn/a?x=\${(b)not-a-pattern-q}", "http://cdn/live", start, end, now, local = china).single())
     }
+
+    /** Alias type spellings: a template means "default"; no template means the link-shape probe, never a crash. */
+    @Test
+    fun aliasTypesWithAndWithoutTemplate() {
+        val china = java.util.TimeZone.getTimeZone("Asia/Shanghai")
+        for (type in listOf("timeshift", "archive", "ott", "ott-navigator", " OTT ")) {
+            assertTrue(type, Catchup.available(type, null, 3, start, end, now))
+            assertEquals(type, "http://live/ch?utc=$s&lutc=$n",
+                Catchup.urls(type, null, "http://live/ch", start, end, now).first())
+        }
+        assertEquals("OTT template, relative: appended to the live link, local clock",
+            "http://cdn/PLTV/1.m3u8?playseek=20261120170000-20261120173000",
+            Catchup.urls("ott", "?playseek=\${(b)yyyyMMddHHmmss}-\${(e)yyyyMMddHHmmss}",
+                "http://cdn/PLTV/1.m3u8", start, end, now, local = china).single())
+        assertEquals("timeshift with a whole-link template",
+            "http://a/ch?s=$s&e=$e",
+            Catchup.urls("timeshift", "http://a/ch?s={timestamp-start}&e={timestamp-end}", "http://live", start, end, now).single())
+        assertEquals("archive with a relative template on a link that already has a query",
+            "http://live/ch?t=1&utc=$s",
+            Catchup.urls("archive", "?utc={utc}", "http://live/ch?t=1", start, end, now).single())
+    }
 }

@@ -293,6 +293,27 @@ class ChannelRepositoryTest {
         assertEquals(emptyList<String>(), repo.searchChannels(pid, " ").map { it.name })
     }
 
+    /** Word-start search alone missed "port" in Eurosport; exact names lead on a big list. */
+    @Test
+    fun searchFindsSubstringsAndPutsExactNamesFirst() = runBlocking {
+        val pid = db.playlists().insert(PlaylistEntity(name = "P", type = PlaylistType.M3U_URL, url = "u"))
+        db.channels().insertAll(
+            listOf("Eurosport 1", "Sport", "Sport News", "Portside TV").mapIndexed { i, n ->
+                ChannelEntity(
+                    playlistId = pid, stableKey = n, number = i + 1, name = n, groupName = "G", logoUrl = null,
+                    streamUrl = "s$i", tvgId = null, tvgName = null, userAgent = null, referrer = null,
+                    epgRef = null, logoFallback = null, catchupDays = null, sortIndex = i + 1, syncStamp = 1,
+                )
+            },
+        )
+        assertEquals(
+            listOf("Portside TV", "Eurosport 1", "Sport", "Sport News"),
+            repo.searchChannels(pid, "port").map { it.name },
+        )
+        assertEquals("Sport", repo.searchChannels(pid, "sport").first().name)
+        assertEquals("too short for a substring pass", emptyList<String>(), repo.searchChannels(pid, "po").map { it.name }.filter { it == "Eurosport 1" })
+    }
+
     /** A title on every hour: the archive lists the latest airings (it took the oldest of the week, then dropped them). */
     @Test
     fun theArchiveListsTheLatestAiringsOfACommonTitle() = runBlocking {

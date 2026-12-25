@@ -68,14 +68,27 @@ object LogoUrls {
     fun worked(url: String) {
         bad -= url
         // Saved in batches: writing the whole set for every logo made the first start of a big playlist stutter.
-        if (good.add(url) && ++unsaved >= 25) save()
+        if (good.add(url)) {
+            trim(good)
+            if (++unsaved >= 25) save()
+        }
     }
+
+    /** Keeps a learnt set bounded on very large lists; dropped links are simply learnt again. */
+    private fun trim(set: MutableSet<String>) {
+        if (set.size <= MAX_LEARNT) return
+        val excess = set.size - MAX_LEARNT
+        val iter = set.iterator()
+        repeat(excess) { if (iter.hasNext()) { iter.next(); iter.remove() } }
+    }
+
+    private const val MAX_LEARNT = 4096
 
     fun save() {
         unsaved = 0
         prefs?.edit()?.putStringSet("good", HashSet(good))?.apply()
     }
-    fun failed(url: String) { if (url !in good) bad += url }
+    fun failed(url: String) { if (url !in good) { bad += url; trim(bad) } }
 
     fun order(candidates: List<String>): List<String> {
         val known = candidates.filter { it in good }

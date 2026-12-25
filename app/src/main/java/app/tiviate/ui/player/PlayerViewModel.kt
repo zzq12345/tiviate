@@ -153,6 +153,7 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
 
     private var bannerJob: Job? = null
     private var tuneJob: Job? = null
+    private var warmJob: Job? = null
     private var numberJob: Job? = null
     private var toastJob: Job? = null
     private val numberEntry = NumberEntry()
@@ -196,6 +197,7 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
                 ?: return@launch
             controller.tune(channel, if (channel.playlistId == pid) playlist.userAgent else graph.playlists.get(channel.playlistId)?.userAgent)
             showBanner()
+            warmNeighbours(channel)
         }
     }
 
@@ -207,6 +209,41 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
         ChannelSwitch.mark()
         // Favourites from all playlists: a channel of another playlist plays with that playlist's user agent.
         controller.tune(channel, (if (channel.playlistId == _playlist.value?.id) _playlist.value else playlists.value.firstOrNull { it.id == channel.playlistId })?.userAgent)
+        warmNeighbours(channel)
+    }
+
+    /**
+     * TV neighbour warm-up (see [app.tiviate.player.NeighborWarm]): after the picture is steady,
+     * resolve the CH+/CH- neighbours' hosts and load their now/next. Never opens their streams —
+     * a single-connection provider must not see a second connection. Any new tune cancels it.
+     */
+    private fun warmNeighbours(channel: ChannelEntity) {
+        warmJob?.cancel()
+        if (app.tiviate.BuildConfig.FORM_FACTOR != "tv") return
+        // A favourite from another playlist zaps in this playlist's category: its neighbours
+        // there are not this channel's, so there is nothing correct to warm.
+        if (channel.playlistId != _playlist.value?.id) return
+        val pid = channel.playlistId
+        val category = _category.value
+        warmJob = viewModelScope.launch {
+            delay(3_000)
+            // Still on this channel and actually playing: warming under a stall or a zap is waste.
+            if (controller.current.value?.id != channel.id) return@launch
+            val state = controller.engine.state.value
+            if (!state.isPlaying || state.isBuffering) return@launch
+            val neighbours = listOfNotNull(
+                runCatching { repo.neighbor(pid, category, channel, forward = true) }.getOrNull(),
+                runCatching { repo.neighbor(pid, category, channel, forward = false) }.getOrNull(),
+            ).filter { it.id != channel.id }.distinctBy { it.id }
+            if (neighbours.isEmpty()) return@launch
+            loadNowNext(neighbours.mapNotNull { it.epgRef })
+            val hosts = app.tiviate.player.NeighborWarm.hostsToWarm(channel.streamUrl, neighbours.map { it.streamUrl })
+            if (hosts.isNotEmpty()) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    app.tiviate.player.NeighborWarm.resolve(hosts)
+                }
+            }
+        }
     }
 
     /** Previous channel ("last channel"): swaps back and forth between the last two. */

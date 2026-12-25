@@ -386,6 +386,9 @@ class ChannelRepository(
     }
 
     companion object {
+        /** One playlist's channel matches are capped here; the screen says so and asks for more letters. */
+        const val SEARCH_LIMIT = 50
+
         /** "Star  Sp!" → "star* sp*": every typed word as a prefix match. */
         fun ftsQuery(text: String): String? =
             text.lowercase().split(NON_WORD).filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }?.joinToString(" ") { "$it*" }
@@ -400,6 +403,29 @@ class ChannelRepository(
         internal fun containsPattern(text: String): String? =
             text.takeIf { t -> t.codePoints().anyMatch { Character.UnicodeScript.of(it) in NO_SPACES } }
                 ?.lowercase()?.split(NON_WORD)?.filter { it.isNotEmpty() }?.joinToString("%", "%", "%")
+
+        /**
+         * "%euro%port%" for a substring search, or null when the typed words are too short to mean
+         * it (under 3 letters a substring matches half a big list). LIKE wildcards in the text are
+         * escaped: they are letters to find, not pattern.
+         */
+        internal fun substringPattern(text: String): String? {
+            val words = text.lowercase().split(NON_WORD).filter { it.isNotEmpty() }
+            if (words.sumOf { it.length } < 3) return null
+            return words.joinToString("%", "%", "%") { it.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") }
+        }
+
+        /** Search order within a playlist: exact name, then name starting with the text, then the rest. Stable. */
+        internal fun searchRank(name: String, text: String): Int {
+            val q = text.trim().lowercase()
+            val n = name.trim().lowercase()
+            return when {
+                q.isEmpty() -> 2
+                n == q -> 0
+                n.startsWith(q) -> 1
+                else -> 2
+            }
+        }
 
         /** As the search index matches: every word typed starts a word of [name], whatever its case or accents. */
         internal fun nameMatches(name: String, text: String): Boolean {
@@ -590,6 +616,21 @@ class ChannelRepository(
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { db.openHelper.writableDatabase.execSQL("INSERT INTO channel_fts(channel_fts) VALUES('rebuild')") }
             found = db.channels().search(playlistId, fts)
         }
+        // The index matches word starts only: "port" never found Eurosport. When it leaves room
+        // under the cap, a substring pass adds those channels after the word-start matches.
+        // (CJK text already searches by substring above; a full index page needs no supplement.)
+        if (containing == null && found.size < SEARCH_LIMIT) {
+            substringPattern(text)?.let { pattern ->
+                val extra = db.channels().searchContaining(playlistId, pattern, limit = SEARCH_LIMIT)
+                if (extra.isNotEmpty()) {
+                    val seen = found.mapTo(HashSet()) { it.id }
+                    found = (found + extra.filter { seen.add(it.id) }).take(SEARCH_LIMIT)
+                }
+            }
+        }
+        // Exact and prefix names first, playlist order inside each rank: on a list of tens of
+        // thousands the channel typed in full must not sit under fifty longer names.
+        found = found.sortedBy { searchRank(it.name, text) }
         // Search folds like the browsing lists do: quality variants (#202) keep their best row, repeats
         // ("#k" keys) their first — the rest remain extra sources of the row kept here.
         found = when {

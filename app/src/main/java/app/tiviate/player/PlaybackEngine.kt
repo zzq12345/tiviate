@@ -30,6 +30,13 @@ data class PlaybackStats(
     val hdrFormat: String? = null,
     /** Colour description as the stream declares it: "BT.2020 PQ limited"; null when it says nothing. */
     val colorFormat: String? = null,
+    /** Decoder actually in use, e.g. "OMX.amlogic.hevc.decoder.awesome2 (hardware)"; null before one starts. */
+    val videoDecoder: String? = null,
+    val audioDecoder: String? = null,
+    /** Stream shape only, never the link: "HLS", "MPEG-TS", "DASH", "FLV", "RTP multicast"…; null when unknown. */
+    val streamKind: String? = null,
+    /** Tune request to first playing picture, ms; null until this channel has played. */
+    val tuneMs: Long? = null,
 )
 
 data class PlaybackState(

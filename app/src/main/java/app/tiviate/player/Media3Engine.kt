@@ -148,6 +148,10 @@ class Media3Engine(
         onLearnedPlayback?.invoke(avoided.take(MAX_AVOIDED_DECODERS).toSet(), tunneling.take(MAX_TUNNELING_CHANNELS).toSet())
     }
     @Volatile private var videoDecoderName: String? = null
+    @Volatile private var videoDecoderKind: String? = null
+    @Volatile private var audioDecoderName: String? = null
+    /** Tune to first playing picture of the current request, for the Stats overlay; null until it plays. */
+    @Volatile private var tuneMs: Long? = null
     private var stillHereAtMs = 0L
     /** A Pluto TV session of this playback's own (see [withOwnPlutoSession]). */
     @Volatile private var plutoSid = java.util.UUID.randomUUID().toString()
@@ -545,6 +549,7 @@ class Media3Engine(
                         ).joinToString(", ")
                         app.tiviate.data.EventLog.note("Player", "Playing ${app.tiviate.data.Logs.archiveForm(it.url)}" + if (how.isEmpty()) "" else " ($how)")
                         playingSinceMs = SystemClock.elapsedRealtime()
+                        if (tuneMs == null && requestedAtMs > 0) tuneMs = playingSinceMs - requestedAtMs
                         val film = player.isCurrentMediaItemSeekable && !player.isCurrentMediaItemLive && player.duration != C.TIME_UNSET
                         request = it.copy(played = true, film = film)
                         if (it.url.startsWith(app.tiviate.data.stalker.StalkerLinks.SCHEME + "://")) app.tiviate.data.stalker.StalkerLinks.played(it.url)
@@ -612,10 +617,13 @@ class Media3Engine(
             eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long,
         ) {
             videoDecoderName = decoderName
+            // The Stats overlay names the decoding path on every form factor, not only TV:
+            // "is it on the chip's decoder?" is the first question on any box.
+            val mime = player.videoFormat?.sampleMimeType
+            val hw = mime?.let { runCatching { MediaCodecUtil.getDecoderInfos(it, false, false) }.getOrDefault(emptyList()) }
+                ?.firstOrNull { it.name == decoderName }?.hardwareAccelerated
+            videoDecoderKind = when (hw) { true -> "hardware"; false -> "software"; null -> null }
             val kind = if (BuildConfig.FORM_FACTOR == "tv") {
-                val mime = player.videoFormat?.sampleMimeType
-                val hw = mime?.let { runCatching { MediaCodecUtil.getDecoderInfos(it, false, false) }.getOrDefault(emptyList()) }
-                    ?.firstOrNull { it.name == decoderName }?.hardwareAccelerated
                 " (${settings.decoderMode.name.lowercase()}, ${when (hw) { true -> "native hardware"; false -> "software"; null -> "kind unknown" }})"
             } else ""
             noteDecoder("video $decoderName$kind")
@@ -623,7 +631,10 @@ class Media3Engine(
 
         override fun onAudioDecoderInitialized(
             eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long,
-        ) = noteDecoder("audio $decoderName")
+        ) {
+            audioDecoderName = decoderName
+            noteDecoder("audio $decoderName")
+        }
 
         override fun onAudioTrackInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
             if (!androidx.media3.common.util.Util.isEncodingLinearPcm(audioTrackConfig.encoding)) {
@@ -1145,6 +1156,8 @@ class Media3Engine(
             app.tiviate.data.EventLog.note("Player", "Left after ${waited / 1000} s without starting (${player.totalBufferedDuration} ms loaded); ${decoderCounts(player)}")
         }
         requestedAtMs = SystemClock.elapsedRealtime()
+        tuneMs = null
+        videoDecoderName = null; videoDecoderKind = null; audioDecoderName = null
         val wasDash = isDashRequest()
         plutoSid = java.util.UUID.randomUUID().toString()
         request = Request(
@@ -2323,7 +2336,27 @@ class Media3Engine(
             bandwidthKbps = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(context).bitrateEstimate / 1000,
             hdrFormat = TvHdr.hdrLabel(v),
             colorFormat = TvHdr.colorLabel(v),
+            videoDecoder = videoDecoderName?.let { name -> videoDecoderKind?.let { "$name ($it)" } ?: name },
+            audioDecoder = audioDecoderName,
+            streamKind = request?.url?.let { streamKindOf(it) },
+            tuneMs = tuneMs,
         )
+    }
+
+    /** The shape of a link for the Stats overlay: scheme and container only, no host, path or token. */
+    private fun streamKindOf(url: String): String? {
+        val scheme = url.substringBefore("://", "").lowercase(Locale.ROOT)
+        val path = url.substringBefore('?').lowercase(Locale.ROOT)
+        return when {
+            scheme == "rtp" || scheme == "udp" -> "${scheme.uppercase(Locale.ROOT)} multicast"
+            scheme == "rtsp" || scheme == "rtmp" -> scheme.uppercase(Locale.ROOT)
+            path.endsWith(".m3u8") || "/index.m3u8" in path -> "HLS"
+            path.endsWith(".mpd") -> "DASH"
+            path.endsWith(".flv") -> "FLV"
+            path.endsWith(".ts") || path.endsWith("/mpegts") -> "MPEG-TS"
+            scheme == "http" || scheme == "https" -> "HTTP stream"
+            else -> null
+        }
     }
 
     private fun codecName(f: Format): String =
