@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <android/native_window.h>
+#include <android/native_window_jni.h>
 
 #ifdef HAVE_AVS_FFMPEG
 #include <libavcodec/avcodec.h>
@@ -496,4 +498,99 @@ Java_app_tiviate_player_TvDraSoft_nativeDelete(JNIEnv *env, jclass clazz, jlong 
 #else
     (void) handle;
 #endif
+}
+
+/* ---- Rendering a decoded YUV420P frame into the player's Surface ----
+ * PlayerView here is a plain SurfaceView, so DecoderVideoRenderer runs in
+ * SURFACE_YUV mode and hands every frame to renderOutputBufferToSurface.
+ * That was a no-op on the Kotlin side: pictures were decoded, timed and
+ * swallowed -- black screen with sound on every AVS+ channel carried by
+ * the software decoder. Write the frame into the ANativeWindow as YV12
+ * (the display compositor converts to RGB, like libvpx's native path);
+ * if the window only offers an RGB format, convert BT.601 limited range
+ * in place. Compiled in stub builds too: rendering needs no FFmpeg. */
+
+static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
+
+/* Copy one plane, nearest-neighbour scaling when sizes differ. */
+static void copy_plane(unsigned char *dst, int dst_stride, int dst_w, int dst_h,
+                       const unsigned char *src, int src_stride, int src_w, int src_h) {
+    for (int row = 0; row < dst_h; row++) {
+        const unsigned char *s = src + (size_t) (row * src_h / dst_h) * src_stride;
+        unsigned char *d = dst + (size_t) row * dst_stride;
+        if (dst_w == src_w) {
+            memcpy(d, s, dst_w);
+        } else {
+            for (int col = 0; col < dst_w; col++) d[col] = s[col * src_w / dst_w];
+        }
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_app_tiviate_player_TvAvsSoft_nativeRenderToSurface(
+        JNIEnv *env, jclass clazz, jobject surface,
+        jobject yPlane, jobject uPlane, jobject vPlane,
+        jint width, jint height, jint yStride, jint uvStride) {
+    (void) clazz;
+    if (!surface || width <= 0 || height <= 0) return JNI_FALSE;
+    const unsigned char *y = (*env)->GetDirectBufferAddress(env, yPlane);
+    const unsigned char *u = (*env)->GetDirectBufferAddress(env, uPlane);
+    const unsigned char *v = (*env)->GetDirectBufferAddress(env, vPlane);
+    if (!y || !u || !v) return JNI_FALSE;
+    if (yStride < width) yStride = width;
+    int cw = (width + 1) / 2, ch = (height + 1) / 2;
+    if (uvStride < cw) uvStride = cw;
+
+    ANativeWindow *window = ANativeWindow_fromSurface(env, surface);
+    if (!window) return JNI_FALSE;
+    /* Buffers at the stream's own size in YV12; the compositor scales to
+     * the view and converts colour. Same geometry every frame is a no-op
+     * in the window system, so asking each time is cheap and keeps a
+     * channel switch to a different size correct. */
+    ANativeWindow_setBuffersGeometry(window, width, height, WINDOW_FORMAT_YV12);
+    ANativeWindow_Buffer buf;
+    memset(&buf, 0, sizeof(buf));
+    if (ANativeWindow_lock(window, &buf, NULL) != 0 || !buf.bits) {
+        ANativeWindow_release(window);
+        return JNI_FALSE;
+    }
+    int ok = 0;
+    if (buf.format == WINDOW_FORMAT_YV12) {
+        unsigned char *bits = (unsigned char *) buf.bits;
+        int cstride = (buf.stride / 2 + 15) & ~15; /* YV12 chroma stride is 16-aligned */
+        unsigned char *v_dst = bits + (size_t) buf.stride * buf.height;
+        unsigned char *u_dst = v_dst + (size_t) cstride * (buf.height / 2);
+        copy_plane(bits, buf.stride, buf.width, buf.height, y, yStride, width, height);
+        /* YV12 plane order is Y, V, U. */
+        copy_plane(v_dst, cstride, buf.width / 2, buf.height / 2, v, uvStride, cw, ch);
+        copy_plane(u_dst, cstride, buf.width / 2, buf.height / 2, u, uvStride, cw, ch);
+        ok = 1;
+    } else if (buf.format == WINDOW_FORMAT_RGBA_8888 || buf.format == WINDOW_FORMAT_RGBX_8888 ||
+               buf.format == WINDOW_FORMAT_BGRA_8888) {
+        int bgra = buf.format == WINDOW_FORMAT_BGRA_8888;
+        for (int row = 0; row < buf.height; row++) {
+            int srow = row * height / buf.height;
+            const unsigned char *yrow = y + (size_t) srow * yStride;
+            const unsigned char *urow = u + (size_t) (srow / 2) * uvStride;
+            const unsigned char *vrow = v + (size_t) (srow / 2) * uvStride;
+            unsigned char *d = (unsigned char *) buf.bits + (size_t) row * buf.stride * 4;
+            for (int col = 0; col < buf.width; col++) {
+                int scol = col * width / buf.width;
+                int yy = (yrow[scol] - 16) * 76309;
+                int uu = urow[scol / 2] - 128;
+                int vv = vrow[scol / 2] - 128;
+                int r = clamp255((yy + 104597 * vv) >> 16);
+                int g = clamp255((yy - 25675 * uu - 53279 * vv) >> 16);
+                int b = clamp255((yy + 132201 * uu) >> 16);
+                d[col * 4 + (bgra ? 2 : 0)] = (unsigned char) r;
+                d[col * 4 + 1] = (unsigned char) g;
+                d[col * 4 + (bgra ? 0 : 2)] = (unsigned char) b;
+                d[col * 4 + 3] = 255;
+            }
+        }
+        ok = 1;
+    }
+    ANativeWindow_unlockAndPost(window);
+    ANativeWindow_release(window);
+    return ok ? JNI_TRUE : JNI_FALSE;
 }

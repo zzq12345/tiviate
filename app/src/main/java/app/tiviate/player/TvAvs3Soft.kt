@@ -61,8 +61,14 @@ internal class TvAvs3SoftRenderer(
         cryptoConfig: CryptoConfig?,
     ): TvAvs3SoftDecoder = TvAvs3SoftDecoder()
 
-    // YUV output is rendered by the base class's GL path, like FFmpeg's.
-    override fun renderOutputBufferToSurface(outputBuffer: VideoDecoderOutputBuffer, surface: Surface) = Unit
+    // Never claims a format (see above), so this is unreachable; release
+    // anyway -- ownership of the buffer passes to the renderer, and the
+    // old no-op here is what made AVS+ software pictures black (the base
+    // class has no GL path for a plain SurfaceView; TvAvsSoft now writes
+    // the frame into the surface itself).
+    override fun renderOutputBufferToSurface(outputBuffer: VideoDecoderOutputBuffer, surface: Surface) {
+        outputBuffer.release()
+    }
 
     override fun setDecoderOutputMode(outputMode: Int) = Unit
 

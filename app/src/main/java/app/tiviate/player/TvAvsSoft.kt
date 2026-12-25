@@ -84,6 +84,16 @@ internal object TvAvsSoft {
         handle: Long, yPlane: ByteBuffer, uPlane: ByteBuffer, vPlane: ByteBuffer,
     ): Long
     @JvmStatic external fun nativeDelete(handle: Long)
+
+    /**
+     * Write one YUV420P frame straight into [surface]'s ANativeWindow as
+     * YV12 (the compositor converts to RGB), RGBA conversion as fallback.
+     * False when the surface could not be locked/written.
+     */
+    @JvmStatic external fun nativeRenderToSurface(
+        surface: Surface, yPlane: ByteBuffer, uPlane: ByteBuffer, vPlane: ByteBuffer,
+        width: Int, height: Int, yStride: Int, uvStride: Int,
+    ): Boolean
 }
 
 /**
@@ -130,7 +140,40 @@ internal class TvAvsSoftRenderer(
         return TvAvsSoftDecoder(kind, format)
     }
 
-    override fun renderOutputBufferToSurface(outputBuffer: VideoDecoderOutputBuffer, surface: Surface) = Unit
+    private var renderFailNoted = false
+
+    /**
+     * The picture itself. PlayerView here is a plain SurfaceView (not the
+     * GL surface view), so DecoderVideoRenderer hands every decoded YUV
+     * frame to this method in SURFACE_YUV mode -- there is no base-class
+     * GL path rendering it. This used to be a no-op: frames were decoded,
+     * timed and silently swallowed (and never released, wedging the
+     * 4-buffer output pool), which is exactly "black screen, sound plays"
+     * on every AVS+ channel the software decoder carried. Ownership of
+     * [outputBuffer] passes to us: release it whatever happens.
+     */
+    override fun renderOutputBufferToSurface(outputBuffer: VideoDecoderOutputBuffer, surface: Surface) {
+        try {
+            val planes = outputBuffer.yuvPlanes
+            val strides = outputBuffer.yuvStrides
+            val rendered = planes != null && planes.size >= 3 && strides != null && strides.size >= 3 &&
+                outputBuffer.width > 0 && outputBuffer.height > 0 &&
+                TvAvsSoft.nativeRenderToSurface(
+                    surface, planes[0], planes[1], planes[2],
+                    outputBuffer.width, outputBuffer.height, strides[0], strides[1],
+                )
+            if (!rendered && !renderFailNoted) {
+                renderFailNoted = true
+                app.tiviate.data.EventLog.problem(
+                    "Player",
+                    "AVS+ software decoder could not write its picture to the surface " +
+                        "(${outputBuffer.width}x${outputBuffer.height})",
+                )
+            }
+        } finally {
+            outputBuffer.release()
+        }
+    }
 
     override fun setDecoderOutputMode(outputMode: Int) = Unit
 

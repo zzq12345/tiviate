@@ -34,7 +34,7 @@ if(AVS_FFMPEG_DIR AND EXISTS "${AVS_FFMPEG_PREFIX}/lib/libavcodec.a")
             IMPORTED_LOCATION "${AVS_FFMPEG_PREFIX}/lib/lib${lib}.a")
     endforeach()
     target_link_libraries(avssoftbridge avs_avcodec avs_swscale avs_swresample avs_avutil
-        z m log)
+        z m log android)
 elseif(AVS_FFMPEG_DIR)
     # A prefix was given (the Actions workflow always passes one) but the
     # static FFmpeg for this ABI is not there -- an incomplete cache restore
@@ -44,5 +44,5 @@ elseif(AVS_FFMPEG_DIR)
         "AVS_FFMPEG_DIR=${AVS_FFMPEG_DIR} but ${AVS_FFMPEG_PREFIX}/lib/libavcodec.a is missing; "
         "rerun tools/build-avs-ffmpeg.sh for ${ANDROID_ABI} (or clear the avs-ffmpeg cache)")
 else()
-    target_link_libraries(avssoftbridge log)
+    target_link_libraries(avssoftbridge log android)
 endif()
