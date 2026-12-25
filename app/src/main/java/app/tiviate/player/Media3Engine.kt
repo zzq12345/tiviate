@@ -778,7 +778,12 @@ class Media3Engine(
                     val soft = listOf(
                         TvAvsSoftRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, 50, claimAll),
                     )
-                    if (claimAll || TvAvs.anySoftwareForced()) out.addAll(0, soft) else out.addAll(soft)
+                    // No hardware AVS+ decoder on this device (a phone running the TV
+                    // build): software in front, so a MediaCodec entry that cannot
+                    // actually take the picture cannot shadow it. Hardware-first is
+                    // unchanged wherever a hardware decoder is registered.
+                    val noHardwareAvs = TvAvs.hardwareMime(TvAvs.Kind.AVS_PLUS) == null
+                    if (claimAll || TvAvs.anySoftwareForced() || noHardwareAvs) out.addAll(0, soft) else out.addAll(soft)
                 }
                 if (s.tvDecoderMode == DecoderMode.HARDWARE) TvAvs.stripSoftwareVideoRenderers(out)
             }

@@ -42,12 +42,26 @@ import java.nio.ByteBuffer
 internal object TvAvsSoft {
 
     val available: Boolean by lazy {
+        // Never silent: a load failure here (16 KB page alignment, wrong ABI)
+        // used to leave AVS+ with no renderer and nothing in the event log.
         runCatching {
             System.loadLibrary("avssoftbridge")
             val probe = nativeCreate(0, 1)
             if (probe != 0L) nativeDelete(probe)
+            if (probe == 0L) {
+                app.tiviate.data.EventLog.problem(
+                    "Player",
+                    "AVS+ software decoder unavailable in this build (bridge probe returned 0)",
+                )
+            }
             probe != 0L
-        }.getOrDefault(false)
+        }.getOrElse { e ->
+            app.tiviate.data.EventLog.problem(
+                "Player",
+                "AVS+ software decoder failed to load: ${e.javaClass.simpleName}: ${e.message}",
+            )
+            false
+        }
     }
 
     /** A software decoder for [kind] is actually linked in: AVS+ only. */

@@ -8,6 +8,12 @@ project(avssoftbridge)
 # class is ever loaded.
 add_library(avs3bridge SHARED avs3_jni.c)
 target_link_libraries(avs3bridge log)
+# 16 KB page-size devices (new phones): NDK 26 links 4 KB-aligned segments by
+# default and System.loadLibrary then fails there, silently disabling the
+# AVS+/DRA software decoders on exactly the phones used to test them.
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    target_link_options(avs3bridge PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
+endif()
 
 # AVS+ (cavs) + DRA (libdra) software bridge: statically links the
 # Actions-built minimal FFmpeg prefix (tools/build-avs-ffmpeg.sh) when
@@ -15,6 +21,9 @@ target_link_libraries(avs3bridge log)
 # at runtime. AVS2/AVS3 are hardware-only; no davs2/uavs3d archives exist
 # in the prefix any more.
 add_library(avssoftbridge SHARED avssoft_jni.c)
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    target_link_options(avssoftbridge PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
+endif()
 set(AVS_FFMPEG_PREFIX "${AVS_FFMPEG_DIR}/${ANDROID_ABI}")
 if(AVS_FFMPEG_DIR AND EXISTS "${AVS_FFMPEG_PREFIX}/lib/libavcodec.a")
     target_compile_definitions(avssoftbridge PRIVATE HAVE_AVS_FFMPEG)
