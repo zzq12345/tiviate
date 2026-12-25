@@ -165,6 +165,12 @@ internal class TvAvsSoftDecoder(private val kind: TvAvs.Kind, format: Format? = 
     private var handle: Long = TvAvsSoft.nativeCreate(TvAvsSoft.kindIndex(kind), THREADS)
     private val meta = IntArray(2)
     private var decodeErrorNoted = false
+    // Pictures fed vs frames out, for the event log: a soft decoder that
+    // takes pictures and never gives one back (phone AVS.ts: spinner, no
+    // error) must say so in the log instead of leaving nothing to go on.
+    private var picturesFed = 0
+    private var framesOut = 0
+    private var noFrameNoted = false
     // The YUV the bridge hands back is 8-bit 4:2:0 in the stream's own primaries; telling
     // the GL renderer BT.709 for a BT.2020 (HDR Vivid / UHD AVS+) picture washed it out.
     private val colorSpace: Int = when (format?.colorInfo?.colorSpace) {
@@ -201,6 +207,7 @@ internal class TvAvsSoftDecoder(private val kind: TvAvs.Kind, format: Format? = 
             if (data != null && data.hasRemaining()) {
                 val bytes = ByteArray(data.remaining())
                 data.duplicate().get(bytes)
+                picturesFed++
                 val result = TvAvsSoft.nativeDecode(handle, bytes, inputBuffer.timeUs)
                 if (result < 0 && !decodeErrorNoted) {
                     decodeErrorNoted = true
@@ -218,6 +225,14 @@ internal class TvAvsSoftDecoder(private val kind: TvAvs.Kind, format: Format? = 
         // forever -- frozen picture, and every later frame piling up behind it in memory.
         val pts = TvAvsSoft.nativePeek(handle, meta)
         if (pts == Long.MIN_VALUE || meta[0] <= 0 || meta[1] <= 0) {
+            if (!noFrameNoted && framesOut == 0 && picturesFed >= NO_FRAME_PICTURES) {
+                noFrameNoted = true
+                app.tiviate.data.EventLog.problem(
+                    "Player",
+                    "${kind.label} software decoder fed $picturesFed pictures, no frame out yet " +
+                        "(handle ${if (handle == 0L) "missing" else "open"})",
+                )
+            }
             if (inputBuffer.isEndOfStream) {
                 outputBuffer.addFlag(C.BUFFER_FLAG_END_OF_STREAM)
             } else {
@@ -234,6 +249,12 @@ internal class TvAvsSoftDecoder(private val kind: TvAvs.Kind, format: Format? = 
         val planes = checkNotNull(outputBuffer.yuvPlanes) { "YUV planes not initialized" }
         val framePts = TvAvsSoft.nativePoll(handle, planes[0], planes[1], planes[2])
         outputBuffer.timeUs = if (framePts != Long.MIN_VALUE) framePts else pts
+        if (framesOut++ == 0) {
+            app.tiviate.data.EventLog.note(
+                "Player",
+                "${kind.label} software decoder first frame ${width}x$height after $picturesFed pictures",
+            )
+        }
         return null
     }
 
@@ -249,6 +270,9 @@ internal class TvAvsSoftDecoder(private val kind: TvAvs.Kind, format: Format? = 
         const val INPUT_BUFFERS = 4
         const val OUTPUT_BUFFERS = 4
         const val INITIAL_INPUT_SIZE = 1024 * 1024
+
+        /** ~2 s of pictures with none out is a wedged decoder, not B-frame delay (2). */
+        const val NO_FRAME_PICTURES = 50
 
         // One FFmpeg thread: cavs declares OTHER_THREADS only (its own
         // internal threadpool does the parallel work), so asking FFmpeg

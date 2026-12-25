@@ -88,6 +88,28 @@ for f in libavcodec/libdradec.c libavcodec/dradec.c; do
 done
 grep -q "ff_libdra_decoder" libavcodec/allcodecs.c \
   || { echo "MISSING ff_libdra_decoder in allcodecs.c (0001 patch)"; exit 1; }
+# Force cavs single-threaded on Android. Upstream libcavs sizes its own
+# threadpool from sched_getaffinity (cavs_decoder_thread_param_init) and
+# cavs_decoder_param_init then writes i_thread_num=64; on a phone that
+# pool is the one part of the soft path that never ran on the desktop
+# where this decoder was verified, and the symptom was a picture that
+# never starts (spinner, no error, no frame) while the same stream
+# decodes on x86. One thread decodes SD/HD AVS+ in software on the
+# devices that need the fallback (hardware stays first wherever the
+# chip registers a decoder); correctness beats parallelism here.
+sed -i \
+  -e 's/p->param\.i_thread_num = cavs_cpu_num_processors();/p->param.i_thread_num = 1;/' \
+  libavcodec/libcavs.c
+sed -i \
+  -e 's/param->i_thread_num = 64;.*$/param->i_thread_num = 1; \/* forced single-thread on Android *\//' \
+  libavcodec/libcavsdec.c
+grep -q "p->param.i_thread_num = 1;" libavcodec/libcavs.c \
+  || { echo "cavs thread count not forced in libcavs.c"; exit 1; }
+grep -q "param->i_thread_num = 1;" libavcodec/libcavsdec.c \
+  || { echo "cavs thread count not forced in libcavsdec.c"; exit 1; }
+if grep -q "i_thread_num = 64" libavcodec/libcavsdec.c; then
+  echo "cavs still asks for 64 threads"; exit 1
+fi
 # No external libraries, no pkg-config: cavs/libdra are in-tree after the
 # patches. (The cancelled davs2/uavs3d route died exactly here, in
 # pkg-config probes for -lpthread that Android does not have.)

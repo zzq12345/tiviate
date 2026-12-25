@@ -349,6 +349,37 @@ class Media3Engine(
                         }
                     }
                 }
+                // AVS picture buffering with data downloaded but no frame out: do not wait
+                // out the 20 s stuck-loading watchdog (phone AVS.ts spun with nothing in
+                // the log). A registered-but-broken box decoder goes to FFmpeg software
+                // after ~6 s; already on software, say so once with the decoder counts.
+                run {
+                    val format = p.videoFormat
+                    val kind = TvAvs.kindForFormat(format?.label, format?.sampleMimeType)
+                    val shown = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount }
+                    val stuck = buffering && kind == TvAvs.Kind.AVS_PLUS &&
+                        (shown == null || shown <= 1) && p.totalBufferedDuration >= 3_000
+                    if (!stuck) {
+                        avsStuckSinceMs = 0L
+                    } else {
+                        val now = SystemClock.elapsedRealtime()
+                        if (avsStuckSinceMs == 0L) avsStuckSinceMs = now
+                        if (now - avsStuckSinceMs >= 6_000) {
+                            avsStuckSinceMs = 0L
+                            if (!avsSoftwareFallback(format, "no picture out while buffering with data")) {
+                                val key = request?.channelKey
+                                if (key != null && key != avsStuckNotedKey) {
+                                    avsStuckNotedKey = key
+                                    app.tiviate.data.EventLog.problem(
+                                        "Player",
+                                        "AVS+ stuck buffering with ${p.totalBufferedDuration} ms downloaded, " +
+                                            "decoder ${videoDecoderName ?: "?"}; " + decoderCounts(p),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 // Discussion #184: the programme on air, from a list that goes on past its end (a timeshift): live at its end.
                 if (archiveToNow && archiveGrowing && seekInfo()?.let { it.positionMs >= it.durationMs } == true) {
                     archiveToNow = false
@@ -1338,6 +1369,10 @@ class Media3Engine(
     private val drmStages = HashMap<String, Int>()
     private val frozenPicture = FrozenPictureWatch()
 
+    /** When the current AVS picture started buffering with data but no frame out (tick watch). */
+    private var avsStuckSinceMs = 0L
+    private var avsStuckNotedKey: String? = null
+
     /** The video decoder gave its pictures out of order (1080i50 fields): next decoder, or tunneling. */
     private fun decoderOutOfOrder() = stutterFallback("pictures out of order")
 
@@ -1446,7 +1481,9 @@ class Media3Engine(
         val ownSound = !softwareAudio && !settings.preferSoftwareAudio && p.audioFormat?.sampleMimeType in DEVICE_DECODED_SOUND
         // AVS picture stuck with data downloaded: the box decoder took the
         // stream and gave no pictures -- FFmpeg software, before blaming sound.
-        if (pictureStuck && !settings.useTunneling &&
+        // Tunneling does not gate this: a tunnelled decoder giving no picture
+        // is exactly the stuck case, and the software renderer cannot tunnel.
+        if (pictureStuck &&
             avsSoftwareFallback(p.videoFormat, "hardware decoder stuck with no pictures out")) return true
         // Chip first again: tunneling before a software video decoder (1080i slideshow).
         if (pictureStuck && !softwareVideo && !settings.preferSoftwareVideo && !tunnelingForced &&
