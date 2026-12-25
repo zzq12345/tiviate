@@ -11,6 +11,12 @@
 #include <stdint.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
+#ifndef WINDOW_FORMAT_YV12
+#define WINDOW_FORMAT_YV12 0x32315659
+#endif
+#ifndef WINDOW_FORMAT_BGRA_8888
+#define WINDOW_FORMAT_BGRA_8888 5
+#endif
 
 #ifdef HAVE_AVS_FFMPEG
 #include <libavcodec/avcodec.h>
