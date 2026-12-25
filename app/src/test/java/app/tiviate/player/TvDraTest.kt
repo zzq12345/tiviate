@@ -54,7 +54,7 @@ class TvDraTest {
     fun pesFramesAreCutAndLabelled() {
         val output = Output()
         val reader = DraElementaryReader("audio/vnd.dra", "zho")
-        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator(1, 1))
         fun packet(timeUs: Long, data: ByteArray) {
             reader.packetStarted(timeUs, 0)
             reader.consume(ParsableByteArray(data))

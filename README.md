@@ -56,11 +56,12 @@
 ## 已知限制（誠實標明）
 - AVS2／AVS3、AV3A 無軟解兜底，盒子沒硬解就沒圖像／沒聲音；晶片支援 ≠ 能播，還要系統註冊解碼器且播放器正確識別送入。
 - 無 AI 畫質增強（超解析／降噪／銳化），只有硬解、HDR 透傳與去隔行。
-- DV→HDR10+ 轉換、P7 FEL 因公開 Media3 無私有 API 不做；ASS 字幕為純文字渲染。
-- 部分 MPD 在斐訊 N1（Android 7）上仍可能受盒子 DRM／解碼缺陷限制（安卓 12 設備正常）。
+- DV→HDR10+ 轉換、P7 FEL 不做：公開 Media3 無 Dolby 私有 API；P7／P8／P10 可退到兼容 HDR10／AV1 基礎層播放（遺失 FEL 增強層），P5（IPTPQc2）無兼容基礎層仍需盒子 DV 解碼器。完整轉換／FEL 合成須靠服務端轉碼或系統級 Dolby 元件。
+- ASS 字幕僅純文字 cue 渲染（未整合 libass）：矢量繪圖 `\p`、漸變／變換 `\t`、卡拉 OK、嵌入字體不支援；此為未引入第三方原生庫的取捨，可另外整合 libass 補足，非 Media3 API 的天花板。
+- 部分 MPD 在斐訊 N1（Android 7）上仍可能受盒子 DRM／解碼缺陷限制（安卓 12 設備正常）；各頻道實際播通的 DRM 重試階段（最高 Widevine 強制 L3）會記住，之後開播直接用該階段、不再逐級失敗重試；仍播不了的只能改用備用線路／HLS。
 
 ## 建置
-GitHub Actions workflow `build-tiviate.yml`（`assemblePhoneRelease assembleTvRelease`，SDK 36，NDK 固定版，FFmpeg AVS+/DRA 在 Actions 編譯）產出上述 4 個 APK。本地建置需 JDK 17＋Android SDK；workflow 改版時需重新上傳覆蓋 `.github/workflows/build-tiviate.yml` 後再 Run。**不要按 Sync fork**（會沖掉自訂版），上游同步由維護者保留自訂合併。
+GitHub Actions workflow `build-tiviatev2.yml`（`assemblePhoneRelease assembleTvRelease`，SDK 36，NDK 26.1.10909125，FFmpeg AVS+/DRA 在 Actions 編譯）產出上述 4 個 APK。本地建置需 JDK 17＋Android SDK；workflow 改版時需重新上傳覆蓋 `.github/workflows/build-tiviatev2.yml` 後再 Run。**不要按 Sync fork**（會沖掉自訂版），上游同步由維護者保留自訂合併。
 
 ## 授權與致謝
 GPL-3.0，見 [LICENSE](LICENSE)；第三方元件見 [NOTICE](NOTICE)。上游 [Tiviate](https://github.com/Amitk2108/tiviate) 由 Amit Kumar 開發；本 fork 的界面為照截圖自寫對齊，未反編譯、未複製任何專有播放器的程式碼或素材，與 TiviMate 無關。FFmpeg AVS+ 為社區補丁（nilaoda），官方合併進正式版後將移除。

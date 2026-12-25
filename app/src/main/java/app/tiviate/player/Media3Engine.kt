@@ -559,6 +559,7 @@ class Media3Engine(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 reconnector.onPlaying()
+                request?.let { rememberDrmStage(it) }
                 request?.let {
                     if (!it.played) {
                         // The settings that change what is heard, for a report on a silent channel (TOX3 reports).
@@ -1189,8 +1190,12 @@ class Media3Engine(
             workingUrl[channelKey]?.takeIf { StreamFallback.otherFormat(it) == url } ?: url, headers, userAgent, channelKey,
             originalUrl = url, startAtMs = startAtMs, drm = drm, manifestMime = manifestMime, alternatives = alternatives, subtitle = subtitle,
             // A channel that only played at a DRM retry stage goes straight there next tune
-            // instead of failing through the earlier stages again (this run of the app).
-            drmRetries = if (drm == null) 0 else drmStages[channelKey] ?: 0,
+            // instead of failing through the earlier stages again (also after an app restart,
+            // e.g. Phicomm N1 MPDs that need Widevine L3). Only a stage that actually played
+            // is persisted (see rememberDrmStage), so a stage that merely failed is not
+            // locked in across restarts.
+            drmRetries = if (drm == null) 0 else drmStages[channelKey]
+                ?: drmStageStore.getInt(channelKey, 0).takeIf { it in 1..3 } ?: 0,
         )
         reconnector.reset()
         reconnector.quick = quick
@@ -1435,8 +1440,32 @@ class Media3Engine(
      */
     private val softwareVideoChannels = mutableSetOf<String>()
 
-    /** The DRM retry stage each protected channel needed (see drmRetryStage), this run of the app. */
+    /** The DRM retry stage each protected channel needed (see drmRetryStage), learned and kept across restarts. */
     private val drmStages = HashMap<String, Int>()
+    private val drmStageStore = context.getSharedPreferences("drm_stages", Context.MODE_PRIVATE)
+
+    /**
+     * Persist the DRM stage [r] is playing at, called when playback is actually running.
+     * Stage 0 clears any learned stage (the box's own level works again, e.g. after
+     * "Try again"); a higher stage is remembered so the next tune -- and the next app
+     * start -- goes straight there instead of failing through the earlier stages.
+     */
+    private fun rememberDrmStage(r: Request) {
+        if (r.drm == null) return
+        if (r.drmRetries <= 0) {
+            if (drmStages.remove(r.channelKey) != null || drmStageStore.contains(r.channelKey)) {
+                drmStageStore.edit().remove(r.channelKey).apply()
+            }
+            return
+        }
+        if (drmStages[r.channelKey] == r.drmRetries) return
+        drmStages[r.channelKey] = r.drmRetries
+        val edit = drmStageStore.edit()
+        // Bounded like the other learned sets: years of channels must not grow the
+        // settings file without end; a dropped channel simply re-learns its stage.
+        if (!drmStageStore.contains(r.channelKey) && drmStageStore.all.size >= MAX_DRM_STAGES) edit.clear()
+        edit.putInt(r.channelKey, r.drmRetries).apply()
+    }
     private val frozenPicture = FrozenPictureWatch()
 
     /** When the current AVS picture started buffering with data but no frame out (tick watch). */
@@ -2018,7 +2047,7 @@ class Media3Engine(
             )
         }
         // "Try again" also gives the box's own DRM security level another chance.
-        request?.channelKey?.let { drmStages.remove(it) }
+        request?.channelKey?.let { drmStages.remove(it); drmStageStore.edit().remove(it).apply() }
         failedAudioSignatures.clear()
         audioGuardSignature = null
         // Sound disabled after a decoder failure comes back too, as on a fresh play.
@@ -2587,6 +2616,7 @@ class Media3Engine(
         /** Caps for the learned sets saved in the settings (#170): far above what a box learns, still bounded. */
         private const val MAX_AVOIDED_DECODERS = 128
         private const val MAX_TUNNELING_CHANNELS = 512
+        private const val MAX_DRM_STAGES = 200
         private const val LIVE_REJOIN_MS = 30_000L
         /** Live channels get a seek bar only when the provider keeps at least this much to rewind. */
         private const val MIN_REWIND_MS = 2 * 60_000L

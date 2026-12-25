@@ -163,7 +163,7 @@ class TvAvsTest {
     fun picturesWaitForASequenceHeaderAndAKeyframe() {
         val output = Output()
         val reader = AvsElementaryReader(TvAvs.Kind.AVS2, "video/avs2")
-        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator(1, 1))
 
         fun packet(timeUs: Long, data: ByteArray) {
             reader.packetStarted(timeUs, 0)
@@ -195,7 +195,7 @@ class TvAvsTest {
     fun aSequenceHeaderInItsOwnPacketRidesWithTheKeyframe() {
         val output = Output()
         val reader = AvsElementaryReader(TvAvs.Kind.AVS3, "video/avs3")
-        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator(1, 1))
 
         fun packet(timeUs: Long, data: ByteArray) {
             reader.packetStarted(timeUs, 0)
@@ -215,7 +215,7 @@ class TvAvsTest {
     fun hdrVividExtensionInItsOwnPacketRidesWithThePicture() {
         val output = Output()
         val reader = AvsElementaryReader(TvAvs.Kind.AVS3, "video/avs3")
-        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator(1, 1))
         fun packet(timeUs: Long, data: ByteArray) {
             reader.packetStarted(timeUs, 0)
             reader.consume(ParsableByteArray(data))
@@ -348,7 +348,7 @@ class TvAvsTest {
     fun picturesPackedAndSplitAcrossPesAreReassembled() {
         val output = Output()
         val reader = AvsElementaryReader(TvAvs.Kind.AVS2, "video/avs2")
-        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator(1, 1))
         fun packet(timeUs: Long, data: ByteArray) {
             reader.packetStarted(timeUs, 0)
             reader.consume(ParsableByteArray(data))
@@ -372,7 +372,7 @@ class TvAvsTest {
     fun keyframeWithoutSequenceHeaderGetsTheLatestOne() {
         val output = Output()
         val reader = AvsElementaryReader(TvAvs.Kind.AVS2, "video/avs2")
-        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator(1, 1))
         fun packet(timeUs: Long, data: ByteArray) {
             reader.packetStarted(timeUs, 0)
             reader.consume(ParsableByteArray(data))
@@ -392,7 +392,7 @@ class TvAvsTest {
         // one PTS. Splitting them fed the box decoder lone fields and came out green.
         val output = Output()
         val reader = AvsElementaryReader(TvAvs.Kind.AVS_PLUS, "video/avs")
-        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator(1, 1))
         fun packet(timeUs: Long, data: ByteArray) {
             reader.packetStarted(timeUs, 0)
             reader.consume(ParsableByteArray(data))
@@ -417,7 +417,7 @@ class TvAvsTest {
         // picture start code and the vendor decoder answered green.
         val output = Output()
         val reader = AvsElementaryReader(TvAvs.Kind.AVS_PLUS, "video/avs")
-        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator(1, 1))
         fun packet(timeUs: Long, data: ByteArray) {
             reader.packetStarted(timeUs, 0)
             reader.consume(ParsableByteArray(data))
@@ -441,7 +441,7 @@ class TvAvsTest {
         // per GOP; that must not re-emit the format and restart the decoder (green flash).
         val output = Output()
         val reader = AvsElementaryReader(TvAvs.Kind.AVS_PLUS, "video/avs")
-        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator(1, 1))
         fun packet(timeUs: Long, data: ByteArray) {
             reader.packetStarted(timeUs, 0)
             reader.consume(ParsableByteArray(data))

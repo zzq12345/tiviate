@@ -19,9 +19,9 @@ class TvDashManifestTest {
 
     @Test
     fun rawAmpersandInAttributeIsEscapedAndValidEntitiesPass() {
-        val mpd = """<MPD><Period><AdaptationSet><SegmentTemplate media="v/$Number$.m4s?a=1&b=2&amp;c=3" initialization="init.m4s?x=&lt;y&gt;"/></AdaptationSet></Period></MPD>"""
+        val mpd = """<MPD><Period><AdaptationSet><SegmentTemplate media="v/${'$'}Number${'$'}.m4s?a=1&b=2&amp;c=3" initialization="init.m4s?x=&lt;y&gt;"/></AdaptationSet></Period></MPD>"""
         assertEquals(
-            """<MPD><Period><AdaptationSet><SegmentTemplate media="v/$Number$.m4s?a=1&amp;b=2&amp;c=3" initialization="init.m4s?x=&lt;y&gt;"/></AdaptationSet></Period></MPD>""",
+            """<MPD><Period><AdaptationSet><SegmentTemplate media="v/${'$'}Number${'$'}.m4s?a=1&amp;b=2&amp;c=3" initialization="init.m4s?x=&lt;y&gt;"/></AdaptationSet></Period></MPD>""",
             TvMpdRepair.repair(mpd),
         )
     }
