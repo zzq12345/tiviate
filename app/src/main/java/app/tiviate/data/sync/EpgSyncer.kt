@@ -32,8 +32,11 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import app.tiviate.data.tvheadend.TvheadendClient
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import okhttp3.OkHttpClient
 import org.xmlpull.v1.XmlPullParser
 
@@ -481,6 +484,8 @@ class EpgSyncer(
     private inner class DownloadProgress(private val total: Int) {
         private val fractions = DoubleArray(total)
         private var finished = 0
+        private var lastPercent: Int? = null
+        private var lastPublishAt = 0L
         @Synchronized fun set(index: Int, fraction: Double) {
             fractions[index] = fraction.coerceIn(0.0, 1.0)
             publish()
@@ -488,11 +493,18 @@ class EpgSyncer(
         @Synchronized fun finish(index: Int) {
             fractions[index] = 1.0
             finished++
-            publish()
+            publish(force = true)
         }
-        private fun publish() {
+        private fun publish(force: Boolean = false) {
             val percent = if (finished >= total) null else (fractions.sum() / total * 100).toInt().coerceIn(0, 100)
-            if (progress.value?.percent != percent) progress.update { it?.copy(percent = percent) }
+            if (percent == lastPercent) return
+            // Downloads report every 64 KB; Settings only needs a few updates a
+            // second. The first percent and the finished state always show.
+            val nowMs = System.currentTimeMillis()
+            if (!force && lastPublishAt != 0L && nowMs - lastPublishAt < PROGRESS_INTERVAL_MS) return
+            lastPercent = percent
+            lastPublishAt = nowMs
+            progress.update { it?.copy(percent = percent) }
         }
     }
 
@@ -616,6 +628,7 @@ class EpgSyncer(
         // the collector freed it, and the UI thread waited on it: the remote stopped answering until the guide was in.
         // This thread is already background priority (BackgroundSync); keep it so however it was reached.
         var failure = bundle.failure
+        try {
         for ((i, link) in bundle.links.withIndex()) {
             val file = bundle.files.getOrNull(i)
             try {
@@ -639,7 +652,11 @@ class EpgSyncer(
             }
             handler.linkDone()
         }
-        handler.flush(force = true)
+        handler.flush(force = true) // waits for the write pipeline; a write failure fails the source
+        } catch (e: Throwable) {
+            handler.abort() // no queued batch may land after the caller discards this generation
+            throw e
+        }
         // Its playlist was deleted while the guide loaded (GitHub #90): what was written goes too.
         if (db.epg().source(source.id) == null) {
             db.epg().deleteProgrammes(source.id)
@@ -659,7 +676,7 @@ class EpgSyncer(
         if (failure == null) {
             if (channelsChanged) db.epg().replaceChannels(source.id, handler.channels)
         } else {
-            handler.channels.chunked(500).forEach { db.epg().insertChannels(it) }
+            handler.channels.chunked(CHANNEL_BATCH).forEach { db.epg().insertChannels(it) }
         }
         db.epg().swapGeneration(source.id, generation, now, now - pastMs, now - archiveMs, keepMissing = failure != null)
         db.epg().source(source.id)?.let { db.epg().updateSource(it.copy(lastSyncAt = now, lastError = null)) }
@@ -707,13 +724,41 @@ class EpgSyncer(
         /** One spelling per guide id, the first seen: merged guides write "fox.news.hd" for "Fox.News.HD" (discussion #19). */
         private val spelling = HashMap<String, String>()
         private fun canon(id: String) = spelling.getOrPut(id.lowercase()) { id }
+
+        // Programmes arrive grouped by channel, so the last channel's canonical id,
+        // ref and time shift serve almost every programme: no lowercase, map lookup
+        // or string building per programme on a 66,000-programme guide.
+        private var lastRawId: String? = null
+        private var lastId: String? = null
+        private var lastRef: String? = null
+        private var lastShift = source.timeOffsetMin * 60_000L
+        private var lastCountedId: String? = null
+        private fun canonCached(raw: String): String {
+            if (raw == lastRawId) return lastId!!
+            val id = canon(raw)
+            lastRawId = raw
+            lastId = id
+            lastRef = "${source.id}:$id"
+            lastShift = source.timeOffsetMin * 60_000L + (channelOffsets[lastRef] ?: 0) * 60_000L
+            lastCountedId = null
+            return id
+        }
+
         private val buffer = ArrayList<ProgrammeEntity>(BATCH)
-        private val offsetMs = source.timeOffsetMin * 60_000L
         /** Guide channels that got programmes this refresh, to tell whether relinking is needed at all. */
         val refsWithProgrammes = HashSet<String>()
         private var lastProgressAt = 0L
         var count = 0
             private set
+
+        // Parsing and writing overlap: the parser fills the next batch while one
+        // background thread inserts the previous. The queue holds one batch, so
+        // memory stays bounded (filling + queued + writing = three batches) and a
+        // slow disk back-pressures the parser instead of piling rows up.
+        private val writeQueue = ArrayBlockingQueue<List<ProgrammeEntity>>(1)
+        private val writeFailure = AtomicReference<Throwable?>()
+        @Volatile private var writeThread: Thread? = null
+        private var writesFinished = false
 
         override fun onChannel(c: XmltvChannel) {
             val id = canon(c.id)
@@ -722,13 +767,20 @@ class EpgSyncer(
         }
 
         // Programmes listed before their <channel> element can still match directly by tvg-id.
-        override fun wantsChannel(channelId: String) = canon(channelId).let { it !in filled && (it in wantedIds || wanted.hasTvgId(it)) }
+        override fun wantsChannel(channelId: String): Boolean {
+            val id = canonCached(channelId)
+            return id !in filled && (id in wantedIds || wanted.hasTvgId(id))
+        }
 
         override fun onProgramme(p: XmltvProgramme) {
-            val id = canon(p.channelId)
-            filling += id
-            val ref = "${source.id}:$id"
-            val shift = offsetMs + (channelOffsets[ref] ?: 0) * 60_000L
+            val id = canonCached(p.channelId)
+            val ref = lastRef!!
+            if (id != lastCountedId) {
+                filling += id
+                refsWithProgrammes += ref
+                lastCountedId = id
+            }
+            val shift = lastShift
             buffer += ProgrammeEntity(
                 sourceId = source.id,
                 epgRef = ref,
@@ -743,7 +795,6 @@ class EpgSyncer(
                 generation = generation,
                 isNew = p.isNew,
             )
-            refsWithProgrammes += ref
             count++
             if (buffer.size >= BATCH) flush()
         }
@@ -751,25 +802,91 @@ class EpgSyncer(
         fun linkDone() {
             filled += filling
             filling.clear()
+            lastCountedId = null // the next link filling the same channel counts it again
         }
 
         fun flush(force: Boolean = false) {
-            if (buffer.isEmpty()) return
-            db.epg().insertProgrammesBlocking(buffer)
-            buffer.clear()
-            // Progress at most four times a second: every batch recomposed Settings on the UI thread.
+            if (buffer.isNotEmpty()) {
+                enqueue(ArrayList(buffer))
+                buffer.clear()
+            }
+            if (force) finishWrites()
+            // Progress twice a second: every batch recomposed Settings on the UI thread.
             val nowMs = System.currentTimeMillis()
-            if (force || nowMs - lastProgressAt >= 250) {
+            if (force || nowMs - lastProgressAt >= PROGRESS_INTERVAL_MS) {
                 lastProgressAt = nowMs
                 onProgress(count)
             }
-            Thread.sleep(BATCH_PAUSE_MS) // the collector catches up between batches (#130)
+        }
+
+        private fun enqueue(batch: List<ProgrammeEntity>) {
+            writeFailure.get()?.let { throw it }
+            ensureWriteThread()
+            while (!writeQueue.offer(batch, 100, TimeUnit.MILLISECONDS)) {
+                writeFailure.get()?.let { throw it }
+            }
+        }
+
+        private fun ensureWriteThread() {
+            if (writeThread != null) return
+            writeThread = Thread {
+                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                try {
+                    while (true) {
+                        val batch = writeQueue.take()
+                        if (batch.isEmpty()) break // the finish/abort marker; real batches are never empty
+                        if (writeFailure.get() != null) continue // drain, so the parser never blocks on a dead writer
+                        try {
+                            db.epg().insertProgrammesBlocking(batch)
+                        } catch (t: Throwable) {
+                            writeFailure.compareAndSet(null, t)
+                        }
+                    }
+                } catch (t: Throwable) {
+                    writeFailure.compareAndSet(null, t)
+                }
+            }.apply { isDaemon = true; name = "tiviate-epg-writer"; start() }
+        }
+
+        /** Waits for every queued batch; a write failure is thrown here, before the generation swaps in. */
+        private fun finishWrites() {
+            if (writesFinished) return
+            writesFinished = true
+            val thread = writeThread ?: return
+            while (!writeQueue.offer(emptyList(), 100, TimeUnit.MILLISECONDS)) {
+                if (!thread.isAlive) break
+            }
+            thread.join()
+            writeFailure.get()?.let { throw it }
+        }
+
+        /** Stops the pipeline after a parse failure and waits, so nothing lands after the generation is discarded. */
+        fun abort() {
+            if (writesFinished) return
+            writesFinished = true
+            buffer.clear()
+            val thread = writeThread ?: return
+            writeQueue.clear() // queued batches go; the one being inserted finishes first
+            while (!writeQueue.offer(emptyList(), 100, TimeUnit.MILLISECONDS)) {
+                if (!thread.isAlive) break
+            }
+            thread.join()
         }
     }
 
     /** O(1) "does any playlist channel correspond to this guide channel?" checks. */
     private class WantedChannels(private val tvgIds: Set<String>, private val names: Set<String>) {
-        fun hasTvgId(id: String) = id.lowercase().let { it in tvgIds || (EpgMatcher.feedless(it) ?: it) in tvgIds }
+        // Programmes of one channel arrive together; remember the last answer
+        // instead of lowercasing and hashing the id for every programme.
+        private var lastId: String? = null
+        private var lastAnswer = false
+        fun hasTvgId(id: String): Boolean {
+            if (id == lastId) return lastAnswer
+            val answer = id.lowercase().let { it in tvgIds || (EpgMatcher.feedless(it) ?: it) in tvgIds }
+            lastId = id
+            lastAnswer = answer
+            return answer
+        }
         fun matches(c: XmltvChannel) = hasTvgId(c.id) || c.displayNames.any { NameNormalizer.guideKey(it) in names }
 
         companion object {
@@ -795,8 +912,18 @@ class EpgSyncer(
         private const val PORTAL_GUIDE_HOURS = 48
         /** Guide links downloaded at once, across all sources; parsing/writing stays serial. */
         private const val DOWNLOAD_THREADS = 3
-        private const val BATCH = 1000
-        private const val BATCH_PAUSE_MS = 8L
+        /**
+         * Programmes per insert transaction. Room binds rows one by one, so this
+         * is not the 999-variable SQLite limit (that binds a whole IN list): 1,000
+         * was needlessly small. 4,000 keeps a transaction short on a low-end box
+         * while cutting transaction and statement overhead fourfold; with the
+         * write pipeline at most three batches are in memory at once.
+         */
+        private const val BATCH = 4000
+        /** Guide channels per insert (same reasoning; a guide can name tens of thousands). */
+        private const val CHANNEL_BATCH = 2000
+        /** Settings progress updates: twice a second is plenty to read. */
+        private const val PROGRESS_INTERVAL_MS = 500L
         /** The guide's error while the device's clock isn't set (Settings shows it translated). */
         const val CLOCK_WRONG = "This device's date is wrong, so the guide wasn't updated. Set the date and time in the device's settings."
         // shortcut: a fixed date before this release; a clock earlier than it is unset. Move it on in a later release if needed.

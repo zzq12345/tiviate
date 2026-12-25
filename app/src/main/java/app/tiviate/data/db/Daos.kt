@@ -530,7 +530,8 @@ interface EpgDao {
     @Transaction
     suspend fun replaceChannels(sourceId: Long, rows: List<EpgChannelEntity>) {
         deleteChannels(sourceId)
-        rows.chunked(500).forEach { insertChannels(it) }
+        // Room binds rows one by one (no IN list), so 2,000 is well inside SQLite limits.
+        rows.chunked(2000).forEach { insertChannels(it) }
     }
 
     @Query(

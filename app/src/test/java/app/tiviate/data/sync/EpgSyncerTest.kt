@@ -637,6 +637,25 @@ class EpgSyncerTest {
         assertEquals(listOf("Added S"), titlesFor(manualPlaylist))
     }
 
+    /** A guide bigger than one write batch (4,000) loads whole through the parse/write pipeline. */
+    @Test
+    fun aGuideBiggerThanOneWriteBatchLoadsWhole() = runBlocking {
+        val fmt = java.text.SimpleDateFormat("yyyyMMddHHmmss Z", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+        val programmes = (0..4500).joinToString("") { i ->
+            val start = h.now + i * 60_000L
+            "<programme start=\"${fmt.format(java.util.Date(start))}\" stop=\"${fmt.format(java.util.Date(start + 60_000L))}\" channel=\"news.one\"><title>P$i</title><desc>D$i</desc></programme>"
+        }
+        h.routes["/epg.xml.gz"] = {
+            gzipOctet("<tv><channel id=\"news.one\"><display-name>News One</display-name></channel>$programmes</tv>")
+        }
+        val id = setUpPlaylist()
+        val result = h.epgSyncer().syncForPlaylist(id)
+        assertEquals(4501, result.programmes)
+        val titles = titlesForChannel(id, "News One HD")
+        assertEquals(4501, titles.size)
+        assertEquals("P4500", titles.last())
+    }
+
     private suspend fun titlesForChannel(playlistId: Long, name: String): List<String> {
         val ref = h.db.channels().allInPlaylist(playlistId).first { it.name == name }.epgRef ?: return emptyList()
         return h.db.epg().programmesFor(listOf(ref), 0, Long.MAX_VALUE).map { it.title }

@@ -53,9 +53,27 @@ class XmltvParser(
 
     private fun readProgramme(p: XmlPullParser, handler: XmltvHandler, openEnded: MutableMap<String, XmltvProgramme>) {
         val channel = p.getAttributeValue(null, "channel")?.trim().orEmpty()
+        // Most programmes in a big guide are for channels nobody uses: don't parse
+        // their times (or read their children) at all.
+        if (channel.isEmpty() || !handler.wantsChannel(channel)) {
+            skipSubtree(p)
+            return
+        }
         val start = p.getAttributeValue(null, "start")?.let(XmltvTime::parse)
         val stop = p.getAttributeValue(null, "stop")?.let(XmltvTime::parse)
-        if (channel.isEmpty() || start == null || !handler.wantsChannel(channel)) {
+        if (start == null) {
+            skipSubtree(p)
+            return
+        }
+        // Wholly outside the kept window, with a known end: its children (often a
+        // long description) never need reading. It still closes an open-ended
+        // previous programme on the channel, exactly as a kept one would.
+        if (stop != null && stop > start && (stop <= windowStartMs || start >= windowEndMs)) {
+            val previous = openEnded.remove(channel)
+            if (previous != null) {
+                val end = if (start > previous.startMs) start else previous.startMs + ONE_HOUR
+                emit(previous.copy(stopMs = end), handler)
+            }
             skipSubtree(p)
             return
         }
@@ -63,7 +81,7 @@ class XmltvParser(
         var title: String? = null
         var subtitle: String? = null
         var desc: String? = null
-        val categories = ArrayList<String>(2)
+        var categories: ArrayList<String>? = null
         var icon: String? = null
         var episode: String? = null
         var episodeIsOnscreen = false
@@ -77,7 +95,7 @@ class XmltvParser(
                 "title" -> if (title == null) title = readText(p)
                 "sub-title" -> if (subtitle == null) subtitle = readText(p).ifEmpty { null }
                 "desc" -> if (desc == null) desc = readText(p).ifEmpty { null }
-                "category" -> readText(p).takeIf { it.isNotEmpty() }?.let { categories += it }
+                "category" -> readText(p).takeIf { it.isNotEmpty() }?.let { (categories ?: ArrayList<String>(2).also { c -> categories = c }) += it }
                 "icon" -> if (icon == null) icon = p.getAttributeValue(null, "src")?.trim()?.ifEmpty { null }
                 "new" -> isNew = true
                 "episode-num" -> {
@@ -104,7 +122,7 @@ class XmltvParser(
             title = title.orEmpty(),
             subtitle = subtitle,
             description = desc,
-            category = categories.joinToString(XmltvProgramme.CATEGORY_SEPARATOR).ifEmpty { null },
+            category = categories?.joinToString(XmltvProgramme.CATEGORY_SEPARATOR)?.ifEmpty { null },
             iconUrl = icon,
             episode = episode,
             isNew = isNew,
@@ -118,14 +136,24 @@ class XmltvParser(
 
     /** Reads all text inside the current element, including text of nested elements. */
     private fun readText(p: XmlPullParser): String {
-        val sb = StringBuilder()
+        // Almost every title/description arrives as one TEXT event: keep it as-is
+        // instead of copying it through a StringBuilder (66,000 programmes a guide).
+        var text: String? = null
+        var sb: StringBuilder? = null
         val depth = p.depth
         while (true) {
             val e = p.next()
             if (e == XmlPullParser.END_DOCUMENT || (e == XmlPullParser.END_TAG && p.depth == depth)) break
-            if (e == XmlPullParser.TEXT) sb.append(p.text)
+            if (e != XmlPullParser.TEXT) continue
+            val chunk = p.text ?: continue
+            val builder = sb
+            when {
+                builder != null -> builder.append(chunk)
+                text == null -> text = chunk
+                else -> sb = StringBuilder(text).append(chunk)
+            }
         }
-        return sb.toString().trim()
+        return (sb?.toString() ?: text.orEmpty()).trim()
     }
 
     private fun skipSubtree(p: XmlPullParser) {

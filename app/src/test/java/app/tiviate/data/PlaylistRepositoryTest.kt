@@ -212,6 +212,31 @@ class PlaylistRepositoryTest {
         assertEquals(2, guideHits.get())
     }
 
+    /** "Update now" on an M3U (and "Update all playlists") updates the programme source only, never the EPG. */
+    @Test
+    fun immediatePlaylistUpdateDoesNotUpdateTheGuide() = runBlocking {
+        val playlistHits = AtomicInteger()
+        val guideHits = AtomicInteger()
+        h.routes["/list.m3u"] = {
+            playlistHits.incrementAndGet()
+            text("#EXTM3U url-tvg=\"${h.url("/epg.xml")}\"\n#EXTINF:-1 tvg-id=\"a\",A\nhttp://h/a.m3u8\n")
+        }
+        h.routes["/epg.xml"] = { guideHits.incrementAndGet(); text("<tv><channel id=\"a\"><display-name>A</display-name></channel></tv>") }
+        val id = h.db.playlists().insert(
+            PlaylistEntity(name = "P", type = PlaylistType.M3U_URL, url = h.url("/list.m3u"), epgUrl = h.url("/epg.xml")),
+        )
+        val repo = repo()
+
+        repo.sync(id, includeGuide = false).collect {}
+        assertEquals(1, playlistHits.get())
+        assertEquals("the EPG is not downloaded behind an immediate source update", 0, guideHits.get())
+        assertEquals(1, h.db.channels().count(id))
+
+        repo.syncAll()
+        assertEquals(2, playlistHits.get())
+        assertEquals("update all playlists is programme sources only too", 0, guideHits.get())
+    }
+
     private fun repo(deleteWaitMs: Long = 10_000) =
         PlaylistRepository(h.db, h.http, h.playlistSyncer(), h.epgSyncer(), clock = { h.now }, deleteWaitMs = deleteWaitMs)
 

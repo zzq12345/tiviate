@@ -2750,7 +2750,8 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
             graph.appScope.launch {
                 var loaded = 0
                 try {
-                    graph.playlists.sync(p.id).collect { progress ->
+                    // Immediate update = programme source only, never the EPG.
+                    graph.playlists.sync(p.id, includeGuide = false).collect { progress ->
                         when (progress) {
                             is app.tiviate.data.SyncProgress.Channels -> {
                                 loaded = progress.count
@@ -2829,6 +2830,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
             message = t("The same link is one shared source, downloaded once for every playlist that uses it."),
             tag = "playlist_epg_dialog_$index",
             onDismiss = { pickingEpg = false },
+            large = true,
         )
         }
     }

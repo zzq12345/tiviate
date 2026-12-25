@@ -44,6 +44,7 @@ fun FocusSurface(
     focusedContainer: Color = Tokens.Focused,
     scale: Float = Tokens.FocusScale,
     focusedBorderColor: Color = Tokens.Cyan,
+    focusedBorderWidth: androidx.compose.ui.unit.Dp = Tokens.FocusBorder,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val touch = LocalInputModeManager.current.inputMode == InputMode.Touch
@@ -95,9 +96,9 @@ fun FocusSurface(
             focusedScale = 1f,
         ) else ClickableSurfaceDefaults.scale(focusedScale = if (app.tiviate.ui.theme.ThemeState.animations && !touch) scale else 1f),
         border = if (Tokens.IsTv) ClickableSurfaceDefaults.border(
-            focusedBorder = Border(BorderStroke(Tokens.FocusBorder, effectiveBorderColor), shape = shape),
+            focusedBorder = Border(BorderStroke(focusedBorderWidth, effectiveBorderColor), shape = shape),
         ) else ClickableSurfaceDefaults.border(
-            focusedBorder = if (suppressFocusLook) Border.None else Border(BorderStroke(Tokens.FocusBorder, effectiveBorderColor), shape = shape),
+            focusedBorder = if (suppressFocusLook) Border.None else Border(BorderStroke(focusedBorderWidth, effectiveBorderColor), shape = shape),
         ),
         // No glow: it is drawn as a shadow, which is expensive on low-end TV GPUs. Border + scale read clearly.
         glow = if (Tokens.IsTv) ClickableSurfaceDefaults.glow(

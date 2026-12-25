@@ -7,24 +7,38 @@ package app.tiviate.core.xmltv
 object XmltvTime {
 
     fun parse(value: String): Long? {
-        val s = value.trim()
-        var i = 0
-        while (i < s.length && s[i].isDigit()) i++
-        if (i != 12 && i != 14) return null
-        val year = s.substring(0, 4).toInt()
-        val month = s.substring(4, 6).toInt()
-        val day = s.substring(6, 8).toInt()
-        val hour = s.substring(8, 10).toInt()
-        val minute = s.substring(10, 12).toInt()
-        val second = if (i == 14) s.substring(12, 14).toInt() else 0
+        var first = 0
+        var last = value.length
+        while (first < last && value[first].isWhitespace()) first++
+        while (last > first && value[last - 1].isWhitespace()) last--
+        var i = first
+        while (i < last && value[i].isDigit()) i++
+        val digits = i - first
+        if (digits != 12 && digits != 14) return null
+        fun num(offset: Int, length: Int): Int {
+            var n = 0
+            for (j in offset until offset + length) n = n * 10 + (value[first + j] - '0')
+            return n
+        }
+        val year = num(0, 4)
+        val month = num(4, 2)
+        val day = num(6, 2)
+        val hour = num(8, 2)
+        val minute = num(10, 2)
+        val second = if (digits == 14) num(12, 2) else 0
         if (month !in 1..12 || day !in 1..31 || hour > 23 || minute > 59 || second > 60) return null
 
-        val rest = s.substring(i).trim()
+        while (i < last && value[i].isWhitespace()) i++
         val offsetMinutes = when {
-            rest.isEmpty() || rest.equals("UTC", true) || rest.equals("GMT", true) || rest == "Z" -> 0
-            (rest[0] == '+' || rest[0] == '-') && rest.length >= 5 && rest.substring(1, 5).all { it.isDigit() } -> {
-                val sign = if (rest[0] == '-') -1 else 1
-                sign * (rest.substring(1, 3).toInt() * 60 + rest.substring(3, 5).toInt())
+            i >= last -> 0
+            value.regionMatches(i, "UTC", 0, 3, ignoreCase = true) && i + 3 == last -> 0
+            value.regionMatches(i, "GMT", 0, 3, ignoreCase = true) && i + 3 == last -> 0
+            value[i] == 'Z' && i + 1 == last -> 0
+            (value[i] == '+' || value[i] == '-') && last - i >= 5 &&
+                value[i + 1].isDigit() && value[i + 2].isDigit() && value[i + 3].isDigit() && value[i + 4].isDigit() -> {
+                val sign = if (value[i] == '-') -1 else 1
+                sign * (((value[i + 1] - '0') * 10 + value[i + 2] - '0') * 60 +
+                    (value[i + 3] - '0') * 10 + value[i + 4] - '0')
             }
             else -> return null
         }

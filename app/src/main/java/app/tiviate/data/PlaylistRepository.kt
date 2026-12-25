@@ -323,8 +323,14 @@ class PlaylistRepository(
         db.playlists().update(change(p).copy(lastError = null))
     }
 
-    /** Playlist first, then its guide. Guide failures are recorded per source and never fail the playlist. */
-    fun sync(playlistId: Long): Flow<SyncProgress> = channelFlow {
+    /**
+     * Playlist first, then (unless [includeGuide] is off) its guide. Guide failures are
+     * recorded per source and never fail the playlist. "Update now" on a playlist passes
+     * includeGuide = false: an immediate programme-source update must not drag a whole
+     * EPG download behind it — the guide has its own update. First loads and switching
+     * keep the guide, so a new playlist is never left guideless.
+     */
+    fun sync(playlistId: Long, includeGuide: Boolean = true): Flow<SyncProgress> = channelFlow {
         send(SyncProgress.Channels(0))
         var channels: Int? = null
         try {
@@ -332,11 +338,15 @@ class PlaylistRepository(
             // where Channels(0) alone looked like a load that had started and stalled at nothing.
             val loaded = withPlaylistLock(listOf(playlistId)) { playlistSyncer.sync(playlistId) { trySend(SyncProgress.Channels(it)) } }
             channels = loaded.channels
-            send(SyncProgress.Guide(0))
-            val guide = withGuideLock { epgSyncer.syncForPlaylist(playlistId) { trySend(SyncProgress.Guide(it)) } }
-            // A guide source failing is a result, not an exception: without this the update read as a clean Done
-            // even when every guide source had failed (their errors sit in the source list).
-            recordOutcome(playlistId, success = true, channels = channels, message = null, failedGuideSources = guide.failedSources)
+            var failedGuideSources = 0
+            if (includeGuide) {
+                send(SyncProgress.Guide(0))
+                val guide = withGuideLock { epgSyncer.syncForPlaylist(playlistId) { trySend(SyncProgress.Guide(it)) } }
+                // A guide source failing is a result, not an exception: without this the update read as a clean Done
+                // even when every guide source had failed (their errors sit in the source list).
+                failedGuideSources = guide.failedSources
+            }
+            recordOutcome(playlistId, success = true, channels = channels, message = null, failedGuideSources = failedGuideSources)
             send(SyncProgress.Done)
             EventLog.note("Playlist", "$playlistId loaded")
             syncLibraryLater(playlistId)
@@ -555,18 +565,10 @@ class PlaylistRepository(
                     }
                 }
             }
-            var failedGuideSources = 0
-            withGuideLock { // shared guide links download once
-                try {
-                    failedGuideSources = epgSyncer.syncPlaylists(enabled).failedSources
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    failedGuideSources = 1
-                    if (firstFailure == null) firstFailure = e.message ?: e.javaClass.simpleName
-                    EventLog.note("Guide", "update all failed: ${e.message ?: e.javaClass.simpleName}")
-                }
-            }
+            // No guide phase: "Update all playlists" updates programme sources only.
+            // The EPG updates on its own schedule and from its own "Update guide now";
+            // dragging every guide behind a playlist press made it take minutes.
+            val failedGuideSources = 0
             var failedLibraries = 0
             libraryLock.withLock {
                 for (id in enabled) {
@@ -589,7 +591,7 @@ class PlaylistRepository(
                 message = firstFailure,
                 atMs = clock(),
             )
-            EventLog.note("Playlist", "Update all: $ok/${enabled.size} playlist(s) updated, $failedGuideSources guide source(s) failed")
+            EventLog.note("Playlist", "Update all: $ok/${enabled.size} playlist(s) updated (programme sources only)")
         } finally {
             _syncAllActive.update { it - 1 }
         }

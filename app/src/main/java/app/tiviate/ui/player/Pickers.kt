@@ -19,6 +19,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import app.tiviate.player.PlaybackEngine
 import app.tiviate.player.PlaybackStats
@@ -73,7 +75,10 @@ fun ChoiceDialog(
     initial: Int = 0,
     /** Something modal is over the picker (the error card): don't take the focus back until it goes. */
     focusSuspended: Boolean = false,
+    /** TV only: a wider panel, thicker frame and larger type (the EPG chooser, read across the room). */
+    large: Boolean = false,
 ) {
+    val big = large && Tokens.IsTv && app.tiviate.ui.LocalFormFactor.current == app.tiviate.ui.FormFactor.TV
     val first = remember { FocusRequester() }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     // TV: every row (and the toggle under them) has a handle, so the arrows can wrap round the
@@ -118,16 +123,16 @@ fun ChoiceDialog(
         if (tvPicker) repeat(60) { if (first.tryFocus()) return@LaunchedEffect; delay(16) } else focusSoon(first)
     }
     val body: @Composable (Modifier) -> Unit = { listModifier ->
-            Text(title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
-            message?.let { Text(it, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize)) }
-            if (choices.isEmpty() && empty != null) Text(empty, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+            Text(title, style = TextStyle(color = Tokens.Text, fontSize = if (big) 28.sp else Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
+            message?.let { Text(it, style = TextStyle(color = Tokens.TextSecondary, fontSize = if (big) 20.sp else Tokens.BodySize)) }
+            if (choices.isEmpty() && empty != null) Text(empty, style = TextStyle(color = Tokens.TextSecondary, fontSize = if (big) 22.sp else Tokens.BodySize))
             // TV, nothing to choose and no switch (Sources with one link): a focusable placeholder
             // holds the remote here, so the arrows don't wander onto the screen behind; Back closes.
             if (tvPicker && choices.isEmpty() && toggle == null) {
                 Spacer(Modifier.fillMaxWidth().height(1.dp).focusRequester(first)
                     .onFocusChanged { if (it.isFocused) focusedRow = -1 }.focusable().testTag("picker_empty_focus"))
             }
-            LazyColumn(listModifier, state = listState, verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = ListFocusRoom) {
+            LazyColumn(listModifier, state = listState, verticalArrangement = Arrangement.spacedBy(if (big) 10.dp else 6.dp), contentPadding = ListFocusRoom) {
                 itemsIndexed(choices, key = { i, c -> "$i-${c.label}" }) { i, c ->
                     ChoiceRow(
                         c.label, c.selected,
@@ -135,7 +140,7 @@ fun ChoiceDialog(
                             .focusRequester(rowFocus[i])
                             .onFocusChanged { if (it.isFocused) focusedRow = i }
                             .testTag("choice_${c.label}"),
-                        c.onClick, c.detail,
+                        c.onClick, c.detail, big,
                     )
                 }
             }
@@ -151,9 +156,9 @@ fun ChoiceDialog(
                     container = Tokens.Raised,
                     scale = 1.02f,
                 ) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (Tokens.IsTv) 9.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(t.label, modifier = Modifier.weight(1f), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize))
-                        Text(if (checked) t("On") else t("Off"), style = TextStyle(color = if (checked) Tokens.Cyan else Tokens.TextSecondary, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
+                    Row(Modifier.fillMaxWidth().padding(horizontal = if (big) 20.dp else 16.dp, vertical = if (big) 14.dp else if (Tokens.IsTv) 9.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(t.label, modifier = Modifier.weight(1f), style = TextStyle(color = Tokens.Text, fontSize = if (big) 22.sp else Tokens.BodySize))
+                        Text(if (checked) t("On") else t("Off"), style = TextStyle(color = if (checked) Tokens.Cyan else Tokens.TextSecondary, fontSize = if (big) 22.sp else Tokens.BodySize, fontWeight = FontWeight.SemiBold))
                     }
                 }
             }
@@ -190,8 +195,10 @@ fun ChoiceDialog(
         contentAlignment = Alignment.CenterEnd,
     ) {
         Column(
-            Modifier.width(440.dp).fillMaxHeight()
-                .background(if (Tokens.IsTv) Tokens.PanelSlate else Tokens.Surface, if (Tokens.IsTv) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)).padding(24.dp)
+            Modifier.width(if (big) 560.dp else 440.dp).fillMaxHeight()
+                .background(if (Tokens.IsTv) Tokens.PanelSlate else Tokens.Surface, if (Tokens.IsTv) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
+                .then(if (big) Modifier.border(4.dp, Tokens.Gold, androidx.compose.ui.graphics.RectangleShape) else Modifier)
+                .padding(if (big) 32.dp else 24.dp)
                 .onFocusChanged { holdsFocus = it.hasFocus }
                 .onPreviewKeyEvent { e ->
                     if (!tvPicker) return@onPreviewKeyEvent false
@@ -216,7 +223,7 @@ fun ChoiceDialog(
                 }
                 .focusGroup()
                 .pointerInput(Unit) { detectTapGestures { } }, // a tap on the panel itself doesn't close it
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (big) 14.dp else 10.dp),
         ) {
             body(Modifier.weight(1f))
         }
@@ -224,14 +231,17 @@ fun ChoiceDialog(
 }
 
 @Composable
-private fun ChoiceRow(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit, detail: String? = null) {
-    FocusSurface(onClick = onClick, modifier = modifier.fillMaxWidth(), scale = 1.02f) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (Tokens.IsTv) 9.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun ChoiceRow(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit, detail: String? = null, big: Boolean = false) {
+    FocusSurface(
+        onClick = onClick, modifier = modifier.fillMaxWidth(), scale = 1.02f,
+        focusedBorderWidth = if (big) 5.dp else Tokens.FocusBorder,
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (big) 20.dp else 16.dp, vertical = if (big) 14.dp else if (Tokens.IsTv) 9.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
-                Text(label, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize))
-                detail?.let { Text(it, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize)) }
+                Text(label, style = TextStyle(color = Tokens.Text, fontSize = if (big) 22.sp else Tokens.BodySize))
+                detail?.let { Text(it, style = TextStyle(color = Tokens.TextSecondary, fontSize = if (big) 17.sp else Tokens.CaptionSize)) }
             }
-            if (selected) Text("✓", style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Bold))
+            if (selected) Text("✓", style = TextStyle(color = Tokens.Cyan, fontSize = if (big) 28.sp else Tokens.HeadingSize, fontWeight = FontWeight.Bold))
         }
     }
 }

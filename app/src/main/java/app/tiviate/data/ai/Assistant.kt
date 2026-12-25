@@ -789,7 +789,7 @@ class Assistant internal constructor(
         graph.appScope.launch {
             runCatching { if (what == "guide") graph.playlists.refreshGuide(pid) else graph.playlists.syncAll() }
         }
-        return if (what == "guide") "Updating the TV guide: it takes a minute or two." else "Updating the playlists and their guides: it takes a minute or two."
+        return if (what == "guide") "Updating the TV guide: it takes a minute or two." else "Updating the playlists (programme sources only, not the guide): it takes a minute or two."
     }
 
     private suspend fun appInfo(s: AppSettings): String {
@@ -997,7 +997,7 @@ class Assistant internal constructor(
             tool("radar", "What started in the last half hour and what starts in the next two hours, across the channels, optionally of one kind.", "kind" to "enum:all,sports,movies,series,news,kids,documentaries:Which kind"),
             tool("playlists", "The viewer's playlists (which is active), and for Xtream accounts when they expire and how many connections are in use."),
             tool("switch_playlist", "Make another playlist the active one.", "playlist_id" to "integer:A playlist_id from playlists"),
-            tool("refresh", "Update the playlists (and their guides), or only the TV guide, now.", "what" to "enum:playlists,guide:What to update"),
+            tool("refresh", "Update the playlists (programme sources only), or only the TV guide, now.", "what" to "enum:playlists,guide:What to update"),
             tool("app_info", "Tiviate's version and whether a newer one is out."),
             tool("open_screen", "Open one of Tiviate's screens; who_is_watching asks which profile is watching.", "screen" to "enum:guide,search,sports,radar,movies_series,recordings,settings,multi_view,fullscreen,who_is_watching:Which screen"),
             tool("change_setting", "Change a setting from the settings list. value: on or off for switches, else one of its choices.", "id" to "string:The setting's id", "value" to "string:The new value"),

@@ -94,6 +94,22 @@ class XmltvParserTest {
     }
 
     @Test
+    fun outOfWindowProgrammeStillClosesTheOpenEndedOneBeforeIt() {
+        val collector = Collector(setOf("news.one"))
+        val xml = """<tv>
+          <channel id="news.one"><display-name>News One</display-name></channel>
+          <programme start="20261021230000 +0000" channel="news.one"><title>Open Ended</title></programme>
+          <programme start="20261022010000 +0000" stop="20261022020000 +0000" channel="news.one"><title>Next</title></programme>
+          <programme start="20261101000000 +0000" stop="20261101010000 +0000" channel="news.one"><title>Far Future</title><desc>skipped unread</desc></programme>
+          <programme start="not-a-time" channel="ignored.three"><title>Unwanted</title></programme>
+        </tv>"""
+        XmltvParser({ KXmlParser() }, ms("2026-10-22T00:00:00Z"), ms("2026-10-30T00:00:00Z"))
+            .parse(xml.byteInputStream(), collector)
+        assertEquals(listOf("Open Ended", "Next"), collector.programmes.map { it.title })
+        assertEquals(ms("2026-10-22T01:00:00Z"), collector.programmes[0].stopMs)
+    }
+
+    @Test
     fun onlyEpisodesAViewerCanReadAreKept() {
         // Discussion #171: a provider's programme id in episode-num showed after every programme's time.
         assertEquals(null, episodeLabel("dd_progid", "EP01234567.0012"))
