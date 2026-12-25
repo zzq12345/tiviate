@@ -17,27 +17,41 @@ data class DrmLicense(
     val headers: Map<String, String> = emptyMap(),
     /** ClearKey keys from the playlist: key ID → key, both as 32 lowercase hex digits. */
     val clearKeys: Map<String, String> = emptyMap(),
+    /** HLS SAMPLE-AES key from the playlist (`hls.sample_aes.key`), as 32 lowercase hex digits. */
+    val sampleAesKey: String? = null,
+    /** HLS SAMPLE-AES IV from the playlist (`hls.sample_aes.iv`), as 32 lowercase hex digits, when given. */
+    val sampleAesIv: String? = null,
 )
 
 object Drm {
     const val WIDEVINE = "widevine"
     const val CLEARKEY = "clearkey"
     const val PLAYREADY = "playready"
+    /** HLS SAMPLE-AES with the key (and IV) given in the playlist, played through ClearKey (see DrmSupport). */
+    const val SAMPLE_AES = "sample-aes"
 
     /** `com.widevine.alpha` → widevine, `org.w3.clearkey` → clearkey, …; null for anything else. */
     fun scheme(raw: String?): String? = when (raw?.trim()?.lowercase()) {
         "com.widevine.alpha", "widevine" -> WIDEVINE
         "org.w3.clearkey", "clearkey" -> CLEARKEY
         "com.microsoft.playready", "com.microsoft.playready.recommendation", "playready" -> PLAYREADY
+        "sample-aes", "sample_aes" -> SAMPLE_AES
         else -> null
     }
 
     /**
      * Reads a `license_key`: a licence URL (`url|Header=value&Other=value|…`), ClearKey pairs
      * (`kid:key,kid:key` in hex), or JSON (`{"kid":"key"}` in hex, or a JWK set `{"keys":[…]}`).
+     * For [SAMPLE_AES] the stored form is the playlist's key, then its IV when given (`key[:iv]`,
+     * hex with or without `0x`/dashes, or base64).
      */
-    fun license(raw: String?): DrmLicense? {
+    fun license(raw: String?, scheme: String? = null): DrmLicense? {
         val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (scheme == SAMPLE_AES) {
+            val key = fromB64OrHex(text.substringBefore(':')) ?: return null
+            val iv = text.substringAfter(':', "").takeIf { it.isNotBlank() }?.let(::fromB64OrHex)
+            return DrmLicense(sampleAesKey = key, sampleAesIv = iv)
+        }
         if (text.startsWith("http://", ignoreCase = true) || text.startsWith("https://", ignoreCase = true)) {
             val parts = text.split('|')
             val headers = parts.getOrNull(1).orEmpty().split('&').mapNotNull { h ->
@@ -53,6 +67,22 @@ object Drm {
     /** The JWK set Android's ClearKey takes: `{"keys":[{"kty":"oct","k":…,"kid":…}],"type":"temporary"}`. */
     fun clearKeyResponse(keys: Map<String, String>): String = keys.entries.joinToString(",", "{\"keys\":[", "],\"type\":\"temporary\"}") { (kid, key) ->
         "{\"kty\":\"oct\",\"k\":\"${b64url(hex(key))}\",\"kid\":\"${b64url(hex(kid))}\"}"
+    }
+
+    /**
+     * The ClearKey answer for a SAMPLE-AES channel: whatever key ID(s) the session asks for
+     * (a ClearKey request is `{"kids":["<base64url>",…],"type":"temporary"}`), the playlist's
+     * [key] is the key for each — SAMPLE-AES playlists give one key and no key ID of their own.
+     * A request naming none gets [fallbackKid] (the playlist's IV, else the key itself).
+     */
+    fun sampleAesResponse(request: String, key: String, fallbackKid: String?): String {
+        val kids = Regex(""""kids"\s*:\s*\[([^\]]*)]""").find(request)?.groupValues?.get(1)
+            ?.let { list -> Regex(""""([^"]+)"""").findAll(list).map { it.groupValues[1] }.toList() }
+            .orEmpty().filter { fromB64OrHex(it) != null }.distinct()
+        if (kids.isEmpty()) return clearKeyResponse(mapOf((fallbackKid ?: key) to key))
+        return kids.joinToString(",", "{\"keys\":[", "],\"type\":\"temporary\"}") { kid ->
+            "{\"kty\":\"oct\",\"k\":\"${b64url(hex(key))}\",\"kid\":\"${kid.trimEnd('=')}\"}"
+        }
     }
 
     /**
@@ -92,7 +122,9 @@ object Drm {
         }.toMap()
     }
 
-    private fun cleanHex(s: String): String? = s.trim().replace("-", "").lowercase().takeIf { it.length == 32 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+    private fun cleanHex(s: String): String? =
+        s.trim().removePrefix("0x").removePrefix("0X").replace("-", "").lowercase()
+            .takeIf { it.length == 32 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
 
     private fun fromB64OrHex(s: String): String? = cleanHex(s) ?: runCatching {
         // Okio, not java.util.Base64: Android 7 boxes don't have it (GitHub #55). Okio reads both base64 alphabets.

@@ -18,12 +18,13 @@ import app.tiviate.core.drm.Drm
 import app.tiviate.core.drm.DrmLicense
 import app.tiviate.data.db.ChannelEntity
 
-/** A protected channel: its scheme ([Drm.WIDEVINE], [Drm.CLEARKEY], [Drm.PLAYREADY]) and how to unlock it. */
+/** A protected channel: its scheme ([Drm.WIDEVINE], [Drm.CLEARKEY], [Drm.PLAYREADY], [Drm.SAMPLE_AES]) and how to unlock it. */
 data class DrmSpec(val scheme: String, val license: DrmLicense)
 
 /**
  * DRM as playlists describe it: the provider's licence server is asked, or the ClearKey keys the playlist
- * gives are used, through Android's own DRM. Nothing is worked around.
+ * gives are used, through Android's own DRM. An HLS SAMPLE-AES channel whose playlist gives the key
+ * (`hls.sample_aes.key`) is unlocked the ClearKey way with that key. Nothing is worked around.
  */
 @OptIn(UnstableApi::class)
 object DrmSupport {
@@ -31,7 +32,7 @@ object DrmSupport {
     /** The channel's DRM, when its playlist names one. */
     fun of(channel: ChannelEntity): DrmSpec? {
         val scheme = channel.drmScheme ?: return null
-        val license = Drm.license(channel.drmLicense) ?: return null
+        val license = Drm.license(channel.drmLicense, scheme) ?: return null
         return DrmSpec(scheme, license)
     }
 
@@ -55,7 +56,10 @@ object DrmSupport {
             else -> C.CLEARKEY_UUID
         }
         val keys = spec.license.clearKeys
-        val callback: MediaDrmCallback = if (keys.isNotEmpty()) {
+        val sampleAesKey = spec.license.sampleAesKey?.takeIf { spec.scheme == Drm.SAMPLE_AES }
+        val callback: MediaDrmCallback = if (sampleAesKey != null) {
+            SampleAesKey(sampleAesKey, spec.license.sampleAesIv)
+        } else if (keys.isNotEmpty()) {
             LocalMediaDrmCallback(Drm.clearKeyResponse(keys).toByteArray())
         } else if (spec.scheme == Drm.CLEARKEY) {
             ClearKeyServer(spec.license.url.orEmpty(), spec.license.headers, http)
@@ -67,10 +71,24 @@ object DrmSupport {
             .setUuidAndExoMediaDrmProvider(uuid, FrameworkMediaDrm.DEFAULT_PROVIDER)
             .setMultiSession(true)
             .build(callback)
-        if (keys.isEmpty()) return manager
         // Many ClearKey streams only say "ClearKey" in their manifest, without the key IDs the session
-        // needs to start: name the playlist's key IDs for it.
-        return KeyIdsFiller(manager, DrmInitData(DrmInitData.SchemeData(C.COMMON_PSSH_UUID, MimeTypes.VIDEO_MP4, Drm.commonPssh(keys.keys.toList()))))
+        // needs to start: name the playlist's key IDs for it. A SAMPLE-AES playlist names no key ID, so
+        // its IV (else the key itself) seeds the session; the callback answers any ID actually asked for.
+        val seedIds = keys.keys.toList().ifEmpty { listOfNotNull(sampleAesKey?.let { spec.license.sampleAesIv ?: it }) }
+        if (seedIds.isEmpty()) return manager
+        return KeyIdsFiller(manager, DrmInitData(DrmInitData.SchemeData(C.COMMON_PSSH_UUID, MimeTypes.VIDEO_MP4, Drm.commonPssh(seedIds))))
+    }
+
+    /**
+     * HLS SAMPLE-AES with the key given in the playlist, answered ClearKey-style: Android's ClearKey
+     * session asks for the stream's key ID(s) and gets the playlist's key for each of them.
+     */
+    private class SampleAesKey(private val key: String, private val iv: String?) : MediaDrmCallback {
+        override fun executeProvisionRequest(uuid: java.util.UUID, request: androidx.media3.exoplayer.drm.ExoMediaDrm.ProvisionRequest) =
+            MediaDrmCallback.Response(ByteArray(0))
+
+        override fun executeKeyRequest(uuid: java.util.UUID, request: androidx.media3.exoplayer.drm.ExoMediaDrm.KeyRequest): MediaDrmCallback.Response =
+            MediaDrmCallback.Response(Drm.sampleAesResponse(String(request.data, Charsets.UTF_8), key, iv).toByteArray())
     }
 
     /**

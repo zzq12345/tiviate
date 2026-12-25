@@ -114,7 +114,7 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
      *  the cache for the line labels. */
     suspend fun sources(channel: ChannelEntity): List<PlaylistChannel> {
         val playlist = graph.playlists.get(channel.playlistId) ?: return emptyList()
-        val siblings = if (graph.settings.settings.first().repeatsAsSources) runCatching { repo.siblingSources(channel) }.getOrDefault(emptyList()) else emptyList()
+        val siblings = if (graph.settings.settings.first().let { it.repeatsAsSources || it.groupQualityVariants }) runCatching { repo.siblingSources(channel) }.getOrDefault(emptyList()) else emptyList()
         val elsewhere = runCatching { repo.elsewhere(channel) }.getOrDefault(emptyList()).filter { controller.allowed(it.channel) }
         siblingCache = siblings + elsewhere
         sourceCount.value = 1 + siblingCache.size

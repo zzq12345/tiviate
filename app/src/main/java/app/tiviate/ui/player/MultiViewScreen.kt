@@ -665,10 +665,17 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
                         }
                         .createMediaSource(item),
                 )
-            } else if (tv && mime == MimeTypes.APPLICATION_M3U8 && app.tiviate.player.DrmSupport.of(channel) == null) {
+            } else if (tv && mime == MimeTypes.APPLICATION_M3U8) {
+                // DRM HLS (incl. SAMPLE-AES) keeps the extractor factory, with its session manager.
                 setMediaSource(
                     HlsMediaSource.Factory(dataSource)
                         .setExtractorFactory(SubtitleClockHlsExtractorFactory(tvAvs = true, guardSubtitles = false))
+                        .apply {
+                            app.tiviate.player.DrmSupport.of(channel)?.let { spec ->
+                                val manager = app.tiviate.player.DrmSupport.sessionManager(spec, network)
+                                setDrmSessionManagerProvider { manager }
+                            }
+                        }
                         .createMediaSource(item),
                 )
             } else {

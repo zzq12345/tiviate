@@ -714,6 +714,53 @@ class ChannelRepositoryTest {
         assertEquals(listOf("s1", "s2"), siblings.map { it.channel.streamUrl })
     }
 
+    /** #202: one channel listed per quality (SD/HD/FHD, plus a 4K row in another group). */
+    private suspend fun seedQualityVariants(): Long {
+        val pid = db.playlists().insert(PlaylistEntity(name = "P", type = PlaylistType.M3U_URL, url = "u"))
+        db.channels().insertAll(
+            listOf(
+                Triple("BBC One SD", "News", "sd"), Triple("BBC One HD", "News", "hd"),
+                Triple("BBC One FHD", "News", "fhd"), Triple("Sport Two", "News", "sport"),
+                Triple("BBC One 4K", "4K", "uhd"),
+            ).mapIndexed { i, (n, g, url) ->
+                ChannelEntity(
+                    playlistId = pid, stableKey = "k$i", number = i + 1, name = n, groupName = g, logoUrl = null,
+                    streamUrl = url, tvgId = null, tvgName = null, userAgent = null, referrer = null, epgRef = null,
+                    logoFallback = null, catchupDays = null, sortIndex = i + 1, syncStamp = 1,
+                    foldKey = app.tiviate.core.match.QualityVariants.key(n),
+                    foldRank = app.tiviate.core.match.QualityVariants.rank(n),
+                )
+            },
+        )
+        return pid
+    }
+
+    @Test
+    fun qualityVariantsShowOnceAsTheBestVariant() = runBlocking {
+        val pid = seedQualityVariants()
+        val folded = ChannelRepository(db, clock = { 1_000L }, groupQualityVariants = kotlinx.coroutines.flow.MutableStateFlow(true))
+        // All: the 4K row represents BBC One; zapping skips the lesser variants.
+        val uhd = db.channels().byKey(pid, "k4")!!
+        assertEquals(listOf("Sport Two", "BBC One 4K"), db.channels().listRaw(ChannelQuery.select(pid, Category.All, ChannelSort.PLAYLIST, foldQuality = true)).map { it.name })
+        assertEquals("Sport Two", folded.neighbor(pid, Category.All, uhd, forward = true)?.name)
+        // Inside the News group only its own variants compete: FHD represents BBC One there.
+        assertEquals(listOf("BBC One FHD", "Sport Two"), db.channels().listRaw(ChannelQuery.select(pid, Category.Group("News"), ChannelSort.PLAYLIST, foldQuality = true)).map { it.name })
+        // The other variants are its sources, best quality first.
+        assertEquals(listOf("fhd", "hd", "sd"), folded.siblingSources(uhd).map { it.channel.streamUrl })
+        // Search keeps one row: the best variant.
+        assertEquals(listOf("BBC One 4K"), folded.searchChannels(pid, "bbc").map { it.name })
+        // Hiding the best variant lets the next best show instead of hiding the channel.
+        db.channels().setHidden(pid, listOf("k4"), true)
+        assertEquals(listOf("BBC One FHD", "Sport Two"), db.channels().listRaw(ChannelQuery.select(pid, Category.All, ChannelSort.PLAYLIST, foldQuality = true)).map { it.name })
+    }
+
+    @Test
+    fun qualityVariantsKeepTheirRowsWhenTheSettingIsOff() = runBlocking {
+        val pid = seedQualityVariants()
+        assertEquals(5, repo.list(pid, Category.All).size)
+        assertEquals(4, repo.searchChannels(pid, "bbc").size)
+    }
+
     /** Reddit (Mi Box user): favourites from every enabled playlist in one list, playlist by playlist; hidden channels stay out. */
     @Test
     fun favoritesFromAllPlaylistsListsEveryEnabledPlaylistsFavorites() = runBlocking {

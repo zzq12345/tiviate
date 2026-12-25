@@ -107,6 +107,29 @@ class SettingsTest {
         assertNull(store.settings.first().phoneFixedCode)
     }
 
+    /** GitHub #170: decoders to avoid and channels that need tunneling are learned, kept, and stay on this device. */
+    @Test
+    fun learnedDecoderAndTunnelingSetsPersistAndStayOnThisDevice() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = SettingsStore.forFile(File(context.filesDir, "settings-learned-${System.nanoTime()}.preferences_pb"))
+        assertEquals(emptySet<String>(), store.settings.first().avoidedDecoders)
+        assertEquals(emptySet<String>(), store.settings.first().tunnelingChannels)
+        store.update {
+            it.copy(avoidedDecoders = setOf("OMX.amlogic.hevc.decoder.awesome"), tunnelingChannels = setOf("hk-terrestrial"))
+        }
+        val learned = store.settings.first()
+        assertEquals(setOf("OMX.amlogic.hevc.decoder.awesome"), learned.avoidedDecoders)
+        assertEquals(setOf("hk-terrestrial"), learned.tunnelingChannels)
+        // Decoder names and channel keys belong to this box: no backup, no synced setup.
+        assertTrue(SettingsStore.deviceOnly("avoided_decoders"))
+        assertTrue(SettingsStore.deviceOnly("tunneling_channels"))
+        assertTrue(SettingsStore.syncLocal("avoided_decoders") && SettingsStore.syncLocal("tunneling_channels"))
+        // A decoder-mode change clears them, and the cleared sets are what is saved.
+        store.update { it.copy(avoidedDecoders = emptySet(), tunnelingChannels = emptySet()) }
+        assertEquals(emptySet<String>(), store.settings.first().avoidedDecoders)
+        assertEquals(emptySet<String>(), store.settings.first().tunnelingChannels)
+    }
+
     @Test
     fun leftRightZapIsOffAndTheGuideOnByDefault() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()

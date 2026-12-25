@@ -1,7 +1,7 @@
 package app.tiviate.core.sports
 
 /**
- * A competition on ESPN's scoreboards. [words] name it in TV guides, [notWords] name look-alikes that rule a programme
+ * A competition Sports can show, mostly on ESPN's scoreboards. [words] name it in TV guides, [notWords] name look-alikes that rule a programme
  * out; [onIn] holds the countries where it is on by default (null: everywhere, empty: nowhere); [query] goes on its
  * scoreboard request; [event] leagues have no teams (F1, UFC, tennis); [lateMin] is how long after the start a
  * programme showing it may begin; without [guesses] the guide only ever gives SHOWING IT, never MAYBE.
@@ -24,6 +24,8 @@ data class League(
 object Leagues {
     /** Men's internationals, read from ESPN's cricket score panel rather than a scoreboard. */
     const val CRICKET_INTL = "cricket/intl"
+    /** EuroLeague, read from its own games feed rather than an ESPN scoreboard. */
+    const val EUROLEAGUE = "basketball/euroleague"
     val CRICKET_CLASSES = setOf("Test", "ODI", "T20I")
     /** Test-playing nations: a panel game needs one, so associates' qualifiers (Mali v Gambia) don't fill the row. */
     val CRICKET_NATIONS = setOf(
@@ -84,6 +86,13 @@ object Leagues {
             query = "&groups=80", guesses = false,
         ),
         League("basketball/nba", "NBA", US, listOf("nba"), setOf("US", "CA", "PH")),
+        // Not an ESPN scoreboard: EuroLeague's own games feed (see EuroLeagueJson, GitHub #205).
+        // The group reuses the existing "Basketball" label; EuroCup programmes are not this league.
+        League(
+            EUROLEAGUE, "EuroLeague", "Basketball", listOf("euroleague", "euro league"),
+            setOf("ES", "GR", "TR", "IT", "FR", "DE", "RS", "LT", "IL", "MC", "AE"),
+            homeFirst = true, notWords = listOf("eurocup", "euro cup"),
+        ),
         // A whole day of college basketball is 1.5 MB, so nobody gets it unasked.
         League(
             "basketball/mens-college-basketball", "College basketball", US, listOf("college basketball", "ncaa basketball", "ncaab"),

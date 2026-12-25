@@ -157,7 +157,8 @@ fun ChoiceDialog(
             }
     }
     if (app.tiviate.ui.components.usesBottomSheets()) {
-        app.tiviate.ui.components.BottomSheet(onDismiss, tag) {
+        // Phone sheet only (#210): lighter dimming; the TV panel below keeps Tokens.ScrimSoft.
+        app.tiviate.ui.components.BottomSheet(onDismiss, tag, scrim = app.tiviate.ui.components.PhoneSheetScrim) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) { body(Modifier.weight(1f, fill = false)) }
         }
         return

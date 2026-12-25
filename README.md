@@ -150,6 +150,57 @@ Your login is saved on the TV only and can be edited or removed in *Settings →
 Typing with the remote is slow: **Easier with your phone** on the same screen shows a QR code. Scan it with your
 phone (same Wi-Fi), and send the login, a link or an M3U file from the phone; the playlist then loads on the TV.
 
+### 🔌 Set up with your AI (OpenAPI / MCP)
+
+The same phone page can be driven by an AI assistant or a script on your home network, so you don't type
+logins or keys at all. While a screen shows **Easier with your phone**, the TV also serves:
+
+- **`GET /openapi.json`** — what this screen offers, as an OpenAPI document (the full contract is
+  [docs/openapi.yaml](docs/openapi.yaml)). No code needed; it holds no data.
+- **`POST /mcp`** — MCP (JSON-RPC 2.0: `initialize`, `ping`, `tools/list`, `tools/call`), with the tools
+  that screen offers: `add_playlist` on *Add playlist*, `set_api_keys` on the API-keys and AI-assistant
+  screens, `add_guide_link` on the EPG screen, the group/channel tools on *Organise from your phone*, and
+  `ask_assistant` on *Ask Tiviate* from your phone. Backup, restore and Wi-Fi sync are deliberately not
+  MCP tools.
+- The plain form endpoints (`POST /send`, `POST /api`) from the OpenAPI document work too.
+
+Every write asks for the code shown on the TV — for MCP as an `Authorization: Bearer <code>` header — with
+the same lockout after wrong codes as the phone page. Set a **fixed code** (Settings → Remote control →
+Fixed code, 6+ digits) and your AI can reuse it; without one, the TV shows a new 4-digit code each time.
+The server runs **only while that screen is open on the TV**, on your local network over plain HTTP: treat
+the code like a password, and never forward the port to the internet.
+
+An MCP client that takes a URL and headers is configured like this (your TV's address and code):
+
+```json
+{
+  "mcpServers": {
+    "tiviate": {
+      "url": "http://192.168.1.20:8765/mcp",
+      "headers": { "Authorization": "Bearer 123456" }
+    }
+  }
+}
+```
+
+Or paste this prompt into your AI assistant, filling in the address and code from the TV screen:
+
+```text
+You are setting up the Tiviate app on my TV, on my home network.
+The TV is showing an "Easier with your phone" screen at http://192.168.1.20:8765
+and the code is 123456. Keep that screen open in mind: the server stops when I leave it.
+
+1. Fetch GET http://192.168.1.20:8765/openapi.json to see which screen is open
+   and which tools it offers.
+2. Prefer MCP: POST JSON-RPC 2.0 to http://192.168.1.20:8765/mcp with the header
+   "Authorization: Bearer 123456". Call initialize, then tools/list, then tools/call.
+   (If you can't do MCP, use the form endpoints from the OpenAPI document, with code=123456.)
+3. Ask me for my playlist details or API keys — never invent a server, login or key,
+   and don't send anything until I confirm it.
+4. After each change, tell me what you sent and ask me to check the TV screen.
+   If a tool answers with an error, show me the error instead of retrying blindly.
+```
+
 ---
 
 ## ✨ Features

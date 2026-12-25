@@ -307,6 +307,7 @@ class PlaylistRepository(
         }
         if (existing != null) {
             if (!existing.enabled) db.epg().updateSource(existing.copy(enabled = true))
+            epgSyncer.clearFailureBackoff(existing.id) // the viewer just asked for this link again
             return existing.id
         }
         // The host only: a link with a login in it must not put the credentials in the list.
@@ -324,6 +325,7 @@ class PlaylistRepository(
         val playlist = db.playlists().get(playlistId) ?: return
         if (sourceId != null && sourceId > 0) {
             db.epg().source(sourceId)?.takeIf { !it.enabled }?.let { db.epg().updateSource(it.copy(enabled = true)) }
+            epgSyncer.clearFailureBackoff(sourceId) // chosen by hand: not held back by past failures
         }
         db.playlists().setEpgChoice(playlistId, sourceId)
         if (sourceId == null && playlist.autoEpgSourceId == -1L) db.playlists().setAutoEpgSource(playlistId, null)
@@ -341,6 +343,7 @@ class PlaylistRepository(
      */
     suspend fun setEpgSourceEnabled(id: Long, enabled: Boolean, loose: Boolean = false, idOnly: Boolean = false) {
         db.epg().source(id)?.let { db.epg().updateSource(it.copy(enabled = enabled)) }
+        if (enabled) epgSyncer.clearFailureBackoff(id)
         relinkGuides(loose, idOnly)
     }
 
@@ -458,10 +461,13 @@ class PlaylistRepository(
             }
         }
         // TV start: the EPG updates too, even if no playlist reloaded or it was updated
-        // recently — unless its own start switch is off.
+        // recently — unless its own start switch is off. This is never throttled by how
+        // recent the last success was; the only hold-back is failure backoff for a source
+        // that has failed repeatedly in this process (see EpgFailureBackoff), and a manual
+        // "Update guide now" always tries every source.
         if ((startUpdate && epgOnStart) || (!startUpdate && (!atStart || reloaded.isNotEmpty() || SyncScheduler.shouldSyncOnStart(guideOnStart, oldestGuideUpdate(enabled), now)))) {
             guideLock.withLock {
-                runCatching { epgSyncer.syncPlaylists(enabled.map { it.id }) } // shared guide links download once
+                runCatching { epgSyncer.syncPlaylists(enabled.map { it.id }, respectFailureBackoff = true) } // shared guide links download once
                     .onFailure { if (startUpdate) EventLog.note("Update", "EPG update failed: ${it.message ?: it.javaClass.simpleName}") }
             }
         }

@@ -1,8 +1,10 @@
 package app.tiviate.data
 
 import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -235,6 +237,132 @@ class PhoneLinkTest {
             assertTrue("its own page", "/api" in page && "Download backup" in page)
         } finally {
             organiser.stop()
+        }
+    }
+
+    /** GitHub #140: an AI can discover what this screen offers, without the code (the document holds no data). */
+    @Test
+    fun theOpenApiDocumentDescribesThisPage() {
+        assertTrue(link.start(0..0))
+        val (status, body) = http.newCall(Request.Builder().url(base() + "/openapi.json").build())
+            .execute().use { it.code to it.body.string() }
+        assertEquals(200, status)
+        val document = PhoneLinkApi.parseJson(body) as Map<*, *>
+        assertEquals("3.0.3", document["openapi"])
+        assertEquals("playlist", document["x-phone-form"])
+        assertEquals(listOf("add_playlist"), document["x-mcp-tools"])
+        val paths = (document["paths"] as Map<*, *>).keys
+        assertTrue("/mcp" in paths && "/send" in paths)
+        assertFalse("no /api on the playlist page", "/api" in paths)
+    }
+
+    private fun mcp(port: Int, code: String?, body: String): Pair<Int, String> {
+        val request = Request.Builder().url("http://127.0.0.1:$port/mcp")
+            .post(body.toRequestBody("application/json".toMediaType()))
+        if (code != null) request.header("Authorization", "Bearer $code")
+        return http.newCall(request.build()).execute().use { it.code to it.body.string() }
+    }
+
+    /** GitHub #140: MCP is gated by the same fixed code, and add_playlist hands the screen the form's fields. */
+    @Test
+    fun mcpNeedsTheCodeAndAddPlaylistReachesTheScreen() {
+        val fixed = PhoneLink(PhoneLink.Form.PLAYLIST, fixedCode = "123456") { received.add(it) }
+        assertTrue(fixed.start(0..0))
+        try {
+            val call = """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add_playlist","arguments":{"type":"xtream","server":"http://p.example:8080","username":"u","password":"p w&x"}}}"""
+            assertEquals("no code, no tool", 403, mcp(fixed.port, null, call).first)
+            assertEquals("a wrong code, no tool", 403, mcp(fixed.port, "000000", call).first)
+            assertTrue(received.isEmpty())
+
+            val (initStatus, init) = mcp(
+                fixed.port, "123456",
+                """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}""",
+            )
+            assertEquals(200, initStatus)
+            assertTrue(init.contains("\"protocolVersion\":\"2025-03-26\""))
+            assertTrue(init.contains("add_playlist"))
+
+            val (_, list) = mcp(fixed.port, "123456", """{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
+            assertTrue(list.contains("\"name\":\"add_playlist\""))
+            assertTrue(list.contains("\"inputSchema\""))
+
+            val (callStatus, answer) = mcp(fixed.port, "123456", call)
+            assertEquals(200, callStatus)
+            assertTrue(answer.contains("\"isError\":false"))
+            val fields = received.poll(5, TimeUnit.SECONDS)!!
+            assertEquals("xtream", fields["type"])
+            assertEquals("http://p.example:8080", fields["server"])
+            assertEquals("p w&x", fields["password"])
+            assertTrue("code" !in fields)
+
+            // A playlist the screen would refuse is a tool error here, and nothing is sent.
+            val (_, refused) = mcp(
+                fixed.port, "123456",
+                """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"add_playlist","arguments":{"type":"m3u","url":"ftp://x/list.m3u"}}}""",
+            )
+            assertTrue(refused.contains("\"isError\":true"))
+            assertTrue(received.isEmpty())
+
+            val (_, unknown) = mcp(
+                fixed.port, "123456",
+                """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"restore_setup","arguments":{}}}""",
+            )
+            assertTrue("no restore tool on this page", unknown.contains("-32602"))
+
+            assertEquals(
+                "a notification is taken with no answer",
+                202, mcp(fixed.port, "123456", """{"jsonrpc":"2.0","method":"notifications/initialized"}""").first,
+            )
+            assertEquals(
+                "no event stream to GET",
+                405,
+                http.newCall(Request.Builder().url("http://127.0.0.1:${fixed.port}/mcp").build()).execute().use { it.code },
+            )
+        } finally {
+            fixed.stop()
+        }
+    }
+
+    /** The organise tools run the same /api actions, booleans as the page's "1"/"0"; backup/restore stay off MCP. */
+    @Test
+    fun mcpOrganiseToolsRunTheApiActions() {
+        val asked = LinkedBlockingQueue<Map<String, String>>()
+        val organiser = PhoneLink(PhoneLink.Form.ORGANISE, onAsk = { f -> asked.add(f); """{"ok":true}""" }) {}
+        assertTrue(organiser.start(0..0))
+        try {
+            val (_, list) = mcp(organiser.port, organiser.code.value, """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")
+            assertTrue(list.contains("\"name\":\"list_groups\""))
+            assertFalse("no backup or restore tool", list.contains("backup") || list.contains("restore"))
+            val (status, answer) = mcp(
+                organiser.port, organiser.code.value,
+                """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hide_group","arguments":{"name":"News","hidden":true}}}""",
+            )
+            assertEquals(200, status)
+            assertTrue(answer.contains("\"isError\":false"))
+            assertEquals(
+                mapOf("action" to "hideGroup", "name" to "News", "hidden" to "1"),
+                asked.poll(2, TimeUnit.SECONDS),
+            )
+        } finally {
+            organiser.stop()
+        }
+    }
+
+    /** The keys screen's tool hands the screen the same fields as its form. */
+    @Test
+    fun mcpSetApiKeysReachesTheScreen() {
+        val keys = PhoneLink(PhoneLink.Form.KEYS, fixedCode = "123456") { received.add(it) }
+        assertTrue(keys.start(0..0))
+        try {
+            val (status, answer) = mcp(
+                keys.port, "123456",
+                """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"set_api_keys","arguments":{"tmdb":"k1","ai":"k2"}}}""",
+            )
+            assertEquals(200, status)
+            assertTrue(answer.contains("\"isError\":false"))
+            assertEquals(mapOf("tmdb" to "k1", "ai" to "k2"), received.poll(5, TimeUnit.SECONDS))
+        } finally {
+            keys.stop()
         }
     }
 }

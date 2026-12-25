@@ -1888,7 +1888,7 @@ private fun RemoteSection() {
         if (Tokens.IsTv) ToggleRow(t("Show bottom menu"), settings.showBottomMenu, {
             scope.launch { graph.settings.update { it.copy(showBottomMenu = !it.showBottomMenu) } }
         }, tag = "setting_show_bottom_menu", caption = t("Off hides the whole bottom menu while watching; only the channel info and seek bar show. Turn it back on here."))
-        if (Tokens.IsTv) NavRow(t("Menu buttons"), { nav.push(Screen.OptionCards) }, tag = "setting_option_cards", caption = t("Visible buttons show in the one bottom menu row; hidden buttons do not show. OK while watching shows the info box, Left and Right select in the row and Up and Down do not change channel; Menu or a long press of OK opens the full menu.")) else NavRow(t("Option cards (show, hide, order)"), { nav.push(Screen.OptionCards) }, tag = "setting_option_cards")
+        if (Tokens.IsTv) NavRow(t("Menu buttons"), { nav.push(Screen.OptionCards) }, tag = "setting_option_cards", caption = t("Visible buttons show in the one bottom menu row; hidden buttons do not show.")) else NavRow(t("Option cards (show, hide, order)"), { nav.push(Screen.OptionCards) }, tag = "setting_option_cards")
         }
         SettingsGroup(t("Remote buttons"), "setting_remote_buttons_group", phoneHeading = false) {
             // GitHub #198: hide Ask Tiviate, Recordings… from the TV side menu, and order it.
@@ -3509,8 +3509,9 @@ private fun PlayerSection() {
         ToggleRow(t("Show \"Catch-up\" in the corner while the archive plays"), settings.catchupBadge, { update { it.copy(catchupBadge = !it.catchupBadge) } }, tag = "setting_catchup_badge")
         ToggleRow(t("Play from another playlist when a channel can't play"), settings.failoverToOtherPlaylists, { update { it.copy(failoverToOtherPlaylists = !it.failoverToOtherPlaylists) } }, tag = "setting_failover")
         ToggleRow(t("Play a channel's repeats as its sources"), settings.repeatsAsSources, { update { it.copy(repeatsAsSources = !it.repeatsAsSources) } }, tag = "setting_repeats_as_sources", caption = t("Multi-source lists (one channel listed with several links) show one row; the player's Sources option picks a link."))
-        // Only with repeats as sources: the player looks up a channel's other links then.
-        if (settings.repeatsAsSources) {
+        if (Tokens.IsTv) ToggleRow(t("Group quality variants of a channel"), settings.groupQualityVariants, { update { it.copy(groupQualityVariants = !it.groupQualityVariants) } }, tag = "setting_group_quality_variants", caption = t("A channel listed once per quality (SD, HD, FHD, 4K) shows once, as its best variant; the other qualities are its sources in the player."))
+        // Only with repeats or quality variants as sources: the player looks up a channel's other links then.
+        if (settings.repeatsAsSources || settings.groupQualityVariants) {
             ToggleRow(t("Try the channel's other sources in the same list"), settings.failoverWithinPlaylist, { update { it.copy(failoverWithinPlaylist = !it.failoverWithinPlaylist) } }, tag = "setting_failover_siblings", caption = t("Multi-source lists (one channel listed with several links) play the next link when one fails."))
         }
         }

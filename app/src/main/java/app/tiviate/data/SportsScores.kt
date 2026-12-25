@@ -7,6 +7,7 @@ import app.tiviate.core.match.Seen
 import app.tiviate.core.match.SportsDetector
 import app.tiviate.core.sports.EspnDays
 import app.tiviate.core.sports.EspnJson
+import app.tiviate.core.sports.EuroLeagueJson
 import app.tiviate.core.sports.Game
 import app.tiviate.core.sports.GameState
 import app.tiviate.core.sports.League
@@ -35,10 +36,12 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-/** Where ESPN's public scoreboards live (tests point them at a local server). */
+/** Where the public scoreboards live (tests point them at a local server). */
 object SportsEndpoints {
     @Volatile var espn = "https://site.api.espn.com/apis/site/v2/sports"
     @Volatile var cricket = "https://site.web.api.espn.com/apis/site/v2/sports/cricket/scorepanel"
+    /** EuroLeague's seasons; a season's games are at `$euroLeague/{seasonCode}/games`. */
+    @Volatile var euroLeague = "https://api-live.euroleague.net/v2/competitions/E/seasons"
 }
 
 /** The board's day tabs. */
@@ -68,7 +71,8 @@ data class FollowedTeam(val league: String, val teamId: String, val name: String
 }
 
 /**
- * Scores and fixtures of the viewer's leagues from ESPN's public scoreboards, matched to the playlist's channels.
+ * Scores and fixtures of the viewer's leagues from ESPN's public scoreboards (EuroLeague from its own
+ * games feed), matched to the playlist's channels.
  * Off by default: until Settings → Sports turns it on nothing at all is sent. Asked only while Sports is on screen
  * (the screen calls [board]); answers stay in memory, per league and US-Eastern day, until stale (see [ttl]).
  */
@@ -89,6 +93,10 @@ class SportsScores(
 
     /** By "league|yyyyMMdd". */
     private val fetched = ConcurrentHashMap<String, Fetched>()
+    /** EuroLeague answers a whole season at once: the last season fetched, by season code, so a day's
+     *  two Eastern dates (asked side by side) share one download. Guarded by [euroLeagueLock]. */
+    private val euroLeagueSeasons = HashMap<String, Fetched>()
+    private val euroLeagueLock = Any()
     /** By "gameId|state", for [matchedFor] (playlist, guide version). */
     private val matched = HashMap<String, Matched>()
     private var matchedFor: Triple<Long, Long, Boolean>? = null
@@ -104,7 +112,8 @@ class SportsScores(
 
     /** A game's page (hold OK → Game details, an imd-tv idea): ESPN's summary, asked only now; null while scores are off or when it can't be had. */
     suspend fun details(game: Game): GameDetails? = withContext(Dispatchers.IO) {
-        if (!settings.settings.first().sportsScores || game.league == Leagues.CRICKET_INTL) return@withContext null
+        // No ESPN summary for the cricket panel or for EuroLeague's own feed.
+        if (!settings.settings.first().sportsScores || game.league == Leagues.CRICKET_INTL || game.league == Leagues.EUROLEAGUE) return@withContext null
         runCatching {
             http.newCall(Request.Builder().url("${SportsEndpoints.espn}/${game.league}/summary?event=${game.id}").build()).execute().use { r ->
                 check(r.isSuccessful) { "HTTP ${r.code}" }
@@ -201,6 +210,7 @@ class SportsScores(
     private fun fetch(key: String, now: Long): List<Game> {
         val league = key.substringBefore('|')
         val date = key.substringAfter('|')
+        if (league == Leagues.EUROLEAGUE) return euroLeagueDay(date, now)
         val panel = league == Leagues.CRICKET_INTL
         // limit=1000 cuts a college football day to 25 games; 300 keeps them all.
         val url = if (panel) "${SportsEndpoints.cricket}?dates=$date"
@@ -209,6 +219,28 @@ class SportsScores(
             check(r.isSuccessful) { "HTTP ${r.code}" }
             EspnJson.games(r.body.source(), league, now, if (panel) Leagues.CRICKET_CLASSES else null)
         }
+    }
+
+    /**
+     * One Eastern day of EuroLeague, as an ESPN scoreboard day is kept. The feed answers the whole
+     * season for the day's season code (see [EuroLeagueJson.seasonCode]); the season is downloaded
+     * once and shared by the days asked together (reused for just under the live minute, so a live
+     * game still updates), then cut to the games starting on [date] in US Eastern, like ESPN's days.
+     */
+    private fun euroLeagueDay(date: String, now: Long): List<Game> {
+        val season = EuroLeagueJson.seasonCode(date)
+        val games = synchronized(euroLeagueLock) {
+            euroLeagueSeasons[season]?.takeIf { now - it.atMs < MIN - 5_000 }?.games ?: run {
+                val url = "${SportsEndpoints.euroLeague}/$season/games?limit=500"
+                val fresh = http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                    check(r.isSuccessful) { "HTTP ${r.code}" }
+                    EuroLeagueJson.games(r.body.source(), Leagues.EUROLEAGUE, now)
+                }
+                euroLeagueSeasons[season] = Fetched(now, fresh, ok = true)
+                fresh
+            }
+        }
+        return games.filter { EspnDays.covering(it.startMs, it.startMs + 1).first() == date }
     }
 
     /** The channels for each of [games] (by id): kept 10 minutes per game and state, while the playlist, guide and order stay the same. */

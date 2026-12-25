@@ -23,6 +23,10 @@ import kotlin.concurrent.thread
  * Only the right code is accepted; after each [MAX_WRONG] wrong ones the TV shows a new code (or, with a fixed code,
  * keeps it) and refuses every code for a while, twice as long each time (see [checkCode]), so the codes can't simply
  * all be tried.
+ *
+ * For AI assistants and tools (GitHub #140) the same server also answers `GET /openapi.json` (what this page
+ * offers; no code needed, it holds no data) and MCP at `POST /mcp`, gated by the same code and lockout as the
+ * form: see [PhoneLinkApi].
  */
 class PhoneLink(
     private val form: Form,
@@ -88,17 +92,28 @@ class PhoneLink(
         val out = socket.getOutputStream()
         val request = readLine(input)?.split(' ') ?: return
         val method = request.getOrNull(0).orEmpty()
-        val path = request.getOrNull(1).orEmpty().substringBefore('?')
+        val target = request.getOrNull(1).orEmpty()
+        val path = target.substringBefore('?')
+        val query = parseForm(target.substringAfter('?', ""))
         var length = 0
+        val headers = HashMap<String, String>()
         while (true) {
             val line = readLine(input) ?: return
             if (line.isEmpty()) break
             val colon = line.indexOf(':')
-            if (colon > 0 && line.substring(0, colon).trim().equals("Content-Length", ignoreCase = true)) length = line.substring(colon + 1).trim().toIntOrNull() ?: 0
+            if (colon > 0) {
+                val name = line.substring(0, colon).trim().lowercase()
+                val value = line.substring(colon + 1).trim()
+                if (name == "content-length") length = value.toIntOrNull() ?: 0 else headers[name] = value
+            }
         }
         when {
             method == "GET" && path == "/" -> respond(out, 200, "text/html; charset=utf-8", when (form) { Form.ORGANISE -> organiserPage(); Form.ASK -> askPage(); else -> page() })
-            method == "POST" && (path == "/send" || (path == "/api" && onAsk != null)) -> {
+            // What this page offers, for an AI or a tool to discover (#140): no code, it holds no data.
+            method == "GET" && path == "/openapi.json" -> respond(out, 200, JSON, PhoneLinkApi.openApiJson(form, onAsk != null))
+            // MCP here is stateless POST only; there is no server-sent event stream to GET.
+            method == "GET" && path == "/mcp" -> respond(out, 405, JSON, """{"ok":false,"error":"MCP here is POST only."}""")
+            method == "POST" && (path == "/send" || path == "/mcp" || (path == "/api" && onAsk != null)) -> {
                 // Locked: every code is refused anyway, so answer before reading (up to 40 MB of) a body to compare one.
                 lockLeft().takeIf { it > 0 }?.let { return tooMany(socket, input, out, it, length) }
                 if (length !in 0..MAX_BODY) return respond(out, 413, JSON, """{"ok":false}""")
@@ -109,7 +124,17 @@ class PhoneLink(
                     if (n < 0) break
                     read += n
                 }
-                val fields = parseForm(String(body, 0, read, Charsets.UTF_8))
+                val text = String(body, 0, read, Charsets.UTF_8)
+                if (path == "/mcp") {
+                    // The same code and lockout as the form, carried as a header (or ?code=) instead.
+                    val waitMs = checkCode(mcpCode(headers, query))
+                    if (waitMs > 0) return respond(out, 429, JSON, waitBody(waitMs))
+                    if (waitMs < 0) return respond(out, 403, JSON, """{"ok":false}""")
+                    val (status, answer) = PhoneLinkApi.mcp(text, form, onAsk, onReceive)
+                    if (status == 202 || answer == null) return respond(out, 202, JSON, "")
+                    return respond(out, 200, JSON, answer)
+                }
+                val fields = parseForm(text)
                 val waitMs = checkCode(fields["code"].orEmpty().trim())
                 if (waitMs > 0) return respond(out, 429, JSON, waitBody(waitMs))
                 if (waitMs < 0) return respond(out, 403, JSON, """{"ok":false}""")
@@ -150,6 +175,14 @@ class PhoneLink(
 
     private fun waitBody(waitMs: Long) = """{"ok":false,"wait":${(waitMs + 999) / 1000}}"""
 
+    /** The code an MCP client sent: Authorization: Bearer, X-Tiviate-Code / X-Phone-Code, or ?code=. */
+    private fun mcpCode(headers: Map<String, String>, query: Map<String, String>): String {
+        val bearer = headers["authorization"]?.trim()
+            ?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()
+        return bearer ?: headers["x-tiviate-code"]?.trim() ?: headers["x-phone-code"]?.trim()
+            ?: query["code"].orEmpty().trim()
+    }
+
     /** The pages' "too many wrong codes" line: with a fixed code there is no new one to type. */
     private fun waitText() = t(
         if (fixedCode == null) "Too many wrong codes. Wait %d s, then type the new code shown on the TV."
@@ -184,7 +217,10 @@ class PhoneLink(
 
     private fun respond(out: OutputStream, status: Int, type: String, body: String) {
         val bytes = body.toByteArray(Charsets.UTF_8)
-        val reason = when (status) { 200 -> "OK"; 403 -> "Forbidden"; 404 -> "Not Found"; 429 -> "Too Many Requests"; else -> "Error" }
+        val reason = when (status) {
+            200 -> "OK"; 202 -> "Accepted"; 403 -> "Forbidden"; 404 -> "Not Found"
+            405 -> "Method Not Allowed"; 413 -> "Payload Too Large"; 429 -> "Too Many Requests"; else -> "Error"
+        }
         out.write("HTTP/1.1 $status $reason\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".toByteArray())
         out.write(bytes)
         out.flush()

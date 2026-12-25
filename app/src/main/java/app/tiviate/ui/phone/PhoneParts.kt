@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -313,7 +312,7 @@ fun ChannelSearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> Un
     }
 }
 
-/** Every group one under the other, with a search at the top, in a sheet over most of the screen (report #151). */
+/** Every group one under the other, with a search at the top, in a sheet wrapping its content up to ~55% of the screen (#210; report #151). */
 @Composable
 private fun GroupsSheet(
     entries: List<GroupEntry>, selected: Category, counts: Boolean,
@@ -335,8 +334,12 @@ private fun GroupsSheet(
     }
     // Its own window over the whole screen: drawn in the list below the video, it covered only half the screen.
     androidx.compose.ui.window.Dialog(onDismiss, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-    app.tiviate.ui.components.BottomSheet(onDismiss, "phone_groups_dialog") {
-        Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    app.tiviate.ui.components.BottomSheet(
+        onDismiss, "phone_groups_dialog",
+        maxHeightFraction = 0.55f, scrim = app.tiviate.ui.components.PhoneSheetScrim,
+    ) {
+        // Wrap the groups (a short list gets a short sheet); the list scrolls past the 55% cap.
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(t("Groups"), modifier = Modifier.weight(1f), style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
                 onManage?.let { manage ->
@@ -350,7 +353,7 @@ private fun GroupsSheet(
                 keyboardType = androidx.compose.ui.text.input.KeyboardType.Text, imeAction = androidx.compose.ui.text.input.ImeAction.Search, clearable = true,
             )
             if (shown.isEmpty()) Text(tf("Nothing found for “%s”", query.trim()), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
-            androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(shown.size) { i ->
                     val e = shown[i]
                     if (e is GroupEntry.Header && e.playlist == null) {

@@ -54,13 +54,19 @@ class SportsScoresTest {
     private val scores = SportsScores(db, OkHttpClient(), store, guideVersion = { 1L }, clock = { now }, zone = { zone }, country = { "GB" })
     private val espn = SportsEndpoints.espn
     private val cricket = SportsEndpoints.cricket
+    private val euroLeague = SportsEndpoints.euroLeague
 
     @Before
     fun setUp() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val url = request.requestUrl!!
-                val key = url.encodedPath.removePrefix("/espn/").removeSuffix("/scoreboard") + "|" + url.queryParameter("dates")
+                // EuroLeague: /euroleague/{seasonCode}/games, a whole season at once.
+                val key = if (url.encodedPath.startsWith("/euroleague/")) {
+                    "euroleague|" + url.encodedPath.removePrefix("/euroleague/").removeSuffix("/games")
+                } else {
+                    url.encodedPath.removePrefix("/espn/").removeSuffix("/scoreboard") + "|" + url.queryParameter("dates")
+                }
                 asked += key
                 return answers[key]?.invoke() ?: MockResponse().setBody("""{"events":[]}""")
             }
@@ -68,12 +74,14 @@ class SportsScoresTest {
         server.start()
         SportsEndpoints.espn = server.url("/espn").toString()
         SportsEndpoints.cricket = server.url("/espn/cricket/scorepanel").toString()
+        SportsEndpoints.euroLeague = server.url("/euroleague").toString()
     }
 
     @After
     fun tearDown() {
         SportsEndpoints.espn = espn
         SportsEndpoints.cricket = cricket
+        SportsEndpoints.euroLeague = euroLeague
         server.shutdown()
         db.close()
     }
@@ -104,6 +112,25 @@ class SportsScoresTest {
         now += 6 * MIN
         scores.board(null, SportsDay.TODAY)
         assertEquals("today's date again after 15 minutes; Saturday's keeps", listOf("soccer/eng.1|20261128", "soccer/eng.1|20261129", "soccer/eng.1|20261129"), asked.sorted())
+    }
+
+    /** GitHub #205: EuroLeague comes from its own feed — one season download serves the day's Eastern dates. */
+    @Test
+    fun euroLeagueIsFetchedBySeasonAndCutToTheDay() = runBlocking {
+        scoresOn("basketball/euroleague")
+        // 19:45Z on the 29th: that evening in London, the 29th in New York too.
+        val game = """{"identifier":"E2026_180","gameCode":180,"played":false,"confirmedDate":true,"confirmedHour":true,
+            "utcDate":"${iso(now + 285 * MIN)}","gameStatus":"Confirmed",
+            "local":{"club":{"code":"BAR","name":"FC Barcelona","abbreviatedName":"Barcelona","tvCode":"BAR"},"score":0},
+            "road":{"club":{"code":"ULK","name":"Fenerbahce Beko Istanbul","abbreviatedName":"Fenerbahce","tvCode":"FBB"},"score":0}}"""
+        answers["euroleague|E2026"] = { MockResponse().setBody("""{"data":[$game],"total":1}""") }
+        val board = scores.board(null, SportsDay.TODAY)!!
+        assertFalse(board.failed)
+        val row = board.leagues.single()
+        assertEquals("basketball/euroleague", row.first.id)
+        assertEquals(listOf("E2026_180"), row.second.map { it.game.id })
+        assertEquals("FC Barcelona", row.second.single().game.home?.name)
+        assertEquals("the season is asked once, not once per Eastern date", listOf("euroleague|E2026"), asked.toList())
     }
 
     @Test

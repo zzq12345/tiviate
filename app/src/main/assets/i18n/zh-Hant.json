@@ -1227,8 +1227,6 @@
 "Hidden buttons": "隱藏按鍵",
 "No visible buttons": "沒有可見按鍵",
 "No hidden buttons": "沒有隱藏按鍵",
-"Reorder buttons: OK shows or hides a button; Left and Right move it earlier or later. The first seven visible buttons are the bottom menu row.": "按鍵重新排序：OK 顯示或隱藏按鍵，左右鍵調整順序。前七個可見按鍵顯示在播放選單底部列。",
-"Visible and hidden buttons: show, hide and reorder every button in the player menu. OK while watching shows the info box with both bottom menu rows, and the arrows select in them; Menu or a long press of OK opens this menu.": "可見與隱藏按鍵：顯示、隱藏並重新排序播放選單的全部按鍵。觀看時按 OK 調出資訊框和底部兩行選單，方向鍵在選單中選擇；按選單鍵或長按 OK 開啟全部功能選單。",
 "Bottom menu": "底部選單",
 "Bottom menu size": "底部選單大小",
 "Button hide switches": "按鈕隱藏開關",
@@ -1280,7 +1278,6 @@
 "Reorder buttons": "按鍵重新排序",
 "Visible buttons show in the one bottom menu row; hidden buttons do not show. OK shows or hides a button; Left and Right move it earlier or later.": "可見按鍵顯示在底部一行選單，隱藏按鍵不顯示。OK 顯示或隱藏按鍵，左右鍵調整順序。",
 "Visible buttons show in the one bottom menu row; hidden buttons do not show.": "可見按鍵顯示在底部一行選單，隱藏按鍵不顯示。",
-"Visible buttons show in the one bottom menu row; hidden buttons do not show. OK while watching shows the info box, Left and Right select in the row and Up and Down do not change channel; Menu or a long press of OK opens the full menu.": "可見按鍵顯示在底部一行選單，隱藏按鍵不顯示。觀看時按 OK 調出資訊框，左右鍵在選單中選擇，上下鍵不換臺；按選單鍵或長按 OK 開啟全部功能選單。",
 "Deleting…": "正在刪除…",
 "Filter models": "篩選模型",
 "Every sound track on HLS channels": "HLS 頻道的所有音軌",
@@ -1371,5 +1368,7 @@
 "Add a guide link from your phone": "用手機新增節目指南連結",
 "Stop adding from your phone": "停止用手機新增",
 "Scan the QR code with your phone and paste the guide link there.": "用手機掃描二維碼，在手機上貼上節目指南連結。",
-"Paste the guide link and send it. It is added here.": "貼上節目指南連結並傳送，它會新增到這裡。"
+"Paste the guide link and send it. It is added here.": "貼上節目指南連結並傳送，它會新增到這裡。",
+"Group quality variants of a channel": "合併頻道的畫質版本",
+"A channel listed once per quality (SD, HD, FHD, 4K) shows once, as its best variant; the other qualities are its sources in the player.": "同一頻道按畫質（標清、高清、全高清、4K）列有多條時只顯示一條，即畫質最好的一條；其他畫質在播放器的“線路”中選擇。"
 }

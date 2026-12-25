@@ -59,6 +59,26 @@ class DisplayModeMatcherTest {
     }
 
     @Test
+    fun ntscRatesPickTheExactModeNotTheRoundedOne() {
+        // #95: 60 Hz is within tolerance of 59.94 fps, but the exact 59.94 Hz mode must win.
+        val tv = listOf(23.976f, 24f, 29.97f, 30f, 47.952f, 48f, 50f, 59.94f, 60f, 119.88f, 120f)
+            .mapIndexed { i, hz -> DisplayModeInfo(i, 1920, 1080, hz) }
+        fun pick(fps: Float) = DisplayModeMatcher.pick(tv, tv.last(), fps)?.refreshRate
+        assertEquals(59.94f, pick(59.94f))
+        assertEquals(59.94f, pick(29.97f)) // exact 2x, not 60
+        assertEquals(47.952f, pick(23.976f)) // exact 2x, not 48
+        assertEquals(60f, pick(30f))
+        assertEquals(48f, pick(24f))
+        assertEquals(50f, pick(25f))
+        // No exact mode at or below 60 Hz: the exact 119.88 Hz beats the approximate 60 Hz.
+        val noExactLow = listOf(50f, 60f, 119.88f).mapIndexed { i, hz -> DisplayModeInfo(i, 1920, 1080, hz) }
+        assertEquals(119.88f, DisplayModeMatcher.pick(noExactLow, noExactLow[1], 59.94f)?.refreshRate)
+        // A mode reported a hair off nominal still ties with the exact lower mode: 25 fps → ~50 Hz, not 25.
+        val fuzzy = listOf(25f, 50.001f).mapIndexed { i, hz -> DisplayModeInfo(i, 1920, 1080, hz) }
+        assertEquals(50.001f, DisplayModeMatcher.pick(fuzzy, fuzzy[0], 25f)?.refreshRate)
+    }
+
+    @Test
     fun noSwitchWhenNothingMatches() {
         assertNull(DisplayModeMatcher.pick(listOf(DisplayModeInfo(1, 1920, 1080, 60f)), DisplayModeInfo(1, 1920, 1080, 60f), 25f))
         assertNull(DisplayModeMatcher.pick(modes, modes[0], 0f))

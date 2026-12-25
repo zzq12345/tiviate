@@ -4,6 +4,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.tiviate.data.AppSettings
 import app.tiviate.data.BufferPreset
+import app.tiviate.data.DecoderMode
 import app.tiviate.data.sync.HttpClients
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -125,6 +126,37 @@ class Media3EngineTest {
         val before = engine.player
         engine.reconfigure(AppSettings(bufferPreset = BufferPreset.LARGE))
         assertFalse("buffer preset change must rebuild the player", before === engine.player)
+        engine.release()
+    }
+
+    /**
+     * GitHub #170: what the box learned (a decoder to avoid, a channel that needs tunneling) is restored
+     * when the stored settings arrive, and changing the decoder mode clears it and saves the clearing.
+     */
+    @Test
+    fun learnedDecodersAndTunnelingChannelsAreRestoredThenClearedByADecoderModeChange() {
+        val learned = AppSettings(
+            avoidedDecoders = setOf("OMX.amlogic.hevc.decoder.awesome"),
+            tunnelingChannels = setOf("hk-terrestrial"),
+        )
+        // Built before the stored settings were read, as on a cold start: the first reconfigure restores
+        // them, even though the stored decoder mode differs from the defaults it was built with.
+        val engine = Media3Engine(
+            ApplicationProvider.getApplicationContext(), HttpClients.create(), AppSettings(), settingsAreLoaded = false,
+        )
+        val saved = mutableListOf<Pair<Set<String>, Set<String>>>()
+        engine.onLearnedPlayback = { avoided, tunneling -> saved.add(avoided to tunneling) }
+        val otherMode = DecoderMode.entries.first { it != AppSettings().decoderMode }
+        engine.reconfigure(learned.copy(decoderMode = otherMode))
+        assertEquals(setOf("OMX.amlogic.hevc.decoder.awesome"), engine.learnedPlayback().first)
+        assertEquals(setOf("hk-terrestrial"), engine.learnedPlayback().second)
+        assertTrue("restoring saves nothing", saved.isEmpty())
+
+        // The viewer changing the decoder mode gives the hardware another chance, durably.
+        engine.reconfigure(learned.copy(decoderMode = AppSettings().decoderMode))
+        assertEquals(emptySet<String>(), engine.learnedPlayback().first)
+        assertEquals(emptySet<String>(), engine.learnedPlayback().second)
+        assertEquals(listOf(emptySet<String>() to emptySet<String>()), saved)
         engine.release()
     }
 

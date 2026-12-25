@@ -40,6 +40,8 @@ class PlayerController(
 ) {
     private var engineOrNull: Media3Engine? = null
     private var settings = AppSettings()
+    /** The stored settings have been read at least once; before that [settings] is only the defaults. */
+    @Volatile private var settingsLoaded = false
 
     private val _previous = MutableStateFlow<ChannelEntity?>(null)
     /** The channel watched before the current one ("Previous channel"). */
@@ -150,7 +152,21 @@ class PlayerController(
         get() {
             engineOrNull?.let { return it }
             if (Looper.myLooper() == Looper.getMainLooper()) {
-                return Media3Engine(context, http, settings).also { engineOrNull = it; it.onEnded = ::archiveEnded; it.onGiveUp = ::failover; it.onArchiveIgnored = ::archiveIgnored; it.onNotice = { text -> notices.tryEmit(text) } }
+                return Media3Engine(context, http, settings, settingsAreLoaded = settingsLoaded).also {
+                    engineOrNull = it; it.onEnded = ::archiveEnded; it.onGiveUp = ::failover; it.onArchiveIgnored = ::archiveIgnored; it.onNotice = { text -> notices.tryEmit(text) }
+                    // What this box learned about its decoders/tunneling (#170) is kept across restarts.
+                    // Saving it emits the settings again; reconfigure() ignores the learned sets, so no loop.
+                    it.onLearnedPlayback = { avoided, tunneling ->
+                        // Learned before the stored settings were read: add to them, don't replace them.
+                        val loaded = settingsLoaded
+                        scope.launch {
+                            settingsStore.update { s ->
+                                if (loaded) s.copy(avoidedDecoders = avoided, tunnelingChannels = tunneling)
+                                else s.copy(avoidedDecoders = s.avoidedDecoders + avoided, tunnelingChannels = s.tunnelingChannels + tunneling)
+                            }
+                        }
+                    }
+                }
             }
             val created = java.util.concurrent.CompletableFuture<Media3Engine>()
             Handler(Looper.getMainLooper()).post { created.complete(engine) }
@@ -161,6 +177,7 @@ class PlayerController(
         scope.launch {
             settingsStore.settings.collect { s ->
                 settings = s
+                settingsLoaded = true
                 engineOrNull?.reconfigure(s)
             }
         }
@@ -266,7 +283,7 @@ class PlayerController(
         val started = engine.startCount
         val others = settings.failoverToOtherPlaylists
         scope.launch {
-            val sibling = if (others && settings.repeatsAsSources && settings.failoverWithinPlaylist) runCatching { channels.siblingSources(own) }.getOrDefault(emptyList())
+            val sibling = if (others && (settings.repeatsAsSources || settings.groupQualityVariants) && settings.failoverWithinPlaylist) runCatching { channels.siblingSources(own) }.getOrDefault(emptyList())
                 .firstOrNull { it.channel.streamUrl !in tried && allowed(it.channel) } else null
             val next = if (!others) null else runCatching { channels.elsewhere(own) }.getOrDefault(emptyList())
                 .firstOrNull { it.channel.streamUrl !in tried && allowed(it.channel) }?.takeIf { copies < MAX_COPIES }

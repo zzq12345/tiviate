@@ -53,7 +53,12 @@ class Media3Engine(
     private val context: Context,
     private val http: OkHttpClient,
     private var settings: AppSettings,
-
+    /**
+     * False when [settings] is still the defaults (the stored ones haven't been read yet): the first
+     * [reconfigure] then restores the learned decoder/tunneling sets instead of treating a decoder-mode
+     * difference from the defaults as the viewer changing it (which clears them, GitHub #170).
+     */
+    settingsAreLoaded: Boolean = true,
     private val watchdog: StallWatchdog = StallWatchdog(),
 ) : PlaybackEngine {
 
@@ -103,19 +108,45 @@ class Media3Engine(
     private var subtitlesChecked = false
     /** The channel's tracks as last written to the log: each change once (a report shows what played). */
     private var tracksNoted: String? = null
+    /** The all-unsupported sound tracks as last written to the log (see [noteUnsupportedAudio]). */
+    private var audioUnsupportedNoted: String? = null
     /** kaczi99's FHD RAW channels started, then stopped, and the reports couldn't say why: the decoders and sound path a channel
      *  used, and its first wait for data after it started, are written once per channel. */
     private val decodersNoted = mutableSetOf<String>()
-    /** Video decoders that gave their pictures out of order (GitHub #170): the next one is used, for this run of the app. Before the player: buildPlayer() reads it. */
-    private val avoidedDecoders: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+    /**
+     * Video decoders that gave their pictures out of order or failed (GitHub #170): the next one is used.
+     * Learned on this device and kept across restarts ([AppSettings.avoidedDecoders]); before the player:
+     * buildPlayer() reads it.
+     */
+    private val avoidedDecoders: MutableSet<String> =
+        java.util.Collections.synchronizedSet(settings.avoidedDecoders.toMutableSet())
+    /** The stored settings have reached the engine (see the constructor): a decoder-mode change is the viewer's. */
+    private var settingsSeen = settingsAreLoaded
+
+    /** The learned sets changed: the owner saves them ([AppSettings.avoidedDecoders] / [AppSettings.tunnelingChannels]). */
+    var onLearnedPlayback: ((avoidedDecoders: Set<String>, tunnelingChannels: Set<String>) -> Unit)? = null
+
+    /** The learned sets as they stand, for saving and for tests. */
+    internal fun learnedPlayback(): Pair<Set<String>, Set<String>> =
+        synchronized(avoidedDecoders) { avoidedDecoders.toSet() } to synchronized(tunnelingChannels) { tunnelingChannels.toSet() }
+
+    private fun persistLearned() {
+        val (avoided, tunneling) = learnedPlayback()
+        // Bounded, so years of channels can't grow the settings file without end; a dropped channel re-learns.
+        onLearnedPlayback?.invoke(avoided.take(MAX_AVOIDED_DECODERS).toSet(), tunneling.take(MAX_TUNNELING_CHANNELS).toSet())
+    }
     @Volatile private var videoDecoderName: String? = null
     private var stillHereAtMs = 0L
     /** A Pluto TV session of this playback's own (see [withOwnPlutoSession]). */
     @Volatile private var plutoSid = java.util.UUID.randomUUID().toString()
     private val outOfOrder = OutOfOrderWatch()
     private val droppedWatch = DroppedFrameWatch()
-    /** Channels whose interlaced picture stuttered until the chip took over via tunneling (deinterlace/order in hardware). */
-    private val tunnelingChannels = mutableSetOf<String>()
+    /**
+     * Channels whose interlaced picture stuttered until the chip took over via tunneling (deinterlace/order in
+     * hardware), by engine channel key. Learned and kept across restarts, like [avoidedDecoders] (#170).
+     */
+    private val tunnelingChannels: MutableSet<String> =
+        java.util.Collections.synchronizedSet(settings.tunnelingChannels.toMutableSet())
     private var tunnelingForced = false
     private var stallNoted = false
     private var droppedFrames = 0
@@ -379,6 +410,7 @@ class Media3Engine(
             if (!subtitlesChecked && !restoreSubtitles()) englishChannelSubtitles(tracks)
             keepPicks()
             if (!tracks.isEmpty) describeTracks(tracks).takeIf { it != tracksNoted }?.let { tracksNoted = it; app.tiviate.data.EventLog.note("Player", "Tracks: $it") }
+            noteUnsupportedAudio(tracks)
             // Raima (TOX3, reports #152 #153): HD channels played without sound, no audio track at all. Their HLS playlist names only
             // the video codec, and Media3's quick start believes it. Once per link: start again, reading the stream itself.
             val r = request
@@ -460,6 +492,29 @@ class Media3Engine(
 
     private fun noteDecoder(what: String) {
         if (decodersNoted.add(what)) app.tiviate.data.EventLog.note("Player", "Decoder: $what")
+    }
+
+    /**
+     * A channel with sound tracks none of which this box can play (every track of every audio group
+     * unsupported, even past the decoders' stated specs) plays silent with no error: say so in the log,
+     * with what the tracks are, once per distinct set — a report then shows why there was no sound.
+     */
+    private fun noteUnsupportedAudio(tracks: Tracks) {
+        val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (audio.isEmpty() || audio.any { g -> (0 until g.length).any { g.isTrackSupported(it, true) } }) {
+            audioUnsupportedNoted = null
+            return
+        }
+        val what = audio.flatMap { g ->
+            (0 until g.length).map { i ->
+                val f = g.getTrackFormat(i)
+                listOfNotNull(f.sampleMimeType, f.codecs, f.language, "${f.channelCount}ch".takeIf { f.channelCount > 0 })
+                    .joinToString(" ")
+            }
+        }.joinToString(", ")
+        if (what == audioUnsupportedNoted) return
+        audioUnsupportedNoted = what
+        app.tiviate.data.EventLog.note("Player", "No playable sound: every audio track is unsupported on this box ($what)")
     }
 
     var player: ExoPlayer = buildPlayer(settings)
@@ -809,9 +864,18 @@ class Media3Engine(
             newSettings.preferredTextLanguage != settings.preferredTextLanguage ||
             newSettings.highestQuality != settings.highestQuality
         val subtitlesForAllChanged = newSettings.subtitlesForAll != settings.subtitlesForAll
-        if (newSettings.decoderMode != settings.decoderMode) {
+        if (!settingsSeen) {
+            // The stored settings arriving after the engine was built from the defaults: restore what this
+            // device learned (#170). A decoder mode that differs from the defaults is the stored choice,
+            // not the viewer changing it now, so nothing is cleared.
+            settingsSeen = true
+            avoidedDecoders.addAll(newSettings.avoidedDecoders)
+            tunnelingChannels.addAll(newSettings.tunnelingChannels)
+        } else if (newSettings.decoderMode != settings.decoderMode) {
             softwareVideo = false; avoidedDecoders.clear(); decodersNoted.clear(); tunnelingChannels.clear(); tunnelingForced = false
-            // A new decoder choice gives the hardware another chance.
+            // A new decoder choice gives the hardware another chance; the cleared sets are saved too,
+            // or the restore above would bring them back at the next start.
+            persistLearned()
             TvAvs.clearSoftwareForced()
         }
         audioOffsetUs = newSettings.audioOffsetMs * 1_000L
@@ -834,6 +898,7 @@ class Media3Engine(
         surroundChecked = false
         subtitlesChecked = false
         tracksNoted = null
+        audioUnsupportedNoted = null
         if (request != null) startCurrent(keepPlace = true)
     }
 
@@ -874,6 +939,7 @@ class Media3Engine(
         audioChecked = false
         subtitlesChecked = false
         tracksNoted = null
+        audioUnsupportedNoted = null
         decodersNoted.clear()
         stallNoted = false
         droppedFrames = 0
@@ -993,16 +1059,22 @@ class Media3Engine(
             } else if (allAudioPath) {
                 androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory({ HlsAsTsDataSource(dataSource.createDataSource()) }, extractors)
                     .createMediaSource(item.buildUpon().setMimeType(MimeTypes.VIDEO_MP2T).build())
-            } else if (hlsReadStream == r.url && r.drm == null && isHls) {
+            } else if (hlsReadStream == r.url && isHls && (r.drm == null || r.subtitle == null)) {
                 // Second try without trusting the playlist's CODECS; the subtitle clock guard when the setting is on.
+                // DRM (e.g. SAMPLE-AES) keeps its session manager on this factory too.
                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource).setAllowChunklessPreparation(false)
                     .setExtractorFactory(SubtitleClockHlsExtractorFactory(ignorePlaylistCodecs = true, tvAvs = true, guardSubtitles = syncSubtitleClock))
+                    .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network); setDrmSessionManagerProvider { manager } } }
                     .createMediaSource(item)
-            } else if (isHls && r.drm == null) {
+            } else if (isHls && (r.drm == null || r.subtitle == null)) {
                 // HLS segments get the subtitle clock guard (see SubtitleClock.kt) and AVS
-                // pictures for the device's decoder, phone and TV; DRM keeps the default path.
+                // pictures for the device's decoder, phone and TV. DRM channels (Widevine,
+                // ClearKey, SAMPLE-AES…) take this factory too, with their session manager,
+                // instead of losing the extractor factory on the default path.
                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource)
-                    .setExtractorFactory(SubtitleClockHlsExtractorFactory(tvAvs = true, guardSubtitles = syncSubtitleClock)).createMediaSource(item)
+                    .setExtractorFactory(SubtitleClockHlsExtractorFactory(tvAvs = true, guardSubtitles = syncSubtitleClock))
+                    .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network); setDrmSessionManagerProvider { manager } } }
+                    .createMediaSource(item)
             } else factory.createMediaSource(item)
         } catch (e: IllegalStateException) {
             val kind = android.net.Uri.parse(r.url).scheme ?: "?"
@@ -1085,16 +1157,18 @@ class Media3Engine(
             // Software H.264 1080i is worse than chip tunneling: only a hardware
             // alternative jumps ahead of tunneling.
             hardwareAlternative != null && avoidedDecoders.add(name) -> {
+                persistLearned()
                 app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on $name: trying ${hardwareAlternative.name} from now on")
                 rebuildAndResume()
             }
             settings.tunnelingAllowed && !tunnelingForced -> {
                 tunnelingForced = true
-                request?.channelKey?.let(tunnelingChannels::add)
+                if (request?.channelKey?.let(tunnelingChannels::add) == true) persistLearned()
                 app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on $name, no other decoder: tunneling for this channel (chip deinterlaces)")
                 rebuildAndResume()
             }
             alternatives.isNotEmpty() && avoidedDecoders.add(name) -> {
+                persistLearned()
                 app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on $name: trying ${alternatives.first().name} from now on")
                 rebuildAndResume()
             }
@@ -1174,7 +1248,7 @@ class Media3Engine(
             return false
         }
         if (!TvAvs.forceSoftware(kind)) return false
-        videoDecoderName?.let { avoidedDecoders.add(it) }
+        if (videoDecoderName?.let { avoidedDecoders.add(it) } == true) persistLearned()
         app.tiviate.data.EventLog.note(
             "Player",
             "${kind.label}: $reason (${videoDecoderName ?: "box decoder"}); FFmpeg software decoder from now on",
@@ -1212,7 +1286,7 @@ class Media3Engine(
                 }
             }
         if (alternatives.isEmpty()) return false
-        if (failed != null) avoidedDecoders.add(failed)
+        if (failed != null && avoidedDecoders.add(failed)) persistLearned()
         // No hardware left to try: the software decoder takes over where the mode allows it
         // (and the frozen-picture watchdog stands down, as there is nothing further to fall back to).
         if (alternatives.none { it.hardwareAccelerated } && settings.softwareFallbackAllowed) softwareVideo = true
@@ -1235,6 +1309,7 @@ class Media3Engine(
         surroundChecked = false
         subtitlesChecked = false
         tracksNoted = null
+        audioUnsupportedNoted = null
         startCurrent(keepPlace = true)
     }
 
@@ -1960,6 +2035,9 @@ class Media3Engine(
 
 
     companion object {
+        /** Caps for the learned sets saved in the settings (#170): far above what a box learns, still bounded. */
+        private const val MAX_AVOIDED_DECODERS = 128
+        private const val MAX_TUNNELING_CHANNELS = 512
         private const val LIVE_REJOIN_MS = 30_000L
         /** Live channels get a seek bar only when the provider keeps at least this much to rewind. */
         private const val MIN_REWIND_MS = 2 * 60_000L

@@ -71,6 +71,50 @@ object EpgUrls {
 }
 
 /**
+ * Backoff for guide sources that keep failing (#8), respected only by scheduled/start updates:
+ * the first failures are always retried (a start update is never throttled for a healthy or
+ * once-failing source), but after [FAILURES_BEFORE_BACKOFF] failures in a row a scheduled/start
+ * update skips the source for an hour, doubling per further failure up to six hours, instead of
+ * re-downloading a dead link on every return from the home screen. Manual updates
+ * ("Update guide now", a playlist's refresh) never respect it and always try; a success, or the
+ * viewer re-enabling/re-choosing the source, clears it.
+ *
+ * In memory on purpose: the database stores no failure time, and a fresh process — a real
+ * start — always tries again, which is the start-update behaviour the viewer asked for.
+ * Keyed by id and URL, so pointing the source at a new link is not held back by the old one.
+ */
+class EpgFailureBackoff {
+    private data class State(val failures: Int, val retryAt: Long)
+
+    private val states = ConcurrentHashMap<Pair<Long, String>, State>()
+
+    fun shouldSkip(source: EpgSourceEntity, now: Long): Boolean =
+        states[source.id to source.url]?.let { it.failures >= FAILURES_BEFORE_BACKOFF && now < it.retryAt } == true
+
+    fun recordFailure(source: EpgSourceEntity, now: Long) {
+        val key = source.id to source.url
+        val failures = (states[key]?.failures ?: 0) + 1
+        val window = if (failures < FAILURES_BEFORE_BACKOFF) 0L
+            else minOf(BASE_WINDOW_MS shl (failures - FAILURES_BEFORE_BACKOFF).coerceAtMost(3), MAX_WINDOW_MS)
+        states[key] = State(failures, now + window)
+    }
+
+    fun recordSuccess(source: EpgSourceEntity) {
+        states.remove(source.id to source.url)
+    }
+
+    fun clear(sourceId: Long) {
+        states.keys.filter { it.first == sourceId }.forEach { states.remove(it) }
+    }
+
+    companion object {
+        const val FAILURES_BEFORE_BACKOFF = 3
+        const val BASE_WINDOW_MS = 3_600_000L
+        const val MAX_WINDOW_MS = 6 * 3_600_000L
+    }
+}
+
+/**
  * Refreshes every guide source that applies to a playlist. New programmes are written under the
  * next generation and only become visible when the source's generation is swapped, so the guide
  * never goes empty while a refresh runs (or if it fails half way).
@@ -101,6 +145,11 @@ class EpgSyncer(
     /** The guide update running now, null when none: Settings shows it, also after leaving and coming back (GitHub #44). */
     val progress = MutableStateFlow<GuideProgress?>(null)
 
+    private val failureBackoff = EpgFailureBackoff()
+
+    /** The viewer re-enabled or re-chose this source: its next update is not held back. */
+    fun clearFailureBackoff(sourceId: Long) = failureBackoff.clear(sourceId)
+
     suspend fun syncForPlaylist(playlistId: Long, onProgress: (Int) -> Unit = {}): EpgSyncResult =
         syncPlaylists(listOf(playlistId), onProgress)
 
@@ -115,12 +164,17 @@ class EpgSyncer(
         allSources: Boolean = false,
         /** Re-pair every named playlist afterwards, even if a guide's channel list did not change. */
         relinkAll: Boolean = false,
+        /** Scheduled/start updates only: skip sources in failure backoff (see [EpgFailureBackoff]). */
+        respectFailureBackoff: Boolean = false,
     ): EpgSyncResult = withContext(BackgroundSync.dispatcher) {
         progress.value = GuideProgress(null, 0)
-        try { syncAll(playlistIds, onProgress, allSources, relinkAll) } finally { progress.value = null }
+        try { syncAll(playlistIds, onProgress, allSources, relinkAll, respectFailureBackoff) } finally { progress.value = null }
     }
 
-    private suspend fun syncAll(playlistIds: List<Long>, onProgress: (Int) -> Unit, allSources: Boolean, relinkAll: Boolean): EpgSyncResult {
+    private suspend fun syncAll(
+        playlistIds: List<Long>, onProgress: (Int) -> Unit, allSources: Boolean, relinkAll: Boolean,
+        respectFailureBackoff: Boolean,
+    ): EpgSyncResult {
         var playlists = playlistIds.distinct().mapNotNull { db.playlists().get(it) }
         if (playlists.isEmpty()) return EpgSyncResult(0, 0, 0)
         val pastMs = pastDays().coerceIn(1, 14) * DAY
@@ -140,6 +194,15 @@ class EpgSyncer(
             sources.forEach { db.epg().updateSource(it.copy(lastError = CLOCK_WRONG)) }
             return EpgSyncResult(0, 0, sources.size)
         }
+        // A wrong clock above is not a source failure and never feeds the backoff. Skipped
+        // sources count as neither updated nor failed: their stored guide simply stays.
+        val dueSources = if (!respectFailureBackoff) sources else sources.filter { source ->
+            val skip = failureBackoff.shouldSkip(source, clock())
+            if (skip) app.tiviate.data.EventLog.note(
+                "Guide", "source ${source.id} (${source.origin}) skipped: it keeps failing, backing off",
+            )
+            !skip
+        }
         val candidatePlaylists = (db.playlists().all().filter { it.enabled } + playlists).distinctBy { it.id }
         val everyPlaylist = candidatePlaylists.map { it.id }
         // Channels with an archive keep their programmes for as long as the archive reaches (catch-up).
@@ -151,7 +214,7 @@ class EpgSyncer(
         // downloaded sources wait for the parser, so temp files stay bounded however many sources there are.
         // A shared source keeps the programmes of every playlist that uses it, so refreshing
         // one playlist never drops another's guide; it still downloads only once.
-        val jobs = sources.mapIndexed { index, source ->
+        val jobs = dueSources.mapIndexed { index, source ->
             val users = candidatePlaylists.filter { EpgUrls.uses(it, source) }
             val owner = users.firstOrNull { u -> playlists.any { it.id == u.id } } ?: users.firstOrNull()
             val wanted = wantedFor(users.map { it.id }.ifEmpty { playlists.map { it.id } })
@@ -204,6 +267,7 @@ class EpgSyncer(
                         }
                         total += result.programmes
                         if (result.changed) changed += bundle.job.source.id
+                        failureBackoff.recordSuccess(bundle.job.source)
                         ok++
                         app.tiviate.data.EventLog.note("Guide", "source ${bundle.job.source.id} (${bundle.job.source.origin}): ${result.programmes} programmes")
                     } catch (e: CancellationException) {
@@ -211,6 +275,7 @@ class EpgSyncer(
                         throw e
                     } catch (e: Exception) {
                         failed++
+                        failureBackoff.recordFailure(bundle.job.source, clock())
                         app.tiviate.data.EventLog.note("Guide", "source ${bundle.job.source.id} (${bundle.job.source.origin}) failed: ${e.message ?: e.javaClass.simpleName}")
                         discardNextGeneration(bundle.job.source.id)
                         db.epg().source(bundle.job.source.id)?.let { db.epg().updateSource(it.copy(lastError = e.message ?: e.javaClass.simpleName)) }

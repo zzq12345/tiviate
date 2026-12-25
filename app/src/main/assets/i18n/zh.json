@@ -1227,8 +1227,6 @@
 "Hidden buttons": "隐藏按键",
 "No visible buttons": "没有可见按键",
 "No hidden buttons": "没有隐藏按键",
-"Reorder buttons: OK shows or hides a button; Left and Right move it earlier or later. The first seven visible buttons are the bottom menu row.": "按键重新排序：OK 显示或隐藏按键，左右键调整顺序。前七个可见按键显示在播放菜单底部列。",
-"Visible and hidden buttons: show, hide and reorder every button in the player menu. OK while watching shows the info box with both bottom menu rows, and the arrows select in them; Menu or a long press of OK opens this menu.": "可见与隐藏按键：显示、隐藏并重新排序播放菜单的全部按键。观看时按 OK 调出信息框和底部两行菜单，方向键在菜单中选择；按菜单键或长按 OK 打开全部功能菜单。",
 "Bottom menu": "底部菜单",
 "Bottom menu size": "底部菜单大小",
 "Button hide switches": "按钮隐藏开关",
@@ -1280,7 +1278,6 @@
 "Reorder buttons": "按键重新排序",
 "Visible buttons show in the one bottom menu row; hidden buttons do not show. OK shows or hides a button; Left and Right move it earlier or later.": "可见按键显示在底部一行菜单，隐藏按键不显示。OK 显示或隐藏按键，左右键调整顺序。",
 "Visible buttons show in the one bottom menu row; hidden buttons do not show.": "可见按键显示在底部一行菜单，隐藏按键不显示。",
-"Visible buttons show in the one bottom menu row; hidden buttons do not show. OK while watching shows the info box, Left and Right select in the row and Up and Down do not change channel; Menu or a long press of OK opens the full menu.": "可见按键显示在底部一行菜单，隐藏按键不显示。观看时按 OK 调出信息框，左右键在菜单中选择，上下键不换台；按菜单键或长按 OK 打开全部功能菜单。",
 "Deleting…": "正在删除…",
 "Filter models": "筛选模型",
 "Every sound track on HLS channels": "HLS 频道的所有音轨",
@@ -1371,5 +1368,7 @@
 "Add a guide link from your phone": "用手机添加节目指南链接",
 "Stop adding from your phone": "停止用手机添加",
 "Scan the QR code with your phone and paste the guide link there.": "用手机扫描二维码，在手机上粘贴节目指南链接。",
-"Paste the guide link and send it. It is added here.": "粘贴节目指南链接并发送，它会添加到这里。"
+"Paste the guide link and send it. It is added here.": "粘贴节目指南链接并发送，它会添加到这里。",
+"Group quality variants of a channel": "合并频道的画质版本",
+"A channel listed once per quality (SD, HD, FHD, 4K) shows once, as its best variant; the other qualities are its sources in the player.": "同一频道按画质（标清、高清、全高清、4K）列有多条时只显示一条，即画质最好的一条；其他画质在播放器的“线路”中选择。"
 }

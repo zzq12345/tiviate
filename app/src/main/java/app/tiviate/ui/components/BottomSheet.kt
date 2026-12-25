@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -46,21 +47,33 @@ fun usesBottomSheets(): Boolean =
     usesPhoneLayout(LocalFormFactor.current, LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT)
 
 /**
- * A modal bottom sheet: slides up over a dimmed screen, at most 85% of its height. With [onDismiss], Back,
- * a tap above it or dragging the handle down closes it; without, its owner decides (e.g. its own Back).
+ * Lighter dimming for phone sheets (#210): 60% of [Tokens.ScrimSoft]'s alpha, so the screen behind
+ * stays readable. Phone sheets opt in via [BottomSheet]'s `scrim`; the global token (and every TV
+ * panel/dialog using it) is unchanged, and the UI-transparency setting still applies through it.
+ */
+val PhoneSheetScrim: Color get() = Tokens.ScrimSoft.copy(alpha = Tokens.ScrimSoft.alpha * 0.6f)
+
+/**
+ * A modal bottom sheet: slides up over a dimmed screen, at most [maxHeightFraction] of its height
+ * (85% unless the caller asks for a shorter sheet). With [onDismiss], Back, a tap above it or
+ * dragging the handle down closes it; without, its owner decides (e.g. its own Back).
  */
 @Composable
-fun BottomSheet(onDismiss: (() -> Unit)?, tag: String, content: @Composable ColumnScope.() -> Unit) {
+fun BottomSheet(
+    onDismiss: (() -> Unit)?, tag: String,
+    maxHeightFraction: Float = 0.85f, scrim: Color = Tokens.ScrimSoft,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     if (onDismiss != null) BackHandler(onBack = onDismiss)
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
     var drag by remember { mutableFloatStateOf(0f) }
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Tokens.ScrimSoft).testTag(tag)
+        Modifier.fillMaxSize().background(scrim).testTag(tag)
             .pointerInput(onDismiss) { detectTapGestures { onDismiss?.invoke() } },
         contentAlignment = Alignment.BottomCenter,
     ) {
-        val maxSheet = maxHeight * 0.85f
+        val maxSheet = maxHeight * maxHeightFraction
         AnimatedVisibility(shown, enter = slideInVertically { it } + fadeIn()) {
             Column(
                 Modifier.fillMaxWidth().heightIn(max = maxSheet)

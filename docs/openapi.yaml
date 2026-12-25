@@ -22,6 +22,14 @@ info:
 
     The body is limited to 40 MiB (an M3U with tens of thousands of channels).
     `GET /` is the page itself; the rest is for phones, scripts and tools.
+
+    For AI assistants (GitHub #140): `GET /openapi.json` serves this document as
+    JSON, for the page that is open, and `POST /mcp` speaks MCP (JSON-RPC 2.0,
+    stateless) with the tools that screen offers (`add_playlist` on Add
+    playlist, `set_api_keys` on the keys pages, `add_guide_link` on the guide
+    page, the organise tools, `ask_assistant`). The MCP code goes in an
+    `Authorization: Bearer <code>` header and counts towards the same lockout.
+    Backup, restore and Wi-Fi sync are not MCP tools.
 servers:
   - url: http://{address}:{port}
     description: The address and port the TV shows on the phone page.
@@ -41,6 +49,8 @@ tags:
     description: Sending a playlist or API keys to the TV.
   - name: api
     description: Commands for the organise, ask and sync pages.
+  - name: ai
+    description: Discovery and MCP for AI assistants.
 paths:
   /:
     get:
@@ -146,7 +156,83 @@ paths:
           $ref: "#/components/responses/TooLarge"
         "429":
           $ref: "#/components/responses/Locked"
+  /openapi.json:
+    get:
+      tags: [ai]
+      operationId: getOpenApi
+      summary: This document, as JSON, for the page that is open
+      description: |
+        No code needed: it describes the API and names the MCP tools this
+        screen offers (`x-phone-form`, `x-mcp-tools`), and holds no data.
+      responses:
+        "200":
+          description: The OpenAPI document for the page that is open.
+          content:
+            application/json:
+              schema:
+                type: object
+  /mcp:
+    post:
+      tags: [ai]
+      operationId: mcp
+      summary: MCP (JSON-RPC 2.0) for AI assistants
+      description: |
+        Stateless MCP: `initialize`, `ping`, `tools/list` and `tools/call`.
+        The tools depend on the screen that is open and run the same handlers
+        as the page: `add_playlist` (playlist page), `set_api_keys` (keys
+        pages), `add_guide_link` (guide page), `list_groups`, `hide_group`,
+        `rename_group`, `move_group`, `list_channels`, `hide_channel`,
+        `rename_channel`, `toggle_favorite` and `add_guide` (organise page),
+        `ask_assistant` (ask page); the sync page offers none. Backup,
+        restore and Wi-Fi sync stay off MCP.
+
+        The TV's code goes in an `Authorization: Bearer <code>` header (or
+        `X-Tiviate-Code`, or `?code=`), and wrong codes count towards the
+        same lockout as the page. A right code always answers 200 with the
+        JSON-RPC answer (a result, or an error object: -32700 parse error,
+        -32600 invalid request, -32601 unknown method, -32602 unknown tool);
+        a tool that failed answers a result with `isError: true`.
+        Notifications (no `id`) answer 202 with no body.
+      security:
+        - PhoneCode: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/McpRequest"
+      responses:
+        "200":
+          description: The JSON-RPC answer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpResponse"
+        "202":
+          description: A notification was taken; no body.
+        "403":
+          $ref: "#/components/responses/WrongCode"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "429":
+          $ref: "#/components/responses/Locked"
+    get:
+      tags: [ai]
+      operationId: mcpNoStream
+      summary: No server-sent events here
+      responses:
+        "405":
+          description: MCP here is POST only.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotOk"
 components:
+  securitySchemes:
+    PhoneCode:
+      type: http
+      scheme: bearer
+      description: The code shown on the TV (the fixed code, when one is set).
   responses:
     WrongCode:
       description: The code is not the one on the TV. Nothing was done.
@@ -334,6 +420,9 @@ components:
         drive_secret:
           type: string
           description: Keys page - the client secret of that Google key.
+        guide:
+          type: string
+          description: Guide page - the guide (XMLTV) link.
     ApiForm:
       type: object
       required: [code, action]
@@ -406,3 +495,43 @@ components:
         data:
           type: string
           description: "sync_put: the other TV's setup JSON (from sync_get)."
+    McpRequest:
+      type: object
+      required: [jsonrpc, method]
+      properties:
+        jsonrpc:
+          type: string
+          enum: ["2.0"]
+        id:
+          description: The request id (absent - a notification, answered 202).
+        method:
+          type: string
+          enum: [initialize, ping, tools/list, tools/call, notifications/initialized]
+        params:
+          type: object
+          description: |
+            initialize - protocolVersion, capabilities, clientInfo.
+            tools/call - name and arguments, as tools/list describes them.
+    McpResponse:
+      type: object
+      properties:
+        jsonrpc:
+          type: string
+          enum: ["2.0"]
+        id:
+          description: The request's id.
+        result:
+          type: object
+          description: |
+            initialize - protocolVersion, capabilities, serverInfo,
+            instructions. tools/list - tools, each with name, description,
+            inputSchema and annotations. tools/call - content (text) and
+            isError.
+        error:
+          type: object
+          properties:
+            code:
+              type: integer
+              description: "-32700, -32600, -32601 or -32602."
+            message:
+              type: string

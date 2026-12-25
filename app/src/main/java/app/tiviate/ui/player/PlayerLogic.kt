@@ -38,16 +38,30 @@ data class DisplayModeInfo(val id: Int, val width: Int, val height: Int, val ref
 object DisplayModeMatcher {
     fun pick(modes: List<DisplayModeInfo>, current: DisplayModeInfo, frameRate: Float): DisplayModeInfo? {
         if (frameRate <= 1f) return null
-        val matches = modes.filter { it.width == current.width && it.height == current.height && isMultiple(it.refreshRate, frameRate) }
-        // The highest up to 60 Hz: 25 fps → 50 Hz, not the TV's 25 Hz (discussion #121); above 60 Hz only when nothing lower fits.
+        // Smallest error first (#95): 59.94 fps → the 59.94 Hz mode, not 60 Hz (both are within
+        // the multiple tolerance, and picking the highest up to 60 Hz chose 60). Errors within
+        // ERROR_TIE of the best count as equal, so nominal rates reported a hair off (50.001 Hz)
+        // don't lose to an exact lower mode; among equals the highest up to 60 Hz wins:
+        // 25 fps → 50 Hz, not the TV's 25 Hz (discussion #121). Above 60 Hz only when no
+        // equally exact mode at or below 60 Hz fits (59.94 fps with only 60/119.88 Hz → 119.88).
+        val scored = modes
+            .filter { it.width == current.width && it.height == current.height }
+            .mapNotNull { mode -> multipleError(mode.refreshRate, frameRate)?.let { mode to it } }
+        val best = scored.minOfOrNull { it.second } ?: return null
+        val matches = scored.filter { it.second <= best + ERROR_TIE }.map { it.first }
         return matches.filter { it.refreshRate <= 60.5f }.maxByOrNull { it.refreshRate } ?: matches.minByOrNull { it.refreshRate }
     }
 
-    private fun isMultiple(refresh: Float, fps: Float): Boolean {
+    /** How far [refresh] is from an exact integer multiple of [fps] (in ratio units); null if it isn't one. */
+    private fun multipleError(refresh: Float, fps: Float): Float? {
         val ratio = refresh / fps
         val n = ratio.roundToInt()
-        return n >= 1 && abs(ratio - n) < 0.01f
+        val error = abs(ratio - n)
+        return if (n >= 1 && error < 0.01f) error else null
     }
+
+    // Well under the 59.94-vs-60 gap (~0.001 in ratio units), well over float/reporting noise.
+    private const val ERROR_TIE = 0.0005f
 }
 
 /**

@@ -230,6 +230,14 @@ data class AppSettings(
     val preferredVideoDecoder: String? = null,
     val preferredAudioDecoder: String? = null,
     val tunneling: Boolean = false,
+    /**
+     * Learned on this device (GitHub #170), kept across restarts: video decoders that gave their pictures out of
+     * order or failed, so the next one is tried first; and channels that only played smoothly with tunneling
+     * (the chip deinterlaces), by engine channel key. Device-only: never in a backup or a synced setup, as
+     * decoder names and channel keys belong to this box and its playlists. Changing the decoder mode clears both.
+     */
+    val avoidedDecoders: Set<String> = emptySet(),
+    val tunnelingChannels: Set<String> = emptySet(),
     /** Always play the best quality the TV supports; off = automatic (adapts to the connection). */
     val highestQuality: Boolean = true,
     val matchRefreshRate: Boolean = false,
@@ -504,6 +512,8 @@ data class AppSettings(
     val failoverWithinPlaylist: Boolean = true,
     /** A channel listed several times (multi-source lists) plays as one row, with its repeats as its sources. */
     val repeatsAsSources: Boolean = false,
+    /** One channel listed per quality (SD/HD/FHD/4K) shows once, its best variant; the rest are its sources (#202, TV). */
+    val groupQualityVariants: Boolean = false,
     // --- Sports
     /** Scores and fixtures from ESPN (Settings → Sports); off = nothing is asked of it. */
     val sportsScores: Boolean = false,
@@ -634,7 +644,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
      * are left out, so saving them doesn't redraw every screen.
      */
     val screenSettings: Flow<AppSettings> = settings
-        .map { it.copy(lastChannelKey = null, lastChannelPlaylistId = null, lastGroup = null, lastUpdateCheck = 0L) }
+        // The learned decoder/tunneling sets are left out too: saving them must not redraw every screen.
+        .map { it.copy(lastChannelKey = null, lastChannelPlaylistId = null, lastGroup = null, lastUpdateCheck = 0L, avoidedDecoders = emptySet(), tunnelingChannels = emptySet()) }
         .distinctUntilChanged()
 
     /** Every stored setting, by key name (for backups). */
@@ -688,6 +699,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p.setOrRemove(PREFERRED_VIDEO_DECODER, next.preferredVideoDecoder)
             p.setOrRemove(PREFERRED_AUDIO_DECODER, next.preferredAudioDecoder)
             p[TUNNELING] = next.tunneling
+            p[AVOIDED_DECODERS] = next.avoidedDecoders
+            p[TUNNELING_CHANNELS] = next.tunnelingChannels
             p[HIGHEST_QUALITY] = next.highestQuality
             p[MATCH_REFRESH] = next.matchRefreshRate
             p.setOrRemove(USER_AGENT, next.defaultUserAgent)
@@ -846,6 +859,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[FOLLOW_TILT] = next.followTilt
             p[VIDEO_TEXTURE] = next.videoTextureView
             p[REPEATS_AS_SOURCES] = next.repeatsAsSources
+            p[GROUP_QUALITY_VARIANTS] = next.groupQualityVariants
             p[FAILOVER] = next.failoverToOtherPlaylists
             p[FAILOVER_SIBLINGS] = next.failoverWithinPlaylist
             p[SPORTS_SCORES] = next.sportsScores
@@ -933,6 +947,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         preferredVideoDecoder = p[PREFERRED_VIDEO_DECODER],
         preferredAudioDecoder = p[PREFERRED_AUDIO_DECODER],
         tunneling = p[TUNNELING] ?: false,
+        avoidedDecoders = p[AVOIDED_DECODERS] ?: emptySet(),
+        tunnelingChannels = p[TUNNELING_CHANNELS] ?: emptySet(),
         highestQuality = p[HIGHEST_QUALITY] ?: true,
         matchRefreshRate = p[MATCH_REFRESH] ?: false,
         defaultUserAgent = p[USER_AGENT],
@@ -1105,6 +1121,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         failoverToOtherPlaylists = p[FAILOVER] ?: true,
         failoverWithinPlaylist = p[FAILOVER_SIBLINGS] ?: true,
         repeatsAsSources = p[REPEATS_AS_SOURCES] ?: false,
+        groupQualityVariants = p[GROUP_QUALITY_VARIANTS] ?: false,
         sportsScores = p[SPORTS_SCORES] ?: false,
         showSports = p[SHOW_SPORTS] ?: true,
         showBottomMenu = p[SHOW_BOTTOM_MENU] ?: true,
@@ -1183,6 +1200,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val PREFERRED_VIDEO_DECODER = stringPreferencesKey("preferred_video_decoder")
         private val PREFERRED_AUDIO_DECODER = stringPreferencesKey("preferred_audio_decoder")
         private val TUNNELING = booleanPreferencesKey("tunneling")
+        private val AVOIDED_DECODERS = stringSetPreferencesKey("avoided_decoders")
+        private val TUNNELING_CHANNELS = stringSetPreferencesKey("tunneling_channels")
         private val HIGHEST_QUALITY = booleanPreferencesKey("highest_quality")
         private val MATCH_REFRESH = booleanPreferencesKey("match_refresh_rate")
         private val USER_AGENT = stringPreferencesKey("default_user_agent")
@@ -1283,7 +1302,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val SYNC_LAST_RESULT = stringPreferencesKey("sync_last_result")
         /** Settings this device keeps to itself: never in a backup or a synced setup. */
         // The phone link's fixed code (PR #181) is a password: like the AI key, it stays out of backups and sync.
-        fun deviceOnly(key: String) = key.startsWith("sync_") || key == "last_update_check" || key == "ai_key" || key == "phone_fixed_code"
+        // The learned decoder/tunneling sets (#170) are this box's too: its decoder names, its playlists' channel keys.
+        fun deviceOnly(key: String) = key.startsWith("sync_") || key == "last_update_check" || key == "ai_key" || key == "phone_fixed_code" ||
+            key == "avoided_decoders" || key == "tunneling_channels"
         /** Also left out of a synced setup (a backup keeps them): where this device is, its profile and folders, its upgrade step. */
         fun syncLocal(key: String) = deviceOnly(key) || key in SYNC_LOCAL
         private val SYNC_LOCAL = setOf(
@@ -1381,6 +1402,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val FAILOVER = booleanPreferencesKey("failover_to_other_playlists")
         private val FAILOVER_SIBLINGS = booleanPreferencesKey("failover_within_playlist")
         private val REPEATS_AS_SOURCES = booleanPreferencesKey("repeats_as_sources")
+        private val GROUP_QUALITY_VARIANTS = booleanPreferencesKey("group_quality_variants")
         private val SPORTS_SCORES = booleanPreferencesKey("sports_scores")
         private val SPORTS_LEAGUES = stringSetPreferencesKey("sports_leagues")
         private val SPORTS_LEAGUE_ORDER = stringPreferencesKey("sports_league_order")

@@ -2,6 +2,7 @@ package app.tiviate.data.sync
 
 import app.tiviate.core.m3u.M3uParser
 import app.tiviate.core.match.NameEditor
+import app.tiviate.core.match.QualityVariants
 import app.tiviate.core.match.StableKeyAssigner
 import app.tiviate.core.xtream.XtreamCredentials
 import app.tiviate.core.xtream.XtreamJson
@@ -374,7 +375,9 @@ class PlaylistSyncer(
         /** Keeps the playlist's own name, shows the cleaned one, and dates new channels. */
         fun add(row: ChannelEntity) {
             if (row.groupName != null && row.groupName in skipGroups) return
-            buffer += row.copy(originalName = row.name, name = cleanName(row.name), addedAt = stamp, hidden = row.hidden || (hideSeparators && NameEditor.isSeparator(row.name)))
+            // foldKey/foldRank (#202) from the provider's own name, before the names editor cleans it:
+            // "BBC One FHD" and "BBC One SD" (Xtream, M3U, any source) share a key, best variant first.
+            buffer += row.copy(originalName = row.name, name = cleanName(row.name), addedAt = stamp, hidden = row.hidden || (hideSeparators && NameEditor.isSeparator(row.name)), foldKey = QualityVariants.key(row.name), foldRank = QualityVariants.rank(row.name))
             count++
             if (buffer.size >= BATCH) flush()
         }

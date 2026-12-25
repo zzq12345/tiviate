@@ -115,6 +115,8 @@ class ChannelRepository(
     private val sortSetting: Flow<ChannelSort> = flowOf(ChannelSort.PLAYLIST),
     /** "Play a channel's repeats as its sources" (Settings): off by default, so every list keeps its rows. */
     private val repeatsAsSources: Flow<Boolean> = flowOf(false),
+    /** "Group quality variants of a channel" (#202, TV): off by default, so every list keeps its rows. */
+    private val groupQualityVariants: Flow<Boolean> = flowOf(false),
     /** "Tidier channel names" (Settings, off by default). */
     private val plainNames: Flow<Boolean> = flowOf(false),
     /** Settings → Playlists → Sort favorites (Reddit, r/Tiviate): "My order" keeps them as added or moved. */
@@ -148,14 +150,15 @@ class ChannelRepository(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun page(playlistId: Long, category: Category, includeHidden: Boolean = false): Flow<PagingData<ChannelEntity>> =
-        combine(sortSetting.distinctUntilChanged(), favoritesSort.distinctUntilChanged(), repeatsAsSources.distinctUntilChanged()) { s, fav, fold ->
-            (if (isFavorites(category)) fav else s) to fold
+        combine(sortSetting.distinctUntilChanged(), favoritesSort.distinctUntilChanged(), repeatsAsSources.distinctUntilChanged(), groupQualityVariants.distinctUntilChanged()) { s, fav, repeats, quality ->
+            Triple(if (isFavorites(category)) fav else s, repeats, quality)
         }
-            .distinctUntilChanged().flatMapLatest { (sort, fold) ->
-            // With the setting on the viewer browses one row per channel: repeats of the same channel (multi-source
-            // lists) stay out of the list and play as its extra sources. Favorites, recents and managers keep their rows.
-            val folded = fold && !includeHidden && (category == Category.All || category is Category.Group)
-            val query = ChannelQuery.select(playlistId, category, sort, includeHidden = includeHidden, foldRepeats = folded)
+            .distinctUntilChanged().flatMapLatest { (sort, repeats, quality) ->
+            // With a folding setting on the viewer browses one row per channel: repeats (multi-source lists) and
+            // quality variants stay out of the list and play as its extra sources. Favorites, recents and
+            // managers keep their rows.
+            val browsable = !includeHidden && (category == Category.All || category is Category.Group)
+            val query = ChannelQuery.select(playlistId, category, sort, includeHidden = includeHidden, foldRepeats = repeats && browsable, foldQuality = quality && browsable)
             val channelsOnly = (category == Category.All || category is Category.Group) && sort != ChannelSort.MOST_WATCHED
             Pager(PagingConfig(pageSize = 60, prefetchDistance = 40, enablePlaceholders = true, maxSize = 600, jumpThreshold = 180)) {
                 // A history write every minute used to reload every open list (a stutter 5 s after each tune).
@@ -170,8 +173,13 @@ class ChannelRepository(
     /** Channels of [category] in list order (ids only), for zapping and positions. */
     // With the setting on, the browsing lists show one row per channel (repeats play as extra sources): zapping skips the repeats too.
     private suspend fun orderedIds(playlistId: Long, category: Category): List<Long> {
-        val fold = repeatsAsSources.first() && (category == Category.All || category is Category.Group)
-        return db.channels().idsRaw(ChannelQuery.select(playlistId, category, sortFor(category), columns = "c.id", foldRepeats = fold))
+        val browsable = category == Category.All || category is Category.Group
+        return db.channels().idsRaw(
+            ChannelQuery.select(
+                playlistId, category, sortFor(category), columns = "c.id",
+                foldRepeats = browsable && repeatsAsSources.first(), foldQuality = browsable && groupQualityVariants.first(),
+            ),
+        )
     }
 
     /** All channels of [category] in list order (managers and pickers). */
@@ -205,13 +213,25 @@ class ChannelRepository(
 
     suspend fun showAllChannels(playlistId: Long) = db.channels().showAll(playlistId)
 
-    suspend fun setGroupHidden(playlistId: Long, group: String, hidden: Boolean) {
-        val pref = db.organise().groupPref(playlistId, group) ?: GroupPrefEntity(playlistId, group)
-        db.organise().putGroupPref(pref.copy(hidden = hidden))
-    }
+    suspend fun setGroupHidden(playlistId: Long, group: String, hidden: Boolean) =
+        setGroupsHidden(playlistId, listOf(group), hidden)
 
-    suspend fun setGroupsHidden(playlistId: Long, groups: List<String>, hidden: Boolean) {
-        for (g in groups) setGroupHidden(playlistId, g, hidden)
+    /**
+     * One read, one transaction, one batched write of only the groups whose state changes (#8):
+     * hiding or showing every group used to be a read and a write (and a list reload) per group.
+     * A group with no stored choices yet still gets its row, as before.
+     */
+    suspend fun setGroupsHidden(playlistId: Long, groups: List<String>, hidden: Boolean) = db.withTransaction {
+        val existing = db.organise().groupPrefs(playlistId).associateBy { it.name }
+        val changed = groups.distinct().mapNotNull { name ->
+            val pref = existing[name]
+            when {
+                pref == null -> GroupPrefEntity(playlistId, name, hidden = hidden)
+                pref.hidden != hidden -> pref.copy(hidden = hidden)
+                else -> null
+            }
+        }
+        if (changed.isNotEmpty()) db.organise().putGroupPrefs(changed)
     }
 
     /** Own name for a group; null or blank restores the provider's name. */
@@ -231,15 +251,22 @@ class ChannelRepository(
 
     /** "Reset order" in Manage groups: the playlist's group order again. */
     suspend fun resetGroupOrder(playlistId: Long) = db.withTransaction {
-        db.organise().groupPrefs(playlistId).forEach { db.organise().putGroupPref(it.copy(position = null)) }
+        val changed = db.organise().groupPrefs(playlistId).filter { it.position != null }.map { it.copy(position = null) }
+        if (changed.isNotEmpty()) db.organise().putGroupPrefs(changed)
     }
 
     /** Groups in the viewer's order (names in the new order). */
     suspend fun reorderGroups(playlistId: Long, orderedNames: List<String>) = db.withTransaction {
-        orderedNames.forEachIndexed { i, name ->
-            val pref = db.organise().groupPref(playlistId, name) ?: GroupPrefEntity(playlistId, name)
-            db.organise().putGroupPref(pref.copy(position = i))
+        val existing = db.organise().groupPrefs(playlistId).associateBy { it.name }
+        val changed = orderedNames.mapIndexedNotNull { i, name ->
+            val pref = existing[name]
+            when {
+                pref == null -> GroupPrefEntity(playlistId, name, position = i)
+                pref.position != i -> pref.copy(position = i)
+                else -> null
+            }
         }
+        if (changed.isNotEmpty()) db.organise().putGroupPrefs(changed)
     }
 
     suspend fun renameChannel(channel: ChannelEntity, name: String) {
@@ -272,22 +299,42 @@ class ChannelRepository(
      */
     /** Global favorites in the viewer's order, across playlists (playlist id, channel key); the rest follow as before. */
     suspend fun reorderGlobalFavorites(ordered: List<Pair<Long, String>>) = db.withTransaction {
-        db.favorites().clearGlobalPositions()
-        ordered.forEachIndexed { i, (playlistId, key) -> db.favorites().setGlobalPosition(playlistId, key, i) }
+        // Only rows whose global place changes (#8); favourites left out of the new order lose
+        // theirs, as the old clear-everything-then-set-each did.
+        val wanted = ordered.mapIndexed { i, key -> key to i }.toMap()
+        for (row in db.favorites().globalPositions()) {
+            val position = wanted[row.playlistId to row.stableKey]
+            if (position != row.globalPosition) db.favorites().setGlobalPosition(row.playlistId, row.stableKey, position)
+        }
     }
 
     suspend fun reorder(playlistId: Long, category: Category, orderedKeys: List<String>) = db.withTransaction {
+        // Only rows whose stored position actually changes are written (#8): swapping two
+        // neighbours in a list of thousands used to rewrite every row in it.
         when (category) {
-            Category.Favorites -> orderedKeys.forEachIndexed { i, k -> db.favorites().setPosition(playlistId, k, i) }
-            is Category.Custom -> orderedKeys.forEachIndexed { i, k -> db.organise().setMemberPosition(category.id, k, i) }
+            Category.Favorites -> {
+                val current = db.favorites().positions(playlistId).associate { it.stableKey to it.position }.toMutableMap()
+                orderedKeys.forEachIndexed { i, k ->
+                    if (current[k] != i) { db.favorites().setPosition(playlistId, k, i); current[k] = i }
+                }
+            }
+            is Category.Custom -> {
+                val current = db.organise().memberPositions(category.id).associate { it.stableKey to it.position }.toMutableMap()
+                orderedKeys.forEachIndexed { i, k ->
+                    if (current[k] != i) { db.organise().setMemberPosition(category.id, k, i); current[k] = i }
+                }
+            }
             Category.Recent, Category.AllFavorites, Category.AllChannels, Category.AllRecent, Category.CatchUp -> Unit
             Category.All, is Category.Group -> {
                 // Reuse the list's current sort keys so channels outside this list keep their places.
                 val current = db.channels().listRaw(ChannelQuery.select(playlistId, category, ChannelSort.MANUAL, includeHidden = true))
                 val slots = current.map { it.customSort ?: it.sortIndex }.sorted()
                 val byKey = current.associateBy { it.stableKey }
-                val ordered = orderedKeys.mapNotNull(byKey::get) + current.filter { it.stableKey !in orderedKeys.toSet() }
-                ordered.forEachIndexed { i, ch -> db.channels().setCustomSort(ch.id, slots[i]) }
+                val orderedKeySet = orderedKeys.toSet()
+                val ordered = orderedKeys.distinct().mapNotNull(byKey::get) + current.filter { it.stableKey !in orderedKeySet }
+                // A null customSort counts as changed even when the slot equals the playlist
+                // order: the first reorder still pins the whole list against playlist updates.
+                ordered.forEachIndexed { i, ch -> if (ch.customSort != slots[i]) db.channels().setCustomSort(ch.id, slots[i]) }
             }
         }
     }
@@ -344,6 +391,8 @@ class ChannelRepository(
             text.lowercase().split(NON_WORD).filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }?.joinToString(" ") { "$it*" }
 
         private val NON_WORD = Regex("""[^\p{L}\p{N}]+""")
+        /** The "#k" a repeat's stable key carries (see [app.tiviate.core.match.StableKeyAssigner]). */
+        private val REPEAT_SUFFIX = Regex("""#\d+$""")
         private val MARKS = Regex("""\p{Mn}+""")
         private val NO_SPACES = setOf(Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA, Character.UnicodeScript.HANGUL)
 
@@ -382,15 +431,22 @@ class ChannelRepository(
             .distinctBy { it.playlist.accountKey }
     }
 
-    /** The same channel's other streams inside its own playlist (multi-source lists): list order, only rows that really match. */
+    /**
+     * The same channel's other streams inside its own playlist (multi-source lists and quality variants):
+     * best quality first, then list order, only rows that really match. The foldKey rows (#202) count even
+     * when the name match misses them (Chinese quality tags, say).
+     */
     suspend fun siblingSources(channel: ChannelEntity): List<PlaylistChannel> {
         val own = matchIds(channel)
         val ids = listOfNotNull(ChannelMatch.usable(own.tvgId), ChannelMatch.usable(own.guideId)).distinct()
         val pattern = NameNormalizer.words(own.name).takeIf { it.isNotEmpty() }?.joinToString("%", prefix = "%", postfix = "%")
-        if (ids.isEmpty() && pattern == null) return emptyList()
         val playlist = db.playlists().get(channel.playlistId) ?: return emptyList()
-        return db.channels().siblingCandidates(channel.playlistId, channel.id, ids, pattern)
+        val byName = if (ids.isEmpty() && pattern == null) emptyList()
+        else db.channels().siblingCandidates(channel.playlistId, channel.id, ids, pattern)
             .filter { ChannelMatch.rank(own, matchIds(it)) != null }
+        val byFold = channel.foldKey?.let { db.channels().foldSiblings(channel.playlistId, channel.id, it) } ?: emptyList()
+        return (byFold + byName).distinctBy { it.id }
+            .sortedWith(compareByDescending<ChannelEntity> { it.foldRank }.thenBy { it.sortIndex })
             .distinctBy { it.streamUrl }
             .map { PlaylistChannel(it, playlist) }
     }
@@ -507,20 +563,39 @@ class ChannelRepository(
         return SearchResult(found, emptyList()).withProgrammes(listOf(playlistId) + others, text, details)
     }
 
+    /** One row per foldKey — the best variant, at the place its first variant matched. */
+    private fun dedupeQuality(found: List<ChannelEntity>): List<ChannelEntity> {
+        val best = HashMap<String, ChannelEntity>()
+        for (c in found) {
+            val key = c.foldKey ?: continue
+            val kept = best[key]
+            if (kept == null || c.foldRank > kept.foldRank) best[key] = c
+        }
+        val seen = HashSet<String>()
+        return found.mapNotNull { c ->
+            val key = c.foldKey ?: return@mapNotNull c
+            if (seen.add(key)) best[key] else null
+        }
+    }
+
     /** The channel part of [search]: an index lookup, quick on any list; the search screen shows it before the guide's part (GitHub #52). */
     suspend fun searchChannels(playlistId: Long, text: String, favoritesFirst: Boolean = false): List<ChannelEntity> {
         val fts = ftsQuery(text) ?: return emptyList()
         val containing = containsPattern(text)
         var found = if (containing != null) db.channels().searchContaining(playlistId, containing) else db.channels().search(playlistId, fts)
-        // "Play a channel's repeats as its sources": search folds the repeats like the browsing lists do —
-        // one row per channel, the repeats staying out (they remain extra sources of the row kept here).
-        if (repeatsAsSources.first()) found = found.distinctBy { it.stableKey }
         // shortcut: only an index that finds nothing is checked; one missing some channels isn't noticed.
         if (found.isEmpty() && containing == null && db.channels().visibleNames(playlistId).any { nameMatches(it, text) }) {
             // The index missed channels that are there (GitHub #52: a TV found nothing for "ТНТ"): it is built again.
             EventLog.problem("Search", "the index missed channels, rebuilding it")
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { db.openHelper.writableDatabase.execSQL("INSERT INTO channel_fts(channel_fts) VALUES('rebuild')") }
             found = db.channels().search(playlistId, fts)
+        }
+        // Search folds like the browsing lists do: quality variants (#202) keep their best row, repeats
+        // ("#k" keys) their first — the rest remain extra sources of the row kept here.
+        found = when {
+            groupQualityVariants.first() -> dedupeQuality(found)
+            repeatsAsSources.first() -> found.distinctBy { it.stableKey.replace(REPEAT_SUFFIX, "") }
+            else -> found
         }
         // "Favorites first in search" (Settings): a stable sort keeps the match order within each part.
         return if (!favoritesFirst) found else db.favorites().observeKeys(playlistId).first().toSet().let { favs -> found.sortedByDescending { it.stableKey in favs } }

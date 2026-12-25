@@ -162,8 +162,20 @@ object M3uParser {
 
         fun attr(key: String): String? = attrs[key]?.takeIf { it.isNotBlank() }
 
-        /** `drm_legacy=keysystem|license…` (newer Kodi) or `license_type` + `license_key`. */
+        /**
+         * `hls.sample_aes.key` (+ `hls.sample_aes.iv`): an HLS SAMPLE-AES channel whose key the
+         * playlist itself gives, stored as scheme `sample-aes` and licence `key[:iv]` (the
+         * `inputstream.adaptive.` prefix is the usual spelling; a bare property is read too).
+         * It wins over the generic lines below, being the HLS-specific instruction.
+         * Else `drm_legacy=keysystem|license…` (newer Kodi) or `license_type` + `license_key`.
+         */
         private fun drm(): Pair<String?, String?> {
+            fun prop(name: String) = kodi["inputstream.adaptive.$name"] ?: kodi[name]
+                ?: kodi.entries.firstOrNull { it.key.endsWith(".$name") }?.value
+            prop("hls.sample_aes.key")?.trim()?.ifBlank { null }?.let { key ->
+                val iv = prop("hls.sample_aes.iv")?.trim()?.ifBlank { null }
+                return app.tiviate.core.drm.Drm.SAMPLE_AES to if (iv == null) key else "$key:$iv"
+            }
             kodi["inputstream.adaptive.drm_legacy"]?.let { legacy ->
                 return app.tiviate.core.drm.Drm.scheme(legacy.substringBefore('|')) to legacy.substringAfter('|', "").ifBlank { null }
             }
@@ -197,6 +209,7 @@ object M3uParser {
                 else -> fromHeader("catchup") ?: fromHeader("catchup-type") ?: "auto".takeIf { source == null && (days ?: 0) > 0 }
             }
             val name = title.ifEmpty { tvgName ?: nameFromUrl(url) }
+            val (drmScheme, drmLicense) = drm()
             return M3uEntry(
                 name = name,
                 url = url,
@@ -211,9 +224,11 @@ object M3uParser {
                 userAgent = userAgent ?: headerAgent ?: attr("user-agent") ?: attr("http-user-agent"),
                 referrer = referrer ?: headerReferrer ?: attr("http-referrer") ?: attr("referrer"),
                 attrs = attrs,
-                drmScheme = drm().first,
-                drmLicense = drm().second,
-                manifestType = kodi["inputstream.adaptive.manifest_type"]?.lowercase()?.ifBlank { null },
+                drmScheme = drmScheme,
+                drmLicense = drmLicense,
+                // SAMPLE-AES is HLS by definition: state it, so an extensionless link still takes the HLS path.
+                manifestType = kodi["inputstream.adaptive.manifest_type"]?.lowercase()?.ifBlank { null }
+                    ?: "hls".takeIf { drmScheme == app.tiviate.core.drm.Drm.SAMPLE_AES },
                 headers = all,
             )
         }

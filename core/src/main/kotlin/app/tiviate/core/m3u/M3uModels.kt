@@ -18,7 +18,7 @@ data class M3uEntry(
     val userAgent: String?,
     val referrer: String?,
     val attrs: Map<String, String>,
-    /** DRM from `#KODIPROP` lines: the scheme (widevine, clearkey, playready) and its `license_key`. */
+    /** DRM from `#KODIPROP` lines: the scheme (widevine, clearkey, playready, sample-aes) and its `license_key` (`key[:iv]` for sample-aes). */
     val drmScheme: String? = null,
     val drmLicense: String? = null,
     /** `inputstream.adaptive.manifest_type` (mpd, hls…), for links that don't show it. */

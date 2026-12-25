@@ -160,5 +160,27 @@ object Migrations {
         }
     }
 
-    val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+    /** v13 (#202): quality-variant folding — each channel's fold key and quality rank, filled from its name. */
+    val MIGRATION_12_13 = object : Migration(12, 13) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `channel` ADD COLUMN `foldKey` TEXT")
+            db.execSQL("ALTER TABLE `channel` ADD COLUMN `foldRank` INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_channel_playlistId_foldKey` ON `channel` (`playlistId`, `foldKey`)")
+            // Filled now, not at the next sync, so turning the setting on folds the list already stored.
+            val rows = ArrayList<Pair<Long, String>>()
+            db.query("SELECT `id`, COALESCE(`originalName`, `name`) FROM `channel`").use { c ->
+                while (c.moveToNext()) rows += c.getLong(0) to c.getString(1)
+            }
+            val update = db.compileStatement("UPDATE `channel` SET `foldKey` = ?, `foldRank` = ? WHERE `id` = ?")
+            for ((id, name) in rows) {
+                val key = app.tiviate.core.match.QualityVariants.key(name)
+                if (key == null) update.bindNull(1) else update.bindString(1, key)
+                update.bindLong(2, app.tiviate.core.match.QualityVariants.rank(name).toLong())
+                update.bindLong(3, id)
+                update.executeUpdateDelete()
+            }
+        }
+    }
+
+    val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
 }

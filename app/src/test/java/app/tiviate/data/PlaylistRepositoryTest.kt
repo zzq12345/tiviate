@@ -133,6 +133,37 @@ class PlaylistRepositoryTest {
         assertEquals(2, guideHits.get())
     }
 
+    @Test
+    fun tvStartRetriesAFailingGuideThenBacksOffButManualRefreshAlwaysTries() = runBlocking {
+        val playlistHits = AtomicInteger()
+        val guideHits = AtomicInteger()
+        h.routes["/list.m3u"] = {
+            playlistHits.incrementAndGet()
+            text("#EXTM3U url-tvg=\"${h.url("/epg.xml")}\"\n#EXTINF:-1 tvg-id=\"a\",A\nhttp://h/a.m3u8\n")
+        }
+        h.routes["/epg.xml"] = { guideHits.incrementAndGet(); text("", code = 512) }
+        val id = h.db.playlists().insert(
+            PlaylistEntity(name = "P", type = PlaylistType.M3U_URL, url = h.url("/list.m3u"), epgUrl = h.url("/epg.xml"), lastSyncAt = h.now),
+        )
+        val repo = repo() // one process: the backoff lives in this syncer
+        suspend fun start() = repo.scheduledUpdate(
+            PlaylistUpdate.WEEKLY, atStart = true, guideOnStart = false, forceStart = true,
+        )
+        start(); start(); start()
+        assertEquals("the first failures are retried at every start", 3, guideHits.get())
+        start()
+        assertEquals("after three failures in a row the dead guide backs off", 3, guideHits.get())
+        assertEquals("programme sources still update at every start", 4, playlistHits.get())
+        repo.refreshGuide(id)
+        assertEquals("a manual refresh always tries", 4, guideHits.get())
+        h.now += 61 * 60_000L
+        start()
+        assertEquals("the manual failure doubled the window", 4, guideHits.get())
+        h.now += 61 * 60_000L
+        start()
+        assertEquals("once the window passes a start tries again", 5, guideHits.get())
+    }
+
     /**
      * Fire TV reports 280–295: a playlist whose server is gone and a guide link that always fails (HTTP 512) made every start,
      * and every return from the home screen, download all the guides again, 170,000 programmes each time.

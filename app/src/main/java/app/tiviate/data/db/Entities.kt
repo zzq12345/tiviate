@@ -67,6 +67,7 @@ val PlaylistEntity.accountKey: String
         Index(value = ["playlistId", "groupName", "sortIndex"]),
         Index(value = ["playlistId", "sortIndex"]),
         Index(value = ["playlistId", "number"]),
+        Index(value = ["playlistId", "foldKey"]),
     ],
 )
 data class ChannelEntity(
@@ -111,6 +112,10 @@ data class ChannelEntity(
     val ownNumber: Int? = null,
     /** Other request headers from the playlist (`#EXTHTTP`, `link|Cookie=…`), see [app.tiviate.core.m3u.StoredHeaders]. */
     val headers: String? = null,
+    /** Quality-variant fold (#202, see [app.tiviate.core.match.QualityVariants]): variants of one channel share [foldKey]. */
+    val foldKey: String? = null,
+    /** How good this variant is: 4 = 4K … 0 = SD, 1 = no quality tag. */
+    @ColumnInfo(defaultValue = "1") val foldRank: Int = 1,
 ) {
     /** What every request for this channel's stream sends, besides its User-Agent. */
     fun requestHeaders(): Map<String, String> =
@@ -224,6 +229,12 @@ data class NameRow(val id: Long, val originalName: String?, val name: String, va
 
 /** A provider group with the viewer's choices, for the group managers. */
 data class GroupRow(val name: String, val label: String?, val count: Int, val hidden: Boolean, val position: Int?)
+
+/** A stored manual position, so a reorder writes only the rows whose position actually changes (#8). */
+data class KeyPositionRow(val stableKey: String, val position: Int)
+
+/** A favourite's place in Global favorites (null until arranged), for the same only-changed reorder. */
+data class GlobalPositionRow(val playlistId: Long, val stableKey: String, val globalPosition: Int?)
 
 /** Lightweight projection used for EPG matching so large playlists don't load full rows. */
 data class ChannelMatchRow(

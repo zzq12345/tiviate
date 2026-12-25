@@ -62,12 +62,39 @@ object ChannelQuery {
         }
     }
 
-    /** [foldRepeats]: a channel listed several times shows once (its first row): the repeats carry the "#k" key suffix [app.tiviate.core.match.StableKeyAssigner] gives them. */
-    fun select(playlistId: Long, category: Category, sort: ChannelSort, columns: String = "c.*", includeHidden: Boolean = false, foldRepeats: Boolean = false): SimpleSQLiteQuery {
+    /**
+     * [foldRepeats]: a channel listed several times shows once (its first row): the repeats carry the "#k" key
+     * suffix [app.tiviate.core.match.StableKeyAssigner] gives them. [foldQuality] (#202): a channel listed once
+     * per quality shows once too, as its best variant (highest foldRank, then earliest row); the other variants
+     * stay reachable as its sources. Quality folding supersedes repeat folding — applied together, the best
+     * variant could be a "#k" repeat and both filters would hide the channel altogether.
+     */
+    fun select(playlistId: Long, category: Category, sort: ChannelSort, columns: String = "c.*", includeHidden: Boolean = false, foldRepeats: Boolean = false, foldQuality: Boolean = false): SimpleSQLiteQuery {
         val p = parts(playlistId, category, sort, includeHidden)
-        val where = if (foldRepeats) "${p.where} AND $NOT_A_REPEAT" else p.where
+        val where = when {
+            foldQuality -> "${p.where} AND ${representative(category)}"
+            foldRepeats -> "${p.where} AND $NOT_A_REPEAT"
+            else -> p.where
+        }
         return SimpleSQLiteQuery("SELECT $columns FROM ${p.from} WHERE $where ORDER BY ${p.orderBy}", p.args.toTypedArray())
     }
+
+    /**
+     * The row kept for a foldKey: no visible variant of the same channel in this list beats it. Inside a group
+     * only that group's variants compete (the same channel may show in another group too); in All, a variant in
+     * a hidden group doesn't suppress the visible one, and a hidden best variant lets the next best show.
+     */
+    private fun representative(category: Category): String {
+        val scope = if (category is Category.Group) "o.groupName = c.groupName"
+        else "(o.groupName IS NULL OR o.groupName NOT IN (SELECT gp.name FROM group_pref gp WHERE gp.playlistId = o.playlistId AND gp.hidden = 1))"
+        return "(c.foldKey IS NULL OR NOT EXISTS (SELECT 1 FROM channel o " +
+            "WHERE o.playlistId = c.playlistId AND o.foldKey = c.foldKey AND o.id != c.id AND o.hidden = 0 AND $scope AND $KIDS_OK_O " +
+            "AND (o.foldRank > c.foldRank OR (o.foldRank = c.foldRank AND (o.sortIndex < c.sortIndex OR (o.sortIndex = c.sortIndex AND o.id < c.id))))))"
+    }
+
+    /** [KIDS_OK] for the competing variant row `o`. */
+    private const val KIDS_OK_O =
+        "(NOT EXISTS (SELECT 1 FROM kids_group) OR EXISTS (SELECT 1 FROM kids_group kg WHERE kg.playlistId = o.playlistId AND kg.name = o.groupName))"
 
     // shortcut: up to 999 rows of one channel, far beyond any real multi-source list.
     private const val NOT_A_REPEAT = "NOT (c.stableKey GLOB '*#[0-9]' OR c.stableKey GLOB '*#[0-9][0-9]' OR c.stableKey GLOB '*#[0-9][0-9][0-9]')"

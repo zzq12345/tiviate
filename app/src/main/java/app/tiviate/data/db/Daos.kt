@@ -326,6 +326,16 @@ interface ChannelDao {
            LIMIT 50""",
     )
     suspend fun siblingCandidates(playlistId: Long, excludeId: Long, ids: List<String>, namePattern: String?): List<ChannelEntity>
+
+    /** The same channel's other quality variants (#202): same foldKey, best quality first; visible ones only. */
+    @Query(
+        """SELECT c.* FROM channel c LEFT JOIN group_pref gp ON gp.playlistId = c.playlistId AND gp.name = c.groupName
+           WHERE c.playlistId = :playlistId AND c.id != :excludeId AND c.foldKey = :foldKey
+             AND c.hidden = 0 AND COALESCE(gp.hidden, 0) = 0 AND ${ChannelQuery.KIDS_OK}
+           ORDER BY c.foldRank DESC, c.sortIndex
+           LIMIT 50""",
+    )
+    suspend fun foldSiblings(playlistId: Long, excludeId: Long, foldKey: String): List<ChannelEntity>
 }
 
 @Dao
@@ -340,6 +350,8 @@ interface OrganiseDao {
     suspend fun hiddenGroupNames(playlistId: Long): List<String>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putGroupPref(p: GroupPrefEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putGroupPrefs(prefs: List<GroupPrefEntity>)
 
     @Query("SELECT * FROM custom_group WHERE playlistId = :playlistId ORDER BY position, id")
     fun customGroups(playlistId: Long): Flow<List<CustomGroupEntity>>
@@ -361,6 +373,9 @@ interface OrganiseDao {
 
     @Query("UPDATE custom_group_member SET position = :position WHERE groupId = :groupId AND stableKey = :key")
     suspend fun setMemberPosition(groupId: Long, key: String, position: Int)
+
+    @Query("SELECT stableKey, position FROM custom_group_member WHERE groupId = :groupId")
+    suspend fun memberPositions(groupId: Long): List<KeyPositionRow>
 
     @Query("SELECT stableKey FROM custom_group_member WHERE groupId = :groupId")
     suspend fun memberKeys(groupId: Long): List<String>
@@ -400,11 +415,14 @@ interface FavoriteDao {
     @Query("UPDATE favorite SET position = :position WHERE playlistId = :playlistId AND stableKey = :key")
     suspend fun setPosition(playlistId: Long, key: String, position: Int)
 
-    @Query("UPDATE favorite SET globalPosition = :position WHERE playlistId = :playlistId AND stableKey = :key")
-    suspend fun setGlobalPosition(playlistId: Long, key: String, position: Int)
+    @Query("SELECT stableKey, position FROM favorite WHERE playlistId = :playlistId")
+    suspend fun positions(playlistId: Long): List<KeyPositionRow>
 
-    @Query("UPDATE favorite SET globalPosition = NULL")
-    suspend fun clearGlobalPositions()
+    @Query("UPDATE favorite SET globalPosition = :position WHERE playlistId = :playlistId AND stableKey = :key")
+    suspend fun setGlobalPosition(playlistId: Long, key: String, position: Int?)
+
+    @Query("SELECT playlistId, stableKey, globalPosition FROM favorite")
+    suspend fun globalPositions(): List<GlobalPositionRow>
 }
 
 @Dao
