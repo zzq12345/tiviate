@@ -423,6 +423,9 @@ components:
         guide:
           type: string
           description: Guide page - the guide (XMLTV) link.
+        sync_code:
+          type: string
+          description: Sync code page - the 16-character sync code (dashes and spaces allowed), for joining the setup of the viewer's other devices.
     ApiForm:
       type: object
       required: [code, action]

@@ -136,7 +136,7 @@ fun PlayerScreen() {
             r.status == app.tiviate.data.db.RecordingStatus.RECORDING && listOfNotNull(c, served).any { r.playlistId == it.playlistId && r.stableKey == it.stableKey }
         }
     }
-    val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(AppSettings())
+    val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(graph.settings.latest)
     val showCatchup = app.tiviate.ui.guide.rememberShowCatchup(playlist?.id, settings.showCatchupGroup)
 
     val rootFocus = remember { FocusRequester() }
@@ -245,6 +245,7 @@ fun PlayerScreen() {
     fun optionItems(subtitle: String): List<OptionItem> {
         fun pick(tag: String, kind: PickerKind) { vm.lastOptionTag = tag; vm.open(Overlay.Picker(kind)) }
         val ch = current
+        val chKey = ch?.let { "${it.playlistId}:${it.stableKey}" }
         val onAir = catchup?.let { it.stopMs > System.currentTimeMillis() } == true // played from its start (discussion #184)
         return listOfNotNull(
             OptionItem("option_channels", t(if (Tokens.IsTv) "Channel list" else "Channels"), null) { vm.lastOptionTag = "option_channels"; openPanel(categories = false) },
@@ -351,13 +352,14 @@ fun PlayerScreen() {
                 }
             } else null,
             OptionItem("option_subtitles", t("Subtitles"), subtitle) { pick("option_subtitles", PickerKind.SUBTITLES) },
+            OptionItem("option_subtitle_sync", t("Subtitle sync"), subtitleSyncDeltaLabel(settings.subtitleOffsetFor(chKey))) { pick("option_subtitle_sync", PickerKind.SUBTITLE_SYNC) },
             OptionItem("option_audio_sync", t(if (Tokens.IsTv) "Audio offset" else "Audio sync"), audioSyncLabel(settings.audioOffsetMs)) { pick("option_audio_sync", PickerKind.AUDIO_SYNC) },
             OptionItem("option_pip", t("Picture-in-picture"), null) {
                 vm.lastOptionTag = "option_pip"
                 vm.close()
                 if ((context as? app.tiviate.MainActivity)?.enterPip() != true) vm.showToast(t("This TV doesn't support picture-in-picture"))
             },
-            OptionItem("option_display", t(if (Tokens.IsTv) "Display mode" else "Display"), settings.displayModeFor(ch?.let { "${it.playlistId}:${it.stableKey}" }).label) { pick("option_display", PickerKind.DISPLAY) },
+            OptionItem("option_display", t(if (Tokens.IsTv) "Display mode" else "Display"), settings.displayModeFor(chKey).label) { pick("option_display", PickerKind.DISPLAY) },
             OptionItem("option_zoom", t("Zoom"), "${settings.zoomPercent}%") { pick("option_zoom", PickerKind.ZOOM) },
             OptionItem(
                 "option_quality", t(if (Tokens.IsTv) "Video track" else "Quality"),
@@ -416,7 +418,7 @@ fun PlayerScreen() {
             OptionItem("option_search", t("Search"), null) { vm.close(); nav.push(Screen.Search) },
             OptionItem("option_settings", t("Settings"), null) { vm.close(); nav.push(Screen.Settings) },
             // Ask Tiviate as an option card, so a remote button can open it too (Settings → Remote control → Remote buttons).
-            if (!kidsOn) OptionItem("option_assistant", t("Ask Tiviate"), null) { vm.close(); nav.push(Screen.Assistant) } else null,
+            if (!kidsOn && settings.assistantShown) OptionItem("option_assistant", t("Ask Tiviate"), null) { vm.close(); nav.push(Screen.Assistant) } else null,
         )
     }
 
@@ -1065,6 +1067,50 @@ fun audioSyncLabel(ms: Int): String = when {
     else -> tf("Sound %d ms earlier", -ms)
 }
 
+/** Compact numeric delta for the − / + readout: "0 ms", "+300 ms", "−1.5 s", "+1m 05.0s". */
+fun subtitleSyncDeltaLabel(ms: Int): String {
+    if (ms == 0) return "0 ms"
+    val sign = if (ms > 0) "+" else "−"
+    val absMs = kotlin.math.abs(ms.toLong())
+    return when {
+        absMs < 1_000L -> "$sign$absMs ms"
+        absMs < 60_000L -> {
+            val sec = java.text.NumberFormat.getInstance().apply {
+                minimumFractionDigits = 1
+                maximumFractionDigits = 1
+            }.format(absMs / 1_000.0)
+            "$sign$sec s"
+        }
+        else -> {
+            val mins = absMs / 60_000L
+            val remSec = (absMs % 60_000L) / 1_000.0
+            val sec = java.text.NumberFormat.getInstance().apply {
+                minimumIntegerDigits = 2
+                minimumFractionDigits = 1
+                maximumFractionDigits = 1
+            }.format(remSec)
+            "${sign}${mins}m ${sec}s"
+        }
+    }
+}
+
+/** "0 ms", "Subtitles 200 ms later", "Subtitles 1.5 s earlier". */
+fun subtitleSyncLabel(ms: Int): String = when {
+    ms == 0 -> "0 ms"
+    ms >= 1_000 -> tf("Subtitles %s s later", formatSubtitleOffsetSeconds(ms.toLong()))
+    ms > 0 -> tf("Subtitles %d ms later", ms)
+    ms <= -1_000 -> tf("Subtitles %s s earlier", formatSubtitleOffsetSeconds(-ms.toLong()))
+    else -> tf("Subtitles %d ms earlier", -ms)
+}
+
+private fun formatSubtitleOffsetSeconds(absMs: Long): String {
+    if (absMs % 1_000L == 0L) return "${absMs / 1_000L}"
+    return java.text.NumberFormat.getInstance().apply {
+        minimumFractionDigits = 1
+        maximumFractionDigits = 1
+    }.format(absMs / 1_000.0)
+}
+
 /**
  * Position of an option card: the viewer's order; "Back to live" sits right after Pause and a phone's "Exit fullscreen"
  * right after TV guide (GitHub #48); unknown cards go last. On TV ([exitLast]) the saved order is
@@ -1151,7 +1197,7 @@ internal fun Modifier.sideSwipes(sides: Boolean, onLevel: (Pair<Int, Float>) -> 
 internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Unit) {
     val graph = LocalGraph.current
     val engine = graph.player.engine
-    val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(AppSettings())
+    val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(graph.settings.latest)
     val playback by engine.state.collectAsStateWithLifecycle()
     val current by vm.current.collectAsStateWithLifecycle()
     val sleepMinutes by graph.player.sleepMinutes.collectAsStateWithLifecycle()
@@ -1259,6 +1305,44 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
             choices = AUDIO_SYNC_STEPS.map { ms -> Choice(audioSyncLabel(ms), ms == settings.audioOffsetMs) { save { it.copy(audioOffsetMs = ms) }; done() } },
             tag = "audio_sync_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
         )
+        PickerKind.SUBTITLE_SYNC -> {
+            val key = current?.let { "${it.playlistId}:${it.stableKey}" }
+            var applyAll by remember(o) { mutableStateOf(key == null || (key !in settings.channelSubtitleOffsets && settings.subtitleOffsetMs != 0)) }
+            val effective = settings.subtitleOffsetFor(key)
+            // Each step only moves the subtitles; the value is saved once, when the dialog closes (a write per 110 ms step
+            // was slow on Fire TVs), and the player keeps the tried value until then.
+            var pending by remember(o) { mutableStateOf<Int?>(null) }
+            val all by rememberUpdatedState(applyAll)
+            DisposableEffect(o) {
+                onDispose {
+                    val ms = pending
+                    graph.appScope.launch {
+                        if (ms != null) graph.settings.update { s ->
+                            if (all || key == null) s.copy(subtitleOffsetMs = ms, channelSubtitleOffsets = s.channelSubtitleOffsets - (key ?: ""))
+                            else s.copy(channelSubtitleOffsets = if (ms == s.subtitleOffsetMs) s.channelSubtitleOffsets - key else s.channelSubtitleOffsets + (key to ms))
+                        }
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { graph.player.trySubtitleOffset(null) }
+                    }
+                }
+            }
+            SubtitleSyncDialog(
+                offsetMs = effective,
+                onOffsetChange = { ms -> pending = ms; graph.player.trySubtitleOffset(ms) },
+                toggle = key?.let {
+                    ToggleChoice(t("Apply to all channels"), applyAll) { on ->
+                        applyAll = on
+                        // On: the value shown now goes for every channel (this channel's own isn't thrown away).
+                        if (on) {
+                            val now = pending ?: effective
+                            pending = null
+                            save { s -> s.copy(subtitleOffsetMs = now, channelSubtitleOffsets = s.channelSubtitleOffsets - it) }
+                        }
+                    }
+                },
+                tag = "subtitle_sync_dialog",
+                onDismiss = { done() },
+            )
+        }
         PickerKind.SOURCES -> {
             val ch = current
             // Tagged with the channel it was loaded for: produceState keeps the

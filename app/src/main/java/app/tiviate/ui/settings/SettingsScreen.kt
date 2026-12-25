@@ -1091,6 +1091,12 @@ private fun AiSection() {
         SettingsGroup(t("AI assistant"), "setting_ai_group", phoneHeading = false) {
         Caption(t("Ask Tiviate in your own words: play a channel, find what's on, record, change a setting, or ask how something works and why a channel won't play. It uses your own AI key, so each question costs a little on that AI account."))
         ValueRow(t("AI service"), service.label, "setting_ai_service") { pickingService = true }
+        // GitHub #200 (trmdi): the buttons go, the key and its other uses (subtitles) stay. Also without a service chosen.
+        ToggleRow(
+            t("Show Ask Tiviate"), settings.assistantShown,
+            { scope.launch { graph.settings.update { it.copy(assistantShown = !it.assistantShown) } } },
+            tag = "setting_assistant_shown", caption = t("Off hides its buttons in the side menu, the options, Search and the phone's bar. Your key stays."),
+        )
         if (service != app.tiviate.data.ai.AiService.OFF) {
             TvTextField(
                 t("Key"), key, { key = it },
@@ -3646,6 +3652,23 @@ private fun PlayerSection() {
         ToggleRow(t("Audio passthrough (Dolby, DTS)"), settings.audioPassthrough, { update { it.copy(audioPassthrough = !it.audioPassthrough) } }, tag = "setting_passthrough", caption = t("Surround sound goes to the TV, soundbar or receiver as it is, when it can take it. Turn off if one gives no sound: Tiviate then decodes it."))
         ValueRow(t("Audio sync"), app.tiviate.ui.player.audioSyncLabel(settings.audioOffsetMs), "setting_audio_sync") {
             update { it.copy(audioOffsetMs = listOf(0, 50, 100, 150, 200, 300, 400, 500, -500, -400, -300, -200, -150, -100, -50).after(it.audioOffsetMs)) }
+        }
+        var subtitleSyncOpen by remember { mutableStateOf(false) }
+        ValueRow(t("Subtitle sync"), app.tiviate.ui.player.subtitleSyncDeltaLabel(settings.subtitleOffsetMs), "setting_subtitle_sync") {
+            subtitleSyncOpen = true
+        }
+        if (subtitleSyncOpen) {
+            androidx.compose.ui.window.Dialog(
+                onDismissRequest = { subtitleSyncOpen = false },
+                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+            ) {
+                app.tiviate.ui.player.SubtitleSyncDialog(
+                    offsetMs = settings.subtitleOffsetMs,
+                    onOffsetChange = { ms -> update { it.copy(subtitleOffsetMs = ms) } },
+                    tag = "setting_subtitle_sync_dialog",
+                    onDismiss = { subtitleSyncOpen = false },
+                )
+            }
         }
         }
         SettingsGroup(t("Live TV and the archive"), "setting_live_archive_group") {

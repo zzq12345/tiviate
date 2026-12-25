@@ -472,12 +472,25 @@ fun ChannelPanel(
         // the paging count changes under them; recovery above hands it back afterwards.
         if (tvAccordion && (menuFocused || focusSuspended)) return@LaunchedEffect
         if (!categoriesFocused || expandedCategory != null) {
-            val target = if (channels.itemCount > 0) rowFocus else emptyFocus
-            if (tvAccordion) {
-                repeat(60) { if (target.tryFocus()) return@LaunchedEffect; delay(16) }
-            } else repeat(10) {
-                if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
+            // DeepListTest (upstream): the list opens before its rows load. Taken for an empty group, the message got the
+            // focus, and when the rows came it fell to the first one on screen, 4 above the playing channel. The message
+            // waits until loading is over, and the start row is asked again (requestFocus() doesn't throw for a row not
+            // laid out yet, Compose 1.11) until a row has the focus; then it stops, so a viewer already moving isn't
+            // pulled back. TV asks with tryFocus(), which only succeeds once the row really takes it.
+            repeat(120) {
+                val loading = channels.loadState.refresh is androidx.paging.LoadState.Loading
+                when {
+                    channels.itemCount > 0 -> {
+                        if (tvAccordion) { if (rowFocus.tryFocus()) return@LaunchedEffect }
+                        else runCatching { rowFocus.requestFocus() }
+                    }
+                    !loading -> {
+                        if (tvAccordion) { if (emptyFocus.tryFocus()) return@LaunchedEffect }
+                        else { runCatching { emptyFocus.requestFocus() }; return@LaunchedEffect }
+                    }
+                }
                 delay(16)
+                if (focusedIndex >= 0) return@LaunchedEffect
             }
         }
     }

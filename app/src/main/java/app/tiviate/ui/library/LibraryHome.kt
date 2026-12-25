@@ -303,7 +303,7 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
             onRecordings = { go(Screen.Recordings) },
             onSports = if (settings.showSports && (hasGuide || settings.sportsScores)) ({ go(Screen.Sports) }) else null,
             onRadar = if (settings.showRadar && hasGuide) ({ go(Screen.Radar) }) else null,
-            onAssistant = { go(Screen.Assistant) },
+            onAssistant = if (settings.assistantShown) ({ go(Screen.Assistant) }) else null,
             profileName = if (settings.profiles) profiles.firstOrNull { it.id == settings.activeProfileId }?.name ?: t("Profiles") else null,
             // Close first: the picker's focus restore lands on the page, not behind this drawer.
             onProfile = { onClose(); graph.askProfile.value = true },
