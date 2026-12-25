@@ -21,6 +21,8 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
@@ -36,6 +38,30 @@ sealed interface SyncProgress {
     data class Failed(val message: String) : SyncProgress
     data object Done : SyncProgress
 }
+
+/** How one playlist's last channel update ended, for Settings to show after the press (success or the failure's words). */
+data class PlaylistUpdateOutcome(
+    val playlistId: Long,
+    val success: Boolean,
+    /** Channels loaded, when the channel load itself worked (also when only the guide after it failed). */
+    val channels: Int?,
+    /** The failure's words; null when the channel load worked (a guide problem is counted below, not worded here). */
+    val message: String?,
+    val atMs: Long,
+    /** Guide sources that failed after a good channel load (0 when the guide was not part of this update). */
+    val failedGuideSources: Int = 0,
+)
+
+/** How the last "Update all playlists" ended: its failures used to be swallowed, so the press looked like a no-op. */
+data class SyncAllOutcome(
+    val okPlaylists: Int,
+    val failedPlaylists: Int,
+    val failedGuideSources: Int,
+    val failedLibraries: Int,
+    /** The first failure's words, for the row under the button; null when nothing failed. */
+    val message: String?,
+    val atMs: Long,
+)
 
 class PlaylistRepository(
     private val db: TiviateDatabase,
@@ -72,6 +98,78 @@ class PlaylistRepository(
     private val syncLock = Mutex()
     private val guideLock = Mutex()
     private val libraryLock = Mutex()
+
+    /**
+     * What the update locks are doing, for Settings: a press that lands behind the start-up update (or another
+     * playlist's) used to sit in [syncLock]'s queue with nothing on screen saying so, and the row's own busy flag
+     * reset on leaving Settings, so a second press queued a second full update. Counts per playlist, because the
+     * same playlist can be queued twice. These only report; the locks and their order are unchanged.
+     */
+    private val _playlistUpdateQueued = MutableStateFlow<Map<Long, Int>>(emptyMap())
+    /** Playlists waiting for the channel lock, by id: how many updates of each are queued. */
+    val playlistUpdateQueued: StateFlow<Map<Long, Int>> = _playlistUpdateQueued
+    private val _playlistUpdateRunning = MutableStateFlow<Map<Long, Int>>(emptyMap())
+    /** Playlists whose channels are loading now (the lock is theirs), by id. */
+    val playlistUpdateRunning: StateFlow<Map<Long, Int>> = _playlistUpdateRunning
+    private val _lastPlaylistUpdate = MutableStateFlow<Map<Long, PlaylistUpdateOutcome>>(emptyMap())
+    /** Each playlist's last finished channel update, success or failure, kept for Settings to show. */
+    val lastPlaylistUpdate: StateFlow<Map<Long, PlaylistUpdateOutcome>> = _lastPlaylistUpdate
+    private val _guideUpdateQueued = MutableStateFlow(0)
+    /** Guide updates waiting for the guide lock; [guideProgress] only covers the one actually downloading. */
+    val guideUpdateQueued: StateFlow<Int> = _guideUpdateQueued
+    private val _syncAllActive = MutableStateFlow(0)
+    /** "Update all playlists" runs queued or running, so its row stays busy across leaving Settings. */
+    val syncAllActive: StateFlow<Int> = _syncAllActive
+    private val _lastSyncAll = MutableStateFlow<SyncAllOutcome?>(null)
+    /** How the last "Update all playlists" ended, failures included. */
+    val lastSyncAll: StateFlow<SyncAllOutcome?> = _lastSyncAll
+
+    private fun bump(flow: MutableStateFlow<Map<Long, Int>>, ids: Collection<Long>, delta: Int) {
+        if (ids.isEmpty()) return
+        flow.update { cur ->
+            val next = cur.toMutableMap()
+            for (id in ids) {
+                val n = (next[id] ?: 0) + delta
+                if (n <= 0) next.remove(id) else next[id] = n
+            }
+            next
+        }
+    }
+
+    /** [syncLock] with [ids] reported queued, then running; a cancelled waiter leaves the queue count as it found it. */
+    private suspend fun <T> withPlaylistLock(ids: Collection<Long>, block: suspend () -> T): T {
+        bump(_playlistUpdateQueued, ids, 1)
+        var acquired = false
+        try {
+            return syncLock.withLock {
+                acquired = true
+                bump(_playlistUpdateQueued, ids, -1)
+                bump(_playlistUpdateRunning, ids, 1)
+                try { block() } finally { bump(_playlistUpdateRunning, ids, -1) }
+            }
+        } finally {
+            if (!acquired) bump(_playlistUpdateQueued, ids, -1)
+        }
+    }
+
+    /** [guideLock] with the wait reported in [guideUpdateQueued]. */
+    private suspend fun <T> withGuideLock(block: suspend () -> T): T {
+        _guideUpdateQueued.update { it + 1 }
+        var acquired = false
+        try {
+            return guideLock.withLock {
+                acquired = true
+                _guideUpdateQueued.update { it - 1 }
+                block()
+            }
+        } finally {
+            if (!acquired) _guideUpdateQueued.update { it - 1 }
+        }
+    }
+
+    private fun recordOutcome(playlistId: Long, success: Boolean, channels: Int?, message: String?, failedGuideSources: Int = 0) {
+        _lastPlaylistUpdate.update { it + (playlistId to PlaylistUpdateOutcome(playlistId, success, channels, message, clock(), failedGuideSources)) }
+    }
 
     suspend fun get(id: Long): PlaylistEntity? = db.playlists().get(id)
 
@@ -172,7 +270,8 @@ class PlaylistRepository(
     suspend fun applyPlainNames(on: Boolean) {
         for (p in db.playlists().all()) {
             renameAll(p, on)
-            db.channels().setSeparatorsHidden(p.id, on, db.channels().nameRows(p.id).filter { NameEditor.isSeparator(it.originalName ?: it.name) }.map { it.id })
+            db.channels().nameRows(p.id).filter { NameEditor.isSeparator(it.originalName ?: it.name) }.map { it.id }
+                .chunked(900).forEach { db.channels().setSeparatorsHidden(p.id, on, it) } // IN (:ids): 999-variable limit
         }
     }
 
@@ -227,10 +326,17 @@ class PlaylistRepository(
     /** Playlist first, then its guide. Guide failures are recorded per source and never fail the playlist. */
     fun sync(playlistId: Long): Flow<SyncProgress> = channelFlow {
         send(SyncProgress.Channels(0))
+        var channels: Int? = null
         try {
-            syncLock.withLock { playlistSyncer.sync(playlistId) { trySend(SyncProgress.Channels(it)) } }
+            // Queued behind another update, this waits in withPlaylistLock: playlistUpdateQueued says so on screen,
+            // where Channels(0) alone looked like a load that had started and stalled at nothing.
+            val loaded = withPlaylistLock(listOf(playlistId)) { playlistSyncer.sync(playlistId) { trySend(SyncProgress.Channels(it)) } }
+            channels = loaded.channels
             send(SyncProgress.Guide(0))
-            guideLock.withLock { epgSyncer.syncForPlaylist(playlistId) { trySend(SyncProgress.Guide(it)) } }
+            val guide = withGuideLock { epgSyncer.syncForPlaylist(playlistId) { trySend(SyncProgress.Guide(it)) } }
+            // A guide source failing is a result, not an exception: without this the update read as a clean Done
+            // even when every guide source had failed (their errors sit in the source list).
+            recordOutcome(playlistId, success = true, channels = channels, message = null, failedGuideSources = guide.failedSources)
             send(SyncProgress.Done)
             EventLog.note("Playlist", "$playlistId loaded")
             syncLibraryLater(playlistId)
@@ -238,6 +344,7 @@ class PlaylistRepository(
             throw e
         } catch (e: Exception) {
             EventLog.note("Playlist", "$playlistId failed: ${e.message ?: e.javaClass.simpleName}")
+            recordOutcome(playlistId, success = false, channels = channels, message = e.message ?: e.javaClass.simpleName)
             send(SyncProgress.Failed(e.message ?: "Sync failed"))
         }
     }
@@ -254,14 +361,14 @@ class PlaylistRepository(
         scope?.launch { libraryLock.withLock { runCatching { syncer.sync(playlistId) } } }
     }
 
-    suspend fun refreshGuide(playlistId: Long) = guideLock.withLock { epgSyncer.syncForPlaylist(playlistId) }
+    suspend fun refreshGuide(playlistId: Long) = withGuideLock { epgSyncer.syncForPlaylist(playlistId) }
 
     /**
      * "Update guide now" in Settings: every listed source, not only the active playlist's.
      * A guide belonging to another playlist (or an active playlist set to no EPG) used to
      * stay "Not updated yet" while the button appeared to do nothing.
      */
-    suspend fun refreshAllGuides() = guideLock.withLock {
+    suspend fun refreshAllGuides() = withGuideLock {
         // Every playlist (a turned-off one included) and every listed source, then every
         // playlist re-paired with its automatic/manual EPG choice for display.
         epgSyncer.syncPlaylists(db.playlists().all().map { it.id }, allSources = true, relinkAll = true)
@@ -271,7 +378,16 @@ class PlaylistRepository(
     val guideProgress get() = epgSyncer.progress
 
     /** The playlist's channels only (a restore applies its channel choices to them; the guide can come later). */
-    suspend fun syncChannels(playlistId: Long) = syncLock.withLock { playlistSyncer.sync(playlistId) {} }
+    suspend fun syncChannels(playlistId: Long) = withPlaylistLock(listOf(playlistId)) {
+        try {
+            playlistSyncer.sync(playlistId) {}.also { recordOutcome(playlistId, success = true, channels = it.channels, message = null) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            recordOutcome(playlistId, success = false, channels = null, message = e.message ?: e.javaClass.simpleName)
+            throw e
+        }
+    }
 
     /** After a restore: each playlist's guide and Movies & Series, in the background. */
     fun loadGuidesAndLibraries() {
@@ -358,7 +474,7 @@ class PlaylistRepository(
     }
 
     /** "Clear guide data": every programme goes and the guide loads again from scratch. */
-    suspend fun clearGuide(playlistId: Long) = guideLock.withLock {
+    suspend fun clearGuide(playlistId: Long) = withGuideLock {
         val sources = db.epg().observeSources().first()
         db.withTransaction { sources.forEach { db.epg().deleteProgrammes(it.id) } }
         sources.forEach { s -> db.epg().source(s.id)?.let { db.epg().updateSource(it.copy(lastSyncAt = null)) } }
@@ -415,10 +531,68 @@ class PlaylistRepository(
     suspend fun clearAllHistory() = db.history().clearAll()
 
     suspend fun syncAll() {
-        val enabled = db.playlists().all().filter { it.enabled }.map { it.id }
-        syncLock.withLock { for (id in enabled) runCatching { playlistSyncer.sync(id) } }
-        guideLock.withLock { runCatching { epgSyncer.syncPlaylists(enabled) } } // shared guide links download once
-        libraryLock.withLock { for (id in enabled) runCatching { librarySyncer?.sync(id) } }
+        _syncAllActive.update { it + 1 }
+        try {
+            val enabled = db.playlists().all().filter { it.enabled }.map { it.id }
+            var ok = 0
+            var firstFailure: String? = null
+            // One playlist failing still never stops the rest, but it is no longer silent: counted here, kept per
+            // playlist in lastPlaylistUpdate, and logged. Cancellation is not a failure to swallow either: it used
+            // to be caught per playlist and the run carried on through every remaining phase.
+            withPlaylistLock(enabled) {
+                for (id in enabled) {
+                    try {
+                        val loaded = playlistSyncer.sync(id)
+                        ok++
+                        recordOutcome(id, success = true, channels = loaded.channels, message = null)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        val words = e.message ?: e.javaClass.simpleName
+                        if (firstFailure == null) firstFailure = words
+                        recordOutcome(id, success = false, channels = null, message = words)
+                        EventLog.note("Playlist", "$id failed (update all): $words")
+                    }
+                }
+            }
+            var failedGuideSources = 0
+            withGuideLock { // shared guide links download once
+                try {
+                    failedGuideSources = epgSyncer.syncPlaylists(enabled).failedSources
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failedGuideSources = 1
+                    if (firstFailure == null) firstFailure = e.message ?: e.javaClass.simpleName
+                    EventLog.note("Guide", "update all failed: ${e.message ?: e.javaClass.simpleName}")
+                }
+            }
+            var failedLibraries = 0
+            libraryLock.withLock {
+                for (id in enabled) {
+                    try {
+                        librarySyncer?.sync(id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failedLibraries++
+                        if (firstFailure == null) firstFailure = e.message ?: e.javaClass.simpleName
+                        EventLog.note("Library", "$id failed (update all): ${e.message ?: e.javaClass.simpleName}")
+                    }
+                }
+            }
+            _lastSyncAll.value = SyncAllOutcome(
+                okPlaylists = ok,
+                failedPlaylists = enabled.size - ok,
+                failedGuideSources = failedGuideSources,
+                failedLibraries = failedLibraries,
+                message = firstFailure,
+                atMs = clock(),
+            )
+            EventLog.note("Playlist", "Update all: $ok/${enabled.size} playlist(s) updated, $failedGuideSources guide source(s) failed")
+        } finally {
+            _syncAllActive.update { it - 1 }
+        }
     }
 
     /**
@@ -453,11 +627,21 @@ class PlaylistRepository(
         )
         // One source failing never stops the others, the EPG, or playback: failures are
         // noted in the event log and the old channels/guide stay in place.
-        val reloaded = syncLock.withLock {
+        // Reported queued/running like a manual press: this start-up run holding the lock is exactly what a manual
+        // "Update now" queues behind, and its outcome is what Settings shows for that playlist afterwards.
+        val reloaded = withPlaylistLock(due.map { it.id }) {
             due.filter { p ->
-                runCatching { playlistSyncer.sync(p.id) }
-                    .onFailure { if (startUpdate) EventLog.note("Update", "Source \"${p.name}\" failed: ${it.message ?: it.javaClass.simpleName}") }
-                    .isSuccess
+                try {
+                    val loaded = playlistSyncer.sync(p.id)
+                    recordOutcome(p.id, success = true, channels = loaded.channels, message = null)
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    recordOutcome(p.id, success = false, channels = null, message = e.message ?: e.javaClass.simpleName)
+                    if (startUpdate) EventLog.note("Update", "Source \"${p.name}\" failed: ${e.message ?: e.javaClass.simpleName}")
+                    false
+                }
             }
         }
         // TV start: the EPG updates too, even if no playlist reloaded or it was updated
@@ -466,9 +650,14 @@ class PlaylistRepository(
         // that has failed repeatedly in this process (see EpgFailureBackoff), and a manual
         // "Update guide now" always tries every source.
         if ((startUpdate && epgOnStart) || (!startUpdate && (!atStart || reloaded.isNotEmpty() || SyncScheduler.shouldSyncOnStart(guideOnStart, oldestGuideUpdate(enabled), now)))) {
-            guideLock.withLock {
-                runCatching { epgSyncer.syncPlaylists(enabled.map { it.id }, respectFailureBackoff = true) } // shared guide links download once
-                    .onFailure { if (startUpdate) EventLog.note("Update", "EPG update failed: ${it.message ?: it.javaClass.simpleName}") }
+            withGuideLock {
+                try {
+                    epgSyncer.syncPlaylists(enabled.map { it.id }, respectFailureBackoff = true) // shared guide links download once
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (startUpdate) EventLog.note("Update", "EPG update failed: ${e.message ?: e.javaClass.simpleName}")
+                }
             }
         }
         if (startUpdate) EventLog.note("Update", "Start update done: ${reloaded.size}/${due.size} source(s) updated")

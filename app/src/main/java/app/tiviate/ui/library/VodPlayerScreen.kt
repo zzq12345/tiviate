@@ -220,7 +220,11 @@ fun VodPlayerScreen(item: VodPlay) {
 
     Box(
         Modifier.fillMaxSize().testTag("vod_player")
-            .onPreviewKeyEvent { hadInput = true; false }
+            .onPreviewKeyEvent { e ->
+                hadInput = true
+                if (controls && e.type == KeyEventType.KeyDown) touched()
+                false
+            }
             .pointerInput(item) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); hadInput = true } }
             .focusRequester(root)
             .onFocusChanged { rootFocused = it.isFocused }
@@ -273,7 +277,12 @@ fun VodPlayerScreen(item: VodPlay) {
                     if (item.seriesId != null) ActionButton(t("Episodes"), { picker = "episodes" }, tag = "vod_episodes")
                     if (item.seriesId != null) {
                         ActionButton(t("Intro ends here"), {
-                            engine.seekInfo()?.positionMs?.let { at -> introEnd = at; rememberChoice { it.copy(introEndMs = at) } }
+                            val at = engine.seekInfo()?.positionMs
+                            if (at == null) android.widget.Toast.makeText(context, t("Play the episode first, then set where the intro ends."), android.widget.Toast.LENGTH_LONG).show()
+                            else {
+                                introEnd = at; rememberChoice { it.copy(introEndMs = at) }
+                                android.widget.Toast.makeText(context, t("Intro ends here — it will be skipped next time."), android.widget.Toast.LENGTH_LONG).show()
+                            }
                             touched()
                         }, tag = "vod_intro_set")
                     }
@@ -290,7 +299,12 @@ fun VodPlayerScreen(item: VodPlay) {
                     if (item.seriesId != null) ActionButton(t("Episodes"), { picker = "episodes" }, Modifier.fillMaxWidth(), tag = "vod_episodes")
                     if (item.seriesId != null) {
                         ActionButton(t("Intro ends here"), {
-                            engine.seekInfo()?.positionMs?.let { at -> introEnd = at; rememberChoice { it.copy(introEndMs = at) } }
+                            val at = engine.seekInfo()?.positionMs
+                            if (at == null) android.widget.Toast.makeText(context, t("Play the episode first, then set where the intro ends."), android.widget.Toast.LENGTH_LONG).show()
+                            else {
+                                introEnd = at; rememberChoice { it.copy(introEndMs = at) }
+                                android.widget.Toast.makeText(context, t("Intro ends here — it will be skipped next time."), android.widget.Toast.LENGTH_LONG).show()
+                            }
                             touched()
                         }, Modifier.fillMaxWidth(), tag = "vod_intro_set")
                     }
@@ -324,7 +338,10 @@ fun VodPlayerScreen(item: VodPlay) {
                 }
             }
             "episodes" -> {
-                val all by androidx.compose.runtime.produceState<List<VodPlay>?>(null, item) { value = runCatching { graph.library.episodesOf(item) }.getOrDefault(emptyList()) }
+                val all by androidx.compose.runtime.produceState<List<VodPlay>?>(null, item) {
+                    value = try { graph.library.episodesOf(item) }
+                        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
+                }
                 ChoiceDialog(
                     t("Episodes"),
                     all.orEmpty().map { e ->
@@ -389,27 +406,39 @@ private fun OnlineSubtitles(item: VodPlay, onDone: () -> Unit, onChosen: (File, 
     val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(AppSettings())
     var hits by remember { mutableStateOf<List<SubHit>?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var downloading by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(item) {
         val langs = listOf((settings.language ?: Locale.getDefault().language).substringBefore('-').lowercase(), "en").distinct()
-        hits = runCatching { graph.meta.searchSubtitles(SubQuery(item.seriesName ?: item.title, null, item.season, item.episode, langs)) }
-            .getOrElse { problem = it.message; emptyList() }
+        hits = try { graph.meta.searchSubtitles(SubQuery(item.seriesName ?: item.title, null, item.season, item.episode, langs)) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { problem = e.message ?: t("The subtitle couldn't be downloaded."); emptyList() }
     }
     fun name(code: String) = Locale.forLanguageTag(code).displayLanguage.ifEmpty { code }
     ChoiceDialog(
         t("Subtitles from the internet"),
         hits.orEmpty().take(30).map { h ->
-            Choice("${name(h.language)}   ${h.release}", false) {
+            Choice(
+                if (downloading == h.release) t("Downloading…") + "  " + h.release else "${name(h.language)}   ${h.release}",
+                false,
+            ) {
+                if (downloading != null) return@Choice
+                downloading = h.release
+                problem = null
                 scope.launch {
-                    val file = runCatching { graph.meta.downloadSubtitle(h, File(context.filesDir, "subtitles")) }
+                    val file: Result<File> = try { Result.success(graph.meta.downloadSubtitle(h, File(context.filesDir, "subtitles"))) }
+                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) { Result.failure(e) }
                     // Back on the main thread before touching the player (it lives there).
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        downloading = null
                         file.onSuccess { onChosen(it, h); onDone() }
-                            .onFailure { problem = t(it.message ?: "The subtitle couldn't be downloaded.") }
+                            .onFailure { problem = it.message ?: t("The subtitle couldn't be downloaded.") }
                     }
                 }
             }
         },
-        empty = problem ?: if (hits == null) t("Searching…") else t("No subtitles found for this title."),
+        message = problem,
+        empty = if (hits == null) t("Searching…") else t("No subtitles found for this title."),
         onDismiss = onDone,
     )
 }

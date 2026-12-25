@@ -1043,6 +1043,7 @@ private fun AiSection() {
     // The key and address saved, then the service's model list: it proves the key works and gives the choices.
     suspend fun check(): List<String>? {
         checking = true
+        try {
         save()
         val s = graph.settings.settings.first()
         val where = s.aiAddress ?: service.address.orEmpty()
@@ -1061,8 +1062,11 @@ private fun AiSection() {
             null
         }
         if (found != null) status = tf("The key works: %d models.", found.size) to true
-        checking = false
         return found
+        } finally {
+            // A failure while saving left "Checking…" up for good and the button dead.
+            checking = false
+        }
     }
 
     SectionColumn {
@@ -1230,10 +1234,11 @@ private fun ApiKeysSection() {
         // Long keys are easier to paste on a phone.
         if (LocalFormFactor.current == FormFactor.TV) {
             app.tiviate.ui.components.PhonePanel(app.tiviate.data.PhoneLink.Form.KEYS, { f ->
-                graph.settings.update { it.withPhoneKeys(f) }
                 checking = true
-                results = app.tiviate.data.MetaRepository.Service.entries.associateWith { graph.meta.check(it) }
-                checking = false
+                try {
+                    graph.settings.update { it.withPhoneKeys(f) }
+                    results = app.tiviate.data.MetaRepository.Service.entries.associateWith { graph.meta.check(it) }
+                } finally { checking = false }
             }, Modifier.fillMaxWidth())
         }
         val services = app.tiviate.data.MetaRepository.Service.entries
@@ -1264,11 +1269,12 @@ private fun ApiKeysSection() {
             if (checking) return@ActionButton
             checking = true
             scope.launch {
-                graph.settings.update {
-                    it.copy(tmdbKey = tmdb.trim().ifEmpty { null }, omdbKey = omdb.trim().ifEmpty { null }, openSubtitlesKey = openSubtitles.trim().ifEmpty { null })
-                }
-                results = services.associateWith { graph.meta.check(it) }
-                checking = false
+                try {
+                    graph.settings.update {
+                        it.copy(tmdbKey = tmdb.trim().ifEmpty { null }, omdbKey = omdb.trim().ifEmpty { null }, openSubtitlesKey = openSubtitles.trim().ifEmpty { null })
+                    }
+                    results = services.associateWith { graph.meta.check(it) }
+                } finally { checking = false }
             }
         }, primary = true, tag = "apikeys_check")
         Caption(t("This product uses the TMDB API but is not endorsed or certified by TMDB."))
@@ -2142,15 +2148,7 @@ private fun PlaylistsSection() {
             }
         }
         if (playlists.any { !it.enabled }) Caption(t("A playlist that is off keeps its channels but is not updated, not offered when switching and not used as a backup."))
-        if (playlists.size > 1) {
-            var updatingAll by remember { mutableStateOf(false) }
-            NavRow(if (updatingAll) t("Updating…") else t("Update all playlists"), {
-                if (!updatingAll) {
-                    updatingAll = true
-                    graph.appScope.launch { graph.playlists.syncAll(); updatingAll = false }
-                }
-            }, tag = "playlist_update_all")
-        }
+        if (playlists.size > 1) UpdateAllPlaylistsRow()
         // Rows, not a line of buttons: Down walks through them like the settings (design A); same words as the welcome screen.
         Heading(t("Add another playlist"))
         AddPlaylistTypeRows()
@@ -2474,6 +2472,54 @@ private fun AddPlaylistTypeRows(firstAction: Modifier = Modifier) {
     NavRow(t("Local file"), { nav.push(Screen.AddPlaylist(PlaylistType.M3U_FILE)) }, caption = t("An .m3u file on this device"), icon = Icons.Rounded.FolderOpen)
 }
 
+/**
+ * "Update all playlists": really updates every playlist that is on, and says so.
+ * The press used to flip the label to "Updating…" and back with no result — a
+ * failure (or every playlist being off) looked exactly like nothing happening,
+ * and an exception left the row stuck on "Updating…" and dead to further presses.
+ */
+@Composable
+private fun UpdateAllPlaylistsRow(firstAction: Modifier = Modifier) {
+    val graph = LocalGraph.current
+    var updatingAll by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    // The repository's own count: the local flag reset on leaving Settings, so a
+    // second press queued a second full update behind the first, invisibly.
+    val syncAllActive by graph.playlists.syncAllActive.collectAsStateWithLifecycle()
+    val busy = updatingAll || syncAllActive > 0
+    NavRow(if (busy) t("Updating…") else t("Update all playlists"), {
+        if (busy && !updatingAll) {
+            result = t("Waiting to update…")
+        } else if (!updatingAll) {
+            updatingAll = true
+            result = t("Updating…")
+            graph.appScope.launch {
+                try {
+                    val on = graph.db.playlists().all().filter { it.enabled }
+                    if (on.isEmpty()) {
+                        result = t("No playlist is on. Turn one on first.")
+                    } else {
+                        graph.playlists.syncAll()
+                        val after = graph.db.playlists().all().filter { p -> on.any { it.id == p.id } }
+                        val failed = after.count { it.lastError != null }
+                        result = if (failed > 0) {
+                            tf("Playlists updated: %d of %d, %d failed. See the playlist for the error.", after.size - failed, after.size, failed)
+                        } else {
+                            tf("Playlists updated: %d of %d.", after.size, after.size)
+                        }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    result = tf("Playlist update failed: %s", e.message ?: e.javaClass.simpleName)
+                } finally {
+                    updatingAll = false
+                }
+            }
+        }
+    }, tag = "playlist_update_all", modifier = firstAction, caption = result)
+}
+
 @Composable
 private fun PlaylistOptionRows(
     playlists: List<PlaylistEntity>,
@@ -2485,15 +2531,7 @@ private fun PlaylistOptionRows(
     val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
     val updateAllFirst = includeUpdateAll && playlists.size > 1
-    if (updateAllFirst) {
-        var updatingAll by remember { mutableStateOf(false) }
-        NavRow(if (updatingAll) t("Updating…") else t("Update all playlists"), {
-            if (!updatingAll) {
-                updatingAll = true
-                graph.appScope.launch { graph.playlists.syncAll(); updatingAll = false }
-            }
-        }, tag = "playlist_update_all", modifier = firstAction)
-    }
+    if (updateAllFirst) UpdateAllPlaylistsRow(firstAction)
     // Organise from your phone (0.7.4): the page is served only while this panel is open.
     val active = settings.activePlaylistId
     if (active != null) {
@@ -2585,6 +2623,14 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
     var channels by remember(p.id) { mutableStateOf<Int?>(null) }
     var account by remember(p.id) { mutableStateOf<XtreamAccount?>(null) }
     var syncing by remember(p.id) { mutableStateOf(false) }
+    var syncProgress by remember(p.id) { mutableStateOf<String?>(null) }
+    var syncResult by remember(p.id) { mutableStateOf<String?>(null) }
+    // Queued behind the start-up update (or another playlist's): say so, and don't
+    // queue a second full update of the same playlist on another press.
+    val updateQueued by graph.playlists.playlistUpdateQueued.collectAsStateWithLifecycle()
+    val updateRunning by graph.playlists.playlistUpdateRunning.collectAsStateWithLifecycle()
+    val queuedElsewhere = !syncing && (updateQueued[p.id] ?: 0) > 0
+    val runningElsewhere = !syncing && (updateRunning[p.id] ?: 0) > 0
     var namesEditor by remember(p.id) { mutableStateOf(false) }
     // Closing these dialogs left nothing focused on TV; return to the row that opened them.
     val namesRow = remember { FocusRequester() }
@@ -2611,8 +2657,36 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
     var loadChoices by remember { mutableStateOf(false) }
     val hasLibrary = remember(p) { p.type == app.tiviate.data.db.PlaylistType.STALKER || runCatching { app.tiviate.data.LibraryRepository.libraryCreds(p) }.getOrNull() != null }
     fun setLoad(live: Boolean = p.loadLive, movies: Boolean = p.loadMovies, series: Boolean = p.loadSeries) = graph.appScope.launch {
-        graph.playlists.setLoad(p.id, live, movies, series)
-        graph.playlists.sync(p.id).collect { }
+        // Same visible progress/result as "Update now": this reload used to run
+        // silently, so toggling what to load looked like it did nothing.
+        syncing = true
+        syncResult = null
+        syncProgress = t("Updating…")
+        try {
+            graph.playlists.setLoad(p.id, live, movies, series)
+            var loaded = 0
+            graph.playlists.sync(p.id).collect { progress ->
+                when (progress) {
+                    is app.tiviate.data.SyncProgress.Channels -> {
+                        loaded = progress.count
+                        syncProgress = tf("Updating playlist… %d channels", progress.count)
+                    }
+                    is app.tiviate.data.SyncProgress.Guide ->
+                        syncProgress = tf("Updating guide… %d programmes", progress.programmes)
+                    is app.tiviate.data.SyncProgress.Failed ->
+                        syncResult = tf("Playlist update failed: %s", t(progress.message))
+                    app.tiviate.data.SyncProgress.Done ->
+                        syncResult = tf("Playlist updated: %d channels.", loaded)
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            syncResult = tf("Playlist update failed: %s", e.message ?: e.javaClass.simpleName)
+        } finally {
+            syncing = false
+            syncProgress = null
+        }
     }
     var prefixes by remember(p.id, p.namePrefixes) { mutableStateOf(p.namePrefixes.orEmpty()) }
     var suffixes by remember(p.id, p.nameSuffixes) { mutableStateOf(p.nameSuffixes.orEmpty()) }
@@ -2667,15 +2741,51 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
         p.lastError?.let { Text(t(it), style = TextStyle(color = Tokens.Danger, fontSize = Tokens.CaptionSize)) }
     }
     if (!active && p.enabled) NavRow(t("Use this playlist"), onUse, tag = "playlist_use_$index", icon = Icons.Rounded.PlayArrow, modifier = firstAction)
-    NavRow(if (syncing) t("Updating…") else t("Update now"), {
-        if (!syncing) {
+    // The progress and the result stay on the row: the press used to flip the label
+    // to "Updating…" and back, discarding every progress/failed/done event, so a
+    // real update, a queued one and a failed one all looked like nothing happened.
+    NavRow(
+        when {
+            syncing -> syncProgress ?: t("Updating…")
+            queuedElsewhere -> t("Waiting to update…")
+            runningElsewhere -> t("Updating…")
+            else -> t("Update now")
+        },
+        {
+        if (queuedElsewhere || runningElsewhere) {
+            syncResult = t("Waiting to update…")
+        } else if (!syncing) {
             syncing = true
+            syncResult = null
+            syncProgress = t("Updating…")
             graph.appScope.launch {
-                graph.playlists.sync(p.id).collect { }
-                syncing = false
+                var loaded = 0
+                try {
+                    graph.playlists.sync(p.id).collect { progress ->
+                        when (progress) {
+                            is app.tiviate.data.SyncProgress.Channels -> {
+                                loaded = progress.count
+                                syncProgress = tf("Updating playlist… %d channels", progress.count)
+                            }
+                            is app.tiviate.data.SyncProgress.Guide ->
+                                syncProgress = tf("Updating guide… %d programmes", progress.programmes)
+                            is app.tiviate.data.SyncProgress.Failed ->
+                                syncResult = tf("Playlist update failed: %s", t(progress.message))
+                            app.tiviate.data.SyncProgress.Done ->
+                                syncResult = tf("Playlist updated: %d channels.", loaded)
+                        }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    syncResult = tf("Playlist update failed: %s", e.message ?: e.javaClass.simpleName)
+                } finally {
+                    syncing = false
+                    syncProgress = null
+                }
             }
         }
-    }, tag = "playlist_refresh_$index", icon = Icons.Rounded.Refresh, modifier = if (!active && p.enabled) Modifier else firstAction)
+    }, tag = "playlist_refresh_$index", icon = Icons.Rounded.Refresh, modifier = if (!active && p.enabled) Modifier else firstAction, caption = syncResult)
     NavRow(t("Edit"), { nav.push(Screen.AddPlaylist(p.type, editId = p.id)) }, tag = "playlist_edit_$index", icon = Icons.Rounded.Edit)
     // This playlist's EPG: automatic, none, or any one of the listed sources (shared
     // links are downloaded once, however many playlists pick them).
@@ -3147,13 +3257,25 @@ private fun EpgSourceRows(
 private fun AddGuideLinkRows(url: String, onUrl: (String) -> Unit, firstAction: Modifier = Modifier) {
     val graph = LocalGraph.current
     val scope = rememberCoroutineScope()
+    var addResult by remember { mutableStateOf<String?>(null) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TvTextField(t("Add a guide link"), url, onUrl, Modifier.weight(1f).then(firstAction), tag = "epg_url", hint = "http://…/guide.xml.gz")
         ActionButton(t("Add"), {
             val link = url.trim()
-            if (link.startsWith("http", ignoreCase = true)) scope.launch { graph.playlists.addEpgSource(link); onUrl("") }
+            // A press with an empty or non-web link used to do nothing at all, silently.
+            if (link.startsWith("http://", ignoreCase = true) || link.startsWith("https://", ignoreCase = true)) {
+                scope.launch {
+                    addResult = runCatching { graph.playlists.addEpgSource(link) }.fold(
+                        onSuccess = { onUrl(""); t("Guide link added. Update the guide to load it.") },
+                        onFailure = { e -> tf("Guide update failed: %s", e.message ?: e.javaClass.simpleName) },
+                    )
+                }
+            } else {
+                addResult = t("Enter an address starting with http:// or https://")
+            }
         }, Modifier.padding(bottom = 4.dp), tag = "epg_add")
     }
+    addResult?.let { Caption(it) }
     // TV: typing a long guide link with the remote is slow, so the same phone page as
     // playlists/keys (QR code + code) takes it; the panel is served only while open.
     if (Tokens.IsTv) {
@@ -3212,14 +3334,16 @@ private fun UpdateGuideRows(
     val graph = LocalGraph.current
     val scope = rememberCoroutineScope()
     val guide by graph.playlists.guideProgress.collectAsStateWithLifecycle()
-    val updating = guide != null
+    val guideQueued by graph.playlists.guideUpdateQueued.collectAsStateWithLifecycle()
+    val updating = guide != null || guideQueued > 0
     // The result stays under the row: progress alone flashed by (or never showed when the
     // active playlist used no guide), so a press looked like it did nothing.
     var result by remember { mutableStateOf<String?>(null) }
-    NavRow(guide?.let { g -> g.percent?.let { tf("Updating guide… %d%%", it) } ?: tf("Updating guide… %d programmes", g.programmes) } ?: t("Update guide now"), {
+    NavRow(guide?.let { g -> g.percent?.let { tf("Updating guide… %d%%", it) } ?: tf("Updating guide… %d programmes", g.programmes) } ?: if (guideQueued > 0) t("Waiting to update…") else t("Update guide now"), {
         val link = url.trim().takeIf { it.startsWith("http", ignoreCase = true) }
         if (link != null) onUrl("")
-        if (!updating) graph.appScope.launch {
+        if (updating) result = t("Waiting to update…")
+        else graph.appScope.launch {
             result = t("Updating guide…")
             link?.let { graph.playlists.addEpgSource(it) }
             result = runCatching { graph.playlists.refreshAllGuides() }.fold(
@@ -3238,9 +3362,19 @@ private fun UpdateGuideRows(
         NavRow(if (unguided == null) t("Channels without a guide") else t("Hide the list"), {
             scope.launch { onUnguided(if (unguided == null) graph.db.channels().withoutGuide(pid) else null) }
         }, tag = "epg_unguided")
+        var clearResult by remember { mutableStateOf<String?>(null) }
         NavRow(t("Clear guide data"), {
-            if (!updating) graph.appScope.launch { runCatching { graph.playlists.clearGuide(pid) } }
-        }, tag = "epg_clear", caption = t("Clear guide data removes every programme and loads the guide again: it helps when the guide shows old or wrong programmes."))
+            // Pressing while a guide update ran, and any failure, used to be swallowed.
+            if (updating) {
+                clearResult = t("Waiting to update…")
+            } else graph.appScope.launch {
+                clearResult = t("Updating guide…")
+                clearResult = runCatching { graph.playlists.clearGuide(pid) }.fold(
+                    onSuccess = { r -> tf("Guide updated: %d programmes from %d sources.", r.programmes, r.okSources) },
+                    onFailure = { e -> tf("Guide update failed: %s", e.message ?: e.javaClass.simpleName) },
+                )
+            }
+        }, tag = "epg_clear", caption = clearResult ?: t("Clear guide data removes every programme and loads the guide again: it helps when the guide shows old or wrong programmes."))
         unguided?.let { list ->
             Caption(if (list.isEmpty()) t("Every channel has a guide.") else tf("%d channels have no guide. OK picks one by hand.", list.size))
             @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -4263,8 +4397,11 @@ private fun UpdateRows() {
             checking = true
             result = null
             scope.launch {
-                val latest = app.tiviate.data.update.UpdateChecker.latest(graph.http, settings.testBuilds)
-                checking = false
+                val latest = try {
+                    app.tiviate.data.update.UpdateChecker.latest(graph.http, settings.testBuilds)
+                } finally {
+                    checking = false
+                }
                 result = when {
                     latest == null -> t("Couldn't check for updates")
                     app.tiviate.data.update.UpdateChecker.isNewer(latest.version, BuildConfig.VERSION_NAME, settings.testBuilds) -> { app.tiviate.ui.components.UpdatePrompt.release = latest; null }
@@ -4400,9 +4537,15 @@ private fun BackupRows(classic: Boolean = false, heading: Boolean = true) {
     LaunchedEffect(Unit) { backups = app.tiviate.data.backup.BackupFiles.list(context) }
 
     fun restore(uri: android.net.Uri) {
+        val a = activity
+        if (a == null) {
+            // busy was set before this return, leaving every backup row dead.
+            status = t("Couldn't read this backup")
+            return
+        }
         busy = true
         status = t("Restoring… loading your channels")
-        restoreBackup(graph, activity ?: return, uri) { ok -> busy = false; if (!ok) status = t("Couldn't read this backup") }
+        restoreBackup(graph, a, uri) { ok -> busy = false; if (!ok) status = t("Couldn't read this backup") }
     }
     val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) confirm = uri

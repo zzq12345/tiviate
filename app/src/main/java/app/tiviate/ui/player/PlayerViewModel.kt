@@ -217,7 +217,7 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
         val pid = _playlist.value?.id ?: return
         val from = _pending.value ?: controller.current.value ?: return
         viewModelScope.launch {
-            val next = repo.neighbor(pid, _category.value, from, forward) ?: return@launch
+            val next = runCatching { repo.neighbor(pid, _category.value, from, forward) }.getOrNull() ?: return@launch
             tuneJob?.cancel()
             peeking = true
             _pending.value = next
@@ -239,9 +239,15 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
         val pid = _playlist.value?.id ?: return
         viewModelScope.launch {
             // One press at a time: each starts from where the previous one landed (CH+ x3 = three channels on).
-            val next = zapLock.withLock {
-                val from = _pending.value ?: controller.current.value ?: return@launch
-                repo.neighbor(pid, _category.value, from, forward)?.also { _pending.value = it }
+            val next = try {
+                zapLock.withLock {
+                    val from = _pending.value ?: controller.current.value ?: return@launch
+                    repo.neighbor(pid, _category.value, from, forward)?.also { _pending.value = it }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showToast(t("Failed")); return@launch
             } ?: return@launch
             showBanner()
             tuneJob?.cancel()
@@ -269,12 +275,18 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
 
     fun switchPlaylist(id: Long) {
         viewModelScope.launch {
-            savedGroup = null
-            graph.settings.update { it.copy(activePlaylistId = id, lastChannelKey = null, lastGroup = null) }
-            if (graph.settings.settings.first().updateOnSwitch) graph.appScope.launch { graph.playlists.sync(id).collect { } }
-            _category.value = graph.settings.settings.first().let { if (it.openPlaylistOn == app.tiviate.data.OpenOn.FAVORITES || it.favoritesOnly) Category.Favorites else Category.All }
-            controller.stop()
-            ensurePlaying()
+            try {
+                savedGroup = null
+                graph.settings.update { it.copy(activePlaylistId = id, lastChannelKey = null, lastGroup = null) }
+                if (graph.settings.settings.first().updateOnSwitch) graph.appScope.launch { graph.playlists.sync(id).collect { } }
+                _category.value = graph.settings.settings.first().let { if (it.openPlaylistOn == app.tiviate.data.OpenOn.FAVORITES || it.favoritesOnly) Category.Favorites else Category.All }
+                controller.stop()
+                ensurePlaying()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showToast(t("Failed"))
+            }
         }
     }
 
@@ -300,7 +312,9 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
         if (refs.isEmpty()) return
         val wanted = refs.toList()
         viewModelScope.launch {
-            val result = repo.nowNext(wanted)
+            // A failed lookup keeps the cached rows and retries on the next check,
+            // instead of taking viewModelScope (and the app) down with it.
+            val result = runCatching { repo.nowNext(wanted) }.getOrDefault(emptyMap())
             for (ref in wanted) {
                 val fresh = result[ref] ?: NowNext(null, null)
                 if (nowNext[ref] != fresh) nowNext[ref] = fresh
@@ -362,8 +376,11 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
 
     fun toggleFavorite(channel: ChannelEntity) {
         viewModelScope.launch {
-            val added = repo.toggleFavorite(channel.playlistId, channel.stableKey)
-            showToast(if (added) t("Added to Favorites") else t("Removed from Favorites"))
+            // viewModelScope has no exception handler: a failed toggle crashed instead
+            // of saying so (the menu value simply never changed).
+            runCatching { repo.toggleFavorite(channel.playlistId, channel.stableKey) }
+                .onSuccess { added -> showToast(if (added) t("Added to Favorites") else t("Removed from Favorites")) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; showToast(t("Failed")) }
         }
     }
 
@@ -379,7 +396,9 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
             // "Number favorites" / "Number every group" (r/Tiviate, discussion #56): a number picks that place in the group.
             val s = graph.settings.settings.first()
             val byPlace = app.tiviate.data.numbersFromOne(_category.value, s.numberEachGroup, s.numberFavorites)
-            val channel = number?.let { if (byPlace) repo.channelAt(pid, _category.value, it) else repo.byNumber(pid, it) }
+            val channel = number?.let {
+                runCatching { if (byPlace) repo.channelAt(pid, _category.value, it) else repo.byNumber(pid, it) }.getOrNull()
+            }
             if (channel != null) {
                 tune(channel)
                 showBanner()
@@ -454,7 +473,10 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
     fun refreshGuide() {
         val pid = _playlist.value?.id ?: return
         graph.appScope.launch {
-            runCatching { graph.playlists.refreshGuide(pid) } // cached info reloads on the guide version change
+            // Cached info reloads on the guide version change; a failure was only logged
+            // by appScope, leaving "Updating…" as the last word for ever.
+            runCatching { graph.playlists.refreshGuide(pid) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; showToast(t("Couldn't update the TV guide")) }
         }
         showToast(t("Updating the TV guide…"))
     }

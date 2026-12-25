@@ -98,16 +98,25 @@ fun TextInputDialog(
     keyboardType: KeyboardType = KeyboardType.Uri,
     /** A Clear button that empties the field (as the field's own X does): nothing is saved or removed until Save. */
     clearable: Boolean = false,
+    /** Why the last Save was refused (the dialog stays open); null: nothing to say. */
+    error: String? = null,
 ) {
     var value by remember { mutableStateOf(initial) }
+    // A second OK in quick succession saved twice (two new groups); a retry after reading
+    // a refusal is well past this window.
+    var lastSaveAt by remember { mutableStateOf(0L) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusSoon(first) }
     // Back cancels (on a TV it went to the screen behind and left it, the dialog still open).
     androidx.activity.compose.BackHandler(onBack = onCancel)
     DialogFrame(title, tag, onDismiss = onCancel) {
         TvTextField(label, value, { value = it }, Modifier.focusRequester(first), tag = "${tag}_field", keyboardType = keyboardType)
+        error?.let { Text(it, style = TextStyle(color = Tokens.Danger, fontSize = Tokens.BodySize), modifier = Modifier.testTag("${tag}_error")) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ActionButton(t("Save"), { onSave(value) }, primary = true, tag = "${tag}_save")
+            ActionButton(t("Save"), {
+                val now = android.os.SystemClock.uptimeMillis()
+                if (now - lastSaveAt > 800) { lastSaveAt = now; onSave(value) }
+            }, primary = true, tag = "${tag}_save")
             ActionButton(t("Cancel"), onCancel)
             if (clearable) ActionButton(t("Clear"), { value = "" }, tag = "${tag}_clear")
         }
@@ -121,13 +130,31 @@ fun AssignGuideDialog(channel: ChannelEntity, onDismiss: (() -> Unit)? = null, o
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf(channel.name) }
     var choices by remember { mutableStateOf<List<GuideChoice>>(emptyList()) }
+    var searching by remember { mutableStateOf(true) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    fun pick(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try { block(); onDone() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { problem = tf("Failed: %s", e.message ?: e.javaClass.simpleName); busy = false }
+        }
+    }
     val first = remember { FocusRequester() }
     // What's on now on each guide channel, to tell look-alikes apart (an imd-tv idea).
     var onNow by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     LaunchedEffect(query) {
+        searching = true
         delay(250)
-        choices = graph.channels.guideChannels(channel.playlistId, query)
-        onNow = graph.channels.nowNext(choices.map { it.ref }).mapNotNull { (ref, nn) -> nn.now?.title?.let { ref to it } }.toMap()
+        try {
+            choices = graph.channels.guideChannels(channel.playlistId, query)
+            onNow = graph.channels.nowNext(choices.map { it.ref }).mapNotNull { (ref, nn) -> nn.now?.title?.let { ref to it } }.toMap()
+            problem = null
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { problem = tf("Failed: %s", e.message ?: e.javaClass.simpleName) }
+        searching = false
     }
     LaunchedEffect(Unit) { focusSoon(first) }
     // A new search replaces the rows: if the focused choice is filtered out, its node goes and
@@ -144,21 +171,25 @@ fun AssignGuideDialog(channel: ChannelEntity, onDismiss: (() -> Unit)? = null, o
         LazyColumn(Modifier.heightIn(max = 420.dp).onFocusChanged { listHasFocus = it.hasFocus }, verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = ListFocusRoom) {
             item(key = "auto") {
                 Row(t("Automatic (match by name)"), channel.epgOverride == null) {
-                    scope.launch { graph.channels.assignGuide(channel, null); onDone() }
+                    pick { graph.channels.assignGuide(channel, null) }
                 }
             }
             item(key = "none") {
                 Row(t("No guide"), channel.epgOverride == app.tiviate.data.sync.EpgLinker.NO_GUIDE) {
-                    scope.launch { graph.channels.noGuide(channel); onDone() }
+                    pick { graph.channels.noGuide(channel) }
                 }
             }
             items(choices, key = { it.ref }) { c ->
                 Row(listOfNotNull(c.name, onNow[c.ref]?.let { tf("Now: %s", it) }, c.xmltvId, c.sourceName).joinToString("  ·  "), c.ref == channel.epgRef) {
-                    scope.launch { graph.channels.assignGuide(channel, c.ref); onDone() }
+                    pick { graph.channels.assignGuide(channel, c.ref) }
                 }
             }
         }
-        if (choices.isEmpty()) Text(t("Nothing in the guide matches."), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+        problem?.let { Text(it, style = TextStyle(color = Tokens.Danger, fontSize = Tokens.CaptionSize)) }
+        if (choices.isEmpty() && problem == null) Text(
+            if (searching) t("Searching…") else t("Nothing in the guide matches."),
+            style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize),
+        )
     }
 }
 
@@ -169,6 +200,8 @@ fun AddToGroupDialog(playlistId: Long, keys: List<String>, onDismiss: (() -> Uni
     val scope = rememberCoroutineScope()
     val groups by graph.channels.customGroups(playlistId).collectAsState(initial = emptyList<CustomGroupEntity>())
     var creating by remember { mutableStateOf(false) }
+    var nameError by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusSoon(first) }
     // The editor replaced this list; cancelling it left nothing focused on TV.
@@ -183,19 +216,36 @@ fun AddToGroupDialog(playlistId: Long, keys: List<String>, onDismiss: (() -> Uni
     }
     if (creating) {
         TextInputDialog(t("New group"), t("Group name"), "", onSave = { name ->
+            if (name.isBlank()) { nameError = t("Enter a group name."); return@TextInputDialog }
+            if (busy) return@TextInputDialog
+            busy = true
             scope.launch {
-                val id = graph.channels.createCustomGroup(playlistId, name)
-                if (id != null) graph.channels.addToCustomGroup(id, keys)
-                onDone(name.trim().takeIf { id != null })
+                try {
+                    val id = graph.channels.createCustomGroup(playlistId, name)
+                    if (id == null) { nameError = t("Enter a group name."); busy = false; return@launch }
+                    graph.channels.addToCustomGroup(id, keys)
+                    onDone(name.trim())
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { nameError = tf("Failed: %s", e.message ?: e.javaClass.simpleName); busy = false }
             }
-        }, onCancel = { creating = false }, tag = "new_group_dialog")
+        }, onCancel = { creating = false; nameError = null }, tag = "new_group_dialog", error = nameError)
         return
     }
     DialogFrame(t("Add to group"), "add_to_group_dialog", onDismiss = onDismiss) {
+        nameError?.let { Text(it, style = TextStyle(color = Tokens.Danger, fontSize = Tokens.CaptionSize)) }
         LazyColumn(Modifier.heightIn(max = 420.dp).onFocusChanged { listHasFocus = it.hasFocus }, verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = ListFocusRoom) {
             item(key = "new") { Row(t("New group…"), false, Modifier.focusRequester(first)) { creating = true } }
             items(groups, key = { it.id }) { g ->
-                Row(g.name, false) { scope.launch { graph.channels.addToCustomGroup(g.id, keys); onDone(g.name) } }
+                Row(g.name, false) {
+                    if (!busy) {
+                        busy = true
+                        scope.launch {
+                            try { graph.channels.addToCustomGroup(g.id, keys); onDone(g.name) }
+                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (e: Exception) { nameError = tf("Failed: %s", e.message ?: e.javaClass.simpleName); busy = false }
+                        }
+                    }
+                }
             }
         }
     }

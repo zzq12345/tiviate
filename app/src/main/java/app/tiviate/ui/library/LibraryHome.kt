@@ -206,8 +206,14 @@ fun LibraryScreen() {
                         if (withTitles.size > 1) app.tiviate.ui.phone.PlaylistSwitcher(withTitles.firstOrNull { it.id == pid }?.name ?: t("Playlists")) { pickingPlaylist = true }
                         Chip(t("Manage groups"), false, "library_manage_groups_touch") { nav.push(app.tiviate.ui.Screen.ManageLibraryGroups(pid, seriesTab)) }
                     }
+                    val switchContext = androidx.compose.ui.platform.LocalContext.current
                     if (pickingPlaylist) app.tiviate.ui.phone.PlaylistPicker(withTitles, pid, { p ->
-                        graph.appScope.launch { graph.settings.update { it.copy(activePlaylistId = p.id, lastChannelKey = null, lastGroup = null) } }
+                        val ctx = switchContext
+                        graph.appScope.launch {
+                            try { graph.settings.update { it.copy(activePlaylistId = p.id, lastChannelKey = null, lastGroup = null) } }
+                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (e: Exception) { android.widget.Toast.makeText(ctx, tf("Failed: %s", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show() }
+                        }
                     }) { pickingPlaylist = false }
                 }
                 if (search.isNotEmpty()) {
@@ -224,14 +230,15 @@ fun LibraryScreen() {
             if (phone) PhoneBottomBar(if (seriesTab) PhoneTab.SERIES else PhoneTab.LIBRARY)
         }
         if (drawer) LibraryDrawer(pid, seriesTab) { drawer = false }
-        holding?.let { ResumeMenu(it, onRemove = { removing = it.progress.itemKey }) { holding = null } }
+        holding?.let { ResumeMenu(it, onRemove = { removing = it.progress.itemKey }, onRemoveFailed = { removing = null }) { holding = null } }
     }
 }
 
 /** A Continue watching card's menu: take it off the row (watching it again brings it back). */
 @Composable
-private fun ResumeMenu(card: Resume, onRemove: () -> Unit, onClose: () -> Unit) {
+private fun ResumeMenu(card: Resume, onRemove: () -> Unit, onClose: () -> Unit, onRemoveFailed: () -> Unit = {}) {
     val graph = LocalGraph.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     androidx.activity.compose.BackHandler(onBack = onClose)
     // The rows behind stay out of reach while it is open.
     Box(Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup()) {
@@ -239,7 +246,14 @@ private fun ResumeMenu(card: Resume, onRemove: () -> Unit, onClose: () -> Unit) 
             card.next?.title ?: card.progress.title,
             listOf(Choice(t("Remove from Continue watching"), false) {
                 onRemove()
-                graph.appScope.launch { graph.library.removeFromContinueWatching(card.progress) }
+                graph.appScope.launch {
+                    try { graph.library.removeFromContinueWatching(card.progress) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) {
+                        onRemoveFailed()
+                        android.widget.Toast.makeText(context, tf("Failed: %s", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
                 onClose()
             }),
             tag = "library_resume_menu", onDismiss = onClose,
@@ -376,16 +390,20 @@ private fun HomeRows(
     val online = !saved && MetaRepository.Service.TMDB in services
     val kind = if (series) Kind.TV else Kind.MOVIE
     val top10 by produceState(emptyList<Any>(), pid, series, online) {
-        value = if (online) graph.library.findInLibrary(pid, graph.meta.trending().filter { it.kind == kind }).take(10) else emptyList()
+        value = try {
+            if (online) graph.library.findInLibrary(pid, graph.meta.trending().filter { it.kind == kind }).take(10) else emptyList()
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
     }
     val lastWatched = resumeHere.firstOrNull()?.progress
     val because by produceState<Pair<String, List<Any>>?>(null, pid, series, online, lastWatched?.itemKey) {
         value = null
         val w = lastWatched ?: return@produceState
         if (!online) return@produceState
-        val name = if (w.seriesId != null) vod.seriesItem(pid, w.seriesId)?.name else w.title
-        val info = name?.let { graph.meta.titleInfo(kind, it, null) } ?: return@produceState
-        val found = graph.library.findInLibrary(pid, info.recommendations)
+        val name = try { if (w.seriesId != null) vod.seriesItem(pid, w.seriesId)?.name else w.title }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+        val info = name?.let { try { graph.meta.titleInfo(kind, it, null) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null } } ?: return@produceState
+        val found = try { graph.library.findInLibrary(pid, info.recommendations) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
         if (found.isNotEmpty()) value = name to found
     }
 
@@ -404,8 +422,9 @@ private fun HomeRows(
         val id = shownFilm ?: return@LaunchedEffect
         if (id in filmDetails) return@LaunchedEffect
         delay(300) // only the title the viewer stops on
-        val playlist = graph.playlists.get(pid) ?: return@LaunchedEffect
-        filmDetails[id] = graph.library.movieDetails(playlist, id, offline = saved)
+        val playlist = try { graph.playlists.get(pid) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null } ?: return@LaunchedEffect
+        try { filmDetails[id] = graph.library.movieDetails(playlist, id, offline = saved) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { /* the hero keeps the poster's facts */ }
     }
     val image = when (shown) {
         is MovieEntity -> filmDetails[shown.streamId]?.backdrop
@@ -572,25 +591,39 @@ private fun Hero(pid: Long, shown: Any, filmDetails: Map<Long, XtreamDetails>, m
     val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
     val phone = LocalFormFactor.current == FormFactor.PHONE
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var opening by remember { mutableStateOf(false) }
     fun details() = when (shown) {
         is MovieEntity -> nav.push(Screen.MovieDetails(pid, shown.streamId))
         is SeriesEntity -> nav.push(Screen.SeriesDetails(pid, shown.seriesId))
         else -> Unit
     }
     fun watch() {
-        if (shown is SeriesEntity) {
-            scope.launch {
-                val playlist = graph.playlists.get(pid) ?: return@launch
-                val play = runCatching { graph.library.seriesPlay(playlist, shown) }.getOrNull()
-                if (play != null) nav.push(Screen.VodPlayer(play)) else details()
-            }
-            return
-        }
-        val film = shown as? MovieEntity ?: return
+        if (opening) return // a second OK pushed a second player
+        opening = true
         scope.launch {
-            val playlist = graph.playlists.get(pid) ?: return@launch
-            val at = graph.db.vod().progress(pid, LibraryRepository.movieKey(film.streamId))?.takeIf { !it.finished }?.positionMs ?: 0
-            nav.push(Screen.VodPlayer(graph.library.moviePlay(playlist, film, at)))
+            try {
+                val playlist = graph.playlists.get(pid)
+                if (playlist == null) {
+                    android.widget.Toast.makeText(context, t("This playlist is no longer available."), android.widget.Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                when (shown) {
+                    is SeriesEntity -> {
+                        val play = try { graph.library.seriesPlay(playlist, shown) }
+                            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+                        if (play != null) nav.push(Screen.VodPlayer(play)) else details()
+                    }
+                    is MovieEntity -> {
+                        val at = graph.db.vod().progress(pid, LibraryRepository.movieKey(shown.streamId))?.takeIf { !it.finished }?.positionMs ?: 0
+                        nav.push(Screen.VodPlayer(graph.library.moviePlay(playlist, shown, at)))
+                    }
+                    else -> details()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                android.widget.Toast.makeText(context, tf("Failed: %s", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show()
+            } finally { opening = false }
         }
     }
     if (phone) {
@@ -628,7 +661,7 @@ private fun Hero(pid: Long, shown: Any, filmDetails: Map<Long, XtreamDetails>, m
                             }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            ActionButton(t("Watch now"), ::watch, Modifier.weight(1f), primary = true, tag = "hero_play", icon = Icons.Rounded.PlayArrow)
+                            ActionButton(if (opening) t("Loading…") else t("Watch now"), ::watch, Modifier.weight(1f), primary = true, tag = "hero_play", icon = Icons.Rounded.PlayArrow)
                             ActionButton(t("More info"), ::details, Modifier.weight(1f), tag = "hero_info", icon = Icons.Rounded.Info)
                         }
                     }
@@ -646,7 +679,7 @@ private fun Hero(pid: Long, shown: Any, filmDetails: Map<Long, XtreamDetails>, m
             is SeriesEntity -> TitleInfo(shown.name, seriesParts(shown), shown.rating, if (full) shown.plot else null, 2, big = true)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ActionButton(t("Watch now"), ::watch, primary = true, tag = "hero_play", icon = Icons.Rounded.PlayArrow)
+            ActionButton(if (opening) t("Loading…") else t("Watch now"), ::watch, primary = true, tag = "hero_play", icon = Icons.Rounded.PlayArrow)
             ActionButton(t("More info"), ::details, tag = "hero_info", icon = Icons.Rounded.Info)
         }
     }
@@ -706,15 +739,32 @@ private fun ResumeRow(pid: Long, resume: List<Resume>, cardWidth: Dp, onHold: (R
     val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
     val phone = LocalFormFactor.current == FormFactor.PHONE
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var opening by remember { mutableStateOf<String?>(null) }
     fun open(p: WatchProgressEntity) {
         if (p.seriesId != null) { nav.push(Screen.SeriesDetails(pid, p.seriesId)); return }
-        val streamId = p.itemKey.removePrefix("movie:").toLongOrNull() ?: return
+        if (opening != null) return
+        val streamId = p.itemKey.removePrefix("movie:").toLongOrNull()
+        if (streamId == null) {
+            android.widget.Toast.makeText(context, t("This title is no longer in the playlist."), android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        opening = p.itemKey
         scope.launch {
-            val playlist = graph.playlists.get(pid) ?: return@launch
-            val movie = graph.db.vod().movie(pid, streamId) ?: return@launch
-            // A locked group's film goes by its details, which ask for the PIN.
-            if (!graph.player.unlocked.value && app.tiviate.data.Parental.libraryLocked(graph.settings.latest, pid, false, movie.category)) { nav.push(Screen.MovieDetails(pid, streamId)); return@launch }
-            nav.push(Screen.VodPlayer(graph.library.moviePlay(playlist, movie, p.positionMs)))
+            try {
+                val playlist = graph.playlists.get(pid)
+                val movie = playlist?.let { graph.db.vod().movie(pid, streamId) }
+                if (playlist == null || movie == null) {
+                    android.widget.Toast.makeText(context, t("This title is no longer in the playlist."), android.widget.Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                // A locked group's film goes by its details, which ask for the PIN.
+                if (!graph.player.unlocked.value && app.tiviate.data.Parental.libraryLocked(graph.settings.latest, pid, false, movie.category)) { nav.push(Screen.MovieDetails(pid, streamId)); return@launch }
+                nav.push(Screen.VodPlayer(graph.library.moviePlay(playlist, movie, p.positionMs)))
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                android.widget.Toast.makeText(context, tf("Failed: %s", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show()
+            } finally { opening = null }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

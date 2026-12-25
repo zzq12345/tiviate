@@ -65,6 +65,7 @@ import app.tiviate.ui.guide.NowLine
 import app.tiviate.ui.guide.dayLabel
 import app.tiviate.ui.guide.groupEntries
 import app.tiviate.ui.t
+import app.tiviate.ui.tf
 import app.tiviate.ui.theme.Tokens
 
 private val LOGO_COLUMN = 72.dp
@@ -251,7 +252,12 @@ private fun PhoneGuideBody(modifier: Modifier, embedded: Boolean) {
                     // it showed only in the gaps between tiles, in pieces.
                     NowLine(viewStart, windowMs, now, stripWidth, channelWidth = LOGO_COLUMN, slide = slide)
                     if (items.itemCount == 0) {
-                        Text(t("No channels here yet"), modifier = Modifier.align(Alignment.Center), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+                        val loadError = items.loadState.refresh as? androidx.paging.LoadState.Error
+                        Text(
+                            if (loadError != null) tf("Failed: %s", loadError.error.message ?: loadError.error.javaClass.simpleName) else t("No channels here yet"),
+                            modifier = Modifier.align(Alignment.Center),
+                            style = TextStyle(color = if (loadError != null) Tokens.Danger else Tokens.TextSecondary, fontSize = Tokens.BodySize),
+                        )
                     }
                     // Moved away from now: a small button back to it, over the grid's corner.
                     if (nowGone) {
@@ -314,8 +320,14 @@ internal fun ProgrammeDetails(ch: ChannelEntity, block: FocusBlock, now: Long, o
             askSeries = false
             onClose()
             graph.appScope.launch {
-                graph.settings.update { it.copy(seriesRecordings = it.seriesRecordings + app.tiviate.data.record.SeriesRecordings.Rule(ch.playlistId, ch.stableKey, p.title, skip).stored) }
-                app.tiviate.data.record.SeriesRecordings.bookDue(context)
+                try {
+                    graph.settings.update { it.copy(seriesRecordings = it.seriesRecordings + app.tiviate.data.record.SeriesRecordings.Rule(ch.playlistId, ch.stableKey, p.title, skip).stored) }
+                    app.tiviate.data.record.SeriesRecordings.bookDue(context)
+                    android.widget.Toast.makeText(context, tf("Recording every \"%s\" on %s", p.title, ch.name), android.widget.Toast.LENGTH_LONG).show()
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) {
+                    android.widget.Toast.makeText(context, tf("Failed: %s", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show()
+                }
             }
         }
         app.tiviate.ui.player.ChoiceDialog(
@@ -331,19 +343,47 @@ internal fun ProgrammeDetails(ch: ChannelEntity, block: FocusBlock, now: Long, o
         series = if (!settings.recordingAllowed) null else seriesRules.isNotEmpty(),
         onSeries = {
             if (seriesRules.isEmpty()) askSeries = true
-            else graph.appScope.launch { graph.settings.update { s -> s.copy(seriesRecordings = s.seriesRecordings - seriesRules.map { it.stored }.toSet()) } }
+            else graph.appScope.launch {
+                try {
+                    graph.settings.update { s -> s.copy(seriesRecordings = s.seriesRecordings - seriesRules.map { it.stored }.toSet()) }
+                    android.widget.Toast.makeText(context, t("Series recording stopped. Recordings already booked stay in Recordings."), android.widget.Toast.LENGTH_LONG).show()
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) {
+                    android.widget.Toast.makeText(context, tf("Failed: %s", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
         },
         onRemind = { p ->
             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-            scope.launch { app.tiviate.data.Reminders.toggle(context, graph.settings, ch, p.title, p.startMs) }
+            scope.launch {
+                try { app.tiviate.data.Reminders.toggle(context, graph.settings, ch, p.title, p.startMs) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) {
+                    android.widget.Toast.makeText(context, tf("Failed: %s", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
         },
         onRecord = if (!settings.recordingAllowed) null else { p ->
             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             onClose()
             // The app's scope: closing the sheet ends this one's, which cancelled the recording before it started.
             graph.appScope.launch {
-                if (booked != null) app.tiviate.data.record.Recordings.stop(context, booked.id)
-                else app.tiviate.data.record.Recordings.schedule(context, ch, p.title, maxOf(p.startMs, System.currentTimeMillis()), p.stopMs + app.tiviate.data.record.Recordings.lateMs(settings))
+                try {
+                    if (booked != null) {
+                        app.tiviate.data.record.Recordings.stop(context, booked.id)
+                        android.widget.Toast.makeText(context, t("Recording cancelled"), android.widget.Toast.LENGTH_LONG).show()
+                    } else {
+                        app.tiviate.data.record.Recordings.schedule(context, ch, p.title, maxOf(p.startMs, System.currentTimeMillis()), p.stopMs + app.tiviate.data.record.Recordings.lateMs(settings))
+                        android.widget.Toast.makeText(
+                            context,
+                            if (p.startMs > System.currentTimeMillis()) t("Recording scheduled") else t("Recording started"),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) {
+                    android.widget.Toast.makeText(context, tf("Failed: %s", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show()
+                }
             }
         })
 }

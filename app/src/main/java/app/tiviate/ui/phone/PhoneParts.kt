@@ -159,7 +159,8 @@ fun GroupChips(
     /** The playlists are switched above (the Live screen's [PlaylistSwitcher]): no playlist chips in this row. */
     playlistsElsewhere: Boolean = false,
 ) {
-    val entries = if (onPlaylists != null || playlistsElsewhere) all.filter { it !is GroupEntry.SwitchPlaylist } else all
+    val entries = (if (onPlaylists != null || playlistsElsewhere) all.filter { it !is GroupEntry.SwitchPlaylist } else all)
+        .filter { it !is GroupEntry.Header }
     val sheet = remember(all, sections, playlists, activeId) { if (sections) app.tiviate.ui.guide.groupTree(all, playlists, activeId) else all }
     val counts = app.tiviate.ui.player.groupCountsShown()
     val state = rememberLazyListState()
@@ -236,6 +237,7 @@ fun PlaylistPicker(playlists: List<PlaylistEntity>, activeId: Long?, onPick: (Pl
     app.tiviate.ui.player.ChoiceDialog(
         t("Playlists"),
         playlists.filter { it.enabled }.map { p -> app.tiviate.ui.player.Choice(p.name, p.id == activeId) { onDismiss(); if (p.id != activeId) onPick(p) } },
+        empty = t("No playlists are turned on."),
         tag = "playlist_picker", onDismiss = onDismiss,
     )
 }

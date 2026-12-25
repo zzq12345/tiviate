@@ -370,6 +370,22 @@ fun OptionsPanel(
                     Box(
                         Modifier.fillMaxWidth().focusRequester(infoFocus)
                             .onFocusChanged { infoFocused = it.isFocused; if (it.isFocused) zone = 1 }
+                            // OK here goes to the menu row (or the seek line when there are no
+                            // buttons): the info area is a focus stop, and an OK that did
+                            // nothing on it read as a dead button.
+                            .onPreviewKeyEvent { e ->
+                                if (e.key != Key.DirectionCenter && e.key != Key.Enter && e.key != Key.NumPadEnter) false
+                                else {
+                                    if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
+                                        when {
+                                            !noButtons -> focusBottom(bottomIndex)
+                                            hasSeekBar -> focusSeek()
+                                            else -> Unit
+                                        }
+                                    }
+                                    true
+                                }
+                            }
                             .focusable()
                             .border(2.dp, if (infoFocused) Tokens.Selector else Color.Transparent, Tokens.SmallShape)
                             .padding(horizontal = 6.dp, vertical = 2.dp)

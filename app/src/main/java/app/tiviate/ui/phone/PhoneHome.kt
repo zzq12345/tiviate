@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -75,6 +76,7 @@ import app.tiviate.ui.t
 import app.tiviate.ui.tf
 import app.tiviate.ui.theme.Tokens
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -132,7 +134,15 @@ fun PhoneHome() {
             VideoSlot(settings.displayModeFor(key), settings.zoomPercent, Modifier.fillMaxSize())
             when {
                 playback.channelKey == null -> FocusSurface(
-                    onClick = { vm.ensurePlaying(autoplay = true) }, container = Color.Transparent, shape = Tokens.PillShape, scale = 1f,
+                    onClick = {
+                        vm.ensurePlaying(autoplay = true)
+                        // Nothing to play (no last channel, an empty playlist): say so instead
+                        // of leaving the big play button looking dead.
+                        graph.appScope.launch {
+                            delay(1_500)
+                            if (graph.player.engine.state.value.channelKey == null) vm.showToast(t("No channels here yet"))
+                        }
+                    }, container = Color.Transparent, shape = Tokens.PillShape, scale = 1f,
                     modifier = Modifier.testTag("phone_play_last"),
                 ) { Icon(Icons.Rounded.PlayCircle, contentDescription = t("Play"), tint = Tokens.Text, modifier = Modifier.size(64.dp)) }
                 playback.issue != null -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -209,23 +219,33 @@ fun PhoneHome() {
         if (searching) ChannelSearchBar(query, { query = it }, ::closeSearch) else ViewChips(view, leading = switcher, actions = actions) { searching = true }
         if (searching) {
             val q = query.trim()
-            val found by androidx.compose.runtime.produceState(emptyList<app.tiviate.data.db.ChannelEntity>(), q, playlist?.id) {
+            var searchFailed by remember(q) { mutableStateOf(false) }
+            val found by androidx.compose.runtime.produceState<List<app.tiviate.data.db.ChannelEntity>?>(null, q, playlist?.id) {
+                value = null
                 kotlinx.coroutines.delay(200) // not a query per key
                 // Report 402: a radio channel in another playlist wasn't found here; the active playlist first, then the others,
                 // as the Search screen does.
-                value = playlist?.id?.takeIf { q.isNotEmpty() }?.let { pid ->
-                    (listOf(pid) + playlists.filter { it.enabled && it.id != pid }.map { it.id }).flatMap { graph.channels.searchChannels(it, q, settings.searchFavoritesFirst) }
-                }.orEmpty()
+                value = try {
+                    playlist?.id?.takeIf { q.isNotEmpty() }?.let { pid ->
+                        (listOf(pid) + playlists.filter { it.enabled && it.id != pid }.map { it.id }).flatMap { graph.channels.searchChannels(it, q, settings.searchFavoritesFirst) }
+                    }.orEmpty()
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { searchFailed = true; emptyList() }
             }
-            LaunchedEffect(found) { vm.loadNowNext(found.mapNotNull { it.epgRef }) }
+            LaunchedEffect(found) { vm.loadNowNext(found.orEmpty().mapNotNull { it.epgRef }) }
             Box(Modifier.weight(1f).fillMaxWidth().background(Tokens.Background)) {
-                if (q.isNotEmpty() && found.isEmpty()) Text(
-                    tf("Nothing found for “%s”", q), modifier = Modifier.align(Alignment.TopCenter).padding(24.dp).testTag("phone_channel_search_none"),
-                    style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize),
+                if (q.isNotEmpty() && found.isNullOrEmpty()) Text(
+                    when {
+                        found == null -> t("Searching…")
+                        searchFailed -> t("Search failed. Try again.")
+                        else -> tf("Nothing found for “%s”", q)
+                    },
+                    modifier = Modifier.align(Alignment.TopCenter).padding(24.dp).testTag("phone_channel_search_none"),
+                    style = TextStyle(color = if (searchFailed && found != null) Tokens.Danger else Tokens.TextSecondary, fontSize = Tokens.BodySize),
                 )
                 LazyColumn(Modifier.fillMaxSize().testTag("phone_channel_search_results"), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-                    items(found.size, key = { found[it].id }) { i ->
-                        val ch = found[i]
+                    items(found.orEmpty().size, key = { found.orEmpty()[it].id }) { i ->
+                        val ch = found.orEmpty()[i]
                         ChannelRow(
                             channel = ch, isPlaying = ch.stableKey == current?.stableKey, isFavorite = ch.stableKey in favorites,
                             info = ch.epgRef?.let { vm.nowNext[it] }, now = now, showNumber = settings.showChannelNumbers,
@@ -278,8 +298,13 @@ fun PhoneHome() {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(Tokens.Background)) {
             // Tablets held upright have room for what's on next beside each channel.
             val wide = maxWidth >= 600.dp
+            val loadError = channels.loadState.refresh as? androidx.paging.LoadState.Error
             if (channels.itemCount == 0) {
-                Text(t("No channels here yet"), modifier = Modifier.align(Alignment.Center), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+                Text(
+                    if (loadError != null) tf("Failed: %s", loadError.error.message ?: loadError.error.javaClass.simpleName) else t("No channels here yet"),
+                    modifier = Modifier.align(Alignment.Center),
+                    style = TextStyle(color = if (loadError != null) Tokens.Danger else Tokens.TextSecondary, fontSize = Tokens.BodySize),
+                )
             }
             LazyColumn(
                 state = listState,
@@ -288,7 +313,9 @@ fun PhoneHome() {
             ) {
                 items(count = channels.itemCount, key = channels.itemKey { it.id }, contentType = { "channel" }) { index ->
                     val ch = channels[index]
-                    val info = ch?.epgRef?.let { vm.nowNext[it] }
+                    // A paging placeholder row swallowed taps and did nothing.
+                    if (ch == null) { Box(Modifier.fillMaxWidth().height(64.dp)); return@items }
+                    val info = ch.epgRef?.let { vm.nowNext[it] }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         ChannelRow(
                             channel = ch,

@@ -101,6 +101,8 @@ private fun GuideScreenBody() {
     val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
     val vm: GuideViewModel = viewModel(factory = GuideViewModel.factory(graph))
     val scope = rememberCoroutineScope()
+    // Declared up here: okOn/fullscreenChannel below report a failed external-player open in it.
+    var toast by remember { mutableStateOf<String?>(null) }
 
     val ready by vm.ready.collectAsStateWithLifecycle()
     val category by vm.category.collectAsStateWithLifecycle()
@@ -373,7 +375,10 @@ private fun GuideScreenBody() {
         // Other programmes play the channel live; a programme's description is in the long-OK menu.
         when {
             channel.stableKey == current?.stableKey -> nav.back() // already playing: go fullscreen, no reconnect
-            settings.alwaysExternalPlayer -> app.tiviate.player.ExternalPlayer.open(activity ?: return false, channel.streamUrl, channel.name, useRemembered = true)
+            settings.alwaysExternalPlayer -> {
+                val opened = activity?.let { app.tiviate.player.ExternalPlayer.open(it, channel.streamUrl, channel.name, useRemembered = true) } ?: false
+                if (!opened) toast = t("No other video player is installed")
+            }
             // This channel keeps the preview; a second OK there (now playing) goes fullscreen.
             else -> vm.tune(channel)
         }
@@ -384,7 +389,10 @@ private fun GuideScreenBody() {
     fun fullscreenChannel(channel: app.tiviate.data.db.ChannelEntity) {
         when {
             channel.stableKey == current?.stableKey -> nav.back() // already playing: no reconnect
-            settings.alwaysExternalPlayer -> app.tiviate.player.ExternalPlayer.open(activity ?: return, channel.streamUrl, channel.name, useRemembered = true)
+            settings.alwaysExternalPlayer -> {
+                val opened = activity?.let { app.tiviate.player.ExternalPlayer.open(it, channel.streamUrl, channel.name, useRemembered = true) } ?: false
+                if (!opened) toast = t("No other video player is installed")
+            }
             else -> { vm.tune(channel); nav.back() }
         }
     }
@@ -601,7 +609,6 @@ private fun GuideScreenBody() {
 
     // Back closes what is open; on the bare guide it leaves the app (after a second press unless turned off).
     var lastBackAt by remember { mutableStateOf(0L) }
-    var toast by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toast) { if (toast != null) { kotlinx.coroutines.delay(2_000); toast = null } }
     fun leave() {
         when {
@@ -1077,20 +1084,26 @@ internal fun UpcomingChoices(
         add(app.tiviate.ui.player.Choice(if (reminded) t("Cancel reminder") else t("Remind me"), false) {
             onClose()
             graph.appScope.launch {
-                val set = app.tiviate.data.Reminders.toggle(context, graph.settings, ch, p.title, p.startMs)
-                onMessage(if (set) tf("Reminder set for %s", dayLabel(p.startMs, now) + " " + android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(p.startMs))) else t("Reminder cancelled"))
+                runCatching { app.tiviate.data.Reminders.toggle(context, graph.settings, ch, p.title, p.startMs) }
+                    .onSuccess { set ->
+                        onMessage(if (set) tf("Reminder set for %s", dayLabel(p.startMs, now) + " " + android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(p.startMs))) else t("Reminder cancelled"))
+                    }
+                    .onFailure { onMessage(t("Couldn't change the reminder")) }
             }
         })
         if (settings.recordingAllowed && !kids) add(app.tiviate.ui.player.Choice(if (booked != null) t("Cancel recording") else t("Record"), false) {
             onClose()
             graph.appScope.launch {
-                if (booked != null) {
-                    app.tiviate.data.record.Recordings.stop(context, booked.id)
-                    onMessage(t("Recording cancelled"))
-                } else {
-                    app.tiviate.data.record.Recordings.schedule(context, ch, p.title, p.startMs, p.stopMs + app.tiviate.data.record.Recordings.lateMs(settings))
-                    onMessage(t("Recording scheduled"))
-                }
+                runCatching {
+                    if (booked != null) {
+                        app.tiviate.data.record.Recordings.stop(context, booked.id)
+                        t("Recording cancelled")
+                    } else {
+                        app.tiviate.data.record.Recordings.schedule(context, ch, p.title, p.startMs, p.stopMs + app.tiviate.data.record.Recordings.lateMs(settings))
+                        t("Recording scheduled")
+                    }
+                }.onSuccess { onMessage(it) }
+                    .onFailure { onMessage(t("Recording failed")) }
             }
         })
         add(app.tiviate.ui.player.Choice(t("Watch now"), false, onClick = onWatch))

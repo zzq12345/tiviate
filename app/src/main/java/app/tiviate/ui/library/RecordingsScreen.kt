@@ -63,20 +63,27 @@ fun RecordingsScreen() {
     LaunchedEffect(pendingRefocus) {
         if (pendingRefocus != null) { kotlinx.coroutines.delay(3_000); pendingRefocus = null }
     }
+    var notice by remember { mutableStateOf<String?>(null) }
     fun act(block: suspend () -> Unit) {
         if (Tokens.IsTv) pendingRefocus = signature
-        graph.appScope.launch { block() }
+        graph.appScope.launch {
+            try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { notice = tf("Failed: %s", e.message ?: e.javaClass.simpleName) }
+        }
     }
     // GitHub #191: a delete can take a while on a USB drive; the row says so instead of looking stuck.
     var deleting by remember { mutableStateOf(emptySet<Long>()) }
     // GitHub #105: a copy to Download (a big file takes a while), and where it went or why not.
     var saving by remember { mutableStateOf(emptySet<Long>()) }
-    var notice by remember { mutableStateOf<String?>(null) }
+    var stopping by remember { mutableStateOf(emptySet<Long>()) }
     // Android 9 and older: Download needs the storage permission, asked as Back up now asks it; OK again saves.
-    val writePermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+    val writePermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+        notice = if (granted) t("Storage permission allowed. Press Save to Downloads again.")
+        else t("Storage permission denied. Saving to Downloads needs it.")
+    }
 
     fun play(r: RecordingEntity) {
-        val path = r.path ?: return
+        val path = r.path ?: run { notice = t("Couldn't play this recording."); return }
         nav.push(Screen.VodPlayer(VodPlay(r.playlistId, "recording:${r.id}", "${r.title} · ${r.channelName}", null, File(path).toURI().toString())))
     }
 
@@ -103,8 +110,16 @@ fun RecordingsScreen() {
                         val firstModifier = if (i == 0) Modifier.focusRequester(first) else Modifier
                         when (r.status) {
                             RecordingStatus.DONE -> ActionButton(t("Play"), { play(r) }, firstModifier, primary = true, tag = "recording_play_$i")
-                            RecordingStatus.RECORDING -> ActionButton(if (r.url != null) t("Stop download") else t("Stop recording"), { act { Recordings.stop(context, r.id) } }, firstModifier, tag = "recording_stop_$i")
-                            RecordingStatus.SCHEDULED -> ActionButton(t("Cancel"), { act { Recordings.stop(context, r.id) } }, firstModifier, tag = "recording_cancel_$i")
+                            RecordingStatus.RECORDING -> ActionButton(
+                                if (r.id in stopping) t("Stopping…") else if (r.url != null) t("Stop download") else t("Stop recording"),
+                                { if (r.id !in stopping) { stopping = stopping + r.id; act { try { Recordings.stop(context, r.id) } finally { stopping = stopping - r.id } } } },
+                                firstModifier, tag = "recording_stop_$i",
+                            )
+                            RecordingStatus.SCHEDULED -> ActionButton(
+                                if (r.id in stopping) t("Stopping…") else t("Cancel"),
+                                { if (r.id !in stopping) { stopping = stopping + r.id; act { try { Recordings.stop(context, r.id) } finally { stopping = stopping - r.id } } } },
+                                firstModifier, tag = "recording_cancel_$i",
+                            )
                         }
                         if (Recordings.savable(r)) {
                             val busy = r.id in saving
@@ -116,8 +131,9 @@ fun RecordingsScreen() {
                                 } else if (!busy) {
                                     saving = saving + r.id
                                     graph.appScope.launch {
-                                        notice = try { tf("Saved in %s", Recordings.saveToDownloads(context, r)) } catch (e: Exception) { tf("Couldn't save: %s", e.message ?: e.javaClass.simpleName) }
-                                        saving = saving - r.id
+                                        try {
+                                            notice = try { tf("Saved in %s", Recordings.saveToDownloads(context, r)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { tf("Couldn't save: %s", e.message ?: e.javaClass.simpleName) }
+                                        } finally { saving = saving - r.id }
                                     }
                                 }
                             }, tag = "recording_save_$i")

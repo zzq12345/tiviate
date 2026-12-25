@@ -112,6 +112,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     LaunchedEffect(text) { if (!sports && !radar) { if (text != lastSearch) lastOpened = null; lastSearch = text } }
     var result by remember { mutableStateOf(SearchResult(emptyList(), emptyList())) }
     var searching by remember { mutableStateOf(false) }
+    var searchFailed by remember { mutableStateOf(false) }
     var userAgent by remember { mutableStateOf<String?>(null) }
     // Every enabled playlist is searched, the one in use first (Reddit, n8th8n): what others' results need to show and play.
     var activePid by remember { mutableStateOf<Long?>(null) }
@@ -194,10 +195,19 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     LifecycleStartEffect(day, showBoard, reload, sportsShown) {
         val job = scope.launch {
             while (true) {
-                val pid = graph.settings.settings.first().activePlaylistId
-                if (radar) radarNow = pid?.let { graph.channels.radar(it) } ?: app.tiviate.data.RadarNow(emptyList(), emptyList())
-                else if (sports || sportsShown) games = pid?.let { graph.channels.sports(it) } ?: SportsNow(emptyList(), emptyList())
-                if (showBoard) board = graph.scores.board(pid, day)
+                try {
+                    val pid = graph.settings.settings.first().activePlaylistId
+                    if (radar) radarNow = pid?.let { graph.channels.radar(it) } ?: app.tiviate.data.RadarNow(emptyList(), emptyList())
+                    else if (sports || sportsShown) games = pid?.let { graph.channels.sports(it) } ?: SportsNow(emptyList(), emptyList())
+                    if (showBoard) board = graph.scores.board(pid, day)
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) {
+                    // One failed refresh must not end the loop: the board stayed a skeleton
+                    // (or stale) for the rest of the visit, with nothing saying why.
+                    android.util.Log.w("Tiviate", "Sports/Radar refresh failed", e)
+                    if (radar && radarNow == null) radarNow = app.tiviate.data.RadarNow(emptyList(), emptyList())
+                    if (sports && games == null) games = SportsNow(emptyList(), emptyList())
+                }
                 delay(30_000)
             }
         }
@@ -229,6 +239,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     val kids by graph.profiles.kidsOn.collectAsStateWithLifecycle(false)
     LaunchedEffect(text, searchSettings.searchFavoritesFirst, searchSettings.searchLibrary, searchSettings.searchDetails, kids) {
         searching = text.isNotBlank()
+        searchFailed = false
         delay(300) // debounce typing
         // A search that fails doesn't leave the spinner turning (one replaced by the next letters leaves it to that one).
         try {
@@ -269,6 +280,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             android.util.Log.w("Tiviate", "Search failed", e)
+            searchFailed = true
         }
         searching = false
     }
@@ -334,8 +346,11 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     // Later programmes and games: a press sets (or cancels) a reminder instead of switching now.
     fun remindOf(channel: ChannelEntity, title: String, startMs: Long) {
         graph.appScope.launch {
-            val set = app.tiviate.data.Reminders.toggle(context, graph.settings, channel, title, startMs)
-            toast = if (set) tf("Reminder set for %s", app.tiviate.ui.guide.dayLabel(startMs, System.currentTimeMillis()) + " " + android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(startMs))) else t("Reminder cancelled")
+            try {
+                val set = app.tiviate.data.Reminders.toggle(context, graph.settings, channel, title, startMs)
+                toast = if (set) tf("Reminder set for %s", app.tiviate.ui.guide.dayLabel(startMs, System.currentTimeMillis()) + " " + android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(startMs))) else t("Reminder cancelled")
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { toast = tf("Failed: %s", e.message ?: e.javaClass.simpleName) }
         }
     }
 
@@ -349,7 +364,8 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
         opener[0] = focusedCard[0]
         val game = g.game
         if (game.state == GameState.POST) {
-            if (hidden(g)) revealed = revealed + game.id
+            // A finished game whose score is shown: OK used to do nothing at all.
+            if (hidden(g)) revealed = revealed + game.id else menu = g
             return
         }
         val best = g.channels.firstOrNull()
@@ -373,10 +389,13 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     fun playArchive(hit: app.tiviate.data.ProgrammeHit) {
         val p = hit.programme
         graph.appScope.launch {
-            val playlist = graph.playlists.get(hit.channel.playlistId)
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                if (graph.player.playCatchup(hit.channel, playlist, p.title, p.startMs, p.stopMs)) nav.back() else play(hit.channel)
-            }
+            try {
+                val playlist = graph.playlists.get(hit.channel.playlistId)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    if (graph.player.playCatchup(hit.channel, playlist, p.title, p.startMs, p.stopMs)) nav.back() else play(hit.channel)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { toast = tf("Failed: %s", e.message ?: e.javaClass.simpleName) }
         }
     }
 
@@ -538,7 +557,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
                     if (canSpeak) {
                         val voice = t("Voice search")
                         FocusSurface(
-                            onClick = { runCatching { listen.launch(speech) } },
+                            onClick = { runCatching { listen.launch(speech) }.onFailure { toast = t("Voice search isn't available on this device.") } },
                             modifier = Modifier.padding(end = 7.dp).size(44.dp).testTag("search_voice").semantics { contentDescription = voice },
                             shape = androidx.compose.foundation.shape.CircleShape, container = Tokens.Raised, scale = 1.08f,
                         ) {
@@ -586,11 +605,15 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
                             channel, w.channel, w.title, app.tiviate.ui.guide.dayLabel(w.startMs, nowMs) + " · " + formatTime(w.startMs), "watched_programme_$i",
                         ) {
                             graph.appScope.launch {
-                                val c = graph.channels.byKey(w.playlistId, w.key) ?: return@launch
-                                val playlist = graph.playlists.get(w.playlistId)
-                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                    if (w.stopMs < System.currentTimeMillis() && graph.player.playCatchup(c, playlist, w.title, w.startMs, w.stopMs)) nav.back() else play(c)
-                                }
+                                try {
+                                    val c = graph.channels.byKey(w.playlistId, w.key)
+                                    if (c == null) { toast = t("This channel is no longer in the playlist."); return@launch }
+                                    val playlist = graph.playlists.get(w.playlistId)
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                        if (w.stopMs < System.currentTimeMillis() && graph.player.playCatchup(c, playlist, w.title, w.startMs, w.stopMs)) nav.back() else play(c)
+                                    }
+                                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                catch (e: Exception) { toast = tf("Failed: %s", e.message ?: e.javaClass.simpleName) }
                             }
                         }
                     }
@@ -675,7 +698,15 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
         }
 
         if (text.isNotBlank() && result.channels.isEmpty() && result.programmes.isEmpty() && result.later.isEmpty() && result.archive.isEmpty() && titles.isEmpty()) {
-            Text(if (searching) t("Searching…") else tf("Nothing found for “%s”", text), modifier = Modifier.testTag("search_status"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+            Text(
+                when {
+                    searching -> t("Searching…")
+                    searchFailed -> t("Search failed. Try again.")
+                    else -> tf("Nothing found for “%s”", text)
+                },
+                modifier = Modifier.testTag("search_status"),
+                style = TextStyle(color = if (searchFailed && !searching) Tokens.Danger else Tokens.TextSecondary, fontSize = Tokens.BodySize),
+            )
             // Nothing by name: the assistant can still understand it ("the football tonight", "something like Friends").
             if (!searching && !kids) app.tiviate.ui.components.ActionButton(
                 tf("Ask Tiviate about “%s”", text.trim()),
@@ -827,8 +858,11 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
                 Choice(if (side.id in g.followed) tf("Unfollow %s", side.name) else tf("Follow %s", side.name), false) {
                     closeMenu()
                     graph.appScope.launch {
-                        toast = if (graph.scores.toggleFollow(g.game, side)) tf("Following %s", side.name) else tf("No longer following %s", side.name)
-                        reload++
+                        try {
+                            toast = if (graph.scores.toggleFollow(g.game, side)) tf("Following %s", side.name) else tf("No longer following %s", side.name)
+                            reload++
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) { toast = tf("Failed: %s", e.message ?: e.javaClass.simpleName) }
                     }
                 }
             } + Choice(t("Game details"), false) { menu = null; detailsFor = g } +

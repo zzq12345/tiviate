@@ -82,8 +82,10 @@ class GuideViewModel(private val graph: AppGraph) : ViewModel() {
         _ready.value = false
         viewModelScope.launch {
             val settings = graph.settings.settings.first()
-            val pid = settings.activePlaylistId ?: return@launch
-            val p = graph.playlists.get(pid) ?: return@launch
+            // Ready either way: with no playlist the guide is empty, not loading for ever
+            // (initialisation and the empty-group focus both wait on this).
+            val pid = settings.activePlaylistId ?: run { _ready.value = true; return@launch }
+            val p = graph.playlists.get(pid) ?: run { _ready.value = true; return@launch }
             _category.value = if (settings.favoritesOnly) Category.Favorites else repo.restoreGroup(pid, settings.lastGroup)
             savedGroup = settings.lastGroup
             _playlist.value = p
@@ -152,7 +154,18 @@ class GuideViewModel(private val graph: AppGraph) : ViewModel() {
         need.forEach { loadedFrom[it] = from; loadedTo[it] = to }
         val seq = ++loadSeq
         viewModelScope.launch {
-            val loaded = repo.programmes(need, from, to)
+            val loaded = try {
+                repo.programmes(need, from, to)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The markers above were set before the query: clear them (where still
+                // ours) so the next ask retries instead of showing no guide for ever.
+                for (ref in need) {
+                    if (loadedFrom[ref] == from && loadedTo[ref] == to) { loadedFrom.remove(ref); loadedTo.remove(ref) }
+                }
+                return@launch
+            }
             for (ref in need) {
                 // Evicted, or a newer load (window or guide swap) already landed: keep that.
                 if (loadedFrom[ref] != from || loadedTo[ref] != to) continue
@@ -186,8 +199,11 @@ class GuideViewModel(private val graph: AppGraph) : ViewModel() {
         val pid = _playlist.value?.id ?: return
         if (!prefetched.add(pid)) return
         viewModelScope.launch {
-            val channels = repo.list(pid, Category.All).take(600)
-            app.tiviate.ui.components.prefetchLogos(context, channels, sizePx)
+            // Background only: a failure must not crash the guide, and a later visit retries.
+            runCatching {
+                val channels = repo.list(pid, Category.All).take(600)
+                app.tiviate.ui.components.prefetchLogos(context, channels, sizePx)
+            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; prefetched.remove(pid) }
         }
     }
 
@@ -206,10 +222,16 @@ class GuideViewModel(private val graph: AppGraph) : ViewModel() {
         _category.value = Category.All
         savedGroup = Category.remember(Category.All)
         viewModelScope.launch {
-            graph.player.stop()
-            graph.settings.update { it.copy(activePlaylistId = id, lastChannelKey = null, lastGroup = null) }
-            open()
-            if (graph.settings.settings.first().let { it.openPlaylistOn == app.tiviate.data.OpenOn.FAVORITES || it.favoritesOnly }) selectCategory(Category.Favorites)
+            try {
+                graph.player.stop()
+                graph.settings.update { it.copy(activePlaylistId = id, lastChannelKey = null, lastGroup = null) }
+                open()
+                if (graph.settings.settings.first().let { it.openPlaylistOn == app.tiviate.data.OpenOn.FAVORITES || it.favoritesOnly }) selectCategory(Category.Favorites)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                open() // back to a ready guide on whichever playlist is active, not a crash
+            }
         }
     }
 

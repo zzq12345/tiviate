@@ -15,8 +15,12 @@ fun FocusRequester.tryFocus(): Boolean = runCatching { requestFocus(FocusDirecti
 /** Requests focus once the target is attached (it may take a frame after composition). */
 suspend fun focusSoon(requester: FocusRequester) {
     // A panel that slides in can take a few frames longer on slow TV boxes: keep trying for about a second (PR #22).
+    // requestFocus() does not throw for a target that is not laid out yet (it only logs), so
+    // checking isSuccess stopped at the first try and the remote was left with nothing focused:
+    // OK and the arrows did nothing until something else took the focus. [tryFocus] reads the
+    // Boolean requestFocus() actually returns.
     repeat(60) {
-        if (runCatching { requester.requestFocus() }.isSuccess) return
+        if (requester.tryFocus()) return
         delay(16)
     }
 }

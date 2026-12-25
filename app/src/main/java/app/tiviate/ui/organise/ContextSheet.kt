@@ -139,6 +139,28 @@ fun ChannelSheet(
     LaunchedEffect(dialog) { if (dialog == null) focusSoon(first) }
     val ch = target.channel
     val cat = target.category
+    // Every row's work goes through here: the sheet stayed open while it ran, so a second OK
+    // repeated it (Record twice, favourite toggled back), and a throw crashed the app instead
+    // of saying so. [actRepeat] is for Sort, where pressing again is the point.
+    var busy by remember { mutableStateOf(false) }
+    fun act(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try { block() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { onMessage(tf("Failed: %s", e.message ?: e.javaClass.simpleName)); onClose() }
+            finally { busy = false }
+        }
+    }
+    fun actRepeat(block: suspend () -> Unit) {
+        scope.launch {
+            try { block() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { onMessage(tf("Failed: %s", e.message ?: e.javaClass.simpleName)) }
+        }
+    }
+    var nameError by remember { mutableStateOf<String?>(null) }
     // Back: from a dialog to the menu, from the menu to the screen.
     androidx.activity.compose.BackHandler { if (dialog != null) dialog = null else onClose() }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -149,7 +171,7 @@ fun ChannelSheet(
     // Parental control: locking needs a PIN to exist; unlocking needs the PIN (unless it was just entered).
     fun lockRow(tag: String, key: String, locked: Boolean, lockLabel: String, unlockLabel: String, lockedMessage: String, set: (AppSettings, Boolean) -> AppSettings): SheetItem.Row =
         SheetItem.Row(tag, if (locked) unlockLabel else lockLabel) {
-            val change = { scope.launch { graph.settings.update { set(it, !locked) }; onMessage(if (locked) t("Unlocked") else lockedMessage); onClose() } }
+            val change = { act { graph.settings.update { set(it, !locked) }; onMessage(if (locked) t("Unlocked") else lockedMessage); onClose() } }
             when {
                 settings.pinHash == null -> { onMessage(t("Set a PIN first: Settings → Parental control")); onClose() }
                 locked && !graph.player.unlocked.value -> dialog = SheetDialog.Pin { change() }
@@ -166,14 +188,15 @@ fun ChannelSheet(
         }
         SheetDialog.RenameChannel -> if (ch != null) {
             TextInputDialog(t("Rename channel"), t("Channel name"), ch.name, onSave = { name ->
-                scope.launch { graph.channels.renameChannel(ch, name); onMessage(t("Channel renamed")); onClose() }
-            }, onCancel = { dialog = null }, tag = "rename_channel_dialog")
+                if (name.isBlank()) nameError = t("Enter a channel name.")
+                else act { graph.channels.renameChannel(ch, name); onMessage(t("Channel renamed")); onClose() }
+            }, onCancel = { dialog = null; nameError = null }, tag = "rename_channel_dialog", error = nameError)
             return
         }
         SheetDialog.ChannelNumber -> if (ch != null) {
             TextInputDialog(t("Change number"), t("Number"), ch.number.toString(), onSave = { text ->
                 val n = text.trim().toIntOrNull()?.takeIf { it in 1..99_999 }
-                scope.launch {
+                act {
                     if (n == null) onMessage(t("Type a number from 1 to 99999"))
                     else graph.channels.setNumber(ch, n).let { other ->
                         onMessage(if (other == null) tf("%s is now number %d", ch.name, n) else tf("%s is now number %d; %s has its old number", ch.name, n, other))
@@ -186,7 +209,7 @@ fun ChannelSheet(
         SheetDialog.SeriesRecord -> if (ch != null && target.programmeTitle != null) {
             fun add(skip: Boolean) {
                 val rule = app.tiviate.data.record.SeriesRecordings.Rule(ch.playlistId, ch.stableKey, target.programmeTitle, skip)
-                scope.launch {
+                act {
                     graph.settings.update { it.copy(seriesRecordings = it.seriesRecordings + rule.stored) }
                     app.tiviate.data.record.SeriesRecordings.bookDue(context)
                     onMessage(tf("Recording every \"%s\" on %s", target.programmeTitle, ch.name))
@@ -211,7 +234,7 @@ fun ChannelSheet(
                 tf("Guide time for %s", ch.name),
                 app.tiviate.data.GuideOffsets.STEPS.map { m ->
                     app.tiviate.ui.player.Choice(guideTimeLabel(m), m == now) {
-                        scope.launch {
+                        act {
                             graph.channels.shiftGuide(ref, now, m)
                             graph.settings.update { it.copy(guideOffsets = app.tiviate.data.GuideOffsets.with(it.guideOffsets, ref, m)) }
                             onMessage(t("Guide time changed"))
@@ -234,12 +257,13 @@ fun ChannelSheet(
         SheetDialog.RenameGroup -> {
             val current = when (cat) { is Category.Group -> cat.name; is Category.Custom -> cat.name; else -> "" }
             TextInputDialog(t("Rename group"), t("Group name"), current, onSave = { name ->
-                scope.launch {
+                act {
                     when (cat) {
                         is Category.Group -> graph.channels.renameGroup(target.playlistId, cat.name, name)
                         is Category.Custom -> graph.channels.renameCustomGroup(cat.id, name)
                         else -> Unit
                     }
+                    onMessage(t("Group renamed"))
                     onClose()
                 }
             }, onCancel = { dialog = null }, tag = "rename_group_dialog")
@@ -247,14 +271,15 @@ fun ChannelSheet(
         }
         SheetDialog.CreateGroup -> {
             TextInputDialog(t("New group"), t("Group name"), "", onSave = { name ->
-                scope.launch {
-                    graph.channels.createCustomGroup(target.playlistId, name)?.let { id ->
-                        ch?.let { graph.channels.addToCustomGroup(id, listOf(it.stableKey)) }
-                    }
+                if (name.isBlank()) { nameError = t("Enter a group name."); return@TextInputDialog }
+                act {
+                    val id = graph.channels.createCustomGroup(target.playlistId, name)
+                    if (id == null) { nameError = t("Enter a group name."); return@act }
+                    ch?.let { graph.channels.addToCustomGroup(id, listOf(it.stableKey)) }
                     onMessage(t("Group created"))
                     onClose()
                 }
-            }, onCancel = { dialog = null }, tag = "new_group_dialog")
+            }, onCancel = { dialog = null; nameError = null }, tag = "new_group_dialog", error = nameError)
             return
         }
         null -> Unit
@@ -294,10 +319,10 @@ fun ChannelSheet(
                 )
             ) {
                 add(SheetItem.Row("sheet_start_over", t("From the start")) {
-                    scope.launch {
+                    act {
                         val played = graph.player.playCatchup(ch, graph.playlists.get(ch.playlistId), target.programmeTitle, start, stop)
                         onClose()
-                        if (played) onStartedOver()
+                        if (played) onStartedOver() else onMessage(t("Catch-up isn't available for this programme."))
                     }
                 })
             }
@@ -305,7 +330,7 @@ fun ChannelSheet(
             if (settings.recordingAllowed && ch != null && start != null && stop != null && stop > System.currentTimeMillis()) {
                 val booked = activeRecordings.firstOrNull { it.playlistId == ch.playlistId && it.stableKey == ch.stableKey && it.stopMs >= stop && it.startMs <= maxOf(start, it.startMs) && it.title == target.programmeTitle }
                 add(SheetItem.Row("sheet_record", if (booked != null) t("Cancel recording") else t("Record")) {
-                    scope.launch {
+                    act {
                         if (booked != null) {
                             app.tiviate.data.record.Recordings.stop(context, booked.id)
                             onMessage(t("Recording cancelled"))
@@ -324,7 +349,7 @@ fun ChannelSheet(
                     .filter { it.playlistId == ch.playlistId && it.stableKey == ch.stableKey && it.title.equals(target.programmeTitle, ignoreCase = true) }
                 if (series.isEmpty()) add(SheetItem.Row("sheet_record_series", t("Record series")) { dialog = SheetDialog.SeriesRecord })
                 else add(SheetItem.Row("sheet_record_series", t("Stop recording the series")) {
-                    scope.launch {
+                    act {
                         graph.settings.update { s -> s.copy(seriesRecordings = s.seriesRecordings - series.map { it.stored }.toSet()) }
                         onMessage(t("Series recording stopped. Recordings already booked stay in Recordings."))
                         onClose()
@@ -334,7 +359,7 @@ fun ChannelSheet(
             if (ch != null && start != null && start > System.currentTimeMillis()) {
                 val reminded = app.tiviate.data.Reminders.key(ch.playlistId, ch.stableKey, start) in app.tiviate.data.Reminders.keys(settings)
                 add(SheetItem.Row("sheet_remind", if (reminded) t("Cancel reminder") else t("Remind me")) {
-                    scope.launch {
+                    act {
                         val set = app.tiviate.data.Reminders.toggle(context, graph.settings, ch, target.programmeTitle, start)
                         onMessage(if (set) tf("Reminder set for %s", android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(start))) else t("Reminder cancelled"))
                         onClose()
@@ -347,10 +372,10 @@ fun ChannelSheet(
             if (onProgrammes != null) add(SheetItem.Row("sheet_programmes", t("Programmes")) { onClose(); onProgrammes() })
             val fav = ch.stableKey in favorites
             add(SheetItem.Row("sheet_favorite", if (fav) t("Remove from Favorites") else t("Add to Favorites")) {
-                scope.launch { val added = graph.channels.toggleFavorite(target.playlistId, ch.stableKey); onMessage(if (added) t("Added to Favorites") else t("Removed from Favorites")); onClose() }
+                act { val added = graph.channels.toggleFavorite(target.playlistId, ch.stableKey); onMessage(if (added) t("Added to Favorites") else t("Removed from Favorites")); onClose() }
             })
             add(SheetItem.Row("sheet_hide", t("Hide channel")) {
-                scope.launch { graph.channels.setHidden(target.playlistId, listOf(ch.stableKey), true); onMessage(t("Hidden — show it again in Manage visibility")); onClose() }
+                act { graph.channels.setHidden(target.playlistId, listOf(ch.stableKey), true); onMessage(t("Hidden — show it again in Manage visibility")); onClose() }
             })
             val channelKey = app.tiviate.data.Parental.channelKey(ch)
             add(lockRow("sheet_lock", channelKey, channelKey in settings.lockedChannels, t("Lock channel"), t("Unlock channel"), t("Channel locked")) { s, lock ->
@@ -358,7 +383,7 @@ fun ChannelSheet(
             })
             add(SheetItem.Row("sheet_rename", t("Rename channel")) { dialog = SheetDialog.RenameChannel })
             add(SheetItem.Row("sheet_number", t("Change number"), value = ch.number.toString()) { dialog = SheetDialog.ChannelNumber })
-            if (ch.renamed) add(SheetItem.Row("sheet_restore_name", t("Restore channel name")) { scope.launch { graph.channels.restoreChannelName(ch); onClose() } })
+            if (ch.renamed) add(SheetItem.Row("sheet_restore_name", t("Restore channel name")) { act { graph.channels.restoreChannelName(ch); onMessage(t("Channel name restored")); onClose() } })
             add(SheetItem.Row("sheet_assign_guide", t("Assign guide")) { dialog = SheetDialog.AssignGuide })
             ch.epgRef?.let { ref ->
                 val shift = app.tiviate.data.GuideOffsets.decode(settings.guideOffsets)[ref]
@@ -367,12 +392,12 @@ fun ChannelSheet(
             add(SheetItem.Row("sheet_add_to_group", t("Add to group")) { dialog = SheetDialog.AddToGroup })
             if (cat is Category.Custom) {
                 add(SheetItem.Row("sheet_remove_from_group", tf("Remove from %s", cat.name)) {
-                    scope.launch { graph.channels.removeFromCustomGroup(cat.id, listOf(ch.stableKey)); onClose() }
+                    act { graph.channels.removeFromCustomGroup(cat.id, listOf(ch.stableKey)); onMessage(tf("Removed from %s", cat.name)); onClose() }
                 })
             }
             if (cat == Category.Recent || cat == Category.AllRecent) {
                 add(SheetItem.Row("sheet_remove_recent", t("Remove from Recent")) {
-                    scope.launch { graph.db.history().remove(target.playlistId, ch.stableKey); onMessage(t("Removed from Recent")); onClose() }
+                    act { graph.db.history().remove(target.playlistId, ch.stableKey); onMessage(t("Removed from Recent")); onClose() }
                 })
             }
         }
@@ -389,13 +414,13 @@ fun ChannelSheet(
         }
         if (cat == Category.All || cat is Category.Group) {
             add(SheetItem.Row("sheet_sort", t("Sort channels"), value = settings.channelSort.label) {
-                scope.launch { graph.settings.update { it.copy(channelSort = ChannelSort.entries[(it.channelSort.ordinal + 1) % ChannelSort.entries.size]) } }
+                actRepeat { graph.settings.update { it.copy(channelSort = ChannelSort.entries[(it.channelSort.ordinal + 1) % ChannelSort.entries.size]) } }
             })
         }
         if (cat is Category.Group || cat is Category.Custom) add(SheetItem.Row("sheet_rename_group", t("Rename group")) { dialog = SheetDialog.RenameGroup })
         // Reddit: "any way to clear the recent channels?" Also in Settings → Recent channels, but this is where people look.
         if (cat == Category.Recent) add(SheetItem.Row("sheet_clear_recent", t("Clear history")) {
-            scope.launch { graph.playlists.clearHistory(target.playlistId); onMessage(t("History cleared")); onClose() }
+            act { graph.playlists.clearHistory(target.playlistId); onMessage(t("History cleared")); onClose() }
         })
         if (cat is Category.Group) {
             val groupKey = app.tiviate.data.Parental.groupKey(target.playlistId, cat.name)
@@ -403,11 +428,11 @@ fun ChannelSheet(
                 s.copy(lockedGroups = if (lock) s.lockedGroups + groupKey else s.lockedGroups - groupKey)
             })
             add(SheetItem.Row("sheet_hide_group", t("Hide group")) {
-                scope.launch { graph.channels.setGroupHidden(target.playlistId, cat.name, true); onMessage(t("Group hidden — show it again in Manage groups")); onClose() }
+                act { graph.channels.setGroupHidden(target.playlistId, cat.name, true); onMessage(t("Group hidden — show it again in Manage groups")); onClose() }
             })
         }
         if (cat is Category.Custom) {
-            add(SheetItem.Row("sheet_delete_group", t("Delete group")) { scope.launch { graph.channels.deleteCustomGroup(cat.id); onMessage(t("Group deleted")); onClose() } })
+            add(SheetItem.Row("sheet_delete_group", t("Delete group")) { act { graph.channels.deleteCustomGroup(cat.id); onMessage(t("Group deleted")); onClose() } })
         }
         add(SheetItem.Row("sheet_create_group", t("Create group")) { dialog = SheetDialog.CreateGroup })
         add(SheetItem.Row("sheet_manage_groups", t("Manage groups")) { onClose(); nav.push(Screen.ManageGroups(target.playlistId)) })

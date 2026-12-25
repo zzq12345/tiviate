@@ -67,6 +67,14 @@ interface ChannelDao {
      */
     @Transaction
     fun upsertBlocking(playlistId: Long, rows: List<ChannelEntity>) {
+        // Chunked here, not only by the caller: storedBlocking binds one variable per
+        // stableKey plus the playlist id, and SQLite on API <= 30 (the N1's Android 7)
+        // rejects over 999 — a 1,000-row batch adding df1.m3u died with
+        // "too many SQL variables" before writing anything.
+        for (chunk in rows.chunked(900)) upsertChunkBlocking(playlistId, chunk)
+    }
+
+    private fun upsertChunkBlocking(playlistId: Long, rows: List<ChannelEntity>) {
         val stored = storedBlocking(playlistId, rows.map { it.stableKey }).associateBy { it.stableKey }
         val (known, fresh) = rows.partition { it.stableKey in stored }
         updateAllBlocking(

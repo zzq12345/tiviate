@@ -97,10 +97,21 @@ fun PinDialog(title: String, onPin: (String) -> Boolean, onCancel: () -> Unit) {
         app.tiviate.ui.organise.TextInputDialog(t("Forgot PIN?"), t("Recovery word"), "", onSave = { word ->
             recovering = false
             if (Parental.recovers(prefs, word)) {
-                graph.appScope.launch { graph.settings.update { it.copy(pinHash = null, pinRecoveryHash = null) } }
-                graph.player.unlock()
-                android.widget.Toast.makeText(context, t("PIN removed. Choose a new one in Settings → Parental control."), android.widget.Toast.LENGTH_LONG).show()
-                cancel()
+                // Unlock and say so only once the PIN is actually removed: appScope only
+                // logs a failed save, which used to leave the PIN in place behind a
+                // "PIN removed" toast.
+                graph.appScope.launch {
+                    try {
+                        graph.settings.update { it.copy(pinHash = null, pinRecoveryHash = null) }
+                        graph.player.unlock()
+                        android.widget.Toast.makeText(context, t("PIN removed. Choose a new one in Settings → Parental control."), android.widget.Toast.LENGTH_LONG).show()
+                        cancel()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        android.widget.Toast.makeText(context, t("Failed"), android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
             } else {
                 android.widget.Toast.makeText(context, t("That's not the recovery word"), android.widget.Toast.LENGTH_LONG).show()
             }

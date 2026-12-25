@@ -78,20 +78,34 @@ fun UpdateDialog(release: Release, onClose: () -> Unit) {
             message?.let { Text(it, style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize)) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ActionButton(t("Install"), {
-                    if (progress != null && progress!! < 100) return@ActionButton
+                    // Busy (or done, installer open) until a failure / the permission page
+                    // resets progress below: at 100% a second press used to download again.
+                    if (progress != null) return@ActionButton
+                    message = null
                     scope.launch {
-                        runCatching {
+                        try {
                             progress = 0
                             val apk = UpdateChecker.download(context, graph.http, release) { progress = it }
-                            if (!UpdateChecker.install(context, apk)) {
+                            if (UpdateChecker.install(context, apk)) {
+                                message = t("The installer is open. Follow its steps to finish.")
+                            } else {
+                                // Retry is possible once permission is granted, as the message says.
+                                progress = null
                                 message = t("Allow Tiviate to install apps, then press Install again.") +
                                     "\n" + t("Fire TV: Settings → My Fire TV → Developer options → Install unknown apps → Tiviate.")
                             }
-                        }.onFailure { progress = null; message = t("Couldn't check for updates") }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            progress = null
+                            message = t("Couldn't download the update. Try again.")
+                        }
                     }
                 }, modifier = Modifier.focusRequester(install).then(toLater), primary = true, tag = "update_install")
                 ActionButton(t("Later"), {
-                    scope.launch { graph.settings.update { it.copy(skippedUpdate = release.version) } }
+                    // appScope, not this dialog's scope: closing the dialog cancels the
+                    // composition scope, which could drop the save and offer it again.
+                    graph.appScope.launch { graph.settings.update { it.copy(skippedUpdate = release.version) } }
                     onClose()
                 }, modifier = Modifier.focusRequester(later).then(toInstall), tag = "update_later")
             }

@@ -130,7 +130,17 @@ fun TvTextField(
         focusManager.moveFocus(direction) || runCatching { row.requestFocus() }.getOrDefault(false)
     }
     val finish = { leave(FocusDirection.Down); Unit }
-    LaunchedEffect(editing) { if (editing) { runCatching { input.requestFocus() }; keyboard?.show() } }
+    LaunchedEffect(editing) {
+        if (editing) {
+            keyboard?.show()
+            // requestFocus() reports failure in its return value, not by throwing: one try
+            // could miss before the field was laid out, and the keyboard then typed nowhere.
+            repeat(60) {
+                if (runCatching { input.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+                kotlinx.coroutines.delay(16)
+            }
+        }
+    }
     // While editing, Left moves the cursor; the settings panel must not take it as "back a level".
     val leftGuard = LocalSettingsLeftGuard.current
     androidx.compose.runtime.DisposableEffect(editing, leftGuard) {
@@ -223,6 +233,8 @@ fun TvTextField(
                             if (!clip.isNullOrEmpty()) {
                                 haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.VirtualKey)
                                 onValueChange(if (password) clip else clip.trim())
+                            } else {
+                                android.widget.Toast.makeText(context, t("Nothing to paste"), android.widget.Toast.LENGTH_SHORT).show()
                             }
                         }
                         .then(if (tag != null) Modifier.testTag("${tag}_paste") else Modifier),
@@ -277,6 +289,8 @@ fun TvTextField(
                                     if (!clip.isNullOrEmpty()) {
                                         haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.VirtualKey)
                                         onValueChange(if (password) clip else clip.trim())
+                                    } else {
+                                        android.widget.Toast.makeText(context, t("Nothing to paste"), android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                 }
                                 .then(if (tag != null) Modifier.testTag("${tag}_paste") else Modifier),

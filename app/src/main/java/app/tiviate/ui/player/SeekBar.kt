@@ -186,6 +186,14 @@ fun SeekBar(
                                         KeyEventType.KeyUp -> { stopHold(); true }
                                         else -> true
                                     }
+                                    // OK pauses/resumes, as on the picture: the line is a focus
+                                    // stop, and an OK that did nothing on it read as dead.
+                                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                        if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
+                                            stopHold(); onUse(); engine.togglePause()
+                                        }
+                                        true
+                                    }
                                     // Up/Down leave the line: the panel above (or the column
                                     // around it) answers them; they never change channel here.
                                     Key.DirectionUp, Key.DirectionDown -> {

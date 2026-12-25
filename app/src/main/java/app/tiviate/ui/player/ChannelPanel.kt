@@ -903,7 +903,8 @@ private fun ProgrammeColumn(
         val ref = channel.epgRef ?: return@LaunchedEffect
         delay(250) // held Up/Down in the channels: only the row the focus rests on asks the guide
         val back = if (archive) (channel.catchupDays?.takeIf { it > 0 } ?: app.tiviate.core.catchup.Catchup.DEFAULT_DAYS).coerceAtMost(7) * 86_400_000L else 0L
-        list = graph.db.epg().programmesFor(listOf(ref), now - back, now + 24 * 3_600_000L)
+        list = runCatching { graph.db.epg().programmesFor(listOf(ref), now - back, now + 24 * 3_600_000L) }
+            .getOrDefault(emptyList()) // the empty row (OK/Left back) instead of a crash
     }
     // GitHub #153: while an archived programme of this channel plays, the list starts on it, not on what's live.
     val playing by graph.player.current.collectAsState()
@@ -1002,7 +1003,9 @@ private fun ProgrammeColumn(
         if (list.isEmpty()) {
             if (rightSide) {
                 FocusSurface(
-                    onClick = {},
+                    // OK goes back to the channels, as Left does: a focusable row whose OK did
+                    // nothing read as a dead button.
+                    onClick = onLeft,
                     modifier = Modifier.focusRequester(entry)
                         .focusProperties { canFocus = !rightSide || active }
                         .fillMaxWidth().testTag("channel_programmes_empty_focus"),
@@ -1232,7 +1235,8 @@ private fun DetailsCard(channel: ChannelEntity, info: NowNext?, now: Long, showD
                 val later by androidx.compose.runtime.produceState(emptyList<app.tiviate.data.db.ProgrammeEntity>(), channel.epgRef, now / 300_000) {
                     val ref = channel.epgRef ?: return@produceState
                     delay(250) // held Up/Down: only the row the focus rests on asks the guide
-                    value = graph.db.epg().programmesFor(listOf(ref), now, now + 12 * 3_600_000L).filter { it.startMs > now }.drop(1).take(5)
+                    value = runCatching { graph.db.epg().programmesFor(listOf(ref), now, now + 12 * 3_600_000L) }
+                        .getOrDefault(emptyList()).filter { it.startMs > now }.drop(1).take(5)
                 }
                 later.forEach {
                     Text("${formatTime(it.startMs)}  ${it.title}", modifier = Modifier.testTag("channel_later"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize), maxLines = 1, overflow = TextOverflow.Ellipsis)

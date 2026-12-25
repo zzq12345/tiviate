@@ -54,7 +54,11 @@ fun rememberChannelProgrammes(channel: ChannelEntity?, pastDays: Int, now: Long,
     val archive = channel != null && Catchup.supported(Catchup.effectiveType(channel.catchupType, channel.catchupSource, guessCatchup), channel.catchupSource)
     val back = maxOf(pastDays, if (archive) channel?.catchupDays?.takeIf { it > 0 } ?: Catchup.DEFAULT_DAYS else 0)
     val list by produceState(emptyList<ProgrammeEntity>(), ref, back, now / 300_000) {
-        value = if (ref == null) emptyList() else graph.db.epg().programmesFor(listOf(ref), now - back * DAY, now + 2 * DAY)
+        // A failed query shows "No programme information" and retries at the next
+        // five-minute reload, instead of crashing the guide.
+        value = if (ref == null) emptyList() else runCatching {
+            graph.db.epg().programmesFor(listOf(ref), now - back * DAY, now + 2 * DAY)
+        }.getOrDefault(emptyList())
     }
     return list
 }

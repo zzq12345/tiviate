@@ -204,7 +204,7 @@ fun PlayerScreen() {
         val ch = current
         if (ch == null) { vm.open(Overlay.Panel(categories)); return }
         graph.appScope.launch {
-            panelIndex = vm.positionOf(category, ch)
+            panelIndex = runCatching { vm.positionOf(category, ch) }.getOrDefault(0)
             vm.open(Overlay.Panel(categories))
         }
     }
@@ -221,7 +221,8 @@ fun PlayerScreen() {
         emptyList<app.tiviate.data.db.ChannelEntity>(), current?.id, overlay == Overlay.Options, recentClearedVersion,
     ) {
         if (recentClearedVersion > 0) value = emptyList()
-        value = vm.earlierChannels(setOfNotNull(current?.id, graph.player.previous.value?.id))
+        value = runCatching { vm.earlierChannels(setOfNotNull(current?.id, graph.player.previous.value?.id)) }
+            .getOrDefault(emptyList()) // no Recent cards rather than a crash opening the menu
     }
 
     val libraryCount by remember(playlist?.id) { graph.library.shownCount(playlist?.id) }.collectAsStateWithLifecycle(0)
@@ -264,7 +265,7 @@ fun PlayerScreen() {
             if (phoneFullscreen) OptionItem("option_exit_fullscreen", t("Exit fullscreen"), null) { vm.close(); leaveFullscreen() } else null,
             // TVs: the same way out, also for touch screens in the TV layout that have no Back key (discussion #43).
             // On every layout: a car box with a small screen counts as a phone and has no Back key (discussion #43).
-            OptionItem("option_exit", t("Exit Tiviate"), null) { (context as? Activity)?.finish() },
+            OptionItem("option_exit", t("Exit Tiviate"), null) { if ((context as? Activity)?.also { it.finish() } == null) vm.showToast(t("Failed")) },
             // The channel's archive in one step (GitHub #16): the guide's "This channel" list, on what aired last.
             // Phones (GitHub #105, Denio-7: the card never showed though it was on): upright, the channel's own programme list.
             ch?.takeIf { settings.guideScreen && app.tiviate.core.catchup.Catchup.supported(app.tiviate.core.catchup.Catchup.effectiveType(it.catchupType, it.catchupSource, settings.catchupGuess), it.catchupSource) }?.let { c ->
@@ -285,8 +286,13 @@ fun PlayerScreen() {
                     OptionItem("option_start_over", t("From the start"), null) {
                         vm.lastOptionTag = "option_start_over"
                         graph.appScope.launch {
-                            val pl = graph.playlists.get(c.playlistId)
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { if (graph.player.playCatchup(c, pl, p.title, p.startMs, p.stopMs)) vm.close() }
+                            // appScope only logs a failure: without this the card looked dead
+                            // when the archive wasn't there (or the lookup failed).
+                            val played = runCatching {
+                                val pl = graph.playlists.get(c.playlistId)
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { graph.player.playCatchup(c, pl, p.title, p.startMs, p.stopMs) }
+                            }.getOrDefault(false)
+                            if (played) vm.close() else vm.showToast(t("This programme isn't available from the archive"))
                         }
                     }
                 }
@@ -317,10 +323,13 @@ fun PlayerScreen() {
             if (Tokens.IsTv) OptionItem("option_clear_recent", t("Clear channels"), null) {
                 vm.lastOptionTag = "option_clear_recent"
                 graph.appScope.launch {
-                    graph.playlists.clearAllHistory()
-                    graph.player.clearPrevious()
-                    recentClearedVersion++
-                    vm.showToast(t("History cleared"))
+                    runCatching {
+                        graph.playlists.clearAllHistory()
+                        graph.player.clearPrevious()
+                    }.onSuccess {
+                        recentClearedVersion++
+                        vm.showToast(t("History cleared"))
+                    }.onFailure { vm.showToast(t("Couldn't clear the history")) }
                 }
             } else null,
             OptionItem("option_subtitles", t("Subtitles"), subtitle) { pick("option_subtitles", PickerKind.SUBTITLES) },
@@ -336,7 +345,7 @@ fun PlayerScreen() {
                 "option_quality", t(if (Tokens.IsTv) "Video track" else "Quality"),
                 if (playback.videoHeight > 0) "${playback.videoWidth} × ${playback.videoHeight}" else t("Automatic"),
             ) { pick("option_quality", PickerKind.QUALITY) },
-            if (catchup == null && (settings.repeatsAsSources || settings.groupQualityVariants || playlists.count { it.enabled } > 1)) OptionItem("option_sources", t("Sources"), sourceCount.takeIf { it > 1 }?.let { tf("Link %d / %d", vm.currentLine(), it) } ?: tf("Link %d", vm.currentLine())) {
+            if (ch != null && catchup == null && (settings.repeatsAsSources || settings.groupQualityVariants || playlists.count { it.enabled } > 1)) OptionItem("option_sources", t("Sources"), sourceCount.takeIf { it > 1 }?.let { tf("Link %d / %d", vm.currentLine(), it) } ?: tf("Link %d", vm.currentLine())) {
                 pick("option_sources", PickerKind.SOURCES)
             } else null,
             OptionItem("option_stats", t("Stats"), if (showStats) t("On") else t("Off")) { vm.lastOptionTag = "option_stats"; vm.toggleStats() },
@@ -356,15 +365,21 @@ fun PlayerScreen() {
                     vm.lastOptionTag = "option_record"
                     val running = recordingNow
                     if (running != null) {
-                        graph.appScope.launch { app.tiviate.data.record.Recordings.stop(context, running.id) }
-                        vm.showToast(t("Recording stopped"))
+                        graph.appScope.launch {
+                            runCatching { app.tiviate.data.record.Recordings.stop(context, running.id) }
+                                .onSuccess { vm.showToast(t("Recording stopped")) }
+                                .onFailure { vm.showToast(t("Recording failed")) }
+                        }
                     } else {
                         // The programme on air (to its end), or an hour when the guide doesn't say.
                         val now = System.currentTimeMillis()
                         val programme = c.epgRef?.let(vm.nowNext::get)?.now
                         val until = programme?.stopMs?.takeIf { it > now + 5 * 60_000 }?.plus(app.tiviate.data.record.Recordings.lateMs(settings)) ?: (now + 60 * 60_000)
-                        graph.appScope.launch { app.tiviate.data.record.Recordings.schedule(context, served ?: c, programme?.title ?: c.name, now, until) }
-                        vm.showToast(tf("Recording until %s", android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(until))))
+                        graph.appScope.launch {
+                            runCatching { app.tiviate.data.record.Recordings.schedule(context, served ?: c, programme?.title ?: c.name, now, until) }
+                                .onSuccess { vm.showToast(tf("Recording until %s", android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(until)))) }
+                                .onFailure { vm.showToast(t("Recording failed")) }
+                        }
                     }
                 }
             },
@@ -411,7 +426,7 @@ fun PlayerScreen() {
                 // GitHub #172: the channel in that place of Favorites, in the order Favorites shows.
                 keyScope.launch {
                     val pid = settings.activePlaylistId ?: return@launch
-                    val channel = graph.channels.channelAt(pid, Category.Favorites, place)
+                    val channel = runCatching { graph.channels.channelAt(pid, Category.Favorites, place) }.getOrNull()
                     // The lookup comes back on a database thread; the player is only ever touched on the main one.
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                         if (channel != null) vm.tune(channel) else vm.showToast(tf("Favorites has no channel %d", place))
@@ -719,7 +734,7 @@ fun PlayerScreen() {
         // Groups that count from 1 (discussion #56): the banner and the options show the channel's place there too.
         val fromOne = app.tiviate.data.numbersFromOne(category, settings.numberEachGroup, settings.numberFavorites)
         val bannerPlace by androidx.compose.runtime.produceState<Int?>(null, bannerChannel?.id, category, fromOne) {
-            value = bannerChannel?.takeIf { fromOne }?.let { vm.placeOf(category, it) }
+            value = bannerChannel?.takeIf { fromOne }?.let { runCatching { vm.placeOf(category, it) }.getOrNull() }
         }
         when (val o = overlay) {
             Overlay.None -> Unit
@@ -792,7 +807,7 @@ fun PlayerScreen() {
                                 val ch = current
                                 if (ch == null) panelIndex = 0
                                 graph.appScope.launch {
-                                    if (ch != null) panelIndex = vm.positionOf(entry.category, ch)
+                                    if (ch != null) panelIndex = runCatching { vm.positionOf(entry.category, ch) }.getOrDefault(0)
                                     // TV accordion: stay on the group menu, channels expanded below the group.
                                     vm.open(Overlay.Panel(categoriesFocused = app.tiviate.ui.flavorFormFactor == app.tiviate.ui.FormFactor.TV))
                                 }
@@ -810,7 +825,7 @@ fun PlayerScreen() {
                             vm.selectCategory(c)
                             val ch = current
                             graph.appScope.launch {
-                                panelIndex = ch?.let { vm.positionOf(c, it) } ?: 0
+                                panelIndex = ch?.let { runCatching { vm.positionOf(c, it) }.getOrDefault(0) } ?: 0
                                 vm.open(Overlay.Panel(categoriesFocused = false))
                             }
                         } else {
@@ -839,13 +854,19 @@ fun PlayerScreen() {
                         val at = System.currentTimeMillis()
                         when {
                             p.stopMs <= at -> graph.appScope.launch {
-                                val pl = graph.playlists.get(c.playlistId)
-                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { if (graph.player.playCatchup(c, pl, p.title, p.startMs, p.stopMs)) vm.close() }
+                                val played = runCatching {
+                                    val pl = graph.playlists.get(c.playlistId)
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { graph.player.playCatchup(c, pl, p.title, p.startMs, p.stopMs) }
+                                }.getOrDefault(false)
+                                if (played) vm.close() else vm.showToast(t("This programme isn't available from the archive"))
                             }
                             p.startMs <= at -> { vm.tune(c); vm.close() }
                             else -> graph.appScope.launch {
-                                val set = app.tiviate.data.Reminders.toggle(context, graph.settings, c, p.title, p.startMs)
-                                vm.showToast(if (set) tf("Reminder set for %s", app.tiviate.ui.guide.dayLabel(p.startMs, at) + " " + android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(p.startMs))) else t("Reminder cancelled"))
+                                runCatching { app.tiviate.data.Reminders.toggle(context, graph.settings, c, p.title, p.startMs) }
+                                    .onSuccess { set ->
+                                        vm.showToast(if (set) tf("Reminder set for %s", app.tiviate.ui.guide.dayLabel(p.startMs, at) + " " + android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(p.startMs))) else t("Reminder cancelled"))
+                                    }
+                                    .onFailure { vm.showToast(t("Couldn't change the reminder")) }
                             }
                         }
                     },
@@ -1108,9 +1129,9 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                 toggle = ToggleChoice(t("Use this language for all channels"), forAll) { on ->
                     val lang = tracks.firstOrNull { it.selected }?.language
                     when {
-                        !on -> save { it.copy(preferredAudioLanguage = null) }
-                        lang != null -> save { it.copy(preferredAudioLanguage = lang) }
-                        else -> vm.showToast(t("This track has no language set"))
+                        !on -> { save { it.copy(preferredAudioLanguage = null) }; true }
+                        lang != null -> { save { it.copy(preferredAudioLanguage = lang) }; true }
+                        else -> { vm.showToast(t("This track has no language set")); false }
                     }
                 },
                 empty = t("This channel has only one audio track."),
@@ -1144,6 +1165,7 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                         else settings.preferredTextLanguage
                             ?: tracks.firstOrNull { it.language != null }?.language
                     save { it.copy(subtitlesForAll = on, preferredTextLanguage = if (on) lang else it.preferredTextLanguage) }
+                    true
                 },
                 empty = t("This channel sends no subtitles."),
                 tag = "track_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
@@ -1168,6 +1190,7 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                     ToggleChoice(t("Apply to all channels"), applyAll) { on ->
                         applyAll = on
                         if (on) save { s -> s.copy(channelDisplayModes = s.channelDisplayModes - it) }
+                        true
                     }
                 },
                 tag = "display_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
@@ -1196,9 +1219,16 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
         PickerKind.SOURCES -> {
             val ch = current
             val sources = produceState<List<PlaylistChannel>?>(null, o, playback.channelKey) {
-                value = ch?.let { vm.sources(it) }
+                value = ch?.let { runCatching { vm.sources(it) }.getOrDefault(emptyList()) } ?: emptyList()
             }
-            // Nothing until the links are looked up (closing here would shut the list before it opens).
+            // While the links are looked up the picker says so (it used to show nothing at
+            // all, which read as the Sources card doing nothing); Back still closes it.
+            if (sources.value == null) {
+                ChoiceDialog(
+                    title = t("Sources"), choices = emptyList(), empty = t("Loading…"),
+                    tag = "sources_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
+                )
+            }
             sources.value?.let { list ->
                 ChoiceDialog(
                     title = t("Sources"),

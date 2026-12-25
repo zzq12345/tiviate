@@ -56,8 +56,10 @@ import app.tiviate.ui.t
 /** [detail]: a second, smaller line (Sources: the link, its playlist and the size it played at, discussion #167). */
 data class Choice(val label: String, val selected: Boolean, val detail: String? = null, val onClick: () -> Unit)
 
-/** An on/off row under the choices, e.g. "Use this language for all channels". */
-data class ToggleChoice(val label: String, val checked: Boolean, val onToggle: (Boolean) -> Unit)
+/** An on/off row under the choices, e.g. "Use this language for all channels".
+ *  [onToggle] returns whether the change was accepted: a refused change (the audio track has
+ *  no language to remember) must not flip the row to On while nothing was saved. */
+data class ToggleChoice(val label: String, val checked: Boolean, val onToggle: (Boolean) -> Boolean)
 
 /** A list of choices with the current one ticked, and an optional "for all channels" switch. */
 @Composable
@@ -140,7 +142,7 @@ fun ChoiceDialog(
             toggle?.let { t ->
                 var checked by remember(t.checked) { mutableStateOf(t.checked) }
                 FocusSurface(
-                    onClick = { checked = !checked; t.onToggle(checked) },
+                    onClick = { val next = !checked; if (t.onToggle(next)) checked = next },
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                         .then(if (choices.isEmpty()) Modifier.focusRequester(first) else Modifier)
                         .focusRequester(toggleFocus)

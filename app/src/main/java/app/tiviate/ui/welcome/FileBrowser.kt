@@ -62,7 +62,7 @@ fun FileBrowser(
         )
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    LaunchedEffect(Unit) { if (!granted) permission.launch(Manifest.permission.READ_EXTERNAL_STORAGE) }
+    LaunchedEffect(Unit) { if (!granted) runCatching { permission.launch(Manifest.permission.READ_EXTERNAL_STORAGE) } }
     // Up to /storage, where USB drives and SD cards are (report #154), when the device lets Tiviate list it. Looked
     // at again once storage access is allowed: before that /storage looks empty (report #162, Android 9).
     val root = remember(granted) { File("/storage").takeIf { it.listFiles()?.isNotEmpty() == true } ?: Environment.getExternalStorageDirectory() }
@@ -127,6 +127,13 @@ fun FileBrowser(
             }
             items(shownDrives, key = { "drive:" + it.absolutePath }) { d ->
                 Entry("💾  ${d.name}", if (!up && d == shownDrives.first()) entryModifier.focusRequester(firstEntry) else entryModifier) { dir = d }
+            }
+            if (entries.isEmpty()) item(key = "empty") {
+                Text(
+                    if (granted) t("This folder is empty.") else t("Allow storage access to browse files."),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize),
+                )
             }
             items(entries, key = { it.absolutePath }) { f ->
                 Entry(

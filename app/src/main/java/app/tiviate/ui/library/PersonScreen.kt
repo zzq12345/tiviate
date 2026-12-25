@@ -16,8 +16,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -48,14 +50,26 @@ fun PersonScreen(playlistId: Long, personId: Long) {
     val nav = LocalNavigator.current
     val phone = LocalFormFactor.current == FormFactor.PHONE
     val tv = LocalFormFactor.current == FormFactor.TV
-    val person by produceState<TmdbPerson?>(null, personId) { value = graph.meta.person(personId) }
-    val inPlaylist by produceState(emptyList<Any>(), person) { person?.let { value = graph.library.findInLibrary(playlistId, it.credits) } }
+    // Null person + not loaded yet is "Loading…"; loaded and still null (no key, gone, or the
+    // lookup threw) used to spin on Loading for ever. The playlist row likewise said "None of
+    // their films…" while it was still looking.
+    var personLoaded by remember(personId) { mutableStateOf(false) }
+    val person by produceState<TmdbPerson?>(null, personId) {
+        value = try { graph.meta.person(personId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+        personLoaded = true
+    }
+    var creditsLoaded by remember(person) { mutableStateOf(false) }
+    val inPlaylist by produceState(emptyList<Any>(), person) {
+        value = try { person?.let { graph.library.findInLibrary(playlistId, it.credits) }.orEmpty() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
+        creditsLoaded = true
+    }
     val first = remember { FocusRequester() }
     LaunchedEffect(inPlaylist.isNotEmpty(), person == null) { if (inPlaylist.isNotEmpty() || tv) focusSoon(first) }
     val p = person
     Column(Modifier.fillMaxSize().padding(Tokens.SafeMargin).testTag("person_screen"), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         if (p == null) {
-            Text(t("Loading…"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+            Text(if (personLoaded) t("This person couldn't be loaded.") else t("Loading…"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
             // TV: nothing else here can take the focus; without a button the remote is dead if this never loads.
             if (tv) ActionButton(t("Back"), { nav.back() }, Modifier.focusRequester(first), tag = "person_back")
             return@Column
@@ -71,7 +85,7 @@ fun PersonScreen(playlistId: Long, personId: Long) {
         }
         Text(t("In your playlist"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
         if (inPlaylist.isEmpty()) {
-            Text(t("None of their films or series are in this playlist."), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+            Text(if (creditsLoaded) t("None of their films or series are in this playlist.") else t("Loading…"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
             // TV: no posters, so this is the only thing the remote can land on.
             if (tv) ActionButton(t("Back"), { nav.back() }, Modifier.focusRequester(first), tag = "person_back")
         }

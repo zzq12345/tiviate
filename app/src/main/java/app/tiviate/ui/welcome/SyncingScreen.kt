@@ -56,20 +56,32 @@ fun SyncingScreen(playlistId: Long, isEdit: Boolean = false) {
         failure = null
         val opened = kotlinx.coroutines.CompletableDeferred<Boolean>()
         graph.appScope.launch {
-            graph.playlists.sync(playlistId).collect { p ->
-                when (p) {
-                    is SyncProgress.Channels -> channels = p.count
-                    is SyncProgress.Guide -> opened.complete(true)
-                    is SyncProgress.Failed -> if (!opened.isCompleted) { failure = p.message; opened.complete(false) }
-                    SyncProgress.Done -> opened.complete(true)
+            // The collector runs on the app scope, whose handler only logs: a throw here (or the
+            // flow simply ending) never completed [opened], so the screen sat on "Loading your
+            // channels…" with no Try again / Change details to press.
+            try {
+                graph.playlists.sync(playlistId).collect { p ->
+                    when (p) {
+                        is SyncProgress.Channels -> channels = p.count
+                        is SyncProgress.Guide -> opened.complete(true)
+                        is SyncProgress.Failed -> if (!opened.isCompleted) { failure = p.message; opened.complete(false) }
+                        SyncProgress.Done -> opened.complete(true)
+                    }
                 }
+                if (!opened.isCompleted) { failure = t("The playlist didn't load."); opened.complete(false) }
+            } catch (e: kotlinx.coroutines.CancellationException) { opened.complete(false); throw e }
+            catch (e: Exception) {
+                if (!opened.isCompleted) { failure = e.message ?: e.javaClass.simpleName; opened.complete(false) }
             }
         }
         if (opened.await()) {
-            graph.settings.update { it.copy(activePlaylistId = playlistId, lastChannelKey = null, lastGroup = null) }
-            graph.player.stop()
-            nav.replaceAll(Screen.Player)
-            if (graph.settings.settings.first().let { !it.startFullscreen && it.guideScreen }) nav.push(Screen.Guide)
+            try {
+                graph.settings.update { it.copy(activePlaylistId = playlistId, lastChannelKey = null, lastGroup = null) }
+                graph.player.stop()
+                nav.replaceAll(Screen.Player)
+                if (graph.settings.settings.first().let { !it.startFullscreen && it.guideScreen }) nav.push(Screen.Guide)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { failure = e.message ?: e.javaClass.simpleName }
         }
     }
 

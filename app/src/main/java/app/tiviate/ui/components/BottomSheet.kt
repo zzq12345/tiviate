@@ -91,7 +91,9 @@ fun BottomSheet(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("${tag}_handle")
                         .pointerInput(onDismiss) {
                             detectVerticalDragGestures(
-                                onDragEnd = { if (drag > 120f && onDismiss != null) onDismiss() else drag = 0f },
+                                // Always settle back: with no onDismiss (or an owner that keeps the
+                                // sheet) a long drag left the sheet stuck shifted down the screen.
+                                onDragEnd = { if (drag > 120f) onDismiss?.invoke(); drag = 0f },
                                 onDragCancel = { drag = 0f },
                             ) { change, dy -> change.consume(); drag = (drag + dy).coerceAtLeast(0f) }
                         },

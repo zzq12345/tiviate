@@ -405,7 +405,7 @@ class PlaylistSyncer(
     }
 
     private companion object {
-        const val BATCH = 1000
+        const val BATCH = 900 // under the 999-variable SQLite limit on API <= 30 (see ChannelDao.upsertBlocking)
         /** The "#k" StableKeyAssigner gives the k-th row of the same channel (compiled once: lists run to 100,000 rows). */
         val REPEAT_SUFFIX = Regex("""#\d+$""")
     }

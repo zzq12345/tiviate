@@ -365,7 +365,11 @@ private fun BigSide(side: Side) {
 @Composable
 internal fun GameDetailsDialog(g: BoardGame, scoreHidden: Boolean, onClose: () -> Unit) {
     val graph = app.tiviate.ui.LocalGraph.current
-    val details by androidx.compose.runtime.produceState<app.tiviate.data.GameDetails?>(null, g.game.id) { value = graph.scores.details(g.game) ?: app.tiviate.data.GameDetails() }
+    val details by androidx.compose.runtime.produceState<app.tiviate.data.GameDetails?>(null, g.game.id) {
+        value = try { graph.scores.details(g.game) ?: app.tiviate.data.GameDetails() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { app.tiviate.data.GameDetails() }
+    }
     val lines = details?.let { d ->
         buildList {
             if (!scoreHidden && d.moments.isNotEmpty()) {
@@ -396,7 +400,7 @@ internal fun GameDetailsDialog(g: BoardGame, scoreHidden: Boolean, onClose: () -
                     items(lines.size) { i ->
                         val (heading, text) = lines[i]
                         // Rows take the focus so the remote scrolls the page.
-                        FocusSurface(onClick = {}, modifier = Modifier.fillMaxWidth().testTag("game_details_$i"), shape = Tokens.SmallShape, scale = 1.0f) {
+                        FocusSurface(onClick = onClose, modifier = Modifier.fillMaxWidth().testTag("game_details_$i"), shape = Tokens.SmallShape, scale = 1.0f) {
                             Text(
                                 text, modifier = Modifier.padding(horizontal = 12.dp, vertical = if (heading) 10.dp else 6.dp),
                                 style = TextStyle(color = if (heading) Tokens.Cyan else Tokens.Text, fontSize = if (heading) Tokens.BodySize else Tokens.CaptionSize, fontWeight = if (heading) FontWeight.SemiBold else FontWeight.Normal),

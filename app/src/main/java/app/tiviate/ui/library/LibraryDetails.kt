@@ -116,9 +116,9 @@ fun MovieDetailsScreen(playlistId: Long, streamId: Long) {
         if (movie == null) kotlinx.coroutines.flow.flowOf(emptyList()) else graph.db.vod().moviesIn(playlistId, category, 21)
     }.collectAsStateWithLifecycle(emptyList())
     val context = LocalContext.current
-    val m = movie ?: return
+    val m = movie ?: run { DetailsLoading(); return }
     if (pinFirst(playlistId, series = false, m.category)) return
-    val p = playlist ?: return
+    val p = playlist ?: run { DetailsLoading(); return }
     val stopped = progress.firstOrNull()?.takeIf { !it.finished && it.positionMs > 0 }
     val resumeAt = stopped?.positionMs
     val d = details ?: XtreamDetails()
@@ -176,8 +176,27 @@ private fun pinFirst(playlistId: Long, series: Boolean, group: String?): Boolean
 
 /** Downloads [play] with the recordings (they list, play and delete it), and says so. */
 private fun startDownload(context: android.content.Context, graph: app.tiviate.AppGraph, play: app.tiviate.data.VodPlay) {
-    graph.appScope.launch { app.tiviate.data.record.Recordings.download(context, play) }
-    android.widget.Toast.makeText(context, tf("Downloading %s. It's in Recordings.", play.title), android.widget.Toast.LENGTH_LONG).show()
+    graph.appScope.launch {
+        try {
+            app.tiviate.data.record.Recordings.download(context, play)
+            android.widget.Toast.makeText(context, tf("Downloading %s. It's in Recordings.", play.title), android.widget.Toast.LENGTH_LONG).show()
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) {
+            android.widget.Toast.makeText(context, tf("Failed: %s", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+}
+
+/** The title (or its playlist) hasn't arrived, or is gone: say so, with a way back the remote can reach. */
+@Composable
+private fun DetailsLoading() {
+    val nav = LocalNavigator.current
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusSoon(first) }
+    Column(Modifier.fillMaxSize().padding(Tokens.SafeMargin), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(t("Loading…"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+        ActionButton(t("Back"), { nav.back() }, Modifier.focusRequester(first), tag = "details_loading_back")
+    }
 }
 
 /** Where a series goes on: the episode stopped in (resume), the one after the last watched, else the first. */
@@ -211,7 +230,10 @@ fun SeriesDetailsScreen(playlistId: Long, seriesId: Long) {
         try { info = graph.library.seriesInfo(p, seriesId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { android.util.Log.w("Tiviate", "Series $seriesId: episodes not loaded", e); failed = true }
     }
     // Opening the page counts as having seen what's new ("New episodes" goes away).
-    LaunchedEffect(seriesId) { graph.library.markSeen(playlistId, seriesId) }
+    LaunchedEffect(seriesId) {
+        try { graph.library.markSeen(playlistId, seriesId) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { /* the badge stays; the page still works */ }
+    }
     val episodes = info?.episodes.orEmpty()
     val keys = remember(episodes) { episodes.map { LibraryRepository.episodeKey(it.id) } }
     val progress by remember(playlistId, keys) { graph.library.progressFor(playlistId, keys) }.collectAsStateWithLifecycle(emptyList())
@@ -220,9 +242,9 @@ fun SeriesDetailsScreen(playlistId: Long, seriesId: Long) {
     val alike by remember(playlistId, category, series != null) {
         if (series == null) kotlinx.coroutines.flow.flowOf(emptyList()) else graph.db.vod().seriesIn(playlistId, category, 21)
     }.collectAsStateWithLifecycle(emptyList())
-    val s = series ?: return
+    val s = series ?: run { DetailsLoading(); return }
     if (pinFirst(playlistId, series = true, s.category)) return
-    val p = playlist ?: return
+    val p = playlist ?: run { DetailsLoading(); return }
     val d = info?.details
     val (tmdb, ratings) = onlineInfo(Kind.TV, s.name, (s.year ?: d?.year)?.toIntOrNull())
     if (ageFirst(tmdb?.certification)) return
@@ -273,8 +295,13 @@ fun SeriesDetailsScreen(playlistId: Long, seriesId: Long) {
 @Composable
 private fun onlineInfo(kind: Kind, name: String?, year: Int?): Pair<TmdbDetails?, Ratings?> {
     val graph = LocalGraph.current
-    val tmdb by produceState<TmdbDetails?>(null, kind, name, year) { if (name != null) value = graph.meta.titleInfo(kind, name, year) }
-    val ratings by produceState<Ratings?>(null, tmdb?.imdbId) { tmdb?.imdbId?.let { value = graph.meta.ratings(it) } }
+    val tmdb by produceState<TmdbDetails?>(null, kind, name, year) {
+        if (name != null) value = try { graph.meta.titleInfo(kind, name, year) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+    }
+    val ratings by produceState<Ratings?>(null, tmdb?.imdbId) {
+        tmdb?.imdbId?.let { value = try { graph.meta.ratings(it) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null } }
+    }
     return tmdb to ratings
 }
 
@@ -355,15 +382,27 @@ private fun ExtraButtons(playlistId: Long, itemKey: String, trailer: String?, ti
     val scope = rememberCoroutineScope()
     val onList by remember(playlistId, itemKey) { graph.library.isMarked(playlistId, itemKey, LibraryRepository.MY_LIST) }.collectAsStateWithLifecycle(false)
     val favorite by remember(playlistId, itemKey) { graph.library.isMarked(playlistId, itemKey, LibraryRepository.FAVORITE) }.collectAsStateWithLifecycle(false)
+    var toggling by remember { mutableStateOf<String?>(null) }
+    fun toggle(mark: String) {
+        if (toggling != null) return
+        toggling = mark
+        scope.launch {
+            try { graph.library.toggleMark(playlistId, itemKey, mark) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                android.widget.Toast.makeText(context, tf("Failed: %s", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show()
+            } finally { toggling = null }
+        }
+    }
     if (LocalFormFactor.current == FormFactor.PHONE) {
         // Phones: icons with their names under them, side by side, as video apps on phones have them.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             if (trailer != null) IconAction(Icons.Rounded.Movie, t("Trailer"), "details_trailer") { Trailer.open(context, trailer, title) }
             IconAction(if (onList) Icons.Rounded.Check else Icons.Rounded.Add, if (onList) t("On my list") else t("My list"), "details_mylist") {
-                scope.launch { graph.library.toggleMark(playlistId, itemKey, LibraryRepository.MY_LIST) }
+                toggle(LibraryRepository.MY_LIST)
             }
             IconAction(if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (favorite) t("In favorites") else t("Favorite"), "details_favorite") {
-                scope.launch { graph.library.toggleMark(playlistId, itemKey, LibraryRepository.FAVORITE) }
+                toggle(LibraryRepository.FAVORITE)
             }
             if (download != null) IconAction(Icons.Rounded.Download, t("Download"), "movie_download", download)
         }
@@ -373,13 +412,13 @@ private fun ExtraButtons(playlistId: Long, itemKey: String, trailer: String?, ti
         if (trailer != null) item { ActionButton(t("Trailer"), { Trailer.open(context, trailer, title) }, tag = "details_trailer", icon = Icons.Rounded.Movie) }
         item {
             ActionButton(
-                if (onList) t("On my list") else t("My list"), { scope.launch { graph.library.toggleMark(playlistId, itemKey, LibraryRepository.MY_LIST) } }, first,
+                if (onList) t("On my list") else t("My list"), { toggle(LibraryRepository.MY_LIST) }, first,
                 tag = "details_mylist", icon = if (onList) Icons.Rounded.Check else Icons.Rounded.Add,
             )
         }
         item {
             ActionButton(
-                if (favorite) t("In favorites") else t("Favorite"), { scope.launch { graph.library.toggleMark(playlistId, itemKey, LibraryRepository.FAVORITE) } },
+                if (favorite) t("In favorites") else t("Favorite"), { toggle(LibraryRepository.FAVORITE) },
                 tag = "details_favorite", icon = if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
             )
         }
@@ -434,11 +473,23 @@ private fun Episodes(p: PlaylistEntity, s: SeriesEntity, episodes: List<XtreamEp
     fun downloadOf(e: XtreamEpisode): (() -> Unit)? = if (downloads && p.type != app.tiviate.data.db.PlaylistType.STALKER) { { startDownload(context, graph, graph.library.episodePlay(p, s.seriesId, s.name, e, s.cover, 0)) } } else null
     // The whole season watched at once, or downloaded (now, or tonight at 2:00), one episode after another.
     val allWatched = inSeason.isNotEmpty() && inSeason.all { byKey[LibraryRepository.episodeKey(it.id)]?.finished == true }
+    var marking by remember { mutableStateOf(false) }
     val seasonActions = @Composable {
         // TV: marking the season watched used to remove this button under the focus; it stays, saying so.
         if (inSeason.isNotEmpty() && (!allWatched || tv)) ActionButton(
-            if (allWatched) t("Watched") else t("Mark season watched"),
-            { scope.launch { graph.library.markWatched(p, s, inSeason) } }, tag = "series_season_watched", icon = Icons.Rounded.CheckCircle,
+            if (marking) t("Saving…") else if (allWatched) t("Watched") else t("Mark season watched"),
+            {
+                if (!marking && !allWatched) {
+                    marking = true
+                    scope.launch {
+                        try { graph.library.markWatched(p, s, inSeason) }
+                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) {
+                            android.widget.Toast.makeText(context, tf("Failed: %s", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show()
+                        } finally { marking = false }
+                    }
+                }
+            }, tag = "series_season_watched", icon = Icons.Rounded.CheckCircle,
         )
         if (downloads && p.type != app.tiviate.data.db.PlaylistType.STALKER && inSeason.isNotEmpty()) ActionButton(t("Download season"), { downloadAsk = true }, tag = "series_season_download", icon = Icons.Rounded.Download)
         if (inSeason.size > 30) ActionButton(t("Go to episode"), { asking = true }, tag = "series_goto", icon = Icons.Rounded.Search)
@@ -484,8 +535,15 @@ private fun Episodes(p: PlaylistEntity, s: SeriesEntity, episodes: List<XtreamEp
         fun queue(at: Long?) {
             downloadAsk = false
             val plays = inSeason.map { graph.library.episodePlay(p, s.seriesId, s.name, it, s.cover, 0) }
-            graph.appScope.launch { app.tiviate.data.record.Recordings.downloadAll(context, plays, at) }
-            android.widget.Toast.makeText(context, tf("Downloading %d episodes. They're in Recordings.", plays.size), android.widget.Toast.LENGTH_LONG).show()
+            graph.appScope.launch {
+                try {
+                    app.tiviate.data.record.Recordings.downloadAll(context, plays, at)
+                    android.widget.Toast.makeText(context, tf("Downloading %d episodes. They're in Recordings.", plays.size), android.widget.Toast.LENGTH_LONG).show()
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) {
+                    android.widget.Toast.makeText(context, tf("Failed: %s", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
         }
         app.tiviate.ui.player.ChoiceDialog(
             t("Download season"),
@@ -501,7 +559,11 @@ private fun Episodes(p: PlaylistEntity, s: SeriesEntity, episodes: List<XtreamEp
     if (asking) {
         TextInputDialog(
             t("Go to episode"), t("Episode number"), "",
-            onSave = { v -> asking = false; target = v.trim().toIntOrNull() },
+            onSave = { v ->
+                val n = v.trim().toIntOrNull()
+                if (n == null) android.widget.Toast.makeText(context, t("Type an episode number."), android.widget.Toast.LENGTH_LONG).show()
+                else { asking = false; target = n }
+            },
             onCancel = { asking = false }, tag = "series_goto_dialog",
         )
     }

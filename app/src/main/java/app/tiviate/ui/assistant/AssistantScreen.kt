@@ -102,15 +102,19 @@ fun AssistantScreen() {
         // TV: picking a suggestion removes it (and its focus) — land back in the field, not nowhere.
         if (tv) graph.appScope.launch { focusSoon(field) }
         graph.appScope.launch {
-            val turn = assistant.ask(q, onScreen = "Ask Tiviate", device = if (tv) "a TV" else "a phone or tablet")
-            asking = null
-            turn.effects.filterIsInstance<Assistant.Effect.Go>().lastOrNull()?.let { go(it.screen) }
-            // Picture-in-picture: the channel fullscreen, then the activity shrinks it.
-            if (Assistant.Effect.Pip in turn.effects && nav.current == Screen.Assistant) {
-                nav.replaceAll(Screen.Player)
-                kotlinx.coroutines.delay(400)
-                (context as? app.tiviate.MainActivity)?.enterPip()
-            }
+            // A throw here used to leave [asking] set for ever: "Thinking…" with Ask dead.
+            try {
+                val turn = assistant.ask(q, onScreen = "Ask Tiviate", device = if (tv) "a TV" else "a phone or tablet")
+                turn.effects.filterIsInstance<Assistant.Effect.Go>().lastOrNull()?.let { go(it.screen) }
+                // Picture-in-picture: the channel fullscreen, then the activity shrinks it.
+                if (Assistant.Effect.Pip in turn.effects && nav.current == Screen.Assistant) {
+                    nav.replaceAll(Screen.Player)
+                    kotlinx.coroutines.delay(400)
+                    (context as? app.tiviate.MainActivity)?.enterPip()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { note = tf("Failed: %s", e.message ?: e.javaClass.simpleName) }
+            finally { asking = null }
         }
     }
 
@@ -162,27 +166,41 @@ fun AssistantScreen() {
             items(turns) { turn ->
                 TurnView(
                     turn,
-                    onUndo = { c -> graph.appScope.launch { assistant.undo(c) } },
-                    onUndoOther = { u -> graph.appScope.launch { assistant.undo(u) } },
+                    onUndo = { c -> graph.appScope.launch {
+                        try { assistant.undo(c) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) { note = tf("Failed: %s", e.message ?: e.javaClass.simpleName) }
+                    } },
+                    onUndoOther = { u -> graph.appScope.launch {
+                        try { assistant.undo(u) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) { note = tf("Failed: %s", e.message ?: e.javaClass.simpleName) }
+                    } },
                     onOpen = { s -> app.tiviate.ui.settings.settingsOpenSection(s.section); nav.push(Screen.Settings) },
                     onSettings = { app.tiviate.ui.settings.settingsOpenSection("AI assistant"); nav.push(Screen.Settings) },
-                    onProblemReport = {
+                    onProblemReport = { done ->
                         graph.appScope.launch {
-                            note = runCatching {
+                            var sent = false
+                            note = try {
                                 val n = app.tiviate.data.Reports.send(context, graph.http, "report", "[Ask Tiviate] playback problem\nQ: ${turn.question}\nA: ${turn.answer}")
+                                sent = true
                                 tf("Sent, report number %d. Mention it when you write about the problem.", n)
-                            }.getOrElse { e -> tf("Couldn't send the report: %s", e.message.orEmpty()) }
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (e: Exception) { tf("Couldn't send the report: %s", e.message.orEmpty()) }
+                            done(sent)
                         }
                     },
-                    onReport = {
+                    onReport = { done ->
                         graph.appScope.launch {
-                            note = runCatching {
+                            var sent = false
+                            note = try {
                                 val n = app.tiviate.data.Reports.send(
                                     context, graph.http, "report",
                                     "[Ask Tiviate] ${settings.aiService.name} ${settings.aiModel ?: settings.aiService.defaultModel}\nQ: ${turn.question}\nA: ${turn.answer.ifEmpty { turn.error?.detail.orEmpty() }}",
                                 )
+                                sent = true
                                 tf("Sent, report number %d. Mention it when you write about the problem.", n)
-                            }.getOrElse { e -> tf("Couldn't send the report: %s", e.message.orEmpty()) }
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (e: Exception) { tf("Couldn't send the report: %s", e.message.orEmpty()) }
+                            done(sent)
                         }
                     },
                 )
@@ -202,14 +220,22 @@ fun AssistantScreen() {
                 onAsk = { fields ->
                     when (fields["action"]) {
                         "ask" -> {
-                            val q = fields["q"].orEmpty().take(1_000)
-                            asking = q
-                            val turn = assistant.ask(q, onScreen = "the phone, while the TV shows Ask Tiviate", device = "a TV, asked from a phone")
-                            asking = null
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                turn.effects.filterIsInstance<Assistant.Effect.Go>().lastOrNull()?.let { go(it.screen) }
+                            val q = fields["q"].orEmpty().trim().take(1_000)
+                            if (q.isEmpty() || asking != null) {
+                                org.json.JSONObject().put("answer", t("Ask Tiviate is busy. Try again in a moment.")).toString()
+                            } else {
+                                asking = q
+                                try {
+                                    val turn = assistant.ask(q, onScreen = "the phone, while the TV shows Ask Tiviate", device = "a TV, asked from a phone")
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                        turn.effects.filterIsInstance<Assistant.Effect.Go>().lastOrNull()?.let { go(it.screen) }
+                                    }
+                                    org.json.JSONObject().put("answer", turn.error?.let { app.tiviate.ui.settings.aiProblem(it) } ?: turn.answer.ifEmpty { t("Done.") }).toString()
+                                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                catch (e: Exception) {
+                                    org.json.JSONObject().put("answer", tf("Failed: %s", e.message ?: e.javaClass.simpleName)).toString()
+                                } finally { asking = null }
                             }
-                            org.json.JSONObject().put("answer", turn.error?.let { app.tiviate.ui.settings.aiProblem(it) } ?: turn.answer.ifEmpty { t("Done.") }).toString()
                         }
                         else -> """{"ok":true}"""
                     }
@@ -229,13 +255,13 @@ fun AssistantScreen() {
             }
             if (canSpeak) {
                 FocusSurface(
-                    onClick = { runCatching { listen.launch(speech) } },
+                    onClick = { runCatching { listen.launch(speech) }.onFailure { note = t("Voice search isn't available on this device.") } },
                     modifier = Modifier.size(52.dp).testTag("assistant_mic"), shape = CircleShape, container = Tokens.Surface,
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Mic, contentDescription = t("Voice search"), tint = Tokens.Text) }
                 }
             }
-            ActionButton(t("Ask"), { send(text) }, primary = true, tag = "assistant_send")
+            ActionButton(if (asking != null) t("Thinking…") else t("Ask"), { send(text) }, primary = true, tag = "assistant_send")
         }
     }
 }
@@ -298,10 +324,13 @@ private fun TurnView(
     onUndoOther: (Assistant.Effect.Undoable) -> Unit,
     onOpen: (Assistant.Effect.ShowSetting) -> Unit,
     onSettings: () -> Unit,
-    onReport: () -> Unit,
-    onProblemReport: () -> Unit,
+    onReport: ((Boolean) -> Unit) -> Unit,
+    onProblemReport: ((Boolean) -> Unit) -> Unit,
 ) {
-    var problemSent by remember(turn) { mutableStateOf(false) }
+    // Sending… until the send answers; a failure puts the button back instead of
+    // leaving it on Sending… for ever with no way to retry.
+    var problemState by remember(turn) { mutableStateOf(0) } // 0 idle, 1 sending, 2 sent
+    var reportState by remember(turn) { mutableStateOf(0) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("assistant_turn")) {
         Question(turn.question)
         val error = turn.error
@@ -329,8 +358,13 @@ private fun TurnView(
                     // A playback problem: the developer gets Tiviate's log (the same report as Settings → About sends).
                     Assistant.Effect.OfferReport -> if (turn.effects.none { it is Assistant.Effect.ReportSent }) {
                         ActionButton(
-                            if (problemSent) t("Sending…") else t("Send a report to the developer"),
-                            { if (!problemSent) { problemSent = true; onProblemReport() } }, primary = true, tag = "assistant_problem_report",
+                            when (problemState) { 1 -> t("Sending…"); 2 -> t("Sent"); else -> t("Send a report to the developer") },
+                            {
+                                if (problemState == 0) {
+                                    problemState = 1
+                                    onProblemReport { sent -> problemState = if (sent) 2 else 0 }
+                                }
+                            }, primary = true, tag = "assistant_problem_report",
                         )
                     }
                     is Assistant.Effect.ReportSent -> Text(
@@ -345,7 +379,15 @@ private fun TurnView(
             }
             // Google Play asks AI answers to be reportable; it also tells the developer what went wrong (a playback
             // problem has its own report button above, with the same log).
-            if (Assistant.Effect.OfferReport !in turn.effects) ActionButton(t("Report this answer"), onReport, tag = "assistant_report")
+            if (Assistant.Effect.OfferReport !in turn.effects) ActionButton(
+                when (reportState) { 1 -> t("Sending…"); 2 -> t("Sent"); else -> t("Report this answer") },
+                {
+                    if (reportState == 0) {
+                        reportState = 1
+                        onReport { sent -> reportState = if (sent) 2 else 0 }
+                    }
+                }, tag = "assistant_report",
+            )
         }
         Spacer(Modifier.size(2.dp))
     }

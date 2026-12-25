@@ -195,6 +195,12 @@ fun MultiViewScreen() {
     // Empty for a tile replaces one still waiting.
     val pickLock = remember { Mutex() }
     val picks = remember { arrayOfNulls<Job>(TILES) }
+    // A pick can wait seconds on an account limit: the tile says so instead of looking
+    // unchanged (or empty) until the channel suddenly appears.
+    val pendingTiles = remember { mutableStateListOf(*Array(TILES) { false }) }
+    val pendingTokens = remember { IntArray(TILES) }
+    var toast by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(toast) { if (toast != null) { delay(2_000); toast = null } }
     val layout by produceState(MultiLayout.GRID) { graph.settings.screenSettings.collect { value = multiLayout(it.multiViewBig, it.multiViewTwo, it.multiViewLayout) } }
     // Layouts with a main picture: a small one's channel can swap into it.
     val big = layout == MultiLayout.BIG || layout == MultiLayout.BIG_TWO || layout == MultiLayout.PIP
@@ -295,9 +301,15 @@ fun MultiViewScreen() {
         @Composable
         fun tile(i: Int, modifier: Modifier) = Tile(
             choice = tiles[i], index = i, selected = i == selected, sound = i == selected && !muted, http = graph.http,
-            overlay = layout == MultiLayout.PIP && i == 1,
+            overlay = layout == MultiLayout.PIP && i == 1, pending = pendingTiles[i],
             modifier = modifier.pointerInput(i) {
-                detectTapGestures(onDoubleTap = { makeMain(i) }, onLongPress = { makeMain(i) }) { if (selected == i) picking = true else selected = i }
+                // Double tap / long press swaps a small tile into the main picture; where
+                // there is no main picture (or the tile is empty) it chooses a channel,
+                // as a second tap does, instead of doing nothing.
+                detectTapGestures(
+                    onDoubleTap = { if (!makeMain(i)) { selected = i; picking = true } },
+                    onLongPress = { if (!makeMain(i)) { selected = i; picking = true } },
+                ) { if (selected == i) picking = true else selected = i }
             },
         )
         if (layout == MultiLayout.TWO) {
@@ -347,16 +359,24 @@ fun MultiViewScreen() {
             at = pid?.let { graph.playlists.get(it) }?.let { PickAt.Channels(it, null) }
         }
         val playlists by produceState(emptyList<PlaylistEntity>()) { value = graph.playlists.playlists.first().filter { it.enabled } }
-        val list by produceState<List<Any>>(emptyList(), at) {
-            value = when (val a = at) {
-                null -> emptyList()
-                PickAt.Playlists -> playlists
-                is PickAt.Groups -> graph.channels.groups(a.playlist.id).first()
-                is PickAt.Channels -> if (a.group == null) graph.db.channels().allInPlaylist(a.playlist.id).filter { !it.hidden }
-                    else graph.channels.list(a.playlist.id, app.tiviate.data.Category.Group(a.group))
+        // Null while loading: the layout/sound rows are always there, so an empty list
+        // alone never said whether channels were still coming or there were none.
+        val list by produceState<List<Any>?>(null, at) {
+            value = try {
+                when (val a = at) {
+                    null -> emptyList()
+                    PickAt.Playlists -> playlists
+                    is PickAt.Groups -> graph.channels.groups(a.playlist.id).first()
+                    is PickAt.Channels -> if (a.group == null) graph.db.channels().allInPlaylist(a.playlist.id).filter { !it.hidden }
+                        else graph.channels.list(a.playlist.id, app.tiviate.data.Category.Group(a.group))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
             }
         }
-        val channels = list.filterIsInstance<ChannelEntity>()
+        val channels = list?.filterIsInstance<ChannelEntity>().orEmpty()
         fun up() {
             at = when (val a = at) {
                 is PickAt.Channels -> PickAt.Groups(a.playlist)
@@ -398,12 +418,13 @@ fun MultiViewScreen() {
                 })
                 if (tiles[selected] != null) add(Choice(t("Empty"), false) {
                     picks[selected]?.cancel()
+                    pendingTokens[selected]++; pendingTiles[selected] = false
                     tiles[selected] = null; picking = false; root.requestFocusSafely()
                 })
-                list.filterIsInstance<PlaylistEntity>().forEach { p -> add(Choice(p.name, p.id == tiles[selected]?.picked?.playlistId) { at = PickAt.Groups(p) }) }
+                list?.filterIsInstance<PlaylistEntity>().orEmpty().forEach { p -> add(Choice(p.name, p.id == tiles[selected]?.picked?.playlistId) { at = PickAt.Groups(p) }) }
                 (at as? PickAt.Groups)?.let { g ->
                     add(Choice(t("All channels"), false) { at = PickAt.Channels(g.playlist, null) })
-                    list.filterIsInstance<app.tiviate.data.db.CategoryRow>().forEach { r ->
+                    list?.filterIsInstance<app.tiviate.data.db.CategoryRow>().orEmpty().forEach { r ->
                         add(Choice("${r.shownName} (${r.count})", r.name == tiles[selected]?.picked?.groupName) { at = PickAt.Channels(g.playlist, r.name) })
                     }
                 }
@@ -416,11 +437,23 @@ fun MultiViewScreen() {
                             picking = false
                             root.requestFocusSafely()
                             picks[slot]?.cancel()
+                            val token = ++pendingTokens[slot]
+                            pendingTiles[slot] = true
                             picks[slot] = scope.launch {
-                                pickLock.withLock {
-                                    val choice = withinLimit(graph, c, tiles.filterIndexed { i, _ -> i != slot }.filterNotNull(), limits)
-                                    ensureActive() // replaced meanwhile
-                                    tiles[slot] = choice
+                                try {
+                                    pickLock.withLock {
+                                        val choice = withinLimit(graph, c, tiles.filterIndexed { i, _ -> i != slot }.filterNotNull(), limits)
+                                        ensureActive() // replaced meanwhile
+                                        tiles[slot] = choice
+                                    }
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    // This scope has no handler: a failed lookup used to crash
+                                    // (or vanish) with the picker already closed.
+                                    toast = t("Failed")
+                                } finally {
+                                    if (pendingTokens[slot] == token) pendingTiles[slot] = false
                                 }
                             }
                         },
@@ -430,11 +463,16 @@ fun MultiViewScreen() {
             empty = t("Loading channels…"),
             tag = "multiview_picker",
             initial = if (at is PickAt.Channels) firstChannel else 0,
-            message = if (at is PickAt.Channels) t("Back: the groups, then your playlists") else null,
+            message = when {
+                list == null -> t("Loading channels…")
+                at is PickAt.Channels -> t("Back: the groups, then your playlists")
+                else -> null
+            },
             onDismiss = { picking = false },
         )
         BackHandler { up() }
     }
+    toast?.let { Toast(it) }
 }
 
 /** Where a tile's channel list is: the playlists, a playlist's groups, or a group's channels (null: all of them). */
@@ -472,7 +510,7 @@ private suspend fun withinLimit(graph: AppGraph, c: ChannelEntity, others: List<
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun Tile(choice: TileChoice?, index: Int, selected: Boolean, sound: Boolean, http: OkHttpClient, modifier: Modifier, overlay: Boolean = false) {
+private fun Tile(choice: TileChoice?, index: Int, selected: Boolean, sound: Boolean, http: OkHttpClient, modifier: Modifier, overlay: Boolean = false, pending: Boolean = false) {
     val context = LocalContext.current
     val stream = choice?.playing
     var playing by remember { mutableStateOf(false) }
@@ -527,6 +565,7 @@ private fun Tile(choice: TileChoice?, index: Int, selected: Boolean, sound: Bool
         }
         Text(
             when {
+                pending -> t("Loading…")
                 choice == null -> t("Empty · OK to choose a channel")
                 failed && noDecoder -> tf("%s · this device can't play another picture at once", choice.picked.name)
                 failed -> tf("%s · can't play (connection limit?)", choice.picked.name)

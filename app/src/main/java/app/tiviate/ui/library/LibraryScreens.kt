@@ -160,8 +160,9 @@ internal fun LibraryGrid(
         val id = highlightedFilm ?: return@LaunchedEffect
         if (!tv || id in filmDetails) return@LaunchedEffect
         delay(300) // only the title the viewer stops on, not each one passed
-        val playlist = graph.playlists.get(pid) ?: return@LaunchedEffect
-        filmDetails[id] = graph.library.movieDetails(playlist, id)
+        val playlist = try { graph.playlists.get(pid) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null } ?: return@LaunchedEffect
+        try { filmDetails[id] = graph.library.movieDetails(playlist, id) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { /* no facts beside the grid */ }
     }
     fun focusOn(item: Any?) = { focused: Boolean -> if (focused) highlighted = item else if (highlighted == item) highlighted = null }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -171,7 +172,10 @@ internal fun LibraryGrid(
         val searching = search.isNotEmpty() && count == 0 &&
             (if (series) shows.loadState.refresh else movies.loadState.refresh) is androidx.paging.LoadState.Loading
         LaunchedEffect(searching) { onSearching(searching) }
-        if (count == 0 && !searching) {
+        val loadError = (if (series) shows.loadState.refresh else movies.loadState.refresh) as? androidx.paging.LoadState.Error
+        if (loadError != null) {
+            Text(tf("Failed: %s", loadError.error.message ?: loadError.error.javaClass.simpleName), style = TextStyle(color = Tokens.Danger, fontSize = Tokens.BodySize))
+        } else if (count == 0 && !searching) {
             val empty = if (search.isNotEmpty()) t("No titles match this search.") else t("Nothing here yet. Movies and series load after the channels; check again in a minute.")
             Text(empty, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
         }
@@ -187,14 +191,17 @@ internal fun LibraryGrid(
                 if (series) {
                     items(shows.itemCount, key = shows.itemKey { "s${it.seriesId}" }) { i ->
                         val s = shows[i]
-                        PosterCard(s?.name.orEmpty(), s?.cover, "library_item_$i", focusOn(s), newTag = s?.seriesId?.takeIf { it in newEpisodes }?.let { "library_new_$it" }) {
-                            s?.let { nav.push(Screen.SeriesDetails(pid, it.seriesId)) }
+                        // A paging placeholder took the focus and OK did nothing on it.
+                        if (s == null) Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Tokens.Raised, Tokens.SmallShape))
+                        else PosterCard(s.name, s.cover, "library_item_$i", focusOn(s), newTag = s.seriesId.takeIf { it in newEpisodes }?.let { "library_new_$it" }) {
+                            nav.push(Screen.SeriesDetails(pid, s.seriesId))
                         }
                     }
                 } else {
                     items(movies.itemCount, key = movies.itemKey { "m${it.streamId}" }) { i ->
                         val m = movies[i]
-                        PosterCard(m?.name.orEmpty(), m?.poster, "library_item_$i", focusOn(m)) { m?.let { nav.push(Screen.MovieDetails(pid, it.streamId)) } }
+                        if (m == null) Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Tokens.Raised, Tokens.SmallShape))
+                        else PosterCard(m.name, m.poster, "library_item_$i", focusOn(m)) { nav.push(Screen.MovieDetails(pid, m.streamId)) }
                     }
                 }
             }

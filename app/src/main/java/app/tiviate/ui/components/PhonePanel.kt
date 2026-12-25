@@ -63,8 +63,16 @@ fun PhonePanel(
     val link = remember(form) {
         PhoneLink(form, onAsk = if (onAsk == null) null else { fields -> kotlinx.coroutines.runBlocking { ask?.invoke(fields) ?: "{}" } }, fixedCode = fixedCode) { fields ->
             scope.launch(Dispatchers.Main) {
-                status = t("Received from your phone.")
-                receive(fields)
+                // Only say it arrived once it was actually taken: a failed receive used to
+                // crash this scope after already claiming success.
+                status = try {
+                    receive(fields)
+                    t("Received from your phone.")
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    t("Couldn't use what your phone sent.")
+                }
             }
         }
     }

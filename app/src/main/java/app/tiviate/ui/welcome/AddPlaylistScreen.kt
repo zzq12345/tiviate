@@ -105,6 +105,9 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
     var preferHls by remember { mutableStateOf(false) }
     var showBrowser by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // One save at a time: a second OK while the first is still writing made a duplicate playlist
+    // (and pushed Syncing twice); a failed write said nothing and left the form looking dead.
+    var saving by remember { mutableStateOf(false) }
     // Phones: the fields most people leave empty fold away under "Advanced" (open when editing one that uses them).
     var advancedOpen by remember { mutableStateOf(false) }
     val firstField = remember { FocusRequester() }
@@ -145,9 +148,12 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
     }
 
     fun save() {
+        if (saving) return
         error = validate(type, url, server, username, password, fileUri)
         if (error != null) return
+        saving = true
         scope.launch {
+          try {
             val repo = graph.playlists
             if (editId != null) {
                 when (type) {
@@ -168,11 +174,14 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                 PlaylistType.TVHEADEND -> repo.addTvheadend(name.ifBlank { defaultName(server) }, server, username, password)
             }
             nav.push(Screen.Syncing(id))
+          } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+          catch (e: Exception) { error = app.tiviate.ui.tf("Failed: %s", e.message ?: e.javaClass.simpleName) }
+          finally { saving = false }
         }
     }
 
     // Sent from the phone ("Easier with your phone"): added at once and loaded, like Add playlist here.
-    suspend fun fromPhone(f: Map<String, String>) {
+    suspend fun fromPhoneNow(f: Map<String, String>) {
         val repo = graph.playlists
         val given = f["name"].orEmpty().trim()
         val id = when (f["type"]) {
@@ -205,6 +214,15 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
         }
         nav.push(Screen.Syncing(id))
     }
+
+    suspend fun fromPhone(f: Map<String, String>) {
+        if (saving) return
+        saving = true
+        try { fromPhoneNow(f) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { error = app.tiviate.ui.tf("Failed: %s", e.message ?: e.javaClass.simpleName) }
+        finally { saving = false }
+    }
+
     val phoneHelp = editId == null && LocalFormFactor.current == FormFactor.TV
 
     // The page's name, as on the welcome screen's card for it: the same icon, a big title, a line on what to enter.
@@ -237,6 +255,8 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                     picker.launch(arrayOf("*/*"))
                 } catch (e: ActivityNotFoundException) {
                     showBrowser = true // Fire TV usually has no system file picker
+                } catch (e: Exception) {
+                    error = t("This device can't pick a file.")
                 }
             }
             // Report #154: a TV box whose own file picker doesn't show its USB drive.
@@ -368,7 +388,7 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             error?.let { Text(it, modifier = Modifier.padding(horizontal = 4.dp), style = TextStyle(color = Tokens.Danger, fontSize = Tokens.BodySize)) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ActionButton(if (editId != null) t("Save changes") else t("Add playlist"), onClick = ::save, modifier = Modifier.focusRequester(saveButton), primary = true, tag = "save_playlist")
+                ActionButton(if (saving) t("Saving…") else if (editId != null) t("Save changes") else t("Add playlist"), onClick = ::save, modifier = Modifier.focusRequester(saveButton), primary = true, tag = "save_playlist")
                 ActionButton(t("Cancel"), onClick = { nav.back() })
             }
         }
@@ -397,7 +417,7 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                         shape = Tokens.PillShape, container = Tokens.Cyan, focusedContainer = Tokens.Text, scale = 1.02f,
                     ) {
                         Text(
-                            if (editId != null) t("Save changes") else t("Add playlist"), modifier = Modifier.align(Alignment.Center),
+                            if (saving) t("Saving…") else if (editId != null) t("Save changes") else t("Add playlist"), modifier = Modifier.align(Alignment.Center),
                             style = TextStyle(color = Tokens.Background, fontSize = 16.sp, fontWeight = FontWeight.Bold),
                         )
                     }
@@ -504,7 +524,7 @@ private fun help(type: PlaylistType) = when (type) {
 }
 
 private fun validate(type: PlaylistType, url: String, server: String, user: String, pass: String, file: String?): String? = when (type) {
-    PlaylistType.M3U_URL -> if (!url.trim().startsWith("http://") && !url.trim().startsWith("https://")) "Enter an address starting with http:// or https://" else null
+    PlaylistType.M3U_URL -> if (!url.trim().startsWith("http://") && !url.trim().startsWith("https://")) t("Enter an address starting with http:// or https://") else null
     PlaylistType.XTREAM -> if (server.isBlank() || user.isBlank() || pass.isBlank()) t("Server, username and password are all required") else null
     PlaylistType.M3U_FILE -> if (file == null) t("Choose a playlist file first") else null
     PlaylistType.STALKER -> when {
