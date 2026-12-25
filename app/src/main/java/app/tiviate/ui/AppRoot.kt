@@ -39,6 +39,7 @@ import app.tiviate.ui.welcome.SyncingScreen
 import app.tiviate.ui.welcome.WelcomeScreen
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /** The screens a kids profile reaches without the PIN. */
@@ -196,8 +197,18 @@ fun AppRoot() {
     CompositionLocalProvider(LocalNavigator provides nav, app.tiviate.ui.player.LocalVideoLayout provides videoLayout, LocalFormFactor provides formFactor) {
         Box(Modifier.fillMaxSize().background(Tokens.Background)) {
             app.tiviate.ui.player.VideoHost(graph.player.engine)
-            val playing by graph.player.engine.state.collectAsState()
-            app.tiviate.ui.player.KeepScreenOn((playing.channelKey != null && !playing.isPaused) || nav.current == Screen.MultiView)
+            // Only the two booleans below are read here, distinct-until-changed: collecting the
+            // whole playback state at this level recomposed every screen under it (Settings
+            // included) on each state update, which read as the whole menu flashing on the box.
+            val keepAwake by remember {
+                graph.player.engine.state.map { it.channelKey != null && !it.isPaused }
+                    .distinctUntilChanged()
+            }.collectAsState(false)
+            val isPlaying by remember {
+                graph.player.engine.state.map { it.isPlaying }
+                    .distinctUntilChanged()
+            }.collectAsState(false)
+            app.tiviate.ui.player.KeepScreenOn(keepAwake || nav.current == Screen.MultiView)
             // "Keep the channel playing in Settings": Settings then draws its own background around a small picture.
             val playInSettings by remember { graph.settings.screenSettings.map { it.playInSettings } }.collectAsState(false)
             // Only the player, the guide, search and sports let the video show through; every other screen is opaque.
@@ -346,10 +357,10 @@ fun AppRoot() {
             val from by graph.player.playingFrom.collectAsState()
             var told by remember { mutableStateOf<Long?>(null) }
             var toast by remember { mutableStateOf<String?>(null) }
-            LaunchedEffect(from?.channel?.id, playing.isPlaying) {
+            LaunchedEffect(from?.channel?.id, isPlaying) {
                 val copy = from
                 if (copy == null) told = null
-                else if (playing.isPlaying && told != copy.channel.id) { told = copy.channel.id; toast = tf("Playing from %s", copy.playlist.name) }
+                else if (isPlaying && told != copy.channel.id) { told = copy.channel.id; toast = tf("Playing from %s", copy.playlist.name) }
             }
             LaunchedEffect(toast) { if (toast != null) { kotlinx.coroutines.delay(3_000); toast = null } }
             toast?.let { app.tiviate.ui.player.Toast(it) }

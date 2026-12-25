@@ -129,6 +129,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.aspectRatio
 import app.tiviate.ui.player.backgroundWithHole
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.tv.material3.Text
 import app.tiviate.BuildConfig
 import app.tiviate.core.xtream.XtreamAccount
@@ -213,17 +214,24 @@ fun SettingsScreen(playInSettings: Boolean) {
     val graph = LocalGraph.current
     // [playInSettings] comes from AppRoot, which already has it: read here, the first frame said "off" while AppRoot had
     // stopped drawing the background, so the video showed through Settings for a moment (Reddit, Cool_Preference4053).
-    val current by graph.player.current.collectAsStateWithLifecycle()
+    // Only whether a channel is current matters here; collecting the channel itself
+    // recomposed the whole settings tree on every channel/state change (menu flashing).
+    val hasCurrent by remember { graph.player.current.map { it != null }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(false)
     var videoRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val isTv = app.tiviate.ui.flavorFormFactor == app.tiviate.ui.FormFactor.TV
     // TV: settings is only the rightmost panel over the picture, never a fullscreen card page.
-    val withVideo = (isTv || playInSettings) && current != null
+    val withVideo = (isTv || playInSettings) && hasCurrent
     androidx.compose.foundation.layout.BoxWithConstraints(
         // With the channel playing, Settings paints its own background around the picture (AppRoot leaves it see-through).
         Modifier.fillMaxSize().then(if (!isTv && playInSettings) Modifier.backgroundWithHole(Tokens.Background, { videoRect.takeIf { withVideo } }) else Modifier),
     ) {
-        val video: (@Composable (Modifier) -> Unit)? = if (!withVideo) null else { m ->
-            app.tiviate.ui.player.VideoSlot(app.tiviate.data.DisplayMode.FIT, 100, m.testTag("settings_video"), onBounds = { videoRect = it })
+        // Remembered: a fresh lambda here made TwoPaneSettings unskippable, so any
+        // recomposition above redrew the whole menu (the flashing the owner reported).
+        val video: (@Composable (Modifier) -> Unit)? = remember(withVideo) {
+            if (!withVideo) null else { m: Modifier ->
+                app.tiviate.ui.player.VideoSlot(app.tiviate.data.DisplayMode.FIT, 100, m.testTag("settings_video"), onBounds = { videoRect = it })
+            }
         }
         if (app.tiviate.ui.flavorFormFactor == app.tiviate.ui.FormFactor.PHONE) PhoneSettings() else TwoPaneSettings(video)
     }
@@ -1456,8 +1464,8 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
         }
         // At least the screen's height, content at the top: a shorter layout would be centred (blank space above a short section).
         layout(width, maxOf(y, constraints.minHeight)) {
-            geometry.panels = panels
-            geometry.lines = lines
+            if (geometry.panels != panels) geometry.panels = panels
+            if (geometry.lines != lines) geometry.lines = lines
             placeables.forEachIndexed { i, p -> p.place(if (grouped[i]) pad else 0, ys[i]) }
         }
     } }
@@ -1556,7 +1564,9 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                                 else -> Modifier
                             },
                         )
-                        .verticalScroll(rememberScrollState())
+                        // Preview (not entered): not scrollable, so no scrollbar indicator
+                        // stands at the panel's right edge while the remote rests on the header.
+                        .verticalScroll(rememberScrollState(), enabled = entry.entered)
                         .padding(horizontal = 5.dp, vertical = 4.dp),
                 ) {
                     // No title on top: the same-level list on the left already names this
@@ -3703,7 +3713,7 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
             Unit
         }
     }
-    androidx.compose.runtime.SideEffect {
+    LaunchedEffect(open, entered, restorePending, enterGeneration, title, slot) {
         if (Tokens.IsTv && slot != null) {
             if (open) slot.register(
                 TvSubmenuSlot.Entry(
