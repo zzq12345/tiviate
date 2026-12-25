@@ -14,6 +14,8 @@ import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -661,7 +663,9 @@ private fun GuideScreenBody() {
     LaunchedEffect(browsing) {
         val c = browsing ?: return@LaunchedEffect
         kotlinx.coroutines.delay(300)
-        if (c != category) {
+        // Read the category as it is now, not as captured when the pause started: a
+        // pick/switch during the pause must not be overwritten by the browsed group.
+        if (c != vm.category.value) {
             vm.selectCategory(c, save = false)
             state.focusRow(0, emptyList())
             listState.scrollToItem(0)
@@ -939,8 +943,10 @@ private fun GuideScreenBody() {
         // Preview takes ~44% of the screen width (the picture was too small at a fixed dp width
         // on wide-density TVs); behind the left menu+groups it takes ~34% so the programme
         // list (weight 1f) keeps time + title readable. Details below follow the column.
+        // side == RAIL never reaches here (the column is hidden then): the narrow
+        // preview is for when the groups column is open beside it.
         val previewWidth = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp *
-            if (side == SideNav.RAIL) 0.34f else 0.44f).dp
+            if (side == SideNav.GROUPS) 0.34f else 0.44f).dp
         Column(
             Modifier.width(previewWidth).fillMaxHeight().padding(start = 4.dp, end = 16.dp, top = 16.dp, bottom = 16.dp)
                 .testTag("guide_preview_column"),
@@ -1246,7 +1252,17 @@ internal fun ProgrammeDetailsDialog(p: app.tiviate.data.db.ProgrammeEntity?, sta
                 Text("${formatTime(startMs)} – ${formatTime(stopMs)}", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
                 if (p?.isNew == true) app.tiviate.ui.components.NewBadge()
             }
-            p?.description?.let { Text(it, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize)) }
+            // Capped and scrollable: a long description used to push Close off the
+            // bottom of the screen, leaving the focus on an invisible button.
+            p?.description?.let {
+                Text(
+                    it,
+                    modifier = Modifier.weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .then(if (Tokens.IsTv) Modifier.focusable() else Modifier),
+                    style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize),
+                )
+            }
             FocusSurface(onClick = onClose, modifier = Modifier.focusRequester(first), container = Tokens.Raised) {
                 Text(t("Close"), modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
             }

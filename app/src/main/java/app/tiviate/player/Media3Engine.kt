@@ -903,6 +903,9 @@ class Media3Engine(
             newSettings.preferredAudioDecoder != settings.preferredAudioDecoder ||
             newSettings.preferSoftwareAudio != settings.preferSoftwareAudio ||
             newSettings.audioPassthrough != settings.audioPassthrough ||
+            // The upmix processor and tunnelingAllowed are chosen at build time:
+            // toggling upmix alone (mode unchanged) must rebuild too.
+            newSettings.stereoUpmix != settings.stereoUpmix ||
             newSettings.stereoUpmixMode != settings.stereoUpmixMode ||
             newSettings.volumeBoostDb != settings.volumeBoostDb ||
             newSettings.nightMode != settings.nightMode ||
@@ -1611,7 +1614,15 @@ class Media3Engine(
     override fun retryNow() {
         // "Try again" starts over from the best known link, with format guessing allowed again.
         request = request?.let { r ->
-            r.copy(url = workingUrl[r.channelKey] ?: r.originalUrl, forcedMime = null, triedOtherFormat = false, played = false)
+            r.copy(
+                url = workingUrl[r.channelKey] ?: r.originalUrl, forcedMime = null,
+                triedOtherFormat = false, triedFlv = false, triedPlainAgent = false, played = false,
+            )
+        }
+        // Sound disabled after a decoder failure comes back too, as on a fresh play.
+        if (soundOff) {
+            soundOff = false
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build()
         }
         reconnector.reset()
         _state.update { it.copy(error = null, issue = null, issueDetail = null, isBuffering = true) }
@@ -1865,6 +1876,11 @@ class Media3Engine(
             speedChanged = true
             app.tiviate.data.EventLog.note("Player", "Speed ${speed}×: sound decoded, no tunnelling, until the next channel")
             rebuildAndResume()
+        } else if (speed == 1f && speedChanged) {
+            // Back to 1×: the viewer's passthrough/tunnelling return now, not only
+            // at the next channel.
+            speedChanged = false
+            rebuildAndResume()
         }
         player.setPlaybackSpeed(speed)
     }
@@ -1880,10 +1896,20 @@ class Media3Engine(
         request = null
         pausedAtMs = null
         handingOver = false
+        // No archive state outlives the stop: seekInfo() reads archiveSpan before
+        // the request, so a stale span reported a seek bar for a stopped player.
+        archiveSpan = null
+        archiveLive = null
+        archiveFrom = null
+        archiveToNow = false
+        archiveOffsetMs = 0
+        archiveUnseekable = false
+        archiveGrowing = false
         player.stop()
         player.clearMediaItems()
         _state.value = PlaybackState()
         liveBuffer?.clear()
+        bufferedLocal = null
         bufferedLink = null
     }
 
@@ -2387,10 +2413,16 @@ internal fun isClosedCaptions(f: Format): Boolean =
 
 /**
  * Identity of a track format, used to re-find it after the track list changed. id (the TS PID for DVB)
- * and roleFlags tell apart two tracks of the same language (e.g. normal + hearing-impaired).
+ * and roleFlags tell apart two tracks of the same language (e.g. normal + hearing-impaired); size,
+ * bitrate and frame rate tell apart adaptive renditions that share codec/id/label (picking a quality
+ * otherwise re-found the first rendition), channel count/sample rate likewise for sound.
  */
 internal fun trackKey(f: Format): String =
-    listOf(f.sampleMimeType, f.codecs, f.language, f.label, f.id, f.roleFlags.toString()).joinToString("|") { it ?: "" }
+    listOf(
+        f.sampleMimeType, f.codecs, f.language, f.label, f.id, f.roleFlags.toString(),
+        f.width.toString(), f.height.toString(), f.bitrate.toString(), f.frameRate.toString(),
+        f.channelCount.toString(), f.sampleRate.toString(),
+    ).joinToString("|") { it ?: "" }
 
 /** Which subtitle track: English first, then one without a language; none otherwise. */
 internal fun pickSubtitle(languages: List<String?>): Int? =

@@ -190,6 +190,22 @@ private fun Modifier.leftRight(onLeft: () -> Unit, onRight: () -> Unit) = onPrev
     }
 }
 
+/**
+ * A group row's stable identity across list changes (counts and labels change; the
+ * category/playlist does not). Without it the lazy list keys rows by index, so a group
+ * arriving or leaving shifts rows under the focus and the focused node silently becomes
+ * another group without a focus-change callback.
+ */
+internal fun groupEntryKey(e: GroupEntry): String = when (e) {
+    is GroupEntry.Pick -> "pick:" + when (val c = e.category) {
+        is Category.Group -> "group:${c.name}"
+        is Category.Custom -> "custom:${c.id}"
+        else -> c.toString()
+    }
+    is GroupEntry.SwitchPlaylist -> "switch:${e.playlist.id}"
+    is GroupEntry.Header -> "header:${e.playlist?.id}"
+}
+
 @Composable
 fun GroupsColumn(
     playlistName: String?,
@@ -253,6 +269,21 @@ fun GroupsColumn(
     val leftPress = remember { app.tiviate.ui.components.LongPressDetector() }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val browse = app.tiviate.ui.player.rememberSettledBrowse(onBrowse)
+    // Stable row keys (with an occurrence suffix only if a provider repeats a group),
+    // one focus handle per row, and which row holds the focus: TV Up/Down wrap at the
+    // ends instead of dying there, like the channel panel's rail.
+    val rowKeys = remember(shown) {
+        val seen = HashMap<String, Int>()
+        shown.map { e ->
+            val base = groupEntryKey(e)
+            val n = seen.getOrDefault(base, 0)
+            seen[base] = n + 1
+            if (n == 0) base else "$base#$n"
+        }
+    }
+    val rowHandles = remember { HashMap<String, FocusRequester>() }
+    var focusedKey by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val focusableIdx = shown.indices.filter { !(shown[it] is GroupEntry.Header && (shown[it] as GroupEntry.Header).playlist == null) }
     Column(
         Modifier
             .then(if (embedded) Modifier.fillMaxWidth().then(if (fillHeight) Modifier.fillMaxHeight() else Modifier.height(430.dp)) else Modifier.width(columnWidth).fillMaxHeight())
@@ -262,9 +293,29 @@ fun GroupsColumn(
             .onPreviewKeyEvent { e ->
                 if (e.key != Key.DirectionRight || playlistsAt < 0) return@onPreviewKeyEvent false
                 when (leftPress.onKey(e.nativeKeyEvent)) {
-                    app.tiviate.ui.components.KeyAction.Short -> onLeft()
+                    // Flush like the leftRight handler below (this one consumes the key
+                    // first): entering the grid on the previous group, then having the
+                    // settled browse swap the category under the viewer, invites an OK
+                    // on the wrong channel.
+                    app.tiviate.ui.components.KeyAction.Short -> { browse.flush(); onLeft() }
                     app.tiviate.ui.components.KeyAction.Long -> scope.launch { listState.scrollToItem(playlistsAt); focusSoon(playlistFocus) }
                     app.tiviate.ui.components.KeyAction.None -> Unit
+                }
+                true
+            }
+            .onPreviewKeyEvent { e ->
+                // TV only: Up on the first group wraps to the last, Down on the last to
+                // the first, instead of a focus dead end.
+                if (!leftSide || !active || e.type != KeyEventType.KeyDown || focusableIdx.size < 2) return@onPreviewKeyEvent false
+                val at = focusedKey?.let { rowKeys.indexOf(it) } ?: -1
+                val target = when {
+                    e.key == Key.DirectionUp && at == focusableIdx.first() -> focusableIdx.last()
+                    e.key == Key.DirectionDown && at == focusableIdx.last() -> focusableIdx.first()
+                    else -> return@onPreviewKeyEvent false
+                }
+                scope.launch {
+                    runCatching { listState.scrollToItem(target) }
+                    rowHandles[rowKeys[target]]?.let { focusSoon(it) }
                 }
                 true
             }
@@ -304,7 +355,7 @@ fun GroupsColumn(
                     GroupRowContent(Icons.Rounded.LiveTv, t("TV guide"), true, null, showIcon = false)
                 }
             }
-            items(shown.size) { i ->
+            items(shown.size, key = { i -> rowKeys[i] }) { i ->
                 val e = shown[i]
                 if (e is GroupEntry.Header && e.playlist == null) {
                     Text(
@@ -338,12 +389,18 @@ fun GroupsColumn(
                     },
                     onLongClick = (e as? GroupEntry.Pick)?.let { p -> { onHold(p.category) } },
                     modifier = (if (i == selectedIndex) Modifier.focusRequester(first) else Modifier)
+                        .focusRequester(rowHandles.getOrPut(rowKeys[i]) { FocusRequester() })
                         .focusProperties { canFocus = !leftSide || active }
                         .then(if (i == playlistsAt) Modifier.focusRequester(playlistFocus) else Modifier)
                         // A section's lists sit a little in from its title.
                         .padding(start = if (tree && e is GroupEntry.Pick) 12.dp else 0.dp)
                         .fillMaxWidth()
-                        .onFocusChanged { if (it.isFocused && e is GroupEntry.Pick) browse.focus(e.category) }
+                        .onFocusChanged {
+                            if (it.isFocused) {
+                                focusedKey = rowKeys[i]
+                                if (e is GroupEntry.Pick) browse.focus(e.category)
+                            }
+                        }
                         .testTag(
                             "group_" + when (e) {
                                 is GroupEntry.Pick -> e.label

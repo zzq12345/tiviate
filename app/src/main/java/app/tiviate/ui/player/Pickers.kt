@@ -112,6 +112,10 @@ fun ChoiceDialog(
     // can be there before them), with the ticked row scrolled into the list first: a row far down isn't composed.
     LaunchedEffect(choices.size, start) {
         if (tvPicker && focusSuspended) return@LaunchedEffect // recovery loop focuses us when it goes
+        // Tracks/choices arriving after the viewer has already moved in the picker
+        // must not yank the focus back to the ticked row. (Empty -> loaded still
+        // focuses: the placeholder/toggle leaves focusedRow at -1 or the toggle.)
+        if (tvPicker && choices.isNotEmpty() && focusedRow in choices.indices) return@LaunchedEffect
         // Nothing to choose: the switch takes the remote, not the screen behind the dialog (Reddit, 5 Dec 2026).
         if (choices.isEmpty()) {
             if (toggle != null || tvPicker) {
@@ -132,8 +136,19 @@ fun ChoiceDialog(
                 Spacer(Modifier.fillMaxWidth().height(1.dp).focusRequester(first)
                     .onFocusChanged { if (it.isFocused) focusedRow = -1 }.focusable().testTag("picker_empty_focus"))
             }
+            // Stable row identity (label+detail, occurrence suffix only on repeats):
+            // index keys shifted rows under the focus when choices arrived or left.
+            val choiceKeys = remember(choices) {
+                val seen = HashMap<String, Int>()
+                choices.map { c ->
+                    val base = "${c.label}|${c.detail}"
+                    val n = seen.getOrDefault(base, 0)
+                    seen[base] = n + 1
+                    if (n == 0) base else "$base#$n"
+                }
+            }
             LazyColumn(listModifier, state = listState, verticalArrangement = Arrangement.spacedBy(if (big) 10.dp else 6.dp), contentPadding = ListFocusRoom) {
-                itemsIndexed(choices, key = { i, c -> "$i-${c.label}" }) { i, c ->
+                itemsIndexed(choices, key = { i, _ -> choiceKeys[i] }) { i, c ->
                     ChoiceRow(
                         c.label, c.selected,
                         (if (i == start) Modifier.focusRequester(first) else Modifier)
@@ -181,7 +196,10 @@ fun ChoiceDialog(
             delay(250)
             tries++
             if (!holdsFocus && !focusSuspended && (choices.isNotEmpty() || toggle != null || tvPicker)) {
-                if (focusedRow >= 0) focusRow(focusedRow) else first.tryFocus()
+                // Clamp, don't wrap: if the choices shrank under the focused row,
+                // focusRow's modulo would land on an unrelated row near the top.
+                val total = choices.size + if (toggle != null) 1 else 0
+                if (focusedRow >= 0 && total > 0) focusRow(focusedRow.coerceAtMost(total - 1)) else first.tryFocus()
             }
         }
     }

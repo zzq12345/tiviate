@@ -220,4 +220,26 @@ class M3uParserTest {
         assertEquals(1, entries.size)
         assertEquals(1, stats.skipped)
     }
+
+    @Test
+    fun directivesInAnyCaseAndGroupBeforeExtinf() {
+        val (_, entries, _) = parse(
+            """
+            #extm3u url-tvg="http://a/epg.xml?x=1,2,http://b/epg.xml"
+            #EXTGRP:Sports
+            #EXTVLCOPT:http-user-agent=Agent/1.0
+            #extinf -1 tvg-id="a",Alpha
+            http://h/a
+            """.trimIndent(),
+        )
+        assertEquals("Sports", entries.single().groupTitle)
+        assertEquals("Agent/1.0", entries.single().userAgent)
+        assertEquals("Alpha", entries.single().name)
+    }
+
+    @Test
+    fun epgLinkWithACommaInItsQueryIsOneLink() {
+        val (headers, _, _) = parse("#EXTM3U url-tvg=\"http://a/epg.xml?x=1,2,http://b/epg.xml\"\n")
+        assertEquals(listOf("http://a/epg.xml?x=1,2", "http://b/epg.xml"), headers.single().epgUrls)
+    }
 }

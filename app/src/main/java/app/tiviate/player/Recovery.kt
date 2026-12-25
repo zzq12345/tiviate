@@ -129,18 +129,28 @@ class FrozenPictureWatch(private val limitMs: Long = 6_000) {
     private var frames = -1L
     private var since = 0L
     private var position = 0L
+    private var reported = false
 
-    fun reset() { frames = -1L }
+    fun reset() { frames = -1L; reported = false }
 
-    /** True when no new frame was shown for [limitMs] while playback moved on by about as much. */
+    /**
+     * True once per freeze episode, when no new frame was shown for [limitMs] while
+     * playback moved on by about as much. Reporting every sample made the engine
+     * retry/log the fallback every second when it had no route left (AVS2/AVS3
+     * hardware-only, no tunneling): the other watches report once too.
+     */
     fun onSample(nowMs: Long, playing: Boolean, framesShown: Long, positionMs: Long): Boolean {
         if (!playing || framesShown != frames) {
             frames = framesShown
             since = nowMs
             position = positionMs
+            reported = false
             return false
         }
-        return nowMs - since >= limitMs && positionMs - position >= limitMs - 1_000
+        if (reported) return false
+        val frozen = nowMs - since >= limitMs && positionMs - position >= limitMs - 1_000
+        if (frozen) reported = true
+        return frozen
     }
 }
 

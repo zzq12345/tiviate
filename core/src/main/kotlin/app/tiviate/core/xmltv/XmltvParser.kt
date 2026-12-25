@@ -25,7 +25,7 @@ class XmltvParser(
         while (event != XmlPullParser.END_DOCUMENT) {
             if (event == XmlPullParser.START_TAG) {
                 when (p.name) {
-                    "channel" -> handler.onChannel(readChannel(p))
+                    "channel" -> readChannel(p).takeIf { it.id.isNotEmpty() }?.let(handler::onChannel)
                     "programme" -> readProgramme(p, handler, openEnded)
                 }
             }
@@ -69,7 +69,7 @@ class XmltvParser(
         // long description) never need reading. It still closes an open-ended
         // previous programme on the channel, exactly as a kept one would.
         if (stop != null && stop > start && (stop <= windowStartMs || start >= windowEndMs)) {
-            val previous = openEnded.remove(channel)
+            val previous = openEnded.remove(channel.lowercase())
             if (previous != null) {
                 val end = if (start > previous.startMs) start else previous.startMs + ONE_HOUR
                 emit(previous.copy(stopMs = end), handler)
@@ -110,7 +110,7 @@ class XmltvParser(
             }
         }
 
-        val previous = openEnded.remove(channel)
+        val previous = openEnded.remove(channel.lowercase())
         if (previous != null) {
             val end = if (start > previous.startMs) start else previous.startMs + ONE_HOUR
             emit(previous.copy(stopMs = end), handler)
@@ -127,7 +127,7 @@ class XmltvParser(
             episode = episode,
             isNew = isNew,
         )
-        if (stop == null || stop <= start) openEnded[channel] = prog else emit(prog, handler)
+        if (stop == null || stop <= start) openEnded[channel.lowercase()] = prog else emit(prog, handler)
     }
 
     private fun emit(prog: XmltvProgramme, handler: XmltvHandler) {

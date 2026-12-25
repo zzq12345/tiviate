@@ -54,7 +54,9 @@ class PlaylistSyncer(
 
     suspend fun sync(playlistId: Long, onProgress: (Int) -> Unit = {}): PlaylistSyncResult = withContext(BackgroundSync.dispatcher) {
         val playlist = db.playlists().get(playlistId) ?: throw SyncException("Playlist not found")
-        val stamp = clock()
+        // Its own stamp, never the previous sync's: two syncs in one millisecond (or a clock
+        // set back) shared one, and deleteStale then kept channels the provider had dropped.
+        val stamp = maxOf(clock(), (db.channels().maxSyncStamp(playlistId) ?: 0L) + 1)
         // What to load: Live TV off (a films-only account) keeps no channels and asks for none.
         if (!playlist.loadLive) {
             db.channels().deleteAll(playlist.id)
@@ -86,8 +88,8 @@ class PlaylistSyncer(
             // An empty answer (expired account page, provider hiccup) must not wipe the viewer's channels
             // and everything set up on them: keep what is stored and report it.
             if (writer.count == 0) throw SyncException("The provider sent no channels. Your channels were kept; try again later.")
-            db.channels().deleteStale(playlist.id, keepStamp = stamp)
-            db.playlists().markSynced(playlist.id, stamp, result.detectedEpgUrl)
+            db.channels().deleteStale(playlist.id, keepStamp = writer.stamp)
+            db.playlists().markSynced(playlist.id, writer.stamp, result.detectedEpgUrl)
             result.serverTimezone?.let { db.playlists().setServerTimezone(playlist.id, it) }
             EpgLinker(db, clock, looseGuideMatch(), guideIdOnly()).relink(playlist.id)
             result
@@ -363,7 +365,7 @@ class PlaylistSyncer(
     }
 
     /** Buffers rows and writes them in transactions of [BATCH] to keep memory flat on large playlists. */
-    private inner class ChannelWriter(val playlistId: Long, val stamp: Long, private val onProgress: (Int) -> Unit) {
+    private inner class ChannelWriter(val playlistId: Long, var stamp: Long, private val onProgress: (Int) -> Unit) {
         private val buffer = ArrayList<ChannelEntity>(BATCH)
         var cleanName: (String) -> String = { it }
         var skipGroups: Set<String> = emptySet()
@@ -382,10 +384,15 @@ class PlaylistSyncer(
             if (buffer.size >= BATCH) flush()
         }
 
-        /** Starts over for a second source after the first failed part way: rows already written are overwritten by key. */
+        /**
+         * Starts over for a second source after the first failed part way. A new stamp, so the
+         * rows the failed source already wrote (and the second source doesn't list) are stale
+         * and go, instead of staying as ghost channels with this sync's stamp on them.
+         */
         fun restart(): ChannelWriter {
             buffer.clear()
             count = 0
+            stamp += 1
             return this
         }
 

@@ -116,9 +116,14 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
         val playlist = graph.playlists.get(channel.playlistId) ?: return emptyList()
         val siblings = if (graph.settings.settings.first().let { it.repeatsAsSources || it.groupQualityVariants }) runCatching { repo.siblingSources(channel) }.getOrDefault(emptyList()) else emptyList()
         val elsewhere = runCatching { repo.elsewhere(channel) }.getOrDefault(emptyList()).filter { controller.allowed(it.channel) }
-        siblingCache = siblings + elsewhere
-        sourceCount.value = 1 + siblingCache.size
-        return listOf(PlaylistChannel(channel, playlist)) + siblingCache
+        val found = siblings + elsewhere
+        // Only cache for the channel still playing: tuning away during the lookup
+        // reset the cache/count, and landing afterwards resurrected the old channel's.
+        if (controller.current.value?.id == channel.id) {
+            siblingCache = found
+            sourceCount.value = 1 + found.size
+        }
+        return listOf(PlaylistChannel(channel, playlist)) + found
     }
 
     /** Plays the source the viewer picked by hand; it stays until the next tune. */
@@ -157,18 +162,28 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
      * Resumes the last watched channel (or the first one) unless something is already playing.
      * [autoplay] = false only loads the playlist and group (the phone screen waits for a tap).
      */
-    /** [autoplay] null: as "Open last channel fullscreen on start" says (the phone's Live screen). */
-    fun ensurePlaying(autoplay: Boolean? = true) {
+    private var ensureJob: Job? = null
+
+    /**
+     * [autoplay] null: as "Open last channel fullscreen on start" says (the phone's Live screen).
+     * [categoryOverride] (a playlist switch opening on Favorites) wins over the remembered
+     * group, which the switch just cleared — setting it before this call was overwritten here.
+     */
+    fun ensurePlaying(autoplay: Boolean? = true, categoryOverride: Category? = null) {
         // Read now: MainActivity.onResume clears it as soon as Tiviate is back on screen.
         val backFromOtherPlayer = app.tiviate.player.ExternalPlayer.handedOff
-        viewModelScope.launch {
+        // Overlapping calls (resume + playlist switch) must not let the older, slower
+        // one land last and restore the previous playlist/category.
+        ensureJob?.cancel()
+        ensureJob = viewModelScope.launch {
             val settings = graph.settings.settings.first()
             val pid = settings.activePlaylistId ?: return@launch
             val playlist = graph.playlists.get(pid) ?: return@launch
             _playlist.value = playlist
             // The group last chosen anywhere (guide or channel list), so CH+/CH- zap through what the viewer
             // picked, also after switching playlist in the guide.
-            _category.value = if (settings.favoritesOnly) Category.Favorites else repo.restoreGroup(pid, settings.lastGroup)
+            _category.value = categoryOverride
+                ?: if (settings.favoritesOnly) Category.Favorites else repo.restoreGroup(pid, settings.lastGroup)
             savedGroup = settings.lastGroup
             // Back from VLC, MX… with "Always open channels in another player": the channel plays there, so Tiviate's own player
             // doesn't start one (Reddit, Sir-3842: after a hiccup in VLC it "switched back to the built-in player").
@@ -186,6 +201,7 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
 
     fun tune(channel: ChannelEntity) {
         tuneJob?.cancel()
+        peeking = false
         _pending.value = null
         // The picture of the channel being left stays up until the next one shows (TextureView).
         ChannelSwitch.mark()
@@ -215,12 +231,16 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
     /** With the info bar up, Left/Right show the next/previous channel's info without switching; OK switches. */
     fun peek(forward: Boolean) {
         val pid = _playlist.value?.id ?: return
-        val from = _pending.value ?: controller.current.value ?: return
+        // A zap's delayed tune must not fire under the peek.
+        tuneJob?.cancel()
         viewModelScope.launch {
-            val next = runCatching { repo.neighbor(pid, _category.value, from, forward) }.getOrNull() ?: return@launch
-            tuneJob?.cancel()
-            peeking = true
-            _pending.value = next
+            // Serialised with zap: rapid Left/Right peeks used to complete out of
+            // order and land on a channel the viewer had already moved past.
+            val next = zapLock.withLock {
+                val from = _pending.value ?: controller.current.value ?: return@launch
+                runCatching { repo.neighbor(pid, _category.value, from, forward) }.getOrNull()
+                    ?.also { peeking = true; _pending.value = it }
+            } ?: return@launch
             showBanner()
         }
     }
@@ -242,6 +262,9 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
             val next = try {
                 zapLock.withLock {
                     val from = _pending.value ?: controller.current.value ?: return@launch
+                    // A zap is not a peek: commitPeek must not later tune the zapped-to
+                    // channel a second time (or report a peek that never happened).
+                    peeking = false
                     repo.neighbor(pid, _category.value, from, forward)?.also { _pending.value = it }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -279,9 +302,10 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
                 savedGroup = null
                 graph.settings.update { it.copy(activePlaylistId = id, lastChannelKey = null, lastGroup = null) }
                 if (graph.settings.settings.first().updateOnSwitch) graph.appScope.launch { graph.playlists.sync(id).collect { } }
-                _category.value = graph.settings.settings.first().let { if (it.openPlaylistOn == app.tiviate.data.OpenOn.FAVORITES || it.favoritesOnly) Category.Favorites else Category.All }
+                val opening = graph.settings.settings.first().let { if (it.openPlaylistOn == app.tiviate.data.OpenOn.FAVORITES || it.favoritesOnly) Category.Favorites else Category.All }
+                _category.value = opening
                 controller.stop()
-                ensurePlaying()
+                ensurePlaying(categoryOverride = opening)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -301,21 +325,30 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
             val iter = recentRefs.iterator()
             repeat(drop) { iter.next(); iter.remove() }
             nowNext.keys.retainAll(recentRefs)
+            nowNextApplied.keys.retainAll(recentRefs)
         }
         val now = System.currentTimeMillis()
         val missing = refs.filter { nowNext[it]?.isStaleAt(now) ?: true }
         if (missing.isNotEmpty()) reloadNowNext(missing)
     }
 
+    // Reloads race (stale check vs guide refresh): a slower older query must not
+    // land after a newer one and put the old programmes back.
+    private var nowNextSeq = 0L
+    private val nowNextApplied = HashMap<String, Long>()
+
     /** Replaces cached entries in place (no blank flash while the new info loads). */
     private fun reloadNowNext(refs: Collection<String>) {
         if (refs.isEmpty()) return
         val wanted = refs.toList()
+        val seq = ++nowNextSeq
         viewModelScope.launch {
             // A failed lookup keeps the cached rows and retries on the next check,
             // instead of taking viewModelScope (and the app) down with it.
             val result = runCatching { repo.nowNext(wanted) }.getOrDefault(emptyMap())
             for (ref in wanted) {
+                if ((nowNextApplied[ref] ?: 0L) > seq) continue
+                nowNextApplied[ref] = seq
                 val fresh = result[ref] ?: NowNext(null, null)
                 if (nowNext[ref] != fresh) nowNext[ref] = fresh
             }
@@ -366,8 +399,12 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
                 val own = controller.current.value ?: return@collect
                 if (from == null || from.playlist.id != own.playlistId || from.channel.id == own.id) return@collect
                 if (siblingCache.isEmpty()) runCatching { repo.siblingSources(own) }.onSuccess {
-                    siblingCache = it
-                    sourceCount.value = 1 + it.size
+                    // Tuning away during the lookup reset the cache; don't refill it
+                    // with the previous channel's links.
+                    if (controller.current.value?.id == own.id) {
+                        siblingCache = it
+                        sourceCount.value = 1 + it.size
+                    }
                 }
                 showToast(tf("Switched to link %d", currentLine()))
             }

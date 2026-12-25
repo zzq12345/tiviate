@@ -48,12 +48,21 @@ class LibrarySyncer(
             db.vod().deleteSeries(p.id)
             return@withContext 0
         }
-        val stamp = clock()
+        // Its own stamp, never the previous load's (same millisecond): deleteStale must tell them apart.
+        val stamp = maxOf(clock(), (db.vod().maxMovieStampBlocking(p.id) ?: 0L) + 1, (db.vod().maxSeriesStampBlocking(p.id) ?: 0L) + 1)
         // What to load (Settings → Playlists): a list turned off is emptied, not asked for.
         val adultMovies = HashSet<Long>()
         val adultSeries = HashSet<Long>()
-        val movies = if (p.loadMovies) runCatching { syncMovies(p, creds, stamp, adultMovies) } else runCatching { db.vod().deleteMovies(p.id); 0 }
-        val series = if (p.loadSeries) runCatching { syncSeries(p, creds, stamp, adultSeries) } else runCatching { db.vod().deleteSeries(p.id); 0 }
+        // Not runCatching: a cancellation swallowed here still loaded the other list.
+        suspend fun attempt(block: suspend () -> Int): Result<Int> = try {
+            Result.success(block())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+        val movies = if (p.loadMovies) attempt { syncMovies(p, creds, stamp, adultMovies) } else attempt { db.vod().deleteMovies(p.id); 0 }
+        val series = if (p.loadSeries) attempt { syncSeries(p, creds, stamp, adultSeries) } else attempt { db.vod().deleteSeries(p.id); 0 }
         // Deleted while its films loaded (GitHub #90): nothing of it stays.
         if (db.playlists().get(p.id) == null) {
             db.vod().deleteMovies(p.id)
@@ -82,6 +91,10 @@ class LibrarySyncer(
             }
         }
         if (movies.isNotEmpty()) db.vod().upsertMoviesBlocking(movies)
+        // An empty answer (provider hiccup) must not wipe the stored films, as with channels.
+        if (movieCount == 0 && db.vod().movieCountBlocking(p.id) > 0) {
+            throw SyncException("The provider sent no films. Your films were kept; try again later.")
+        }
         // Only after the list arrived in full: what the provider dropped goes.
         db.vod().deleteStaleMoviesBlocking(p.id, stamp)
         return movieCount
@@ -104,6 +117,9 @@ class LibrarySyncer(
             }
         }
         if (series.isNotEmpty()) db.vod().upsertSeriesBlocking(series)
+        if (seriesCount == 0 && db.vod().seriesCountBlocking(p.id) > 0) {
+            throw SyncException("The provider sent no series. Your series were kept; try again later.")
+        }
         db.vod().deleteStaleSeriesBlocking(p.id, stamp)
         return seriesCount
     }
@@ -116,7 +132,7 @@ class LibrarySyncer(
     private fun syncPortal(p: PlaylistEntity): Int {
         val portal = p.url ?: return 0
         val mac = p.xtreamUser ?: return 0
-        val stamp = clock()
+        val stamp = maxOf(clock(), (db.vod().maxMovieStampBlocking(p.id) ?: 0L) + 1, (db.vod().maxSeriesStampBlocking(p.id) ?: 0L) + 1)
         val root = portal.trim().substringBefore("://", "http") + "://" + portal.trim().substringAfter("://").substringBefore('/')
         fun picture(u: String?) = u?.takeIf { it.isNotBlank() }?.let { if (it.startsWith("/")) root + it else it }
         val result = runCatching {
@@ -161,6 +177,16 @@ class LibrarySyncer(
                 shows += position
             }
             films to shows
+        }
+        // An empty portal answer keeps what is stored, as with the Xtream lists above.
+        val emptyAnswer = result.getOrNull()?.let { (films, shows) ->
+            (p.loadMovies && films == 0 && db.vod().movieCountBlocking(p.id) > 0) ||
+                (p.loadSeries && shows == 0 && db.vod().seriesCountBlocking(p.id) > 0)
+        } == true
+        if (emptyAnswer) {
+            val words = "The portal sent no films or series. Your library was kept; try again later."
+            _problems.update { it + (p.id to words) }
+            throw SyncException(words)
         }
         // Only after the lists arrived: what the portal dropped (or a list turned off) goes.
         result.onSuccess {

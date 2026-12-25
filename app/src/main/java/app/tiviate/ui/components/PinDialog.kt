@@ -65,7 +65,16 @@ fun PinDialog(title: String, onPin: (String) -> Boolean, onCancel: () -> Unit) {
     LaunchedEffect(digits, prefs.pinTimeoutSec) {
         if (prefs.pinTimeoutSec > 0) { kotlinx.coroutines.delay(prefs.pinTimeoutSec * 1_000L); cancel() }
     }
-    val wait by produceState(Parental.guard.waitMs()) { while (true) { value = Parental.guard.waitMs(); kotlinx.coroutines.delay(500) } }
+    // Poll only while a lockout is actually running (restarted by each try, which is
+    // when a lockout can begin): the old loop woke twice a second for the dialog's
+    // whole life even with no lockout in force.
+    val wait by produceState(Parental.guard.waitMs(), digits, wrong) {
+        while (true) {
+            value = Parental.guard.waitMs()
+            if (value <= 0) break
+            kotlinx.coroutines.delay(500)
+        }
+    }
     fun add(d: Char) {
         if (lockout && Parental.guard.waitMs() > 0) return
         if (digits.length >= Parental.PIN_LENGTH) return

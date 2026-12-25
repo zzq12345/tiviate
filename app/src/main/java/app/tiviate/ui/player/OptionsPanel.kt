@@ -168,10 +168,14 @@ fun OptionsPanel(
     val bottomState = rememberLazyListState()
     DisposableEffect(Unit) { onDispose { onLeave(rowState.firstVisibleItemIndex to rowState.firstVisibleItemScrollOffset) } }
     LaunchedEffect(channel?.epgRef) { channel?.epgRef?.let(requestInfo) }
-    LaunchedEffect(Unit) { if (!(Tokens.IsTv && focusSuspended)) focusSoon(focus) }
+    // The TV panel runs its own zone-aware opening/recovery focus below; these generic
+    // effects racing it could land last and steal the focus from the info/seek zone
+    // (or from wherever the viewer had already moved) back to the focusTag card.
+    val tvPanel = Tokens.IsTv && LocalFormFactor.current == FormFactor.TV
+    LaunchedEffect(Unit) { if (!tvPanel && !(Tokens.IsTv && focusSuspended)) focusSoon(focus) }
     // GitHub #82: "Back to live" removes its own card; the focus would stay on nothing and the remote do nothing.
-    LaunchedEffect(cardFocus) { if (focusedTag != null && focusedTag !in cardFocus && !(Tokens.IsTv && focusSuspended)) focusSoon(focus) }
-    if (Tokens.IsTv && LocalFormFactor.current == FormFactor.TV) {
+    LaunchedEffect(cardFocus) { if (!tvPanel && focusedTag != null && focusedTag !in cardFocus && !(Tokens.IsTv && focusSuspended)) focusSoon(focus) }
+    if (tvPanel) {
         // Direct index focus: every arrow press (repeats included) moves the focus at once,
         // with no focus search and no scroll animation in between, so the menu feels instant.
         var zone by remember { mutableStateOf(0) } // 0 the one menu row, 1 info area, 2 seek bar

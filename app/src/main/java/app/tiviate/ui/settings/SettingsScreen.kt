@@ -268,6 +268,9 @@ fun settingsOpenSection(english: String) {
     Section.entries.firstOrNull { it.english == english }?.let {
         SettingsMemory.section = it
         SettingsMemory.jump = true
+        // A fresh jump is not a return from a sub-screen: a stale last row would block
+        // the section's autofocus and leave nothing focused.
+        app.tiviate.ui.components.TvMenuFocus.lastTag = null
     }
 }
 
@@ -275,6 +278,7 @@ fun settingsOpenSection(english: String) {
 fun settingsOnApiKeys() {
     SettingsMemory.section = Section.API_KEYS
     SettingsMemory.jump = true
+    app.tiviate.ui.components.TvMenuFocus.lastTag = null
 }
 
 /** The open section's place in the TV settings' list, for Left from its rows (see LocalRowLeft). */
@@ -495,6 +499,9 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     LaunchedEffect(inSecond) { if (!inSecond) focusRetry(first) }
     fun returnFromSecond() {
         if (expanded !in ClassicSections) {
+            // Switching section in place: the old section's last row is gone, and keeping
+            // it blocked the About column's autofocus (nothing focused, arrows dead).
+            app.tiviate.ui.components.TvMenuFocus.lastTag = null
             section = Section.ABOUT
             SettingsMemory.section = Section.ABOUT
             expanded = Section.ABOUT
@@ -573,7 +580,15 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                 modifier = Modifier.onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) false
                     else when (e.key) {
-                        Key.DirectionRight -> if (expanded != null || pendingPreview.value != null) { app.tiviate.ui.components.TvMenuFocus.lastTag = null; pendingPreview.value?.let { expanded = it; section = it; SettingsMemory.section = it }; pendingPreview.value = null; inSecond = true; true } else false
+                        // After Left/Back hid the preview, expanded and pending are both null
+                        // and no new focus event fires on the row the remote still sits on, so
+                        // Right was dead until the remote moved away and back. The focused
+                        // section is the one onFocusSection last recorded.
+                        Key.DirectionRight -> {
+                            val target = pendingPreview.value ?: expanded
+                                ?: SettingsMemory.section.takeIf { it in ClassicSections }
+                            if (target != null) { app.tiviate.ui.components.TvMenuFocus.lastTag = null; expanded = target; section = target; SettingsMemory.section = target; pendingPreview.value = null; inSecond = true; true } else false
+                        }
                         // Left does exactly what Back does at this level: hide the second-level
                         // preview first; with none showing, leave Settings one step.
                         Key.DirectionLeft -> if (expanded != null || pendingPreview.value != null) { pendingPreview.value = null; expanded = null; true }
@@ -635,6 +650,9 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                     ) {
                         // A fresh section starts with every folded group hidden.
                         androidx.compose.runtime.key(open) { SectionContent(open) {
+                            // About → More → a section: same in-place switch, same stale
+                            // last row blocking the new section's autofocus.
+                            app.tiviate.ui.components.TvMenuFocus.lastTag = null
                             section = it
                             SettingsMemory.section = it
                             expanded = it
@@ -1511,6 +1529,12 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
     Box(Modifier.fillMaxSize()) {
         stack.forEachIndexed { index, entry ->
             val isTop = index == stack.lastIndex
+            // The deepest entered layer owns the remote even when a nested group's preview
+            // sits on top of it (the remote rests on that group's header inside this panel):
+            // requiring isTop there disabled this panel's row chain and Left, so Up/Down fell
+            // back to geometric search and Left escaped to the header with the group still
+            // entered (guard stuck up, same-level chain dead).
+            val deepestEntered = entry.entered && stack.drop(index + 1).none { it.entered }
             androidx.compose.runtime.key(entry.tag) {
                 val panelFocus = remember { FocusRequester() }
                 // This submenu's rows in layout order: Up/Down walk them row by row and wrap,
@@ -1545,7 +1569,7 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                         .onPreviewKeyEvent { e ->
                             // Next level, topmost row included: Left returns to this group's
                             // header, unless a deeper group or a text field keeps Left.
-                            if (isTop && entry.entered && leftGuard.value == entry.depth + 1 &&
+                            if (deepestEntered && leftGuard.value == entry.depth + 1 &&
                                 e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft
                             ) { entry.onExit(); true } else false
                         }
@@ -1553,10 +1577,10 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                         // this level holds the focus; a text field being edited raises it and
                         // keeps Up/Down for leaving the field, a deeper group takes the keys
                         // in its own panel (this one is not its ancestor).
-                        .tvRowChainKeys(chain) { isTop && entry.entered && leftGuard.value == entry.depth + 1 }
+                        .tvRowChainKeys(chain) { deepestEntered && leftGuard.value == entry.depth + 1 }
                         .focusRequester(panelFocus)
-                        .tvCycleFocus({ if (isTop && entry.entered) entry.onExit() }) {
-                            isTop && entry.entered && leftGuard.value == entry.depth + 1 && chain.move(1)
+                        .tvCycleFocus({ if (deepestEntered) entry.onExit() }) {
+                            deepestEntered && leftGuard.value == entry.depth + 1 && chain.move(1)
                         }
                         .then(
                             when {
@@ -1564,7 +1588,7 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                                 !entry.entered -> Modifier.focusProperties { canFocus = false }
                                 // Covered by an entered deeper panel: arrows stay in that
                                 // panel instead of searching into the rows underneath.
-                                !isTop && stack.last().entered -> Modifier.focusProperties {
+                                stack.drop(index + 1).any { it.entered } -> Modifier.focusProperties {
                                     onEnter = { cancelFocusChange() }
                                 }
                                 else -> Modifier
@@ -2201,6 +2225,9 @@ private fun TvPlaylistsSection(
             if (inSecond && !entered) shownKey = focusedKey
         }
     }
+    // A preview starts at its top: the shared scroll state kept the previous item's
+    // offset, so the next preview showed its middle with the top rows cut off.
+    LaunchedEffect(shownKey) { if (!entered) submenuScroll.scrollTo(0) }
     var wasInSecond by remember { mutableStateOf(inSecond) }
     LaunchedEffect(inSecond) {
         // Right from the first level lands on this level's topmost item, not the playlist
@@ -2986,6 +3013,9 @@ private fun TvGuideSection(
             if (inSecond && !entered) shownKey = focusedKey
         }
     }
+    // A preview starts at its top: the shared scroll state kept the previous item's
+    // offset, so the next preview showed its middle with the top rows cut off.
+    LaunchedEffect(shownKey) { if (!entered) submenuScroll.scrollTo(0) }
     var wasInSecond by remember { mutableStateOf(inSecond) }
     LaunchedEffect(inSecond) {
         // Right from the first level lands on this level's topmost item (see Playlists).
@@ -3851,9 +3881,12 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
                 restorePending = false
             } else if (wasInside) {
                 wasInside = false
-                // Focus leaving the entered panel hides it again, unless a deeper panel
-                // above it took the focus (then this group stays entered underneath).
-                if (slot?.stack?.lastOrNull()?.tag == tag) entered = false
+                // Focus leaving the entered panel hides it again, unless a deeper entered
+                // panel above it took the focus (then this group stays entered underneath).
+                // A nested preview on top is not that: leaving for another same-level row
+                // (air mouse) with only a preview above left this group entered for good,
+                // its guard up and the same-level chain/Left dead.
+                if (slot?.stack?.none { it.depth > depth && it.entered } != false) entered = false
             }
             Unit
         }

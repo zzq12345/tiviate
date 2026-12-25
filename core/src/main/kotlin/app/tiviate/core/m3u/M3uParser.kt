@@ -21,6 +21,8 @@ object M3uParser {
         var pending: Pending? = null
         val kodiBefore = HashMap<String, String>() // #KODIPROP lines before the next #EXTINF
         val httpBefore = LinkedHashMap<String, String>() // #EXTHTTP lines before the next #EXTINF
+        var groupBefore: String? = null // #EXTGRP before the next #EXTINF (some lists write it there)
+        val vlcBefore = ArrayList<String>() // #EXTVLCOPT lines before the next #EXTINF, as #KODIPROP is read
         var entries = 0
         var skipped = 0
         var firstLine = true
@@ -35,33 +37,47 @@ object M3uParser {
             line = line.trim()
             if (line.isEmpty()) continue
 
+            // Directives are written in any case by some lists ("#extinf:"); values keep theirs.
+            val upper = line.uppercase()
+            fun body(prefix: String) = line.substring(prefix.length)
             when {
-                line.startsWith("#EXTM3U") -> parseHeader(line.removePrefix("#EXTM3U")).let { header = it.attrs; onHeader(it) }
-                line.startsWith("#EXTINF:") -> {
+                upper.startsWith("#EXTM3U") -> parseHeader(body("#EXTM3U")).let { header = it.attrs; onHeader(it) }
+                // "#EXTINF -1,…" without the colon is written too.
+                upper.startsWith("#EXTINF:") || upper.startsWith("#EXTINF ") || upper.startsWith("#EXTINF\t") -> {
                     if (pending != null) skipped++
-                    pending = parseExtinf(line.removePrefix("#EXTINF:")).also {
+                    pending = parseExtinf(line.substring(8)).also {
                         it.kodi.putAll(kodiBefore); kodiBefore.clear()
                         it.headers.putAll(httpBefore); httpBefore.clear()
+                        it.extGroup = groupBefore; groupBefore = null
+                        vlcBefore.forEach { opt -> applyVlcOpt(it, opt) }; vlcBefore.clear()
                     }
                 }
                 // Request headers as JSON (TiviMate and others): {"cookie":"…","User-Agent":"…"}.
-                line.startsWith("#EXTHTTP:") -> (pending?.headers ?: httpBefore).putAll(jsonStrings(line.removePrefix("#EXTHTTP:")))
+                upper.startsWith("#EXTHTTP:") -> (pending?.headers ?: httpBefore).putAll(jsonStrings(body("#EXTHTTP:")))
                 // Kodi properties (DRM, manifest type) come just before or just after #EXTINF.
-                line.startsWith("#KODIPROP:") -> {
-                    val prop = line.removePrefix("#KODIPROP:")
+                upper.startsWith("#KODIPROP:") -> {
+                    val prop = body("#KODIPROP:")
                     val eq = prop.indexOf('=')
                     if (eq > 0) (pending?.kodi ?: kodiBefore)[prop.substring(0, eq).trim().lowercase()] = prop.substring(eq + 1).trim()
                 }
-                line.startsWith("#EXTGRP:") -> pending?.extGroup = line.removePrefix("#EXTGRP:").trim().ifEmpty { null }
-                line.startsWith("#EXTVLCOPT:") -> pending?.let { applyVlcOpt(it, line.removePrefix("#EXTVLCOPT:")) }
+                upper.startsWith("#EXTGRP:") -> {
+                    val group = body("#EXTGRP:").trim().ifEmpty { null }
+                    val p = pending; if (p != null) p.extGroup = group else groupBefore = group
+                }
+                upper.startsWith("#EXTVLCOPT:") -> pending?.let { applyVlcOpt(it, body("#EXTVLCOPT:")) } ?: vlcBefore.add(body("#EXTVLCOPT:"))
                 line.startsWith("#") -> Unit // Other directives are not used.
                 // A line without #EXTINF counts only if it is a link: an HTML error page or other text served
                 // instead of the playlist must not turn into "channels".
                 pending == null && !BARE_URL.matches(line) -> skipped++
                 else -> {
-                    onEntry((pending ?: Pending.forBareUrl(line).also { it.kodi.putAll(kodiBefore); it.headers.putAll(httpBefore) }).toEntry(line, header))
+                    onEntry((pending ?: Pending.forBareUrl(line).also {
+                        it.kodi.putAll(kodiBefore); it.headers.putAll(httpBefore)
+                        it.extGroup = groupBefore; vlcBefore.forEach { opt -> applyVlcOpt(it, opt) }
+                    }).toEntry(line, header))
                     kodiBefore.clear()
                     httpBefore.clear()
+                    groupBefore = null
+                    vlcBefore.clear()
                     entries++
                     pending = null
                 }
@@ -75,7 +91,7 @@ object M3uParser {
         val attrs = parseAttributes(rest)
         val epgUrls = EPG_HEADER_KEYS
             .mapNotNull { attrs[it] }
-            .flatMap { it.split(',') }
+            .flatMap { it.split(Regex("""\s*,\s*(?=[A-Za-z][A-Za-z0-9+.-]*://)""")) }
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()

@@ -398,7 +398,10 @@ class PlayerController(
         rowJob?.cancel()
         rowJob = scope.launch {
             channels.observe(channel.playlistId, channel.stableKey).filterNotNull().collect { row ->
-                if (_current.value?.stableKey != row.stableKey) return@collect
+                // Stable keys repeat across playlists: a late row from the previous
+                // playlist must not overwrite the same-keyed channel now playing.
+                val cur = _current.value
+                if (cur?.stableKey != row.stableKey || cur.playlistId != row.playlistId) return@collect
                 _current.value = row
                 engineOrNull?.updateUrl(row.stableKey, row.streamUrl)
             }
@@ -469,7 +472,10 @@ class PlayerController(
     /** A screen without the video opened (Settings, Movies & Series…): live TV stops instead of playing on behind it. */
     fun pauseForScreen() {
         val channel = _current.value ?: return
-        if (vodActive || _catchup.value != null || engineOrNull?.state?.value?.channelKey == null) return
+        // A film/archive is playing instead: an older stopped live channel must not
+        // be resurrected by resumeAfterScreen after it.
+        if (vodActive || _catchup.value != null) { stoppedForScreen = null; return }
+        if (engineOrNull?.state?.value?.channelKey == null) return
         stoppedForScreen = channel to lastUserAgent
         stop()
     }

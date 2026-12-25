@@ -70,6 +70,13 @@ fun FileBrowser(
     // USB drives and cards, wherever the box mounts them, one press away from any folder.
     val drives = remember(granted) { storageRoots(listOf(File("/storage"), File("/mnt/usb"), File("/mnt/media_rw"))) }
 
+    // TV: Back steps up one folder, as in every other menu level, and only leaves the
+    // browser at the top. Without this Back left the browser (and, from Add playlist,
+    // the whole form) from however deep the remote had browsed.
+    androidx.activity.compose.BackHandler(enabled = Tokens.IsTv) {
+        val parent = dir.parentFile
+        if (dir != root && parent != null) dir = parent else onCancel()
+    }
     val entries = remember(dir, granted) {
         dir.listFiles().orEmpty()
             .filter { it.isDirectory || it.extension.lowercase() in extensions }

@@ -3,6 +3,8 @@ package app.tiviate.core.io
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.tukaani.xz.LZMA2Options
@@ -34,4 +36,17 @@ class DecompressTest {
 
     @Test
     fun tinyInputShorterThanMagicIsPlain() = assertEquals("<", roundTrip("<".toByteArray()))
+
+    @Test
+    fun zipGuideReadsItsFirstFile() {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(ZipEntry("guide/"))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("guide/epg.xml"))
+            zip.write(text.toByteArray())
+            zip.closeEntry()
+        }
+        assertEquals(text, roundTrip(out.toByteArray()))
+    }
 }

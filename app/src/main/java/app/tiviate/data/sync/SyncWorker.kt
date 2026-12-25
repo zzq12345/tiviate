@@ -85,6 +85,9 @@ object SyncScheduler {
         val request = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(network)
             .setInitialDelay(delaySec, TimeUnit.SECONDS)
             .setInputData(workDataOf(SyncWorker.KEY_AT_START to atStart, SyncWorker.KEY_FORCE_START to forceStart)).build()
-        WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, request)
+        // Not KEEP: a press landing while the delayed start update was queued (or one was
+        // already running, started before a playlist was added) was dropped with its flags.
+        // The repository locks serialise the runs, so queueing a second is safe.
+        WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 }

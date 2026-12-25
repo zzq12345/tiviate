@@ -457,8 +457,10 @@ class TvRowChain {
      */
     fun focusFirst(): Boolean {
         if (rows.isEmpty()) return false
-        val first = rows.sortedWith(compareBy<Entry> { it.y }.thenBy { it.x }).first()
-        return runCatching { first.requester.requestFocus() }.getOrDefault(false)
+        // Skip rows that refuse focus (a preview trap still up, a disabled row): giving up
+        // on the first one left the level with nothing focused and the arrows dead.
+        return rows.sortedWith(compareBy<Entry> { it.y }.thenBy { it.x })
+            .any { runCatching { it.requester.requestFocus() }.getOrDefault(false) }
     }
 
     /** Focus the row [delta] steps from the focused one, wrapping at both ends; false when this level holds no focus. */
@@ -468,8 +470,13 @@ class TvRowChain {
         val current = ordered.indexOfFirst { it.isFocused }.takeIf { it >= 0 }
             ?: ordered.indexOfFirst { it.hasFocus }.takeIf { it >= 0 }
             ?: return false
-        val target = ordered[(current + delta).mod(ordered.size)]
-        return runCatching { target.requester.requestFocus() }.getOrDefault(false)
+        // Step over rows that refuse focus instead of reporting the move failed, which
+        // handed the key to geometric search (the search that does nothing in submenus).
+        for (step in 1 until ordered.size) {
+            val target = ordered[(current + delta * step).mod(ordered.size)]
+            if (runCatching { target.requester.requestFocus() }.getOrDefault(false)) return true
+        }
+        return false
     }
 }
 

@@ -77,23 +77,33 @@ class GuideViewModel(private val graph: AppGraph) : ViewModel() {
     private var loadSeq = 0L
     private val appliedSeq = HashMap<String, Long>()
 
-    /** Called each time the guide opens: picks up the active playlist, group and playing channel. */
-    fun open() {
+    private var openJob: Job? = null
+
+    /**
+     * Called each time the guide opens: picks up the active playlist, group and playing channel.
+     * [categoryOverride] (a playlist switch opening on Favorites) wins over the remembered
+     * group; applying it after open() instead raced open's own restore and was overwritten.
+     */
+    fun open(categoryOverride: Category? = null) {
         _ready.value = false
-        viewModelScope.launch {
+        // A second open (lifecycle + playlist switch) must not let the older, slower
+        // one land last and restore the previous playlist/category over the new.
+        openJob?.cancel()
+        openJob = viewModelScope.launch {
             val settings = graph.settings.settings.first()
             // Ready either way: with no playlist the guide is empty, not loading for ever
             // (initialisation and the empty-group focus both wait on this).
             val pid = settings.activePlaylistId ?: run { _ready.value = true; return@launch }
             val p = graph.playlists.get(pid) ?: run { _ready.value = true; return@launch }
-            _category.value = if (settings.favoritesOnly) Category.Favorites else repo.restoreGroup(pid, settings.lastGroup)
+            _category.value = categoryOverride
+                ?: if (settings.favoritesOnly) Category.Favorites else repo.restoreGroup(pid, settings.lastGroup)
             savedGroup = settings.lastGroup
             _playlist.value = p
             // Nothing starts by itself: the guide opens on the playing channel, or the last watched one; OK plays it.
             val focusOn = graph.player.current.value ?: settings.lastChannelKey?.let { repo.byKey(pid, it) }
             // Played from Search or Sports, the channel can be in another group than the one the guide reopens on (owner,
             // 15 Dec: Back from a news channel showed Movies' first row): the guide opens on its own group then, else on All.
-            if (focusOn != null && focusOn.playlistId == pid && !settings.favoritesOnly && !repo.contains(pid, _category.value, focusOn)) {
+            if (focusOn != null && focusOn.playlistId == pid && categoryOverride == null && !settings.favoritesOnly && !repo.contains(pid, _category.value, focusOn)) {
                 val own = focusOn.groupName?.takeIf { it.isNotBlank() }?.let { Category.Group(it) }
                 listOfNotNull(own, Category.All).firstOrNull { repo.contains(pid, it, focusOn) }?.let { _category.value = it }
             }
@@ -126,7 +136,15 @@ class GuideViewModel(private val graph: AppGraph) : ViewModel() {
                     }
                     val seq = ++loadSeq
                     for ((window, windowRefs) in refs.groupBy { loadedFrom.getValue(it) to loadedTo.getValue(it) }) {
-                        val loaded = repo.programmes(windowRefs, window.first, window.second)
+                        // Like ensureProgrammes: a failed reload keeps the old rows and
+                        // must not escape viewModelScope and crash the guide.
+                        val loaded = try {
+                            repo.programmes(windowRefs, window.first, window.second)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            continue
+                        }
                         for (ref in windowRefs) {
                             if (loadedFrom[ref] != window.first || loadedTo[ref] != window.second) continue
                             if ((appliedSeq[ref] ?: 0L) > seq) continue
@@ -225,8 +243,8 @@ class GuideViewModel(private val graph: AppGraph) : ViewModel() {
             try {
                 graph.player.stop()
                 graph.settings.update { it.copy(activePlaylistId = id, lastChannelKey = null, lastGroup = null) }
-                open()
-                if (graph.settings.settings.first().let { it.openPlaylistOn == app.tiviate.data.OpenOn.FAVORITES || it.favoritesOnly }) selectCategory(Category.Favorites)
+                val s = graph.settings.settings.first()
+                open(if (s.openPlaylistOn == app.tiviate.data.OpenOn.FAVORITES || s.favoritesOnly) Category.Favorites else null)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

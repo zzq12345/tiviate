@@ -149,7 +149,13 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
 
     fun save() {
         if (saving) return
-        error = validate(type, url, server, username, password, fileUri)
+        // Pasted addresses/logins often carry a trailing space or newline; saved as-is
+        // they failed to load for no visible reason. Passwords are never trimmed.
+        val urlT = url.trim(); val serverT = server.trim(); val usernameT = username.trim()
+        val nameT = name.trim(); val epgUrlT = epgUrl.trim(); val userAgentT = userAgent.trim()
+        val backupsT = backups.trim(); val serialT = serial.trim(); val deviceIdT = deviceId.trim()
+        val stalkerLoginT = stalkerLogin.trim()
+        error = validate(type, urlT, serverT, usernameT, password, fileUri)
         if (error != null) return
         saving = true
         scope.launch {
@@ -157,21 +163,21 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
             val repo = graph.playlists
             if (editId != null) {
                 when (type) {
-                    PlaylistType.M3U_URL -> repo.updateM3uUrl(editId, name, url, epgUrl, userAgent)
-                    PlaylistType.M3U_FILE -> repo.updateM3uFile(editId, name, fileUri!!, epgUrl)
-                    PlaylistType.XTREAM -> repo.updateXtream(editId, name, XtreamCredentials(server, username, password), preferHls, userAgent, backups)
-                    PlaylistType.STALKER -> repo.updateStalker(editId, name, url, StalkerUrls.mac(username)!!, userAgent, StalkerBox.encode(serial, deviceId, stalkerLogin, stalkerPassword))
-                    PlaylistType.TVHEADEND -> repo.updateTvheadend(editId, name, server, username, password)
+                    PlaylistType.M3U_URL -> repo.updateM3uUrl(editId, nameT, urlT, epgUrlT, userAgentT)
+                    PlaylistType.M3U_FILE -> repo.updateM3uFile(editId, nameT, fileUri!!, epgUrlT)
+                    PlaylistType.XTREAM -> repo.updateXtream(editId, nameT, XtreamCredentials(serverT, usernameT, password), preferHls, userAgentT, backupsT)
+                    PlaylistType.STALKER -> repo.updateStalker(editId, nameT, urlT, StalkerUrls.mac(usernameT)!!, userAgentT, StalkerBox.encode(serialT, deviceIdT, stalkerLoginT, stalkerPassword))
+                    PlaylistType.TVHEADEND -> repo.updateTvheadend(editId, nameT, serverT, usernameT, password)
                 }
                 nav.push(Screen.Syncing(editId, isEdit = true)) // reload with the new details
                 return@launch
             }
             val id = when (type) {
-                PlaylistType.M3U_URL -> repo.addM3uUrl(name.ifBlank { defaultName(url) }, url, epgUrl, userAgent)
-                PlaylistType.M3U_FILE -> repo.addM3uFile(name.ifBlank { t("Local playlist") }, fileUri!!, epgUrl)
-                PlaylistType.XTREAM -> repo.addXtream(name.ifBlank { defaultName(server) }, XtreamCredentials(server, username, password), preferHls, userAgent, backups)
-                PlaylistType.STALKER -> repo.addStalker(name.ifBlank { defaultName(url) }, url, StalkerUrls.mac(username)!!, userAgent, StalkerBox.encode(serial, deviceId, stalkerLogin, stalkerPassword))
-                PlaylistType.TVHEADEND -> repo.addTvheadend(name.ifBlank { defaultName(server) }, server, username, password)
+                PlaylistType.M3U_URL -> repo.addM3uUrl(nameT.ifBlank { defaultName(urlT) }, urlT, epgUrlT, userAgentT)
+                PlaylistType.M3U_FILE -> repo.addM3uFile(nameT.ifBlank { t("Local playlist") }, fileUri!!, epgUrlT)
+                PlaylistType.XTREAM -> repo.addXtream(nameT.ifBlank { defaultName(serverT) }, XtreamCredentials(serverT, usernameT, password), preferHls, userAgentT, backupsT)
+                PlaylistType.STALKER -> repo.addStalker(nameT.ifBlank { defaultName(urlT) }, urlT, StalkerUrls.mac(usernameT)!!, userAgentT, StalkerBox.encode(serialT, deviceIdT, stalkerLoginT, stalkerPassword))
+                PlaylistType.TVHEADEND -> repo.addTvheadend(nameT.ifBlank { defaultName(serverT) }, serverT, usernameT, password)
             }
             nav.push(Screen.Syncing(id))
           } catch (e: kotlinx.coroutines.CancellationException) { throw e }

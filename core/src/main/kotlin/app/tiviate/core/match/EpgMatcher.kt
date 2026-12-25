@@ -45,7 +45,15 @@ class EpgMatcher(private val loose: Boolean = false, private val idOnly: Boolean
             (byId[id] ?: byId[base] ?: byBase[base])?.let { return it.ref }
         }
         if (idOnly) return null
-        for (name in names) for (key in keys(name)) byName[key]?.let { return it.ref }
+        // The lowest priority number wins across all the channel's names, not just the
+        // first name that happens to match (tvg-name in a low guide beat the name in the top one).
+        var best: Candidate? = null
+        for (name in names) for (key in keys(name)) {
+            val c = byName[key] ?: continue
+            val b = best
+            if (b == null || c.priority < b.priority) best = c
+        }
+        best?.let { return it.ref }
         if (loose) for (name in names) close(NameNormalizer.guideKey(name))?.let { return it }
         return null
     }

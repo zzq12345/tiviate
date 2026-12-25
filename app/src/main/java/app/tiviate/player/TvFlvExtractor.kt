@@ -40,6 +40,9 @@ internal class TvFlvExtractor(
     private var lastTagMs = -1L
     /** Timestamp of the first actual sample: the zero samples are rebased to. */
     private var sampleBaseMs = -1L
+    /** FLV timestamps are 32-bit ms and wrap every ~49.7 days of stream age. */
+    private var wrapOffsetMs = 0L
+    private var lastUnwrappedMs = -1L
     private var durationUs = C.TIME_UNSET
     private var metadataWidth = Format.NO_VALUE
     private var metadataHeight = Format.NO_VALUE
@@ -135,6 +138,8 @@ internal class TvFlvExtractor(
         firstTagMs = -1
         lastTagMs = -1
         sampleBaseMs = -1
+        wrapOffsetMs = 0
+        lastUnwrappedMs = -1
         durationUs = C.TIME_UNSET
         metadataWidth = Format.NO_VALUE
         metadataHeight = Format.NO_VALUE
@@ -179,8 +184,17 @@ internal class TvFlvExtractor(
         // (140,063,367 ms — 38 hours — when checked). Rebasing on the config tags put every
         // sample 38 hours into the future and nothing ever showed; PotPlayer rebases on the
         // first picture, and so does this.
-        if (sampleBaseMs < 0) sampleBaseMs = timestampMs
-        return ((timestampMs - sampleBaseMs + compositionMs).coerceAtLeast(0)) * 1_000L
+        var unwrapped = timestampMs + wrapOffsetMs
+        // A jump backwards of over half the 32-bit range is the wrap, not reordering
+        // (audio/video interleave by seconds at most): without this every sample
+        // after the wrap clamped to 0 and the picture froze for good.
+        if (lastUnwrappedMs >= 0 && lastUnwrappedMs - unwrapped > 0x8000_0000L) {
+            wrapOffsetMs += 0x1_0000_0000L
+            unwrapped += 0x1_0000_0000L
+        }
+        if (unwrapped > lastUnwrappedMs) lastUnwrappedMs = unwrapped
+        if (sampleBaseMs < 0) sampleBaseMs = unwrapped
+        return ((unwrapped - sampleBaseMs + compositionMs).coerceAtLeast(0)) * 1_000L
     }
 
     // ------------------------------------------------------------------ metadata
@@ -230,7 +244,12 @@ internal class TvFlvExtractor(
             10 -> { // AAC
                 if (body.size < 2) return
                 if (body[1].toInt() == 0) aacConfig(body.copyOfRange(2, body.size))
-                else audioSample(body.copyOfRange(2, body.size), timestampMs)
+                else {
+                    // Samples before any config tag were dropped and no audio track
+                    // ever appeared; the header byte carries rate/channels meanwhile.
+                    ensureAudioFormat(MimeTypes.AUDIO_AAC, sampleRate, channels)
+                    audioSample(body.copyOfRange(2, body.size), timestampMs)
+                }
             }
             2, 14 -> { // MP3
                 ensureAudioFormat(MimeTypes.AUDIO_MPEG, if (first shr 4 == 14) 8_000 else sampleRate, channels)
@@ -255,7 +274,10 @@ internal class TvFlvExtractor(
 
     private fun enhancedAudio(fourCc: String, packetType: Int, body: ByteArray, timestampMs: Long) {
         when (fourCc.lowercase()) {
-            "mp4a" -> if (packetType == 0) aacConfig(body) else if (packetType == 1) audioSample(body, timestampMs)
+            "mp4a" -> if (packetType == 0) aacConfig(body) else if (packetType == 1) {
+                ensureAudioFormat(MimeTypes.AUDIO_AAC, 48_000, 2)
+                audioSample(body, timestampMs)
+            }
             ".mp3" -> if (packetType == 1) {
                 ensureAudioFormat(MimeTypes.AUDIO_MPEG, 44_100, 2)
                 audioSample(body, timestampMs)

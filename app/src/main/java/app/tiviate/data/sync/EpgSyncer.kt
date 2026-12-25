@@ -49,8 +49,17 @@ data class EpgSyncResult(val programmes: Int, val okSources: Int, val failedSour
  * hold several comma-separated links, compared as a set.
  */
 object EpgUrls {
+    /**
+     * A source's links, comma-separated — but only a comma that starts another link splits:
+     * one link may carry a comma in its path or query, and splitting there downloaded
+     * two broken halves instead of the guide.
+     */
+    fun split(url: String): List<String> =
+        url.split(Regex("""\s*,\s*(?=[A-Za-z][A-Za-z0-9+.-]*://|stalker-guide:)"""))
+            .map { it.trim() }.filter { it.isNotEmpty() }
+
     fun key(url: String): String =
-        url.split(',').map { it.trim() }.filter { it.isNotEmpty() }.map(::linkKey).sorted().joinToString(",")
+        split(url).map(::linkKey).sorted().joinToString(",")
 
     private fun linkKey(link: String): String {
         val uri = runCatching { java.net.URI(link) }.getOrNull() ?: return link.lowercase()
@@ -220,7 +229,7 @@ class EpgSyncer(
         val jobs = dueSources.mapIndexed { index, source ->
             val users = candidatePlaylists.filter { EpgUrls.uses(it, source) }
             val owner = users.firstOrNull { u -> playlists.any { it.id == u.id } } ?: users.firstOrNull()
-            val wanted = wantedFor(users.map { it.id }.ifEmpty { playlists.map { it.id } })
+            val wanted = wantedFor(users.map { it.id }.ifEmpty { playlists.map { it.id } }, looseMatch())
             SourceJob(index, source, owner, wanted, users.map { it.id })
         }
         var total = 0
@@ -316,8 +325,8 @@ class EpgSyncer(
         return EpgSyncResult(total, ok, failed)
     }
 
-    private suspend fun wantedFor(playlistIds: List<Long>) =
-        WantedChannels.from(playlistIds.flatMap { db.channels().matchRows(it) }.map { Triple(it.tvgId, it.tvgName, it.name) })
+    private suspend fun wantedFor(playlistIds: List<Long>, loose: Boolean) =
+        WantedChannels.from(playlistIds.flatMap { db.channels().matchRows(it) }.map { Triple(it.tvgId, it.tvgName, it.name) }, loose)
 
     /** Drops a half-written refresh; re-reads the source so a generation swapped meanwhile is never touched. */
     private suspend fun discardNextGeneration(sourceId: Long) {
@@ -473,8 +482,7 @@ class EpgSyncer(
         companion object {
             /** A source's links, each once: the same link listed twice is read once. */
             fun linksOf(job: SourceJob): List<String> =
-                job.source.url.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-                    .distinctBy { EpgUrls.key(it) }
+                EpgUrls.split(job.source.url).distinctBy { EpgUrls.key(it) }
         }
     }
 
@@ -664,6 +672,11 @@ class EpgSyncer(
             return ParsedSource(0, changed = false)
         }
         if (handler.channels.isEmpty()) throw failure ?: SyncException("Guide has no channels — is this an XMLTV file?")
+        // Channels but not one programme in the kept window, where the stored guide has some:
+        // a provider hiccup, not a guide that ended — swapping it in emptied the whole guide.
+        if (failure == null && handler.count == 0 && handler.wantedCount > 0 && db.epg().countProgrammes(source.id) > 0) {
+            throw SyncException("Guide has no programmes — the stored guide was kept")
+        }
 
         // Incremental: an unchanged channel list is not rewritten (no database invalidation, no
         // relink), and a guide whose channels and programme-bearing channels are the same as last
@@ -717,6 +730,7 @@ class EpgSyncer(
     ) : XmltvHandler {
         val channels = ArrayList<EpgChannelEntity>()
         private val channelIds = HashSet<String>()
+        private val channelIndex = HashMap<String, Int>()
         private val wantedIds = HashSet<String>(assigned)
         /** Channels an earlier link of the same source already filled: later links don't add them twice. */
         private val filled = HashSet<String>()
@@ -747,6 +761,8 @@ class EpgSyncer(
         private val buffer = ArrayList<ProgrammeEntity>(BATCH)
         /** Guide channels that got programmes this refresh, to tell whether relinking is needed at all. */
         val refsWithProgrammes = HashSet<String>()
+        /** Guide channels a playlist channel corresponds to (assigned ones included). */
+        val wantedCount: Int get() = wantedIds.size
         private var lastProgressAt = 0L
         var count = 0
             private set
@@ -762,7 +778,22 @@ class EpgSyncer(
 
         override fun onChannel(c: XmltvChannel) {
             val id = canon(c.id)
-            if (channelIds.add(id)) channels += EpgChannelEntity(source.id, id, c.displayNames.joinToString(EpgChannelEntity.NAME_SEPARATOR), c.iconUrl)
+            if (channelIds.add(id)) {
+                channelIndex[id] = channels.size
+                channels += EpgChannelEntity(source.id, id, c.displayNames.joinToString(EpgChannelEntity.NAME_SEPARATOR), c.iconUrl)
+            } else {
+                // The same channel listed again (a merged guide, a second link): its other
+                // names and icon count too, not only the first listing's.
+                val i = channelIndex[id] ?: -1
+                if (i >= 0) {
+                    val old = channels[i]
+                    val names = (old.displayNames.split(EpgChannelEntity.NAME_SEPARATOR).filter { it.isNotEmpty() } + c.displayNames).distinct()
+                    channels[i] = old.copy(
+                        displayNames = names.joinToString(EpgChannelEntity.NAME_SEPARATOR),
+                        iconUrl = old.iconUrl ?: c.iconUrl,
+                    )
+                }
+            }
             if (wanted.matches(c)) wantedIds += id
         }
 
@@ -874,8 +905,16 @@ class EpgSyncer(
         }
     }
 
-    /** O(1) "does any playlist channel correspond to this guide channel?" checks. */
-    private class WantedChannels(private val tvgIds: Set<String>, private val names: Set<String>) {
+    /**
+     * O(1) "does any playlist channel correspond to this guide channel?" checks.
+     * [loose] mirrors EpgMatcher's loose matching ("&" as "and", one letter apart):
+     * without it those channels matched at relink but their programmes were never
+     * stored, so the guide stayed empty for exactly the channels loose exists for.
+     */
+    private class WantedChannels(private val tvgIds: Set<String>, private val names: Set<String>, private val loose: Boolean = false) {
+        private val byDeletion: Map<String, List<String>> = if (!loose) emptyMap() else buildMap<String, MutableList<String>> {
+            for (name in names) if (name.length >= 8) for (i in name.indices) getOrPut(name.removeRange(i, i + 1)) { ArrayList() } += name
+        }
         // Programmes of one channel arrive together; remember the last answer
         // instead of lowercasing and hashing the id for every programme.
         private var lastId: String? = null
@@ -887,19 +926,51 @@ class EpgSyncer(
             lastAnswer = answer
             return answer
         }
-        fun matches(c: XmltvChannel) = hasTvgId(c.id) || c.displayNames.any { NameNormalizer.guideKey(it) in names }
+        fun matches(c: XmltvChannel): Boolean {
+            if (hasTvgId(c.id)) return true
+            for (display in c.displayNames) {
+                val keys = listOfNotNull(
+                    NameNormalizer.guideKey(display),
+                    if (loose && '&' in display) NameNormalizer.guideKey(display.replace("&", " and ")) else null,
+                )
+                if (keys.any { it.isNotEmpty() && (it in names || (loose && close(it))) }) return true
+            }
+            return false
+        }
+
+        /** A wanted name one letter away from [key], same numbers (as EpgMatcher.close). */
+        private fun close(key: String): Boolean {
+            if (key.length < 8) return false
+            val digits = key.filter(Char::isDigit)
+            val near = HashSet<String>()
+            (key.indices.map { key.removeRange(it, it + 1) } + key).forEach { v -> byDeletion[v]?.let(near::addAll) }
+            return near.any { it != key && it.filter(Char::isDigit) == digits && oneApart(it, key) }
+        }
+
+        private fun oneApart(a: String, b: String): Boolean {
+            if (kotlin.math.abs(a.length - b.length) > 1) return false
+            var i = 0
+            while (i < minOf(a.length, b.length) && a[i] == b[i]) i++
+            return when {
+                a.length == b.length -> a.substring(i + 1) == b.substring(i + 1)
+                a.length > b.length -> a.substring(i + 1) == b.substring(i)
+                else -> a.substring(i) == b.substring(i + 1)
+            }
+        }
 
         companion object {
-            fun from(rows: List<Triple<String?, String?, String>>): WantedChannels {
+            fun from(rows: List<Triple<String?, String?, String>>, loose: Boolean = false): WantedChannels {
                 val ids = HashSet<String>()
                 val names = HashSet<String>()
                 for ((tvgId, tvgName, name) in rows) {
                     // GitHub #114: "arte.de@SD" also wants the guide's "ARTE.de".
                     tvgId?.takeIf { it.isNotBlank() }?.trim()?.lowercase()?.let { ids += it; EpgMatcher.feedless(it)?.let(ids::add) }
-                    tvgName?.let { NameNormalizer.guideKey(it).takeIf(String::isNotEmpty)?.let(names::add) }
-                    NameNormalizer.guideKey(name).takeIf(String::isNotEmpty)?.let(names::add)
+                    for (n in listOfNotNull(tvgName, name)) {
+                        NameNormalizer.guideKey(n).takeIf(String::isNotEmpty)?.let(names::add)
+                        if (loose && '&' in n) NameNormalizer.guideKey(n.replace("&", " and ")).takeIf(String::isNotEmpty)?.let(names::add)
+                    }
                 }
-                return WantedChannels(ids, names)
+                return WantedChannels(ids, names, loose)
             }
         }
     }

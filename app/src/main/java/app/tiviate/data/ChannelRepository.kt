@@ -419,7 +419,7 @@ class ChannelRepository(
         val ids = listOfNotNull(ChannelMatch.usable(own.tvgId), ChannelMatch.usable(own.guideId)).distinct()
         val pattern = NameNormalizer.words(own.name).takeIf { it.isNotEmpty() }?.joinToString("%", prefix = "%", postfix = "%")
         if (others.isEmpty() || (ids.isEmpty() && pattern == null)) return emptyList()
-        return db.channels().sameChannelCandidates(others.keys.toList(), ids, pattern)
+        return db.channels().sameChannelCandidates(others.keys.toList(), ids.ifEmpty { listOf("\u0000") }, pattern)
             .mapNotNull { c -> ChannelMatch.rank(own, matchIds(c))?.let { it to PlaylistChannel(c, others.getValue(c.playlistId)) } }
             .sortedWith(
                 compareBy(
@@ -442,7 +442,7 @@ class ChannelRepository(
         val pattern = NameNormalizer.words(own.name).takeIf { it.isNotEmpty() }?.joinToString("%", prefix = "%", postfix = "%")
         val playlist = db.playlists().get(channel.playlistId) ?: return emptyList()
         val byName = if (ids.isEmpty() && pattern == null) emptyList()
-        else db.channels().siblingCandidates(channel.playlistId, channel.id, ids, pattern)
+        else db.channels().siblingCandidates(channel.playlistId, channel.id, ids.ifEmpty { listOf("\u0000") }, pattern)
             .filter { ChannelMatch.rank(own, matchIds(it)) != null }
         val byFold = channel.foldKey?.let { db.channels().foldSiblings(channel.playlistId, channel.id, it) } ?: emptyList()
         return (byFold + byName).distinctBy { it.id }
@@ -609,7 +609,9 @@ class ChannelRepository(
         val day = 86_400_000L
         // One pass over the guide, nearest to now first: three passes took 15 s on a TV with big guides (GitHub #52), and
         // the past part took the week's oldest airings, so the latest could be left out.
-        val found = db.epg().searchProgrammes(q, now - 7 * day, now + 7 * day, now, limit = 400, details = details && q.length >= 3)
+        // Typed "%" and "_" are letters to find, not LIKE wildcards (searching "%" found the whole guide).
+        val like = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        val found = db.epg().searchProgrammes(like, now - 7 * day, now + 7 * day, now, limit = 400, details = details && q.length >= 3)
         val programmes = found.filter { it.stopMs > now && it.startMs < soon }.sortedBy { it.startMs }.take(60)
         val later = found.filter { it.startMs >= soon }.sortedBy { it.startMs }.take(60)
         val past = found.filter { it.stopMs <= now }

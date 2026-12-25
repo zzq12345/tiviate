@@ -104,6 +104,25 @@ sealed interface RailEntry {
     data object Settings : RailEntry
 }
 
+/**
+ * A rail row's stable identity across list changes (counts/labels change; the
+ * category/playlist does not). Keying rows by index+hashCode shifted rows under the
+ * focus when groups arrived or counts changed, so the focused node silently became
+ * another group without a focus-change callback.
+ */
+internal fun railEntryKey(e: RailEntry): String = when (e) {
+    RailEntry.Search -> "search"
+    RailEntry.Sports -> "sports"
+    RailEntry.Settings -> "settings"
+    is RailEntry.Pick -> "pick:" + when (val c = e.category) {
+        is Category.Group -> "group:${c.name}"
+        is Category.Custom -> "custom:${c.id}"
+        else -> c.toString()
+    }
+    is RailEntry.SwitchPlaylist -> "switch:${e.playlist.id}"
+    is RailEntry.Header -> "header:${e.playlist?.id}"
+}
+
 fun railEntries(
     groups: List<CategoryRow>,
     playlists: List<PlaylistEntity>,
@@ -1229,13 +1248,15 @@ private fun DetailsCard(channel: ChannelEntity, info: NowNext?, now: Long, showD
                 info.next?.let { Text(tf("Next  %s  %s", formatTime(it.startMs), it.title), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 // A viewer's email: what's on later (the evening), under now and next.
                 val graph = app.tiviate.ui.LocalGraph.current
-                val later by androidx.compose.runtime.produceState(emptyList<app.tiviate.data.db.ProgrammeEntity>(), channel.epgRef, now / 300_000) {
+                // Tagged with its ref: produceState keeps the previous channel's list
+                // while the new query waits, and it must not show under this channel.
+                val loadedLater by androidx.compose.runtime.produceState<Pair<String?, List<app.tiviate.data.db.ProgrammeEntity>>>(null to emptyList(), channel.epgRef, now / 300_000) {
                     val ref = channel.epgRef ?: return@produceState
                     delay(250) // held Up/Down: only the row the focus rests on asks the guide
-                    value = runCatching { graph.db.epg().programmesFor(listOf(ref), now, now + 12 * 3_600_000L) }
+                    value = ref to runCatching { graph.db.epg().programmesFor(listOf(ref), now, now + 12 * 3_600_000L) }
                         .getOrDefault(emptyList()).filter { it.startMs > now }.drop(1).take(5)
                 }
-                later.forEach {
+                (if (loadedLater.first == channel.epgRef) loadedLater.second else emptyList()).forEach {
                     Text("${formatTime(it.startMs)}  ${it.title}", modifier = Modifier.testTag("channel_later"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             } else {
@@ -1321,16 +1342,28 @@ private fun CategoriesRail(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val browse = rememberSettledBrowse(onBrowse)
     // TV: per-row handles + the focused row, so Up/Down wrap round the ends of the groups.
-    val railHandles = remember(shown.size) { List(shown.size) { FocusRequester() } }
+    // Handles are keyed by the row's stable identity, not its index: recreating them
+    // whenever the size changed (or keying rows by index) shifted rows under the focus.
+    val rowKeys = remember(shown) {
+        val seen = HashMap<String, Int>()
+        shown.map { e ->
+            val base = railEntryKey(e)
+            val n = seen.getOrDefault(base, 0)
+            seen[base] = n + 1
+            if (n == 0) base else "$base#$n"
+        }
+    }
+    val railHandles = remember { HashMap<String, FocusRequester>() }
     var focusedRailIndex by remember { mutableIntStateOf(-1) }
-    // By identity as well: entries arriving/leaving (or a section closing) shift indices
+    // By stable key as well: entries arriving/leaving (or a section closing) shift indices
     // under the focused row without a focus change, and a stale index made the end wrap
     // miss so Up/Down focus-search escaped into the channels with the level still on groups.
-    var focusedRailEntry by remember { mutableStateOf<RailEntry?>(null) }
+    // (Entry equality includes label/count, so it went stale when a count changed.)
+    var focusedRailKey by remember { mutableStateOf<String?>(null) }
     fun focusRail(index: Int) {
         scope.launch {
             state.scrollToItem((index - 3).coerceAtLeast(0))
-            repeat(30) { if (railHandles.getOrNull(index)?.tryFocus() == true) return@launch; delay(16) }
+            repeat(30) { if (rowKeys.getOrNull(index)?.let { railHandles[it] }?.tryFocus() == true) return@launch; delay(16) }
         }
     }
     LaunchedEffect(active, refocus) {
@@ -1339,10 +1372,10 @@ private fun CategoriesRail(
             // Coming back from the right-hand menu (or focus recovery): the group that
             // had the focus, not the selected one — browsing hasn't selected it yet, and
             // landing on the selected group would also overwrite the browsed-to group.
-            val back = shown.indexOf(focusedRailEntry)
+            val back = focusedRailKey?.let { rowKeys.indexOf(it) } ?: -1
             if (back >= 0) {
                 runCatching { state.scrollToItem((back - 3).coerceAtLeast(0)) }
-                repeat(30) { if (railHandles.getOrNull(back)?.tryFocus() == true) return@LaunchedEffect; delay(16) }
+                repeat(30) { if (railHandles[rowKeys[back]]?.tryFocus() == true) return@LaunchedEffect; delay(16) }
             }
             repeat(60) { if (first.tryFocus()) return@LaunchedEffect; delay(16) }
         } else repeat(10) {
@@ -1387,7 +1420,7 @@ private fun CategoriesRail(
                     // first, instead of stopping dead at the end of the column.
                     leftSide && (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
                         val focusable = shown.indices.filter { !(shown[it] is RailEntry.Header && (shown[it] as RailEntry.Header).playlist == null) }
-                        val current = shown.indexOf(focusedRailEntry).takeIf { it >= 0 } ?: focusedRailIndex
+                        val current = focusedRailKey?.let { rowKeys.indexOf(it) }?.takeIf { it >= 0 } ?: focusedRailIndex
                         when {
                             focusable.size <= 1 -> true
                             e.key == Key.DirectionUp && current == focusable.first() -> { focusRail(focusable.last()); true }
@@ -1413,7 +1446,7 @@ private fun CategoriesRail(
                 modifier = Modifier.focusRequester(first)
                     .focusProperties { canFocus = active }
                     .fillMaxWidth()
-                    .onFocusChanged { if (it.isFocused) { focusedRailIndex = 0; focusedRailEntry = null } }
+                    .onFocusChanged { if (it.isFocused) { focusedRailIndex = 0; focusedRailKey = null } }
                     .testTag("rail_empty"),
                 container = app.tiviate.ui.guide.groupRowColor(true),
                 shape = Tokens.PillShape,
@@ -1422,7 +1455,7 @@ private fun CategoriesRail(
                 app.tiviate.ui.guide.GroupRowContent(app.tiviate.ui.guide.groupIcon(Category.All), t("All channels"), true, null, showIcon = false)
             }
         }
-        itemsIndexed(shown, key = { i, e -> "$i-${e.hashCode()}" }) { i, entry ->
+        itemsIndexed(shown, key = { i, _ -> rowKeys[i] }) { i, entry ->
             if (entry is RailEntry.Header && entry.playlist == null) {
                 Text(
                     t("All playlists"), modifier = Modifier.padding(start = 12.dp, top = 4.dp).testTag("rail_header_all"),
@@ -1462,7 +1495,7 @@ private fun CategoriesRail(
                 onLongClick = (entry as? RailEntry.Pick)?.let { p -> { onHold(p.category) } },
                 modifier = (if (i == selectedIndex) Modifier.focusRequester(first) else Modifier)
                     .then(if (i == playlistsAt) Modifier.focusRequester(playlistFocus) else Modifier)
-                    .focusRequester(railHandles[i])
+                    .focusRequester(railHandles.getOrPut(rowKeys[i]) { FocusRequester() })
                     .then(if (entry is RailEntry.SwitchPlaylist) Modifier.testTag("rail_playlist_${entry.playlist.id}") else Modifier)
                     .then(if (entry is RailEntry.Header) Modifier.testTag("rail_header_${entry.playlist?.id}") else Modifier)
                     // TV: only while the groups are the active level, so the menu's
@@ -1475,7 +1508,7 @@ private fun CategoriesRail(
                         if (it.isFocused) {
                             focusedRailIndex = i
                             focusedAt = i
-                            focusedRailEntry = entry
+                            focusedRailKey = rowKeys[i]
                             if (entry is RailEntry.Pick) browse.focus(entry.category)
                         }
                     },

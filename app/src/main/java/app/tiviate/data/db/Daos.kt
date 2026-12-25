@@ -74,7 +74,11 @@ interface ChannelDao {
         for (chunk in rows.chunked(900)) upsertChunkBlocking(playlistId, chunk)
     }
 
-    private fun upsertChunkBlocking(playlistId: Long, rows: List<ChannelEntity>) {
+    private fun upsertChunkBlocking(playlistId: Long, rowsIn: List<ChannelEntity>) {
+        // The same stable key twice in one batch (a Stalker lineup repeating a channel, a
+        // Tvheadend channel in a tag listed twice) crashed the whole sync on the unique
+        // index when both rows were new: the last row of a key wins, as an update would.
+        val rows = rowsIn.associateBy { it.stableKey }.values.toList()
         val stored = storedBlocking(playlistId, rows.map { it.stableKey }).associateBy { it.stableKey }
         val (known, fresh) = rows.partition { it.stableKey in stored }
         updateAllBlocking(
@@ -99,7 +103,8 @@ interface ChannelDao {
     )
     fun archiveDays(playlistId: Long): Flow<Int>
 
-    @Query("SELECT id, tvgId, tvgName, COALESCE(originalName, name) AS name, epgRef, logoFallback, epgOverride FROM channel WHERE playlistId = :playlistId")
+    // Playlist order: loose matching takes a copy's guide from the first copy, which must not depend on row order.
+    @Query("SELECT id, tvgId, tvgName, COALESCE(originalName, name) AS name, epgRef, logoFallback, epgOverride FROM channel WHERE playlistId = :playlistId ORDER BY sortIndex, id")
     suspend fun matchRows(playlistId: Long): List<ChannelMatchRow>
 
     @Query("UPDATE channel SET epgRef = :epgRef, logoFallback = :logoFallback WHERE id = :id")
@@ -107,6 +112,10 @@ interface ChannelDao {
 
     @Query("DELETE FROM channel WHERE playlistId = :playlistId AND syncStamp != :keepStamp")
     suspend fun deleteStale(playlistId: Long, keepStamp: Long): Int
+
+    /** The newest stamp stored, so a sync starting in the same millisecond as the last still gets its own. */
+    @Query("SELECT MAX(syncStamp) FROM channel WHERE playlistId = :playlistId")
+    suspend fun maxSyncStamp(playlistId: Long): Long?
 
     /** Guide channels the viewer assigned by hand ("<sourceId>:<xmltvId>") for one guide source. */
     @Query("SELECT DISTINCT epgOverride FROM channel WHERE epgOverride LIKE :sourceId || ':%'")
@@ -477,6 +486,13 @@ interface EpgDao {
     /** When the last stored programme ends (null with no guide data). */
     @Query("SELECT MAX(stopMs) FROM programme") suspend fun latestStop(): Long?
 
+    /** When one source's visible guide ends (null with no programmes). */
+    @Query(
+        """SELECT MAX(p.stopMs) FROM programme p JOIN epg_source s ON s.id = p.sourceId AND p.generation = s.activeGeneration
+           WHERE p.sourceId = :sourceId""",
+    )
+    suspend fun latestStopForSource(sourceId: Long): Long?
+
     @Insert suspend fun insertSource(s: EpgSourceEntity): Long
     @Update suspend fun updateSource(s: EpgSourceEntity)
     @Query("DELETE FROM epg_source WHERE id = :id") suspend fun deleteSource(id: Long)
@@ -546,9 +562,9 @@ interface EpgDao {
      */
     @Query(
         """SELECT p.* FROM programme p JOIN epg_source s ON s.id = p.sourceId AND p.generation = s.activeGeneration
-           WHERE (p.title LIKE '%' || :text || '%' OR (:details AND (p.description LIKE '%' || :text || '%' OR p.subtitle LIKE '%' || :text || '%')))
+           WHERE (p.title LIKE '%' || :text || '%' ESCAPE '\' OR (:details AND (p.description LIKE '%' || :text || '%' ESCAPE '\' OR p.subtitle LIKE '%' || :text || '%' ESCAPE '\')))
              AND p.stopMs > :fromMs AND p.startMs < :toMs
-           ORDER BY (p.title LIKE '%' || :text || '%') DESC, ABS(p.startMs - :nowMs) LIMIT :limit""",
+           ORDER BY (p.title LIKE '%' || :text || '%' ESCAPE '\') DESC, ABS(p.startMs - :nowMs) LIMIT :limit""",
     )
     suspend fun searchProgrammes(text: String, fromMs: Long, toMs: Long, nowMs: Long, limit: Int, details: Boolean = false): List<ProgrammeEntity>
 

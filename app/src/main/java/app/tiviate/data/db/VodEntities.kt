@@ -142,6 +142,11 @@ interface VodDao {
     @Query("SELECT COUNT(*) FROM series WHERE playlistId = :playlistId")
     fun seriesCount(playlistId: Long): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM movie WHERE playlistId = :playlistId") fun movieCountBlocking(playlistId: Long): Int
+    @Query("SELECT COUNT(*) FROM series WHERE playlistId = :playlistId") fun seriesCountBlocking(playlistId: Long): Int
+    @Query("SELECT MAX(syncStamp) FROM movie WHERE playlistId = :playlistId") fun maxMovieStampBlocking(playlistId: Long): Long?
+    @Query("SELECT MAX(syncStamp) FROM series WHERE playlistId = :playlistId") fun maxSeriesStampBlocking(playlistId: Long): Long?
+
     /** Whose films and series Movies & Series show: [activeId]'s when it has some, otherwise the first enabled playlist's that does. */
     @Query(
         """SELECT p.id FROM playlist p WHERE p.enabled = 1 AND (EXISTS (SELECT 1 FROM movie m WHERE m.playlistId = p.id) OR EXISTS (SELECT 1 FROM series s WHERE s.playlistId = p.id))

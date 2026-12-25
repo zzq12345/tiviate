@@ -22,6 +22,16 @@ class XmltvTimeTest {
     fun offsetWithoutSpace() = assertEquals(ms("2026-10-23T06:30:00Z"), XmltvTime.parse("20261023120000+0530"))
 
     @Test
+    fun impossibleDatesAndOffsetsAreNull() {
+        assertNull(XmltvTime.parse("20260231000000 +0000")) // 31 Feb used to roll into March
+        assertNull(XmltvTime.parse("20230229000000 +0000")) // not a leap year
+        assertEquals(ms("2024-02-29T00:00:00Z"), XmltvTime.parse("20240229000000 +0000"))
+        assertNull(XmltvTime.parse("20261023120000 +9999"))
+        assertNull(XmltvTime.parse("20261023120000 +0800junk"))
+        assertEquals(ms("2026-10-23T04:00:00Z"), XmltvTime.parse("20261023120000 +08:00"))
+    }
+
+    @Test
     fun garbageIsNull() {
         assertNull(XmltvTime.parse("not a time"))
         assertNull(XmltvTime.parse(""))

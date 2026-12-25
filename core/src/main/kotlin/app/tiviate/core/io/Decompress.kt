@@ -3,6 +3,7 @@ package app.tiviate.core.io
 import java.io.BufferedInputStream
 import java.io.InputStream
 import java.util.zip.GZIPInputStream
+import java.util.zip.ZipInputStream
 import org.tukaani.xz.XZInputStream
 
 /**
@@ -13,6 +14,7 @@ object Decompress {
 
     private val GZIP = byteArrayOf(0x1f, 0x8b.toByte())
     private val XZ = byteArrayOf(0xfd.toByte(), 0x37, 0x7a, 0x58, 0x5a, 0x00)
+    private val ZIP = byteArrayOf(0x50, 0x4b, 0x03, 0x04)
 
     fun wrap(input: InputStream): InputStream {
         val buffered = if (input is BufferedInputStream) input else BufferedInputStream(input, 64 * 1024)
@@ -28,6 +30,11 @@ object Decompress {
         return when {
             read >= GZIP.size && head.startsWith(GZIP) -> GZIPInputStream(buffered, 64 * 1024)
             read >= XZ.size && head.startsWith(XZ) -> XZInputStream(buffered)
+            // Guides are also served as .zip (one XML inside): its first file entry, directories skipped.
+            read >= ZIP.size && head.startsWith(ZIP) -> ZipInputStream(buffered).also { zip ->
+                var entry = zip.nextEntry
+                while (entry != null && entry.isDirectory) entry = zip.nextEntry
+            }
             else -> buffered
         }
     }

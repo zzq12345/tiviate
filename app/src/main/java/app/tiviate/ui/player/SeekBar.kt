@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,7 +95,14 @@ fun SeekBar(
     val tv = LocalFormFactor.current == FormFactor.TV
     // An archived programme: the bar measures the programme the guide announced, not the (sometimes
     // shorter, sometimes still growing) window the server chose to serve for it.
-    val total = span?.let { (it.second - it.first).coerceAtLeast(1L) } ?: i.durationMs
+    // At least 1: a zero duration made the fraction NaN and the thumb vanish.
+    val total = (span?.let { it.second - it.first } ?: i.durationMs).coerceAtLeast(1L)
+    // The pointer detectors below are keyed on Unit (restarting them mid-drag when
+    // the total ticks up would drop the drag), so they must read the latest values
+    // through updated state instead of capturing a stale total/engine.
+    val latestTotal by rememberUpdatedState(total)
+    val latestEngine by rememberUpdatedState(engine)
+    val latestOnUse by rememberUpdatedState(onUse)
     fun jump(deltaMs: Long) {
         haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
         onUse()
@@ -102,9 +110,9 @@ fun SeekBar(
         info = engine.seekInfo()
     }
     fun seekTo(fraction: Float) {
-        onUse()
-        engine.seekTo((fraction.coerceIn(0f, 1f) * total).toLong())
-        info = engine.seekInfo()
+        latestOnUse()
+        latestEngine.seekTo((fraction.coerceIn(0f, 1f) * latestTotal).toLong())
+        info = latestEngine.seekInfo()
     }
     // Holding Left/Right on the remote: the arrows repeat on their own and the step grows with how long
     // the key is held, so a long hold sweeps the programme instead of inching 10 seconds at a time.
@@ -161,16 +169,16 @@ fun SeekBar(
                             // Touch too (the TV build on a phone, an air mouse): tap or drag
                             // the line, as on phones. The remote's Left/Right below is
                             // unchanged; the tap/drag detectors only answer pointers.
-                            .pointerInput(i.durationMs) { detectTapGestures { seekTo(it.x / size.width) } }
-                            .pointerInput(i.durationMs) {
+                            .pointerInput(Unit) { detectTapGestures { seekTo(it.x / size.width) } }
+                            .pointerInput(Unit) {
                                 detectHorizontalDragGestures(
-                                    onDragStart = { dragged = (it.x / size.width).coerceIn(0f, 1f); onUse() },
+                                    onDragStart = { dragged = (it.x / size.width).coerceIn(0f, 1f); latestOnUse() },
                                     onDragEnd = { dragged?.let(::seekTo); dragged = null },
                                     onDragCancel = { dragged = null },
                                 ) { change, _ ->
                                     change.consume()
                                     dragged = (change.position.x / size.width).coerceIn(0f, 1f)
-                                    onUse()
+                                    latestOnUse()
                                 }
                             }
                             .onKeyEvent { e ->
@@ -205,16 +213,16 @@ fun SeekBar(
                             .onFocusChanged { if (!it.isFocused) stopHold() }
                             .focusable(interactionSource = interaction)
                         else -> Modifier
-                            .pointerInput(i.durationMs) { detectTapGestures { seekTo(it.x / size.width) } }
-                            .pointerInput(i.durationMs) {
+                            .pointerInput(Unit) { detectTapGestures { seekTo(it.x / size.width) } }
+                            .pointerInput(Unit) {
                                 detectHorizontalDragGestures(
-                                    onDragStart = { dragged = (it.x / size.width).coerceIn(0f, 1f); onUse() },
+                                    onDragStart = { dragged = (it.x / size.width).coerceIn(0f, 1f); latestOnUse() },
                                     onDragEnd = { dragged?.let(::seekTo); dragged = null },
                                     onDragCancel = { dragged = null },
                                 ) { change, _ ->
                                     change.consume()
                                     dragged = (change.position.x / size.width).coerceIn(0f, 1f)
-                                    onUse()
+                                    latestOnUse()
                                 }
                             }
                     },

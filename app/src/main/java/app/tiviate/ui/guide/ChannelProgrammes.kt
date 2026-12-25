@@ -53,14 +53,17 @@ fun rememberChannelProgrammes(channel: ChannelEntity?, pastDays: Int, now: Long,
     val ref = channel?.epgRef
     val archive = channel != null && Catchup.supported(Catchup.effectiveType(channel.catchupType, channel.catchupSource, guessCatchup), channel.catchupSource)
     val back = maxOf(pastDays, if (archive) channel?.catchupDays?.takeIf { it > 0 } ?: Catchup.DEFAULT_DAYS else 0)
-    val list by produceState(emptyList<ProgrammeEntity>(), ref, back, now / 300_000) {
+    // produceState keeps the previous value while a new key's query runs: tag the list
+    // with its ref so the previous channel's programmes never show (or get acted on)
+    // under the new channel. A same-ref five-minute reload keeps showing the old list.
+    val loaded by produceState<Pair<String?, List<ProgrammeEntity>>>(null to emptyList(), ref, back, now / 300_000) {
         // A failed query shows "No programme information" and retries at the next
         // five-minute reload, instead of crashing the guide.
-        value = if (ref == null) emptyList() else runCatching {
+        value = ref to if (ref == null) emptyList() else runCatching {
             graph.db.epg().programmesFor(listOf(ref), now - back * DAY, now + 2 * DAY)
         }.getOrDefault(emptyList())
     }
-    return list
+    return if (loaded.first == ref) loaded.second else emptyList()
 }
 
 /** Where a channel's list starts: the programme on air, else the next one, else the last. */

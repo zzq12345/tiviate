@@ -157,10 +157,12 @@ fun PlayerScreen() {
     LaunchedEffect(browsing) {
         val c = browsing ?: return@LaunchedEffect
         delay(if (Tokens.IsTv) 120 else 300)
-        if (c != category) {
+        // Read category/current as they are now, not as captured when the pause
+        // started: a pick or tune during the pause must not be overwritten.
+        if (c != vm.category.value) {
             vm.selectCategory(c, save = false)
             // Start on the playing channel if this group has it, else on the first row.
-            panelIndex = current?.let { vm.positionOf(c, it) } ?: 0
+            panelIndex = vm.current.value?.let { vm.positionOf(c, it) } ?: 0
         }
     }
 
@@ -203,9 +205,16 @@ fun PlayerScreen() {
     fun openPanel(categories: Boolean) {
         val ch = current
         if (ch == null) { vm.open(Overlay.Panel(categories)); return }
+        val overlayAtRequest = overlay
+        val categoryAtRequest = category
         graph.appScope.launch {
-            panelIndex = runCatching { vm.positionOf(category, ch) }.getOrDefault(0)
-            vm.open(Overlay.Panel(categories))
+            val index = runCatching { vm.positionOf(categoryAtRequest, ch) }.getOrDefault(0)
+            // The viewer may have backed out or tuned away while the position was
+            // looked up; the panel must not pop open over whatever they did next.
+            if (vm.overlay.value == overlayAtRequest && vm.current.value?.id == ch.id) {
+                panelIndex = index
+                vm.open(Overlay.Panel(categories))
+            }
         }
     }
 
@@ -217,13 +226,17 @@ fun PlayerScreen() {
     // The player options: the cards in the options row, and the actions remote buttons can be given (Settings → Remote buttons).
     // Reddit (AXO831): the channels watched before the previous one, as cards after it (shown and hidden with it).
     var recentClearedVersion by remember { mutableIntStateOf(0) }
-    val earlier by androidx.compose.runtime.produceState(
-        emptyList<app.tiviate.data.db.ChannelEntity>(), current?.id, overlay == Overlay.Options, recentClearedVersion,
+    // Tagged with the channel/version it was loaded for: produceState keeps the
+    // previous list while the new query runs, and a stale Recent card must not be
+    // offered (or tapped) for the channel now playing.
+    val earlierKey = current?.id to recentClearedVersion
+    val loadedEarlier by androidx.compose.runtime.produceState<Pair<Pair<Long?, Int>, List<app.tiviate.data.db.ChannelEntity>>>(
+        (null to -1) to emptyList(), current?.id, overlay == Overlay.Options, recentClearedVersion,
     ) {
-        if (recentClearedVersion > 0) value = emptyList()
-        value = runCatching { vm.earlierChannels(setOfNotNull(current?.id, graph.player.previous.value?.id)) }
+        value = earlierKey to runCatching { vm.earlierChannels(setOfNotNull(current?.id, graph.player.previous.value?.id)) }
             .getOrDefault(emptyList()) // no Recent cards rather than a crash opening the menu
     }
+    val earlier = if (loadedEarlier.first == earlierKey) loadedEarlier.second else emptyList()
 
     val libraryCount by remember(playlist?.id) { graph.library.shownCount(playlist?.id) }.collectAsStateWithLifecycle(0)
     val hasRecordings by remember { graph.db.recordings().observeAll() }.collectAsStateWithLifecycle(emptyList())
@@ -738,9 +751,15 @@ fun PlayerScreen() {
         val bannerChannel = pending ?: current
         // Groups that count from 1 (discussion #56): the banner and the options show the channel's place there too.
         val fromOne = app.tiviate.data.numbersFromOne(category, settings.numberEachGroup, settings.numberFavorites)
-        val bannerPlace by androidx.compose.runtime.produceState<Int?>(null, bannerChannel?.id, category, fromOne) {
-            value = bannerChannel?.takeIf { fromOne }?.let { runCatching { vm.placeOf(category, it) }.getOrNull() }
+        // Tagged with its channel/category: the previous channel's place number
+        // must not flash under the new channel while the lookup runs.
+        val bannerPlaceKey = Triple(bannerChannel?.id, category, fromOne)
+        val loadedBannerPlace by androidx.compose.runtime.produceState<Pair<Triple<Long?, Category, Boolean>, Int?>>(
+            Triple(null, category, fromOne) to null, bannerChannel?.id, category, fromOne,
+        ) {
+            value = bannerPlaceKey to bannerChannel?.takeIf { fromOne }?.let { runCatching { vm.placeOf(category, it) }.getOrNull() }
         }
+        val bannerPlace = if (loadedBannerPlace.first == bannerPlaceKey) loadedBannerPlace.second else null
         when (val o = overlay) {
             Overlay.None -> Unit
             Overlay.Banner -> bannerChannel?.let {
@@ -812,9 +831,14 @@ fun PlayerScreen() {
                                 val ch = current
                                 if (ch == null) panelIndex = 0
                                 graph.appScope.launch {
-                                    if (ch != null) panelIndex = runCatching { vm.positionOf(entry.category, ch) }.getOrDefault(0)
-                                    // TV accordion: stay on the group menu, channels expanded below the group.
-                                    vm.open(Overlay.Panel(categoriesFocused = app.tiviate.ui.flavorFormFactor == app.tiviate.ui.FormFactor.TV))
+                                    val index = if (ch != null) runCatching { vm.positionOf(entry.category, ch) }.getOrDefault(0) else 0
+                                    // Backed out (or picked another group) during the
+                                    // lookup: don't reopen the panel over that.
+                                    if (vm.overlay.value is Overlay.Panel && vm.category.value == entry.category) {
+                                        panelIndex = index
+                                        // TV accordion: stay on the group menu, channels expanded below the group.
+                                        vm.open(Overlay.Panel(categoriesFocused = app.tiviate.ui.flavorFormFactor == app.tiviate.ui.FormFactor.TV))
+                                    }
                                 }
                             }
                         }
@@ -830,8 +854,11 @@ fun PlayerScreen() {
                             vm.selectCategory(c)
                             val ch = current
                             graph.appScope.launch {
-                                panelIndex = ch?.let { runCatching { vm.positionOf(c, it) }.getOrDefault(0) } ?: 0
-                                vm.open(Overlay.Panel(categoriesFocused = false))
+                                val index = ch?.let { runCatching { vm.positionOf(c, it) }.getOrDefault(0) } ?: 0
+                                if (vm.overlay.value is Overlay.Panel && vm.category.value == c) {
+                                    panelIndex = index
+                                    vm.open(Overlay.Panel(categoriesFocused = false))
+                                }
                             }
                         } else {
                             vm.rememberGroup()
@@ -988,7 +1015,18 @@ internal fun SideLevelIndicator(zone: Int, level: Float, modifier: Modifier) {
 private fun MatchRefreshRate(enabled: Boolean, frameRate: Float?) {
     val activity = LocalContext.current as? Activity ?: return
     LaunchedEffect(enabled, frameRate) {
-        if (!enabled || frameRate == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return@LaunchedEffect
+        if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            // Turning the setting off must hand the display mode back at once, not
+            // leave the matched rate in force until this screen goes away. (A null
+            // frameRate mid-zap keeps the mode, so it doesn't flap per channel.)
+            val attrs = activity.window.attributes
+            if (attrs.preferredDisplayModeId != 0) {
+                attrs.preferredDisplayModeId = 0
+                activity.window.attributes = attrs
+            }
+            return@LaunchedEffect
+        }
+        if (frameRate == null) return@LaunchedEffect
         @Suppress("DEPRECATION")
         val display = activity.windowManager.defaultDisplay
         val modes = display.supportedModes.map { DisplayModeInfo(it.modeId, it.physicalWidth, it.physicalHeight, it.refreshRate) }
@@ -1120,7 +1158,7 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
     fun save(change: (AppSettings) -> AppSettings) { graph.appScope.launch { graph.settings.update(change) } }
     when (o.kind) {
         PickerKind.AUDIO -> {
-            val tracks = remember(o, playback.channelKey) { engine.audioTracks() }
+            val tracks = remember(o, playback.channelKey, playback.tracksVersion) { engine.audioTracks() }
             val forAll = settings.preferredAudioLanguage != null
             ChoiceDialog(
                 title = t("Audio"),
@@ -1178,7 +1216,7 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
         }
         PickerKind.DISPLAY -> {
             val key = current?.let { "${it.playlistId}:${it.stableKey}" }
-            var applyAll by remember(o) { mutableStateOf(key == null || key !in settings.channelDisplayModes) }
+            var applyAll by remember(o, key, key != null && key in settings.channelDisplayModes) { mutableStateOf(key == null || key !in settings.channelDisplayModes) }
             val effective = settings.displayModeFor(key)
             ChoiceDialog(
                 title = t("Display"),
@@ -1207,8 +1245,8 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
             tag = "zoom_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
         )
         PickerKind.QUALITY -> {
-            val tracks = remember(o, playback.channelKey) { engine.videoTracks() }
-            val auto = remember(o) { engine.isAutoQuality() }
+            val tracks = remember(o, playback.channelKey, playback.tracksVersion) { engine.videoTracks() }
+            val auto = remember(o, playback.channelKey, playback.tracksVersion) { engine.isAutoQuality() }
             ChoiceDialog(
                 title = t("Quality"),
                 choices = listOf(Choice(t("Automatic"), auto) { engine.selectVideo(null); done() }) +
@@ -1223,18 +1261,22 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
         )
         PickerKind.SOURCES -> {
             val ch = current
-            val sources = produceState<List<PlaylistChannel>?>(null, o, playback.channelKey) {
-                value = ch?.let { runCatching { vm.sources(it) }.getOrDefault(emptyList()) } ?: emptyList()
+            // Tagged with the channel it was loaded for: produceState keeps the
+            // previous channel's links while the new lookup runs, and picking one
+            // would play a source of a channel no longer on screen.
+            val loadedSources = produceState<Pair<String?, List<PlaylistChannel>?>>(null to null, o, playback.channelKey) {
+                value = playback.channelKey to (ch?.let { runCatching { vm.sources(it) }.getOrDefault(emptyList()) } ?: emptyList())
             }
+            val sourcesValue = if (loadedSources.value.first == playback.channelKey) loadedSources.value.second else null
             // While the links are looked up the picker says so (it used to show nothing at
             // all, which read as the Sources card doing nothing); Back still closes it.
-            if (sources.value == null) {
+            if (sourcesValue == null) {
                 ChoiceDialog(
                     title = t("Sources"), choices = emptyList(), empty = t("Loading…"),
                     tag = "sources_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
                 )
             }
-            sources.value?.let { list ->
+            sourcesValue?.let { list ->
                 ChoiceDialog(
                     title = t("Sources"),
                     // Discussion #167 (puxxi2003): "Link 1…4" alone said nothing; each source shows its name, playlist and the

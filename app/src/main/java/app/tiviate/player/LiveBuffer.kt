@@ -35,6 +35,10 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
     private var init: String? = null
     private var newConnection = false
     private var job: Job? = null
+    // Bumped on every stop/start: a cancelled fill blocked in a socket read can still
+    // deliver a segment afterwards, and it must not land in the next channel's buffer
+    // (or mark it dead in its finally).
+    @Volatile private var generation = 0L
 
     /** Still taking the stream in (false once it stopped for good: the engine then starts it again). */
     @Volatile var alive = false
@@ -53,14 +57,15 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         dir.deleteRecursively()
         if (!dir.mkdirs() || dir.usableSpace < MIN_FREE) return null
         val ready = CompletableDeferred<Boolean>()
+        val gen = generation
         alive = true
         job = scope.launch {
             try {
-                fill(url, userAgent, headers) { if (synchronized(lock) { segments.size } >= READY) ready.complete(true) }
+                fill(url, userAgent, headers, gen) { if (synchronized(lock) { segments.size } >= READY) ready.complete(true) }
             } catch (e: IOException) {
                 // Can't be reached, or stopped for good.
             } finally {
-                alive = false
+                if (generation == gen) alive = false
                 ready.complete(false)
             }
         }
@@ -73,6 +78,7 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
 
     /** Stops taking the stream in; [clear] also deletes what was kept. */
     fun stop() {
+        generation++
         job?.cancel()
         job = null
         alive = false
@@ -83,7 +89,7 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         dir.deleteRecursively()
     }
 
-    private suspend fun fill(url: String, userAgent: String, headers: Map<String, String>, onAdded: () -> Unit) {
+    private suspend fun fill(url: String, userAgent: String, headers: Map<String, String>, gen: Long, onAdded: () -> Unit) {
         val first = get(url, userAgent, headers)
         val source = first.body.source()
         source.request(16)
@@ -99,7 +105,7 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         // Report #178: a ".m3u8" link that streams video (TS packets start with 'G', 0x47) isn't a list; read as one it
         // grew to 272 MB and ran out of memory. A list is also never read past 2 MB.
         val hls = Hls.isPlaylist(head) || (claimsHls && !head.startsWith("G"))
-        if (hls) fillHls(url, first.use { playlistText(it) }, userAgent, headers, onAdded) else fillPlain(url, first, userAgent, headers, onAdded)
+        if (hls) fillHls(url, first.use { playlistText(it) }, userAgent, headers, gen, onAdded) else fillPlain(url, first, userAgent, headers, gen, onAdded)
     }
 
     private fun playlistText(response: Response): String {
@@ -108,7 +114,7 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         return source.buffer.readUtf8()
     }
 
-    private suspend fun fillPlain(url: String, first: Response, userAgent: String, headers: Map<String, String>, onAdded: () -> Unit) {
+    private suspend fun fillPlain(url: String, first: Response, userAgent: String, headers: Map<String, String>, gen: Long, onAdded: () -> Unit) {
         var response: Response? = first
         var failures = 0
         val bytes = ByteArray(64 * 1024)
@@ -119,8 +125,8 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
             var got = 0L
             if (r != null) {
                 // Each connection gets its own cutter: the stream's clock may start over, so the next segment says so.
-                synchronized(lock) { newConnection = segments.isNotEmpty() }
-                val segmenter = TsSegmenter(TARGET_US, tvAvs3 = true) { segment, us -> add("ts", us) { out -> segment.writeTo(out) }; onAdded() }
+                synchronized(lock) { if (generation == gen) newConnection = segments.isNotEmpty() }
+                val segmenter = TsSegmenter(TARGET_US, tvAvs3 = true) { segment, us -> if (add("ts", us, gen) { out -> segment.writeTo(out) }) onAdded() }
                 try {
                     val input = r.body.byteStream()
                     while (true) {
@@ -142,7 +148,7 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         }
     }
 
-    private suspend fun fillHls(url: String, firstText: String, userAgent: String, headers: Map<String, String>, onAdded: () -> Unit) {
+    private suspend fun fillHls(url: String, firstText: String, userAgent: String, headers: Map<String, String>, gen: Long, onAdded: () -> Unit) {
         var playlistUrl = url
         var text = firstText
         if (Hls.isMaster(text)) {
@@ -158,13 +164,12 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
             coroutineContext.ensureActive()
             val media = Hls.media(text, playlistUrl)
             if (media.encrypted) throw IOException("Encrypted streams aren't kept")
-            media.init?.let { uri -> if (init == null) { File(dir, "init.mp4").writeBytes(get(uri, userAgent, headers).use { it.body.bytes() }); init = "init.mp4" } }
+            media.init?.let { uri -> if (init == null && generation == gen) { File(dir, "init.mp4").writeBytes(get(uri, userAgent, headers).use { it.body.bytes() }); if (generation == gen) init = "init.mp4" } }
             for (s in media.segments) {
                 if (s.sequence <= last) continue
                 last = s.sequence
                 val data = runCatching { get(s.uri, userAgent, headers).use { it.body.bytes() } }.getOrNull() ?: continue
-                add(if (media.init != null) "m4s" else "ts", s.durationMs * 1000) { out -> out.write(data) }
-                onAdded()
+                if (add(if (media.init != null) "m4s" else "ts", s.durationMs * 1000, gen) { out -> out.write(data) }) onAdded()
             }
             if (media.ended) return
             delay((media.targetDurationMs / 2).coerceIn(1_000, 6_000))
@@ -177,8 +182,13 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         }
     }
 
-    /** A new segment; the oldest go once the rest still fill the window (or while storage runs short); then the list. */
-    private fun add(extension: String, durationUs: Long, write: (java.io.OutputStream) -> Unit) = synchronized(lock) {
+    /**
+     * A new segment; the oldest go once the rest still fill the window (or while storage
+     * runs short); then the list. False when [gen] is no longer the running fill: the
+     * segment is dropped, not written into the next channel's buffer.
+     */
+    private fun add(extension: String, durationUs: Long, gen: Long, write: (java.io.OutputStream) -> Unit): Boolean = synchronized(lock) {
+        if (generation != gen) return false
         val sequence = nextSequence++
         val file = File(dir, "seg_$sequence.$extension").apply { outputStream().use(write) }
         segments.addLast(Segment(sequence, file, durationUs, newConnection))
@@ -191,6 +201,7 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
             old.file.delete()
         }
         writePlaylist()
+        true
     }
 
     private fun writePlaylist() {

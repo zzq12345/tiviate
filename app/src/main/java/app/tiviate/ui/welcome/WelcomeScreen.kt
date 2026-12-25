@@ -175,7 +175,9 @@ fun WelcomeScreen() {
                         Icons.Rounded.PlaylistAdd,
                         contentDescription = null,
                         tint = if (addFocused) Tokens.SwitchBlue else Color(0xFFC9CCD1),
-                        modifier = Modifier.size(if (addFocused) 96.dp else 90.dp),
+                        // Constant size: growing 90→96 dp on focus shifted the whole column
+                        // (title, pills, source rows) on every Left/Right step.
+                        modifier = Modifier.size(96.dp),
                     )
                     Text(
                         t("Start by adding your playlist"),
@@ -325,7 +327,9 @@ private fun PillButton(title: String, icon: ImageVector, modifier: Modifier = Mo
             Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(22.dp))
             Text(
                 title,
-                style = TextStyle(color = content, fontSize = 16.sp, fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium),
+                // Constant weight: Medium→Bold on focus widened the pill and shoved the
+                // neighbouring pill sideways on every Left/Right step.
+                style = TextStyle(color = content, fontSize = 16.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1,
             )
         }
@@ -338,7 +342,12 @@ private fun SourceRow(icon: ImageVector, title: String, subtitle: String, tag: S
     var focused by remember { mutableStateOf(false) }
     FocusSurface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+            // Right enters the source like OK, as in every other menu level; it was dead here.
+            .onPreviewKeyEvent { e ->
+                if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight) { onClick(); true } else false
+            }
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier),
         shape = Tokens.RowShape,
         container = if (focused) Color.White else Tokens.Surface,
         focusedContainer = Color.White,

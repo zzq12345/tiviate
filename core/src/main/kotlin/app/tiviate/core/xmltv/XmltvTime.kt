@@ -26,7 +26,15 @@ object XmltvTime {
         val hour = num(8, 2)
         val minute = num(10, 2)
         val second = if (digits == 14) num(12, 2) else 0
-        if (month !in 1..12 || day !in 1..31 || hour > 23 || minute > 59 || second > 60) return null
+        // A real calendar date: "20260231" used to roll over into March, shifting a whole guide.
+        val leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+        val monthDays = when (month) {
+            1, 3, 5, 7, 8, 10, 12 -> 31
+            4, 6, 9, 11 -> 30
+            2 -> if (leap) 29 else 28
+            else -> return null
+        }
+        if (day !in 1..monthDays || hour > 23 || minute > 59 || second > 60) return null
 
         while (i < last && value[i].isWhitespace()) i++
         val offsetMinutes = when {
@@ -34,11 +42,19 @@ object XmltvTime {
             value.regionMatches(i, "UTC", 0, 3, ignoreCase = true) && i + 3 == last -> 0
             value.regionMatches(i, "GMT", 0, 3, ignoreCase = true) && i + 3 == last -> 0
             value[i] == 'Z' && i + 1 == last -> 0
-            (value[i] == '+' || value[i] == '-') && last - i >= 5 &&
-                value[i + 1].isDigit() && value[i + 2].isDigit() && value[i + 3].isDigit() && value[i + 4].isDigit() -> {
-                val sign = if (value[i] == '-') -1 else 1
-                sign * (((value[i + 1] - '0') * 10 + (value[i + 2] - '0')) * 60 +
-                    (value[i + 3] - '0') * 10 + (value[i + 4] - '0'))
+            // ±hhmm, and the ±hh:mm some guides write. Anything after it is not a time:
+            // "+0800junk" used to parse as +0800, and "+9999" as a 4-day shift.
+            (value[i] == '+' || value[i] == '-') -> {
+                val rest = value.substring(i + 1, last)
+                val digits = when {
+                    rest.length == 4 && rest.all(Char::isDigit) -> rest
+                    rest.length == 5 && rest[2] == ':' && rest.removeRange(2, 3).all(Char::isDigit) -> rest.removeRange(2, 3)
+                    else -> return null
+                }
+                val oh = digits.substring(0, 2).toInt()
+                val om = digits.substring(2, 4).toInt()
+                if (oh > 14 || om > 59 || (oh == 14 && om > 0)) return null
+                (if (value[i] == '-') -1 else 1) * (oh * 60 + om)
             }
             else -> return null
         }
