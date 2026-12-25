@@ -60,7 +60,9 @@ internal object TvAvsSoft {
     }
 
     @JvmStatic external fun nativeCreate(kind: Int, threads: Int): Long
-    @JvmStatic external fun nativeDecode(handle: Long, data: ByteArray, ptsUs: Long)
+
+    /** 0 when the picture was accepted; a negative FFmpeg error when it was not. */
+    @JvmStatic external fun nativeDecode(handle: Long, data: ByteArray, ptsUs: Long): Int
     @JvmStatic external fun nativeFlush(handle: Long)
     @JvmStatic external fun nativeReset(handle: Long)
     @JvmStatic external fun nativePeek(handle: Long, meta: IntArray): Long
@@ -69,6 +71,19 @@ internal object TvAvsSoft {
     ): Long
     @JvmStatic external fun nativeDelete(handle: Long)
 }
+
+/**
+ * Whether one software decoder may carry on from [oldFormat] to [newFormat].
+ * Same MIME type is not enough: the patched cavs decoder refuses a width or
+ * height change outright ("Width/height changing in BAVS"), and every
+ * keyframe AU after an HD<->SD channel switch then errored in the bridge
+ * and was dropped -- sound, black screen, forever. A size change must
+ * recreate the decoder.
+ */
+internal fun canReuseAvsSoftDecoder(oldFormat: Format, newFormat: Format): Boolean =
+    oldFormat.sampleMimeType == newFormat.sampleMimeType &&
+        oldFormat.width == newFormat.width &&
+        oldFormat.height == newFormat.height
 
 @OptIn(UnstableApi::class)
 internal class TvAvsSoftRenderer(
@@ -112,7 +127,7 @@ internal class TvAvsSoftRenderer(
     ): DecoderReuseEvaluation =
         DecoderReuseEvaluation(
             decoderName, oldFormat, newFormat,
-            if (oldFormat.sampleMimeType == newFormat.sampleMimeType) {
+            if (canReuseAvsSoftDecoder(oldFormat, newFormat)) {
                 DecoderReuseEvaluation.REUSE_RESULT_YES_WITHOUT_RECONFIGURATION
             } else {
                 DecoderReuseEvaluation.REUSE_RESULT_NO
@@ -135,6 +150,7 @@ internal class TvAvsSoftDecoder(private val kind: TvAvs.Kind, format: Format? = 
 
     private var handle: Long = TvAvsSoft.nativeCreate(TvAvsSoft.kindIndex(kind), THREADS)
     private val meta = IntArray(2)
+    private var decodeErrorNoted = false
     // The YUV the bridge hands back is 8-bit 4:2:0 in the stream's own primaries; telling
     // the GL renderer BT.709 for a BT.2020 (HDR Vivid / UHD AVS+) picture washed it out.
     private val colorSpace: Int = when (format?.colorInfo?.colorSpace) {
@@ -171,7 +187,15 @@ internal class TvAvsSoftDecoder(private val kind: TvAvs.Kind, format: Format? = 
             if (data != null && data.hasRemaining()) {
                 val bytes = ByteArray(data.remaining())
                 data.duplicate().get(bytes)
-                TvAvsSoft.nativeDecode(handle, bytes, inputBuffer.timeUs)
+                val result = TvAvsSoft.nativeDecode(handle, bytes, inputBuffer.timeUs)
+                if (result < 0 && !decodeErrorNoted) {
+                    decodeErrorNoted = true
+                    app.tiviate.data.EventLog.problem(
+                        "Player",
+                        "${kind.label} software decoder rejected a picture (FFmpeg error $result); " +
+                            "the bridge rebuilds it and retries",
+                    )
+                }
             }
         }
         // Long.MIN_VALUE is the bridge's "no frame queued" sentinel. A frame's own PTS
@@ -211,6 +235,12 @@ internal class TvAvsSoftDecoder(private val kind: TvAvs.Kind, format: Format? = 
         const val INPUT_BUFFERS = 4
         const val OUTPUT_BUFFERS = 4
         const val INITIAL_INPUT_SIZE = 1024 * 1024
-        const val THREADS = 2
+
+        // One FFmpeg thread: cavs declares OTHER_THREADS only (its own
+        // internal threadpool does the parallel work), so asking FFmpeg
+        // for frame/slice threading bought nothing and risked the legacy
+        // decode callback running under a threading wrapper it never
+        // declared support for.
+        const val THREADS = 1
     }
 }

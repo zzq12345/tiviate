@@ -108,6 +108,17 @@ class TvAvsTest {
     }
 
     @Test
+    fun softwareDecoderReuseNeedsTheSamePictureSize() {
+        fun format(width: Int, height: Int) = Format.Builder()
+            .setSampleMimeType("video/avs").setWidth(width).setHeight(height).build()
+        // Same size: reuse. HD -> SD (720x576) or back: the patched cavs
+        // decoder refuses a size change, so the decoder must be recreated.
+        assertTrue(canReuseAvsSoftDecoder(format(720, 576), format(720, 576)))
+        assertEquals(false, canReuseAvsSoftDecoder(format(1920, 1080), format(720, 576)))
+        assertEquals(false, canReuseAvsSoftDecoder(format(720, 576), format(1920, 1080)))
+    }
+
+    @Test
     fun picturesWaitForASequenceHeaderAndAKeyframe() {
         val output = Output()
         val reader = AvsElementaryReader(TvAvs.Kind.AVS2, "video/avs2")

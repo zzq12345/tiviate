@@ -34,6 +34,7 @@ typedef struct AudioFrame {
 } AudioFrame;
 
 typedef struct {
+    const AVCodec *codec; /* kept so a wedged context can be rebuilt */
     AVCodecContext *ctx;
     AVPacket *pkt;
     AVFrame *frm, *out;
@@ -64,6 +65,40 @@ static void queue_decoded(Bridge *b) {
     AVFrame *src = b->frm;
     int w = src->width, h = src->height;
     if (w <= 0 || h <= 0) return;
+    /* Fast path: cavs already outputs 8-bit YUV420P. Routing every SD
+     * picture through swscale (same size, same format) plus a second
+     * plane copy wasted a large share of a low-end box's CPU budget --
+     * on an N1-class chip that is the difference between keeping up
+     * with 720x576i25 and dropping frames. Copy the planes directly. */
+    if (src->format == AV_PIX_FMT_YUV420P) {
+        Frame *f = calloc(1, sizeof(Frame));
+        if (!f) return;
+        f->pts = src->pts;
+        if (f->pts == AV_NOPTS_VALUE) f->pts = src->best_effort_timestamp;
+        if (f->pts == AV_NOPTS_VALUE) f->pts = b->next_pts;
+        b->next_pts = f->pts + 40000;
+        f->width = w; f->height = h;
+        int cw = (w + 1) / 2, ch = (h + 1) / 2;
+        f->y = malloc((size_t) w * h); f->u = malloc((size_t) cw * ch); f->v = malloc((size_t) cw * ch);
+        if (!f->y || !f->u || !f->v) { free_frame(f); return; }
+        unsigned char *dst[3] = {f->y, f->u, f->v};
+        int dw[3] = {w, cw, cw}, dh[3] = {h, ch, ch};
+        for (int p = 0; p < 3; p++)
+            for (int row = 0; row < dh[p]; row++)
+                memcpy(dst[p] + (size_t) row * dw[p],
+                       src->data[p] + (size_t) row * src->linesize[p], dw[p]);
+        f->next = NULL;
+        if (b->tail) b->tail->next = f; else b->head = f;
+        b->tail = f;
+        if (++b->queued > 120 && b->head) {
+            Frame *old = b->head;
+            b->head = old->next;
+            if (!b->head) b->tail = NULL;
+            free_frame(old);
+            b->queued--;
+        }
+        return;
+    }
     b->sws = sws_getCachedContext(b->sws, w, h, src->format, w, h,
                                   AV_PIX_FMT_YUV420P, SWS_BILINEAR, NULL, NULL, NULL);
     if (!b->sws) return;
@@ -187,11 +222,17 @@ Java_app_tiviate_player_TvAvsSoft_nativeCreate(JNIEnv *env, jclass clazz, jint k
     if (!codec) return 0;
     Bridge *b = calloc(1, sizeof(Bridge));
     if (!b) return 0;
+    b->codec = codec;
     b->ctx = avcodec_alloc_context3(codec);
     b->pkt = av_packet_alloc(); b->frm = av_frame_alloc(); b->out = av_frame_alloc();
     if (!b->ctx || !b->pkt || !b->frm || !b->out) goto fail;
-    b->ctx->thread_count = threads > 0 ? threads : 2;
-    b->ctx->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
+    /* cavs declares AV_CODEC_CAP_OTHER_THREADS only: its internal
+     * threadpool parallelises, FFmpeg frame/slice threading is not
+     * supported by this legacy decode callback. Ask for one FFmpeg
+     * thread and no threading type, whatever the caller passed. */
+    (void) threads;
+    b->ctx->thread_count = 1;
+    b->ctx->thread_type = 0;
     if (avcodec_open2(b->ctx, codec, NULL) < 0) goto fail;
     return (jlong) (intptr_t) b;
 fail:
@@ -204,31 +245,67 @@ fail:
 #endif
 }
 
-JNIEXPORT void JNICALL
+#ifdef HAVE_AVS_FFMPEG
+/* Send one packet, draining on EAGAIN. Returns the send result. */
+static int send_with_drain(Bridge *b) {
+    for (int tries = 0; tries < 8; tries++) {
+        int ret = avcodec_send_packet(b->ctx, b->pkt);
+        if (ret != AVERROR(EAGAIN)) return ret;
+        drain(b);
+    }
+    return AVERROR(EAGAIN);
+}
+
+/* Rebuild the codec context in place (same codec, fresh state). */
+static int rebuild_context(Bridge *b) {
+    AVCodecContext *ctx = avcodec_alloc_context3(b->codec);
+    if (!ctx) return AVERROR(ENOMEM);
+    ctx->thread_count = 1;
+    ctx->thread_type = 0;
+    if (avcodec_open2(ctx, b->codec, NULL) < 0) {
+        avcodec_free_context(&ctx);
+        return AVERROR(EINVAL);
+    }
+    avcodec_free_context(&b->ctx);
+    b->ctx = ctx;
+    clear_queue(b);
+    return 0;
+}
+#endif
+
+JNIEXPORT jint JNICALL
 Java_app_tiviate_player_TvAvsSoft_nativeDecode(JNIEnv *env, jclass clazz, jlong handle,
                                                jbyteArray data, jlong ptsUs) {
     (void) clazz;
 #ifdef HAVE_AVS_FFMPEG
     Bridge *b = (Bridge *) (intptr_t) handle;
-    if (!b || !data) return;
+    if (!b || !data) return AVERROR(EINVAL);
     jsize len = (*env)->GetArrayLength(env, data);
-    if (av_new_packet(b->pkt, len + AV_INPUT_BUFFER_PADDING_SIZE) < 0) return;
+    if (av_new_packet(b->pkt, len + AV_INPUT_BUFFER_PADDING_SIZE) < 0) return AVERROR(ENOMEM);
     (*env)->GetByteArrayRegion(env, data, 0, len, (jbyte *) b->pkt->data);
     memset(b->pkt->data + len, 0, AV_INPUT_BUFFER_PADDING_SIZE);
     b->pkt->size = len; b->pkt->pts = ptsUs; b->pkt->dts = ptsUs;
-    /* Frame-threaded decoders answer EAGAIN until output is drained; the
-     * packet is not consumed then, so drain and resend instead of dropping
-     * the picture (a dropped keyframe is a black screen until the next GOP). */
-    for (int tries = 0; tries < 8; tries++) {
-        int ret = avcodec_send_packet(b->ctx, b->pkt);
-        if (ret == 0) break;
-        if (ret != AVERROR(EAGAIN)) break;
-        drain(b);
+    int ret = send_with_drain(b);
+    if (ret < 0 && ret != AVERROR(EAGAIN)) {
+        /* The patched cavs decoder wedges on some inputs -- a width or
+         * height change returns AVERROR_PATCHWELCOME for every keyframe
+         * AU, and the old bridge silently dropped each one: sound and a
+         * black screen with no error anywhere. Flush and retry the same
+         * picture once; if the context is still refusing, rebuild it
+         * fresh and retry, so a keyframe AU (sequence header included)
+         * starts a clean decoder instead of erroring forever. */
+        avcodec_flush_buffers(b->ctx);
+        ret = send_with_drain(b);
+        if (ret < 0 && ret != AVERROR(EAGAIN) && rebuild_context(b) == 0) {
+            ret = send_with_drain(b);
+        }
     }
     drain(b);
     av_packet_unref(b->pkt);
+    return ret < 0 ? ret : 0;
 #else
     (void) env; (void) handle; (void) data; (void) ptsUs;
+    return -1;
 #endif
 }
 
