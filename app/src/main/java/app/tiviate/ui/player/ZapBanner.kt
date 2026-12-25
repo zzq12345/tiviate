@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -100,11 +101,19 @@ fun ChannelInfo(channel: ChannelEntity, info: NowNext?, playback: PlaybackState,
                     ProgressLine(progressOf(current.startMs, current.stopMs, now), Modifier.widthIn(max = 520.dp).weight(1f, fill = false))
                     Text(tf("%d min left", minutesLeft(current.stopMs, now)), maxLines = 1, softWrap = false, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
                 }
-                info.next?.let { next ->
-                    Text(tf("Next: %s  %s", formatTime(next.startMs), next.title), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
             } else {
                 Text(t("No programme information"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+            }
+            // The programme preview ("Next: …") is the info bar's bottom line: show it
+            // whenever the guide knows it, even when nothing is marked on now, and keep
+            // its own reserved line so it is never squeezed out under the progress row.
+            if (catchup == null) info?.next?.let { next ->
+                Text(
+                    tf("Next: %s  %s", formatTime(next.startMs), next.title),
+                    style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.heightIn(min = 20.dp).testTag("next_programme"),
+                )
             }
         }
         // TV Settings → Playback → Player → Clock; phone keeps its clock as before.

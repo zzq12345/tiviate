@@ -346,8 +346,15 @@ fun OptionsPanel(
         ) {
             val panelMaxHeight = maxHeight
             val panelMaxWidth = maxWidth
+            // Dark backing behind the whole info block (channel, programme on now,
+            // progress, the "Next: …" preview line and the bottom row), as the phone
+            // panel and the zap banner already have: the faint full-screen fade alone
+            // left the preview line washed out to invisibility over bright pictures.
+            val backing = if (app.tiviate.ui.theme.ThemeState.solidInfoBar) Brush.verticalGradient(listOf(Color.Black, Color.Black))
+                else Brush.verticalGradient(0f to Color.Transparent, 0.18f to Tokens.InfoScrim, 1f to Tokens.InfoScrim)
             Column(
-                Modifier.fillMaxWidth().padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, bottom = 16.dp),
+                Modifier.fillMaxWidth().background(backing)
+                    .padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, top = 20.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 // Bottom menu scale (Settings → Appearance): 100% is 1.5× the old compact size;
