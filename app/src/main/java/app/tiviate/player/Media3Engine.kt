@@ -518,6 +518,7 @@ class Media3Engine(
             _state.update {
                 it.copy(
                     frameRate = video?.frameRate?.takeIf { f -> f > 0 } ?: it.frameRate, audioLabel = audio?.let(::audioBadge),
+                    audioTrackLabel = audio?.let(::audioTrackLabel),
                     audioLanguages = tracks.formats(C.TRACK_TYPE_AUDIO).map { f -> f.language },
                     // Not the closed captions Tiviate offers on every MPEG-TS channel: those may well be empty.
                     subtitleLanguages = tracks.formats(C.TRACK_TYPE_TEXT).filterNot { f -> isClosedCaptions(f) && f.language == null }.map { f -> f.language },
@@ -2261,7 +2262,7 @@ class Media3Engine(
                 val f = group.getTrackFormat(ti)
                 val name = f.label ?: if (isClosedCaptions(f)) "CC" else f.language?.let { Locale.forLanguageTag(it).displayLanguage.takeIf(String::isNotBlank) } ?: "Track ${out.size + 1}"
                 val label = when (type) {
-                    C.TRACK_TYPE_AUDIO -> listOfNotNull(name, audioBadge(f)).joinToString(" · ")
+                    C.TRACK_TYPE_AUDIO -> audioTrackLabel(f) ?: name
                     C.TRACK_TYPE_VIDEO -> listOfNotNull(
                         "${f.width} × ${f.height}".takeIf { f.width > 0 && f.height > 0 },
                         f.bitrate.takeIf { it > 0 }?.let { "%.1f Mbps".format(Locale.ROOT, it / 1_000_000f) },
@@ -2340,6 +2341,20 @@ class Media3Engine(
 
         fun audioBadge(f: Format): String? = listOfNotNull(audioCodec(f), audioChannels(f)).joinToString(" ").ifEmpty { null }
 
+        /**
+         * The selected track as the bottom menu names it: its own label/language first
+         * (Now's four tracks are lang="aaa".."ddd", shown AAA..DDD), then codec/channels.
+         * A DASH track may carry only a generic audio/mp4 mime with codecs="mp4a.40.2",
+         * which left the badge empty and the button reading "Default" while a track played.
+         */
+        fun audioTrackLabel(f: Format): String? {
+            val name = f.label?.takeIf(String::isNotBlank) ?: f.language?.takeIf(String::isNotBlank)?.let { lang ->
+                val display = Locale.forLanguageTag(lang).displayLanguage
+                if (display.isBlank() || display.equals(lang, ignoreCase = true)) lang.uppercase(Locale.ROOT) else display
+            }
+            return listOfNotNull(name, audioBadge(f)).joinToString(" · ").ifEmpty { null }
+        }
+
         fun audioCodec(f: Format): String? = when (f.sampleMimeType) {
             MimeTypes.AUDIO_AAC -> "AAC"
             MimeTypes.AUDIO_AC3 -> "Dolby Digital"
@@ -2356,7 +2371,12 @@ class Media3Engine(
             MimeTypes.AUDIO_MPEG -> "MP3"
             MimeTypes.AUDIO_MPEG_L2 -> "MP2"
             MimeTypes.AUDIO_OPUS -> "Opus"
-            else -> if (TvAv3a.isAv3aMime(f.sampleMimeType)) "AV3A" else if (TvDra.isDraMime(f.sampleMimeType)) "DRA" else null
+            else -> if (TvAv3a.isAv3aMime(f.sampleMimeType)) "AV3A" else if (TvDra.isDraMime(f.sampleMimeType)) "DRA"
+            else when (f.codecs?.substringBefore('.')?.lowercase(Locale.ROOT)) {
+                "mp4a" -> "AAC"; "ac-3" -> "Dolby Digital"; "ec-3" -> "Dolby Digital+"; "ac-4" -> "AC-4"
+                "dtsc", "dtse", "dtsh", "dtsl" -> "DTS"; "opus" -> "Opus"; "flac", "fLaC" -> "FLAC"
+                else -> null
+            }
         }
 
         fun undecodedName(encoding: Int): String = when (encoding) {

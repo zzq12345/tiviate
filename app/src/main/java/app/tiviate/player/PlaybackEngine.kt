@@ -45,6 +45,8 @@ data class PlaybackState(
     val videoHeight: Int = 0,
     val frameRate: Float? = null,
     val audioLabel: String? = null,
+    /** The selected sound track itself (e.g. "AAA · AAC Stereo"), for the bottom menu; null until a track is selected. */
+    val audioTrackLabel: String? = null,
     /** The languages of the sound tracks and of the subtitles the channel really sends (discussion #173); null: not said. */
     val audioLanguages: List<String?> = emptyList(),
     val subtitleLanguages: List<String?> = emptyList(),

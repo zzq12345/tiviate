@@ -410,4 +410,15 @@ class Media3EngineTest {
         assertEquals(50 * 60_000L, engine.seekInfo()!!.positionMs)
         engine.release()
     }
+
+    /** Now news: four AAC tracks lang="aaa".."ddd"; the bottom menu must name the selected one, not "Default". */
+    @Test
+    fun theSelectedAudioTrackIsNamedForTheBottomMenu() {
+        val now = androidx.media3.common.Format.Builder().setSampleMimeType("audio/mp4").setCodecs("mp4a.40.2")
+            .setChannelCount(2).setLanguage("aaa").build()
+        assertEquals("AAA · AAC Stereo", Media3Engine.audioTrackLabel(now))
+        val plain = androidx.media3.common.Format.Builder().setSampleMimeType(androidx.media3.common.MimeTypes.AUDIO_AAC)
+            .setChannelCount(2).build()
+        assertEquals("AAC Stereo", Media3Engine.audioTrackLabel(plain))
+    }
 }
