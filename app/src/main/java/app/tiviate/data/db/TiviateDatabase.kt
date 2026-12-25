@@ -13,7 +13,9 @@ import androidx.room.RoomDatabase
         MovieEntity::class, SeriesEntity::class, WatchProgressEntity::class, RecordingEntity::class,
         VodMarkEntity::class, TitlePrefEntity::class, MetaCacheEntity::class, ProfileEntity::class, KidsGroupEntity::class,
     ],
-    version = 13,
+    // v12/v13 are this build's EPG choice and quality-variant folding (already on viewers' boxes);
+    // upstream 0.9.27's own v12 (per-title subtitle sync) is v14 here.
+    version = 14,
     exportSchema = true,
 )
 abstract class TiviateDatabase : RoomDatabase() {

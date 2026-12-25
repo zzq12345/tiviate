@@ -42,21 +42,55 @@ object HttpClients {
                 .authenticate(null, response)
         }
         .addInterceptor { chain ->
-            val req = withUrlLogin(chain.request())
-            val withAgent = if (req.header("User-Agent") == null) req.newBuilder().header("User-Agent", userAgent).build() else req
+            val original = chain.request()
+            val req = withUrlLogin(original).let { if (it.header("User-Agent") == null) it.newBuilder().header("User-Agent", userAgent).build() else it }
+            fun proceed(request: Request): Response {
+                val response = chain.proceed(request)
+                // Discussion #208 (SileC): Tvheadend asks for Digest by default, not Basic: answered once with the address's login.
+                val challenge = response.headers("WWW-Authenticate").firstOrNull { it.startsWith("Digest", ignoreCase = true) }
+                val url = original.url
+                if (response.code != 401 || challenge == null || url.username.isEmpty() || original.header("Authorization") != null) return response
+                response.close()
+                val path = request.url.encodedPath + (request.url.encodedQuery?.let { "?$it" } ?: "")
+                return chain.proceed(request.newBuilder().header("Authorization", digestLogin(challenge, request.method, path, url.username, url.password)).build())
+            }
             try {
-                chain.proceed(withAgent)
+                proceed(req)
             } catch (e: javax.net.ssl.SSLException) {
                 // TV: some live FLV dispatchers hand out an https:// link to a port that only
                 // speaks plain HTTP; the TLS handshake fails before any stream arrives. The
                 // same link over http is the stream meant (headers and cookies kept).
-                val url = withAgent.url
+                val url = req.url
                 if (BuildConfig.FORM_FACTOR != "tv" || url.scheme != "https") throw e
                 app.tiviate.data.EventLog.note("Player", "TLS failed on an https link: retrying over plain http")
-                chain.proceed(withAgent.newBuilder().url(url.newBuilder().scheme("http").build()).build())
+                proceed(req.newBuilder().url(url.newBuilder().scheme("http").build()).build())
             }
         }
         .build()
+
+    /** The answer to a Digest challenge (RFC 7616: MD5 or SHA-256, qop "auth" or none). */
+    internal fun digestLogin(
+        challenge: String, method: String, uri: String, user: String, password: String,
+        cnonce: String = java.util.UUID.randomUUID().toString().replace("-", "").take(16), nc: String = "00000001",
+    ): String {
+        val p = Regex("""(\w+)=(?:"([^"]*)"|([^,\s]*))""").findAll(challenge.substringAfter(' '))
+            .associate { it.groupValues[1].lowercase() to it.groupValues[2].ifEmpty { it.groupValues[3] } }
+        val realm = p["realm"].orEmpty()
+        val nonce = p["nonce"].orEmpty()
+        val qop = p["qop"]?.split(',')?.map { it.trim() }?.firstOrNull { it == "auth" }
+        val algorithm = p["algorithm"]
+        val digest = java.security.MessageDigest.getInstance(if (algorithm?.startsWith("SHA-256", ignoreCase = true) == true) "SHA-256" else "MD5")
+        fun h(s: String) = digest.digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+        val ha1 = h("$user:$realm:$password")
+        val ha2 = h("$method:$uri")
+        val response = if (qop != null) h("$ha1:$nonce:$nc:$cnonce:$qop:$ha2") else h("$ha1:$nonce:$ha2")
+        return buildString {
+            append("Digest username=\"$user\", realm=\"$realm\", nonce=\"$nonce\", uri=\"$uri\", response=\"$response\"")
+            if (qop != null) append(", qop=$qop, nc=$nc, cnonce=\"$cnonce\"")
+            p["opaque"]?.let { append(", opaque=\"$it\"") }
+            algorithm?.let { append(", algorithm=$it") }
+        }
+    }
 
     /**
      * GitHub #193 (zlxyc, a Tvheadend link "http://user:pass@host:9981/playlist/auth/channels"): the login in the address

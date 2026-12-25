@@ -142,15 +142,16 @@ enum class LogoStyle(override val english: String) : Labelled { ROUNDED("Rounded
 val DEFAULT_OPTION_CARDS = if (BuildConfig.FORM_FACTOR == "tv") listOf(
     "option_channels", "option_quality", "option_audio", "option_subtitles", "option_settings", "option_clear_recent", "option_programme_guide",
     "option_search", "option_history", "option_movies", "option_series", "option_recordings", "option_my_list",
-    "option_multiview", "option_pip", "option_audio_sync", "option_display",
+    "option_multiview", "option_pip", "option_audio_sync", "option_subtitle_sync", "option_display",
     "option_exit_fullscreen", "option_library", "option_archive", "option_start_over", "option_playpause", "option_live", "option_reload",
     "option_previous", "option_recent", "option_speed", "option_zoom", "option_stats", "option_sleep",
     "option_screen_off", "option_record", "option_favorite", "option_channel",
     "option_external", "option_sources", "option_assistant", "option_exit",
 ) else listOf(
     "option_channels", "option_guide", "option_exit", "option_library", "option_recordings", "option_archive", "option_start_over", "option_playpause", "option_reload", "option_previous", "option_audio", "option_speed", "option_subtitles", "option_display", "option_zoom",
-    "option_quality", "option_audio_sync", "option_stats", "option_sleep", "option_screen_off", "option_record", "option_multiview", "option_favorite", "option_channel", "option_pip",
-    "option_external", "option_search", "option_assistant", "option_settings",
+    "option_quality", "option_audio_sync", "option_subtitle_sync", "option_stats", "option_sleep", "option_screen_off", "option_record", "option_multiview", "option_favorite", "option_channel", "option_pip",
+    // GitHub #206 (zlxyc): Sources could be neither hidden nor moved; last, where it always showed.
+    "option_external", "option_search", "option_assistant", "option_settings", "option_sources",
 )
 
 /** The TV default order before the bottom row followed the viewer's order; an untouched saved copy migrates. */
@@ -333,6 +334,8 @@ data class AppSettings(
     val panelTimeoutSec: Int = if (BuildConfig.FORM_FACTOR == "tv") 5 else 10,
     /** Display mode chosen for single channels ("<playlistId>:<stableKey>"), overriding [displayMode]. */
     val channelDisplayModes: Map<String, DisplayMode> = emptyMap(),
+    /** Subtitle delay (ms) chosen for single channels ("<playlistId>:<stableKey>"), overriding [subtitleOffsetMs]. */
+    val channelSubtitleOffsets: Map<String, Int> = emptyMap(),
     // --- B2: organising
     val channelSort: ChannelSort = ChannelSort.PLAYLIST,
     val playlistUpdate: PlaylistUpdate = PlaylistUpdate.DAILY,
@@ -387,7 +390,7 @@ data class AppSettings(
     val recordingFolder: String? = null,
     val lastUpdateCheck: Long = 0,
     // Sync between devices (Settings → Sync). Kept on this device only: never in backups or synced setups ("sync_" keys).
-    /** off, wifi, drive, webdav or folder. */
+    /** off, cloud (a sync code), wifi, drive, webdav or folder. */
     val syncMode: String = "off",
     val syncAuto: Boolean = true,
     val syncWebdavUrl: String? = null,
@@ -399,6 +402,11 @@ data class AppSettings(
     val syncDriveRefresh: String? = null,
     /** A folder the viewer picked (a content:// tree): Syncthing, Dropbox, OneDrive, a USB drive… */
     val syncFolder: String? = null,
+    /** "Sync code" (data/backup/CloudSync.kt): the code, and this device's id in the code's device list. */
+    val syncCloudCode: String? = null,
+    val syncCloudDevice: String? = null,
+    /** Playlist logins travel with a sync code too; off: each device keeps its own. Synced, so all devices of a code agree. */
+    val cloudSyncLogins: Boolean = false,
     /** Per store: the fingerprints of this device's setup and the store's after the last sync (JSON). */
     val syncBases: String? = null,
     val syncLastAt: Long = 0,
@@ -410,6 +418,8 @@ data class AppSettings(
     val preferAac: Boolean = false,
     /** Audio delay against the picture, ms (+ = sound later). */
     val audioOffsetMs: Int = 0,
+    /** Subtitle delay against the picture, ms (+ = subtitles later, - = earlier). */
+    val subtitleOffsetMs: Int = 0,
     val pipOnHome: Boolean = false,
     /** Phones and tablets: leaving Tiviate or turning the screen off keeps the sound playing (notification controls). */
     val backgroundPlayback: Boolean = false,
@@ -532,6 +542,8 @@ data class AppSettings(
     val subtitleBackground: SubtitleBackground = SubtitleBackground.TV,
     /** The AI assistant (owner, 21 Dec 2026): the viewer's own AI service and key; off until the viewer picks one. */
     val aiService: app.tiviate.data.ai.AiService = app.tiviate.data.ai.AiService.OFF,
+    /** GitHub #200 (trmdi): off hides every Ask Tiviate button (side menu, options, search, phone bar); the key stays. */
+    val assistantShown: Boolean = true,
     val aiKey: String? = null,
     /** null: the service's default ([app.tiviate.data.ai.AiService.defaultModel]); else the one picked from its list. */
     val aiModel: String? = null,
@@ -627,6 +639,8 @@ data class AppSettings(
     val stereoUpmix: Boolean get() = stereoUpmixMode != StereoUpmixMode.OFF
 
     fun displayModeFor(channelKey: String?): DisplayMode = channelKey?.let { channelDisplayModes[it] } ?: displayMode
+
+    fun subtitleOffsetFor(channelKey: String?): Int = channelKey?.let { channelSubtitleOffsets[it] } ?: subtitleOffsetMs
 }
 
 class SettingsStore private constructor(private val store: DataStore<Preferences>) {
@@ -759,6 +773,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[GUIDE_HIGHLIGHT] = next.guideHighlight.name
             p[PANEL_TIMEOUT] = next.panelTimeoutSec
             p[CHANNEL_DISPLAY] = next.channelDisplayModes.map { (k, v) -> "${v.name}=$k" }.toSet()
+            p[CHANNEL_SUBTITLE_OFFSETS] = next.channelSubtitleOffsets.map { (k, v) -> "$v=$k" }.toSet()
             p[CHANNEL_SORT] = next.channelSort.name
             p[PLAYLIST_UPDATE] = next.playlistUpdate.name
             p[OPEN_ON] = next.openPlaylistOn.name
@@ -797,11 +812,15 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p.setOrRemove(SYNC_DRIVE_CLIENT_SECRET, next.syncDriveClientSecret)
             p.setOrRemove(SYNC_DRIVE_REFRESH, next.syncDriveRefresh)
             p.setOrRemove(SYNC_FOLDER, next.syncFolder)
+            p.setOrRemove(SYNC_CLOUD_CODE, next.syncCloudCode)
+            p.setOrRemove(SYNC_CLOUD_DEVICE, next.syncCloudDevice)
+            p[CLOUD_SYNC_LOGINS] = next.cloudSyncLogins
             p.setOrRemove(SYNC_BASES, next.syncBases)
             p[SYNC_LAST_AT] = next.syncLastAt
             p.setOrRemove(SYNC_LAST_RESULT, next.syncLastResult)
             p.setOrRemove(SKIPPED_UPDATE, next.skippedUpdate)
             p[AUDIO_OFFSET] = next.audioOffsetMs
+            p[SUBTITLE_OFFSET] = next.subtitleOffsetMs
             p[PIP_ON_HOME] = next.pipOnHome
             p[BACKGROUND_PLAYBACK] = next.backgroundPlayback
             p[BUTTON_ACTIONS] = app.tiviate.ui.player.RemoteButtons.encode(next.buttonActions)
@@ -874,6 +893,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[PICTURE_SUBTITLE_SHIFT] = next.pictureSubtitleShift
             p[SUBTITLE_BACKGROUND] = next.subtitleBackground.name
             p[AI_SERVICE] = next.aiService.name
+            p[ASSISTANT_SHOWN] = next.assistantShown
             p.setOrRemove(AI_KEY, next.aiKey)
             p.setOrRemove(AI_MODEL, next.aiModel)
             p.setOrRemove(AI_ADDRESS, next.aiAddress)
@@ -1011,6 +1031,11 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             val mode = runCatching { DisplayMode.valueOf(entry.substringBefore('=')) }.getOrNull() ?: return@mapNotNull null
             entry.substringAfter('=') to mode
         }.toMap(),
+        channelSubtitleOffsets = p[CHANNEL_SUBTITLE_OFFSETS].orEmpty().mapNotNull { entry ->
+            val ms = entry.substringBefore('=').toIntOrNull() ?: return@mapNotNull null
+            val k = entry.substringAfter('=', "")
+            if (k.isEmpty()) null else k to ms
+        }.toMap(),
         channelSort = enumOr(p[CHANNEL_SORT], ChannelSort.PLAYLIST),
         playlistUpdate = enumOr(p[PLAYLIST_UPDATE], PlaylistUpdate.DAILY),
         openPlaylistOn = enumOr(p[OPEN_ON], OpenOn.ALL),
@@ -1057,11 +1082,15 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         syncDriveClientSecret = p[SYNC_DRIVE_CLIENT_SECRET],
         syncDriveRefresh = p[SYNC_DRIVE_REFRESH],
         syncFolder = p[SYNC_FOLDER],
+        syncCloudCode = p[SYNC_CLOUD_CODE],
+        syncCloudDevice = p[SYNC_CLOUD_DEVICE],
+        cloudSyncLogins = p[CLOUD_SYNC_LOGINS] ?: false,
         syncBases = p[SYNC_BASES],
         syncLastAt = p[SYNC_LAST_AT] ?: 0L,
         syncLastResult = p[SYNC_LAST_RESULT],
         skippedUpdate = p[SKIPPED_UPDATE],
         audioOffsetMs = p[AUDIO_OFFSET] ?: 0,
+        subtitleOffsetMs = p[SUBTITLE_OFFSET] ?: 0,
         pipOnHome = p[PIP_ON_HOME] ?: false,
         backgroundPlayback = p[BACKGROUND_PLAYBACK] ?: false,
         buttonActions = app.tiviate.ui.player.RemoteButtons.decode(p[BUTTON_ACTIONS].orEmpty()),
@@ -1134,6 +1163,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         pictureSubtitleShift = p[PICTURE_SUBTITLE_SHIFT] ?: 0,
         subtitleBackground = p[SUBTITLE_BACKGROUND]?.let { runCatching { SubtitleBackground.valueOf(it) }.getOrNull() } ?: SubtitleBackground.TV,
         aiService = enumOr(p[AI_SERVICE], app.tiviate.data.ai.AiService.OFF),
+        assistantShown = p[ASSISTANT_SHOWN] ?: true,
         aiKey = p[AI_KEY],
         aiModel = p[AI_MODEL],
         aiAddress = p[AI_ADDRESS],
@@ -1260,6 +1290,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val GUIDE_HIGHLIGHT = stringPreferencesKey("guide_highlight")
         private val PANEL_TIMEOUT = intPreferencesKey("panel_timeout_sec")
         private val CHANNEL_DISPLAY = stringSetPreferencesKey("channel_display_modes")
+        private val CHANNEL_SUBTITLE_OFFSETS = stringSetPreferencesKey("channel_subtitle_offsets")
         private val CHANNEL_SORT = stringPreferencesKey("channel_sort")
         private val PLAYLIST_UPDATE = stringPreferencesKey("playlist_update")
         private val OPEN_ON = stringPreferencesKey("open_playlist_on")
@@ -1298,6 +1329,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val SYNC_DRIVE_CLIENT_SECRET = stringPreferencesKey("sync_drive_client_secret")
         private val SYNC_DRIVE_REFRESH = stringPreferencesKey("sync_drive_refresh")
         private val SYNC_FOLDER = stringPreferencesKey("sync_folder")
+        private val SYNC_CLOUD_CODE = stringPreferencesKey("sync_cloud_code")
+        private val SYNC_CLOUD_DEVICE = stringPreferencesKey("sync_cloud_device")
+        private val CLOUD_SYNC_LOGINS = booleanPreferencesKey(app.tiviate.data.backup.PlaylistLogins.SETTING)
         private val SYNC_BASES = stringPreferencesKey("sync_bases")
         private val SYNC_LAST_AT = longPreferencesKey("sync_last_at")
         private val SYNC_LAST_RESULT = stringPreferencesKey("sync_last_result")
@@ -1319,6 +1353,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         )
         private val SKIPPED_UPDATE = stringPreferencesKey("skipped_update")
         private val AUDIO_OFFSET = intPreferencesKey("audio_offset_ms")
+        private val SUBTITLE_OFFSET = intPreferencesKey("subtitle_offset_ms")
         private val PIP_ON_HOME = booleanPreferencesKey("pip_on_home")
         private val BACKGROUND_PLAYBACK = booleanPreferencesKey("background_playback")
         private val BUTTON_ACTIONS = stringSetPreferencesKey("button_actions")
@@ -1387,6 +1422,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val PICTURE_SUBTITLE_SHIFT = intPreferencesKey("picture_subtitle_shift")
         private val SUBTITLE_BACKGROUND = stringPreferencesKey("subtitle_background")
         private val AI_SERVICE = stringPreferencesKey("ai_service")
+        private val ASSISTANT_SHOWN = booleanPreferencesKey("assistant_shown")
         private val AI_KEY = stringPreferencesKey("ai_key")
         private val AI_MODEL = stringPreferencesKey("ai_model")
         private val AI_ADDRESS = stringPreferencesKey("ai_address")

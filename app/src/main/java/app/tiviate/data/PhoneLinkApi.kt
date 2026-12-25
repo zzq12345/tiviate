@@ -307,6 +307,9 @@ internal object PhoneLinkApi {
             )
             // Wi-Fi sync is device to device; no tools for an AI (see the class note).
             PhoneLink.Form.SYNC -> emptyList()
+            // A sync code is the key to the viewer's whole setup; joining is the viewer's own
+            // act on the phone page, never an AI tool (like backup/restore and Wi-Fi sync).
+            PhoneLink.Form.SYNC_CODE -> emptyList()
         }
     }
 
@@ -474,6 +477,7 @@ internal object PhoneLinkApi {
                     "drive_id" to text("Keys page: the Google Drive client ID, for Sync."),
                     "drive_secret" to text("Keys page: the Google Drive client secret, for Sync."),
                     "guide" to text("Guide page: the guide (XMLTV) link."),
+                    "sync_code" to text("Sync code page: the 16-character sync code (dashes and spaces allowed), for joining the setup of the viewer's other devices."),
                 ),
             ),
             "McpRequest" to mapOf(
