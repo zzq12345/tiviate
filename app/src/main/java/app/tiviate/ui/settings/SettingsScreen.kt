@@ -412,11 +412,11 @@ private val MenuWidthCache = HashMap<MenuWidthKey, androidx.compose.ui.unit.Dp>(
 
 /** The same-level (second-level) item labels of a section, for [menuWidthFor]. */
 private fun sectionMenuLabels(section: Section): List<String> = when (section) {
-    Section.GENERAL -> listOf(t("When Tiviate starts"), t("Connection"), t("Backup"), t("Language"))
+    Section.GENERAL -> listOf(t("When Tiviate starts"), t("Connection"), t("Backup"))
     Section.PLAYLISTS -> listOf(t("Add another playlist"), t("Update all playlists"), t("Options"))
     Section.GUIDE -> listOf(t("Add a guide link"), t("Update guide now"), t("Options"))
     Section.APPEARANCE -> listOf(
-        t("Appearance"), t("Channels"), t("Groups list"), t("TV guide"), t("Screens"),
+        t("Appearance"), t("Language"), t("Channels"), t("Groups list"), t("TV guide"), t("Screens"),
         t("Search"), t("Info bar"), t("Bottom menu size"), t("Button hide switches"),
         t("History / current channel"), t("Panel timeout (seconds)"), t("Time settings"),
     )
@@ -1786,17 +1786,6 @@ private fun GeneralSection() {
             SettingsGroup(t("Backup"), "setting_general_backup_group", phoneHeading = false) {
                 BackupRows(classic = true)
             }
-        }
-        SettingsGroup(t("Language"), "setting_general_language_group", phoneHeading = false) {
-        ValueRow(t("Language"), settings.language?.let { tag -> app.tiviate.ui.I18n.LANGUAGES.firstOrNull { it.first == tag }?.second } ?: t("TV's language"), "setting_language") { pickLanguage = true }
-        ToggleRow(
-            t("Show the TV guide"), settings.guideScreen, { update { it.copy(guideScreen = !it.guideScreen) } }, tag = "setting_guide_screen",
-            caption = t("When off, Tiviate opens fullscreen, Right opens the channel list and Back leaves the app.") +
-                (if (!settings.guideScreen) " " + t("The TV guide is still in the player's options when your playlist has one.") else ""),
-        )
-        // GitHub #63 (trmdi): Back from the guide back to the channel, not out of Tiviate.
-        ToggleRow(t("Back in the TV guide returns to the channel"), settings.guideBackToVideo, { update { it.copy(guideBackToVideo = !it.guideBackToVideo) } }, tag = "setting_guide_back_to_video", caption = t("Back then goes between the channel and the TV guide; leave Tiviate with Exit Tiviate in the options."))
-        ToggleRow(t("Keep the channel playing in Settings"), settings.playInSettings, { update { it.copy(playInSettings = !it.playInSettings) } }, tag = "setting_play_in_settings", caption = t("To lock Settings with a PIN: Parental control \u2192 Lock Settings too."))
         }
         if (!Tokens.IsTv) {
             Heading(t("Connection"))
@@ -3972,6 +3961,21 @@ private fun AppearanceSection() {
     val scope = rememberCoroutineScope()
     val settings by graph.settings.settings.collectAsStateWithLifecycle(graph.settings.latest)
     fun update(transform: (AppSettings) -> AppSettings) = scope.launch { graph.settings.update(transform) }
+    // TV: Language (with its rows) lives here under Appearance, between the Appearance
+    // and Channels groups; phones keep Language in General, unchanged.
+    var pickLanguage by remember { mutableStateOf(false) }
+    if (pickLanguage) {
+        app.tiviate.ui.player.ChoiceDialog(
+            title = t("Language"),
+            choices = listOf(app.tiviate.ui.player.Choice(t("TV's language"), settings.language == null) { pickLanguage = false; update { it.copy(language = null) } }) +
+                app.tiviate.ui.I18n.LANGUAGES.map { (tag, name) ->
+                    app.tiviate.ui.player.Choice(name, settings.language == tag) { pickLanguage = false; update { it.copy(language = tag) } }
+                },
+            tag = "language_dialog",
+            onDismiss = { pickLanguage = false },
+        )
+        return
+    }
     SectionColumn {
         SettingsGroup(t("Appearance"), "setting_appearance_group", phoneHeading = false) {
         ValueRow(t("Accent colour"), settings.accent.label, "setting_accent", swatch = androidx.compose.ui.graphics.Color(settings.accent.argb)) { update { it.copy(accent = app.tiviate.data.AccentColor.entries.after(it.accent)) } }
@@ -3987,6 +3991,19 @@ private fun AppearanceSection() {
         if (!settings.solidInfoBar) ValueRow(t("Info bar transparency"), "${settings.infoBarTransparency} %", "setting_info_bar_transparency") { update { it.copy(infoBarTransparency = listOf(0, 20, 40, 60).after(it.infoBarTransparency)) } }
         ToggleRow(t("Animations"), settings.animations, { update { it.copy(animations = !it.animations) } }, tag = "setting_animations")
         ToggleRow(t("Loading spinner"), settings.loadingSpinner, { update { it.copy(loadingSpinner = !it.loadingSpinner) } }, tag = "setting_loading_spinner", caption = t("The spinning wheel while a channel opens or changes."))
+        }
+        if (Tokens.IsTv) {
+        SettingsGroup(t("Language"), "setting_general_language_group", phoneHeading = false) {
+        ValueRow(t("Language"), settings.language?.let { tag -> app.tiviate.ui.I18n.LANGUAGES.firstOrNull { it.first == tag }?.second } ?: t("TV's language"), "setting_language") { pickLanguage = true }
+        ToggleRow(
+            t("Show the TV guide"), settings.guideScreen, { update { it.copy(guideScreen = !it.guideScreen) } }, tag = "setting_guide_screen",
+            caption = t("When off, Tiviate opens fullscreen, Right opens the channel list and Back leaves the app.") +
+                (if (!settings.guideScreen) " " + t("The TV guide is still in the player's options when your playlist has one.") else ""),
+        )
+        // GitHub #63 (trmdi): Back from the guide back to the channel, not out of Tiviate.
+        ToggleRow(t("Back in the TV guide returns to the channel"), settings.guideBackToVideo, { update { it.copy(guideBackToVideo = !it.guideBackToVideo) } }, tag = "setting_guide_back_to_video", caption = t("Back then goes between the channel and the TV guide; leave Tiviate with Exit Tiviate in the options."))
+        ToggleRow(t("Keep the channel playing in Settings"), settings.playInSettings, { update { it.copy(playInSettings = !it.playInSettings) } }, tag = "setting_play_in_settings", caption = t("To lock Settings with a PIN: Parental control \u2192 Lock Settings too."))
+        }
         }
         SettingsGroup(t("Channels"), "setting_appearance_channels_group") {
         ToggleRow(t("Bigger channel logos"), settings.bigLogos, { update { it.copy(bigLogos = !it.bigLogos) } }, tag = "setting_big_logos")
