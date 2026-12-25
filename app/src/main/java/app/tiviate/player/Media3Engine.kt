@@ -113,6 +113,10 @@ class Media3Engine(
     /** A Pluto TV session of this playback's own (see [withOwnPlutoSession]). */
     @Volatile private var plutoSid = java.util.UUID.randomUUID().toString()
     private val outOfOrder = OutOfOrderWatch()
+    private val droppedWatch = DroppedFrameWatch()
+    /** Channels whose interlaced picture stuttered until the chip took over via tunneling (deinterlace/order in hardware). */
+    private val tunnelingChannels = mutableSetOf<String>()
+    private var tunnelingForced = false
     private var stallNoted = false
     private var droppedFrames = 0
     private var playingSinceMs = 0L
@@ -275,6 +279,13 @@ class Media3Engine(
                                 rebuildAndResume()
                             }
                         }
+                    }
+                }
+                // 1080i50 stutter with data buffered: decoder/deinterlace path, not network.
+                if (video != null && !settings.useTunneling && !softwareVideo && !settings.preferSoftwareVideo) {
+                    val shown = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount.toLong() }
+                    if (shown != null && droppedWatch.onSample(SystemClock.elapsedRealtime(), p.isPlaying, droppedFrames, shown, p.totalBufferedDuration)) {
+                        stutterFallback("dropped $droppedFrames frames with ${p.totalBufferedDuration} ms buffered")
                     }
                 }
                 // Tunnelled frames never reach frameRateMeter: count them instead, for "Match refresh rate".
@@ -500,9 +511,10 @@ class Media3Engine(
     // Tunneling needs the hardware decoder writing to a SurfaceView: off for the software,
     // system-view (TextureView) and external choices, whatever the tunneling switch says.
     // Hardware tunneling bypasses PCM processing. Preserve the user's preference for later.
-    private val AppSettings.useTunneling get() = tunneling && !stereoUpmix && volumeBoostDb == 0 && !nightMode && !speedChanged &&
+    private val AppSettings.tunnelingAllowed get() = !stereoUpmix && volumeBoostDb == 0 && !nightMode && !speedChanged &&
         (tvDecoderMode?.let { it == DecoderMode.HARDWARE || it == DecoderMode.DEFAULT || it == DecoderMode.EXO }
             ?: !videoTextureView)
+    private val AppSettings.useTunneling get() = (tunneling || tunnelingForced) && tunnelingAllowed
 
     // Phone: the stored switch. TV: only the "always software" choice; the default is the
     // box chip's own native hardware decoder (see the selector in buildPlayer).
@@ -798,7 +810,7 @@ class Media3Engine(
             newSettings.highestQuality != settings.highestQuality
         val subtitlesForAllChanged = newSettings.subtitlesForAll != settings.subtitlesForAll
         if (newSettings.decoderMode != settings.decoderMode) {
-            softwareVideo = false; avoidedDecoders.clear(); decodersNoted.clear()
+            softwareVideo = false; avoidedDecoders.clear(); decodersNoted.clear(); tunnelingChannels.clear(); tunnelingForced = false
             // A new decoder choice gives the hardware another chance.
             TvAvs.clearSoftwareForced()
         }
@@ -872,6 +884,9 @@ class Media3Engine(
         // The video decoder this channel needed (the device's or the software one): a new player when it differs.
         val wantSoftware = channelKey in softwareVideoChannels
         if (wantSoftware != softwareVideo) { softwareVideo = wantSoftware; rebuildBeforeStart = true }
+        val wantTunneling = channelKey in tunnelingChannels
+        if (wantTunneling != tunnelingForced) { tunnelingForced = wantTunneling; rebuildBeforeStart = true }
+        droppedWatch.reset()
         _state.value = PlaybackState(channelKey = channelKey, isBuffering = true)
         startCurrent()
     }
@@ -1044,12 +1059,47 @@ class Media3Engine(
     private val softwareVideoChannels = mutableSetOf<String>()
     private val frozenPicture = FrozenPictureWatch()
 
-    /** The video decoder gave its pictures out of order: the device's next decoder (its other hardware one, then software). */
-    private fun decoderOutOfOrder() {
+    /** The video decoder gave its pictures out of order (1080i50 fields): next decoder, or tunneling. */
+    private fun decoderOutOfOrder() = stutterFallback("pictures out of order")
+
+    /**
+     * Interlaced stutter recovery. Another decoder in the mode's kind first; with only one
+     * hardware decoder (most TV boxes) avoiding it would leave none and loop, so instead
+     * tunneling hands deinterlacing and picture order to the chip for this channel.
+     */
+    private fun stutterFallback(reason: String) {
         val name = videoDecoderName ?: return
-        if (settings.useTunneling || !avoidedDecoders.add(name)) return
-        app.tiviate.data.EventLog.note("Player", "The video decoder $name gave its pictures out of order (the picture stuttered): the next decoder from now on")
-        rebuildAndResume()
+        if (settings.useTunneling) return
+        val mime = player.videoFormat?.sampleMimeType
+        val alternatives = mime?.let {
+            runCatching { MediaCodecUtil.getDecoderInfos(it, request?.drm != null, false) }.getOrDefault(emptyList())
+        }.orEmpty().filter { it.name != name && it.name !in avoidedDecoders }.filter {
+            when (settings.tvDecoderMode) {
+                DecoderMode.HARDWARE -> it.hardwareAccelerated
+                DecoderMode.SOFTWARE -> !it.hardwareAccelerated
+                else -> true
+            }
+        }
+        val hardwareAlternative = alternatives.firstOrNull { it.hardwareAccelerated }
+        when {
+            // Software H.264 1080i is worse than chip tunneling: only a hardware
+            // alternative jumps ahead of tunneling.
+            hardwareAlternative != null && avoidedDecoders.add(name) -> {
+                app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on $name: trying ${hardwareAlternative.name} from now on")
+                rebuildAndResume()
+            }
+            settings.tunnelingAllowed && !tunnelingForced -> {
+                tunnelingForced = true
+                request?.channelKey?.let(tunnelingChannels::add)
+                app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on $name, no other decoder: tunneling for this channel (chip deinterlaces)")
+                rebuildAndResume()
+            }
+            alternatives.isNotEmpty() && avoidedDecoders.add(name) -> {
+                app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on $name: trying ${alternatives.first().name} from now on")
+                rebuildAndResume()
+            }
+            else -> app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on $name: no other decoder and tunneling unavailable")
+        }
     }
 
     /** For the log: how much each decoder took in and gave out, which shows which one a stall is in (report 318). */

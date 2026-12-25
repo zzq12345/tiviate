@@ -122,6 +122,26 @@ class OutOfOrderWatchTest {
     }
 }
 
+class DroppedFrameWatchTest {
+    @Test
+    fun stutterWithDataBufferedTriggersOnce() {
+        val w = DroppedFrameWatch()
+        assertFalse(w.onSample(0, playing = true, dropped = 0, shown = 0, bufferedMs = 5_000))
+        assertTrue(w.onSample(10_000, playing = true, dropped = 40, shown = 210, bufferedMs = 5_000))
+        assertFalse(w.onSample(20_000, playing = true, dropped = 90, shown = 420, bufferedMs = 5_000))
+    }
+
+    @Test
+    fun lowBufferOrFewDropsDoNot() {
+        val w = DroppedFrameWatch()
+        w.onSample(0, playing = true, dropped = 0, shown = 0, bufferedMs = 5_000)
+        assertFalse(w.onSample(10_000, playing = true, dropped = 40, shown = 210, bufferedMs = 500))
+        val w2 = DroppedFrameWatch()
+        w2.onSample(0, playing = true, dropped = 0, shown = 0, bufferedMs = 5_000)
+        assertFalse(w2.onSample(10_000, playing = true, dropped = 5, shown = 245, bufferedMs = 5_000))
+    }
+}
+
 class StallWatchdogTest {
 
     @Test

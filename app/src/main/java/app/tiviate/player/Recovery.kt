@@ -183,6 +183,54 @@ class OutOfOrderWatch(private val limit: Int = 20, private val windowUs: Long = 
     private companion object { const val UNSET = Long.MIN_VALUE }
 }
 
+/**
+ * Interlaced broadcast (1080i50, e.g. Hong Kong DTMB H.264) stuttering while data is buffered:
+ * the decoder/deinterlacer path, not the network. True once when, over [windowMs] of playing
+ * with at least [minBufferedMs] buffered, dropped frames reach [minDropped] and exceed an
+ * eighth of the frames shown. Low buffer (network) never triggers: more buffer is the viewer's
+ * buffer preset, not a decoder switch.
+ */
+class DroppedFrameWatch(
+    private val windowMs: Long = 10_000,
+    private val minDropped: Int = 25,
+    private val minBufferedMs: Long = 3_000,
+) {
+    private var startMs = -1L
+    private var startDropped = 0
+    private var startShown = 0L
+    private var reported = false
+
+    fun reset() {
+        startMs = -1L
+        reported = false
+    }
+
+    fun onSample(nowMs: Long, playing: Boolean, dropped: Int, shown: Long, bufferedMs: Long): Boolean {
+        if (reported) return false
+        if (!playing || bufferedMs < minBufferedMs || dropped < startDropped || shown < startShown) {
+            startMs = if (playing && bufferedMs >= minBufferedMs) nowMs else -1L
+            startDropped = dropped
+            startShown = shown
+            return false
+        }
+        if (startMs < 0) {
+            startMs = nowMs
+            startDropped = dropped
+            startShown = shown
+            return false
+        }
+        if (nowMs - startMs < windowMs) return false
+        val droppedDelta = dropped - startDropped
+        val shownDelta = shown - startShown
+        startMs = nowMs
+        startDropped = dropped
+        startShown = shown
+        if (droppedDelta < minDropped || shownDelta <= 0 || droppedDelta * 8 <= shownDelta) return false
+        reported = true
+        return true
+    }
+}
+
 object StreamType {
     /**
      * Picks the media type from the URL path; null lets ExoPlayer detect progressive formats
