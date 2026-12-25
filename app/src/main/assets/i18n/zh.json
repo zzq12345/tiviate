@@ -273,6 +273,8 @@
 "Choose a playlist file first": "请先选择播放列表文件",
 "My playlist": "我的播放列表",
 "Allow storage access to browse files.": "请允许存储访问权限以浏览文件。",
+"Internal storage": "内部空间",
+"Allow access to box storage": "允许访问机顶盒空间",
 "Loading your channels…": "正在加载频道…",
 "Connecting to your provider": "正在连接服务商",
 "Couldn't load the playlist": "无法加载播放列表",

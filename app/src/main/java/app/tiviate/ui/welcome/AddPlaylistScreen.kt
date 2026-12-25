@@ -257,7 +257,9 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                 modifier = Modifier.weight(1f).fillMaxHeight().focusRequester(firstField),
                 tag = "choose_file",
             ) {
-                try {
+                // TV: the box's own picker often cannot open the box's internal storage
+                // (the owner, 25 Dec), so the main tile opens Tiviate's browser on it.
+                if (Tokens.IsTv) showBrowser = true else try {
                     picker.launch(arrayOf("*/*"))
                 } catch (e: ActivityNotFoundException) {
                     showBrowser = true // Fire TV usually has no system file picker
@@ -266,7 +268,20 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
                 }
             }
             // Report #154: a TV box whose own file picker doesn't show its USB drive.
-            ChoiceTile(Icons.Rounded.Usb, t("Browse folders (USB drives)"), modifier = Modifier.weight(1f).fillMaxHeight(), tag = "browse_folders") { showBrowser = true }
+            // On TV the system picker stays as the second tile; phones keep the browser.
+            if (Tokens.IsTv) {
+                ChoiceTile(Icons.Rounded.Usb, t("Choose a file…"), modifier = Modifier.weight(1f).fillMaxHeight(), tag = "browse_folders") {
+                    try {
+                        picker.launch(arrayOf("*/*"))
+                    } catch (e: ActivityNotFoundException) {
+                        showBrowser = true
+                    } catch (e: Exception) {
+                        error = t("This device can't pick a file.")
+                    }
+                }
+            } else {
+                ChoiceTile(Icons.Rounded.Usb, t("Browse folders (USB drives)"), modifier = Modifier.weight(1f).fillMaxHeight(), tag = "browse_folders") { showBrowser = true }
+            }
         }
     }
     // Phones: what the provider gave and a name in one panel; the rest under Advanced, folded until opened.

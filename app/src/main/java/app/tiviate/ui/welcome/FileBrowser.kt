@@ -5,6 +5,9 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -63,12 +66,36 @@ fun FileBrowser(
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     LaunchedEffect(Unit) { if (!granted) runCatching { permission.launch(Manifest.permission.READ_EXTERNAL_STORAGE) } }
+    // Android 11+ scoped storage: without all-files access the box's own storage lists as
+    // empty (the owner, 25 Dec: local file could not open the set-top box space), so the
+    // browser offers the system switch and re-checks when the viewer comes back from it.
+    var allFiles by remember { mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                allFiles = Environment.isExternalStorageManager()
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val needsAllFiles = Tokens.IsTv && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !allFiles
+    val canBrowse = granted && allFiles
     // Up to /storage, where USB drives and SD cards are (report #154), when the device lets Tiviate list it. Looked
     // at again once storage access is allowed: before that /storage looks empty (report #162, Android 9).
-    val root = remember(granted) { File("/storage").takeIf { it.listFiles()?.isNotEmpty() == true } ?: Environment.getExternalStorageDirectory() }
-    var dir by remember { mutableStateOf(start?.takeIf { it.isDirectory } ?: File(Environment.getExternalStorageDirectory(), Environment.DIRECTORY_DOWNLOADS).takeIf { it.isDirectory } ?: Environment.getExternalStorageDirectory()) }
+    val root = remember(granted, allFiles) { File("/storage").takeIf { it.listFiles()?.isNotEmpty() == true } ?: Environment.getExternalStorageDirectory() }
+    // TV opens on the box's own storage, not buried in Download: that is the space the
+    // viewer is looking for, and Download may not even list under scoped storage.
+    var dir by remember { mutableStateOf(start?.takeIf { it.isDirectory } ?: if (Tokens.IsTv) Environment.getExternalStorageDirectory() else File(Environment.getExternalStorageDirectory(), Environment.DIRECTORY_DOWNLOADS).takeIf { it.isDirectory } ?: Environment.getExternalStorageDirectory()) }
     // USB drives and cards, wherever the box mounts them, one press away from any folder.
-    val drives = remember(granted) { storageRoots(listOf(File("/storage"), File("/mnt/usb"), File("/mnt/media_rw"))) }
+    val internal = remember { Environment.getExternalStorageDirectory() }
+    val drives = remember(granted, allFiles) {
+        // The box's own space first, one press away from any folder; storageRoots skips
+        // emulated/self, so internal storage never appeared as an entry of its own.
+        (if (Tokens.IsTv) listOf(internal) else emptyList()) +
+            storageRoots(listOf(File("/storage"), File("/mnt/usb"), File("/mnt/media_rw")))
+    }
 
     // TV: Back steps up one folder, as in every other menu level, and only leaves the
     // browser at the top. Without this Back left the browser (and, from Add playlist,
@@ -77,7 +104,7 @@ fun FileBrowser(
         val parent = dir.parentFile
         if (dir != root && parent != null) dir = parent else onCancel()
     }
-    val entries = remember(dir, granted) {
+    val entries = remember(dir, granted, allFiles) {
         dir.listFiles().orEmpty()
             .filter { it.isDirectory || it.extension.lowercase() in extensions }
             .sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
@@ -89,8 +116,9 @@ fun FileBrowser(
     val firstEntry = remember { FocusRequester() }
     val cancelButton = remember { FocusRequester() }
     val systemButton = remember { FocusRequester() }
+    val allowButton = remember { FocusRequester() }
     val hasEntries = (dir != root && dir.parentFile != null) || drives.any { it != dir } || entries.isNotEmpty()
-    LaunchedEffect(dir, granted) {
+    LaunchedEffect(dir, granted, allFiles) {
         if (Tokens.IsTv) app.tiviate.ui.player.focusSoon(if (hasEntries) firstEntry else cancelButton)
     }
     // Left from any entry goes to Cancel (spatial search from a top entry often found nothing,
@@ -99,7 +127,7 @@ fun FileBrowser(
     val heading: @Composable () -> Unit = {
         Text(title ?: t("Choose a playlist file"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold))
         Text(dir.absolutePath, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
-        if (!granted) Text(t("Allow storage access to browse files."), style = TextStyle(color = Tokens.Danger, fontSize = Tokens.BodySize))
+        if (!canBrowse) Text(t("Allow storage access to browse files."), style = TextStyle(color = Tokens.Danger, fontSize = Tokens.BodySize))
     }
     val actions: @Composable () -> Unit = {
         androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -110,17 +138,37 @@ fun FileBrowser(
                     // straight at the list left "Choose a file…" unreachable on TV.
                     .then(
                         when {
+                            needsAllFiles -> Modifier.focusProperties { right = allowButton }
                             Tokens.IsTv && systemPicker != null -> Modifier.focusProperties { right = systemButton }
                             Tokens.IsTv && hasEntries -> Modifier.focusProperties { right = firstEntry }
                             else -> Modifier
                         },
                     ),
             )
+            if (needsAllFiles) {
+                ActionButton(
+                    t("Allow access to box storage"), tag = "browser_allow_storage",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + context.packageName)),
+                            )
+                        }.recoverCatching {
+                            context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                        }
+                    },
+                    modifier = Modifier.focusRequester(allowButton)
+                        .focusProperties {
+                            left = cancelButton
+                            if (systemPicker != null) right = systemButton else if (hasEntries) right = firstEntry
+                        },
+                )
+            }
             systemPicker?.let {
                 ActionButton(
                     t("Choose a file…"), onClick = it, tag = "browser_system_picker",
                     modifier = Modifier.focusRequester(systemButton)
-                        .then(if (Tokens.IsTv) Modifier.focusProperties { left = cancelButton; if (hasEntries) right = firstEntry } else Modifier),
+                        .then(if (Tokens.IsTv) Modifier.focusProperties { left = if (needsAllFiles) allowButton else cancelButton; if (hasEntries) right = firstEntry } else Modifier),
                 )
             }
         }
@@ -133,11 +181,14 @@ fun FileBrowser(
                 item(key = "..") { Entry("⬆  " + app.tiviate.ui.t("Up one folder"), entryModifier.focusRequester(firstEntry)) { dir.parentFile?.let { dir = it } } } // two quick presses reached the top (crash report #261)
             }
             items(shownDrives, key = { "drive:" + it.absolutePath }) { d ->
-                Entry("💾  ${d.name}", if (!up && d == shownDrives.first()) entryModifier.focusRequester(firstEntry) else entryModifier) { dir = d }
+                Entry(
+                    if (d == internal) "💾  " + t("Internal storage") else "💾  ${d.name}",
+                    if (!up && d == shownDrives.first()) entryModifier.focusRequester(firstEntry) else entryModifier,
+                ) { dir = d }
             }
             if (entries.isEmpty()) item(key = "empty") {
                 Text(
-                    if (granted) t("This folder is empty.") else t("Allow storage access to browse files."),
+                    if (canBrowse) t("This folder is empty.") else t("Allow storage access to browse files."),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize),
                 )
