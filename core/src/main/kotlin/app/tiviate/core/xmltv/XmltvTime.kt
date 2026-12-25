@@ -37,8 +37,8 @@ object XmltvTime {
             (value[i] == '+' || value[i] == '-') && last - i >= 5 &&
                 value[i + 1].isDigit() && value[i + 2].isDigit() && value[i + 3].isDigit() && value[i + 4].isDigit() -> {
                 val sign = if (value[i] == '-') -1 else 1
-                sign * (((value[i + 1] - '0') * 10 + value[i + 2] - '0') * 60 +
-                    (value[i + 3] - '0') * 10 + value[i + 4] - '0')
+                sign * (((value[i + 1] - '0') * 10 + (value[i + 2] - '0')) * 60 +
+                    (value[i + 3] - '0') * 10 + (value[i + 4] - '0'))
             }
             else -> return null
         }
