@@ -74,6 +74,8 @@ class Media3Engine(
         val triedFlv: Boolean = false,
         /** The link was already retried under a User-Agent without ExoPlayerLib (TV build). */
         val triedPlainAgent: Boolean = false,
+        /** A DASH link that failed through the manifest-repair path was already retried the plain previous way. */
+        val triedPlainDash: Boolean = false,
         /** The channel's own link from the playlist (url may be the other format, after a fallback). */
         val originalUrl: String = url,
         /** The stream has played at least once: later errors reconnect to the same link, no format guessing. */
@@ -108,6 +110,10 @@ class Media3Engine(
     @Volatile private var rearSpeakerPercent = settings.rearSpeakerPercent
     private var surroundChecked = false
     private var subtitlesChecked = false
+    /** The multi-audio guard's last switch (channel + track list + pick), so it never loops on one list. */
+    private var audioGuardSignature: String? = null
+    /** Sound shapes (mime|language|channels) whose decoder already failed on this channel. */
+    private val failedAudioSignatures = HashSet<String>()
     /** The channel's tracks as last written to the log: each change once (a report shows what played). */
     private var tracksNoted: String? = null
     /** The all-unsupported sound tracks as last written to the log (see [noteUnsupportedAudio]). */
@@ -192,6 +198,44 @@ class Media3Engine(
                 }
             }
         }
+    }
+
+    /**
+     * A channel with several sound tracks whose automatic choice is silent on this TV (Now News:
+     * four sound tracks, picture with no sound): no track selected although supported ones exist,
+     * or a 4-channel/AC-4 track the sink can't take. Switch once per track list to a supported
+     * stereo track (see [audioGuardPick]). The viewer's own pick and the surround preference win.
+     */
+    private fun guardAudioSelection(tracks: Tracks) {
+        if (BuildConfig.FORM_FACTOR != "tv" || soundOff || settings.preferSurround) return
+        val key = request?.channelKey ?: return
+        if (audioPicks.containsKey(key)) return
+        val entries = ArrayList<Pair<Tracks.Group, Int>>()
+        val choices = ArrayList<AudioTrackChoice>()
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO) continue
+            for (i in 0 until group.length) {
+                val f = group.getTrackFormat(i)
+                entries += group to i
+                choices += AudioTrackChoice(f.sampleMimeType, f.channelCount, f.language, group.isTrackSupported(i), group.isTrackSelected(i))
+            }
+        }
+        if (choices.isEmpty()) return
+        val pick = audioGuardPick(choices) ?: return
+        val signature = key + "|" + choices.joinToString(",") { "${it.mimeType}/${it.channelCount}/${it.language}/${it.selected}" } + ">" + pick
+        if (signature == audioGuardSignature) return
+        audioGuardSignature = signature
+        val (group, index) = entries[pick]
+        val from = choices.firstOrNull { it.selected }
+        app.tiviate.data.EventLog.note(
+            "Player",
+            "Sound guard: ${from?.let { "${it.mimeType} ${it.channelCount}ch" } ?: "no sound track selected"} -> " +
+                "${choices[pick].mimeType} ${choices[pick].channelCount}ch (of ${choices.size} sound tracks)",
+        )
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
+            .build()
     }
 
     /** English channels: once per channel, show an English (or unlabelled) subtitle track if the stream has one. */
@@ -450,6 +494,7 @@ class Media3Engine(
             // A track switch is asynchronous: the pickers redraw when the list they chose from finally changed.
             _state.update { it.copy(tracksVersion = it.tracksVersion + 1) }
             if (!audioChecked && restoreAudio()) Unit else if (settings.preferSurround && !surroundChecked) preferSurround(tracks)
+            guardAudioSelection(tracks)
             if (!subtitlesChecked && !restoreSubtitles()) englishChannelSubtitles(tracks)
             keepPicks()
             if (!tracks.isEmpty) describeTracks(tracks).takeIf { it != tracksNoted }?.let { tracksNoted = it; app.tiviate.data.EventLog.note("Player", "Tracks: $it") }
@@ -613,6 +658,14 @@ class Media3Engine(
         (tvDecoderMode?.let { it == DecoderMode.HARDWARE || it == DecoderMode.DEFAULT || it == DecoderMode.EXO }
             ?: !videoTextureView)
     private val AppSettings.useTunneling get() = (tunneling || tunnelingForced) && tunnelingAllowed
+
+    /**
+     * Tunneling as it may actually engage: never for DASH. An MPD's separate sound/video adaptation
+     * sets tunnelled left some channels unwatchable and others silent (Catchplay, Now News), where
+     * the same links played before — so the viewer's global tunneling switch, like the forced and
+     * learned kinds, does not apply to DASH. TS/HLS keep it exactly as chosen.
+     */
+    private fun effectiveTunneling(s: AppSettings = settings): Boolean = s.useTunneling && !isDashRequest()
 
     // Phone: the stored switch. TV: only the "always software" choice; the default is the
     // box chip's own native hardware decoder (see the selector in buildPlayer).
@@ -848,7 +901,7 @@ class Media3Engine(
             // AVS software renderer cannot tunnel, so it is off while forced.
             setParameters(
                 buildUponParameters()
-                    .setTunnelingEnabled(s.useTunneling && !TvAvs.anySoftwareForced())
+                    .setTunnelingEnabled(effectiveTunneling(s) && !TvAvs.anySoftwareForced())
                     .apply {
                         // Display has no Dolby Vision: an adaptive manifest's HDR10/HLG/SDR
                         // rendition wins over the DV one; a lone DV stream still plays
@@ -977,6 +1030,7 @@ class Media3Engine(
             app.tiviate.data.EventLog.note("Player", "Left after ${waited / 1000} s without starting (${player.totalBufferedDuration} ms loaded); ${decoderCounts(player)}")
         }
         requestedAtMs = SystemClock.elapsedRealtime()
+        val wasDash = isDashRequest()
         plutoSid = java.util.UUID.randomUUID().toString()
         request = Request(
             workingUrl[channelKey]?.takeIf { StreamFallback.otherFormat(it) == url } ?: url, headers, userAgent, channelKey,
@@ -1015,6 +1069,11 @@ class Media3Engine(
         // learned while the 1080-line rule tunnelled every 1080p50 MPD play as before again.
         val wantTunneling = channelKey in tunnelingChannels && !isDashRequest(request)
         if (wantTunneling != tunnelingForced) { tunnelingForced = wantTunneling; rebuildBeforeStart = true }
+        // The global tunneling switch never applies to DASH (see effectiveTunneling): crossing
+        // between a DASH channel and another kind needs a player built for the new kind.
+        if (settings.tunneling && wasDash != isDashRequest(request)) rebuildBeforeStart = true
+        audioGuardSignature = null
+        failedAudioSignatures.clear()
         droppedWatch.reset()
         lowRateWatch.reset()
         interlacedTriedKey = null
@@ -1116,7 +1175,7 @@ class Media3Engine(
         // Not archives, films, DRM or the rewind buffer; a link that failed so before it played goes back to the HLS player.
         allAudioPath = settings.hlsAllAudio && isHls && live && local == null && r.drm == null && r.channelKey !in allAudioFailed
         val rawSource = try {
-            if (isDash && r.subtitle == null) {
+            if (isDash && r.subtitle == null && !r.triedPlainDash) {
                 // Phone and TV: a manifest with raw "&" in its URLs (not "&amp;") is repaired and read
                 // anyway instead of failing as Manifest Malformed (TvDashManifest.kt). Everything else
                 // is the previous DASH path exactly as DefaultMediaSourceFactory built it: the same
@@ -1443,6 +1502,56 @@ class Media3Engine(
         return true
     }
 
+    /** A sound shape (mime|language|channels) as [failedAudioSignatures] keeps it. */
+    private fun audioSignature(f: Format): String = "${f.sampleMimeType}|${f.language}|${f.channelCount}"
+
+    /**
+     * The selected sound track's decoder failed and the channel has other sound tracks (Now News'
+     * four): switch to an untried supported one — same language first, AAC stereo first — instead
+     * of software audio for every channel or silence. False when no other track is left to try.
+     * A remembered pick of the failed shape is dropped, or keepPicks would switch straight back.
+     */
+    private fun tryOtherAudioTrack(error: PlaybackException): Boolean {
+        val failed = (error as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat ?: return false
+        failedAudioSignatures += audioSignature(failed)
+        request?.channelKey?.let { key ->
+            val pick = audioPicks[key] ?: return@let
+            val parts = pick.formatKey.split('|')
+            if (parts.size > 10 && "${parts[0]}|${parts[2].ifEmpty { null }}|${parts[10]}" in failedAudioSignatures) {
+                audioPicks.remove(key)
+                savePick(AUDIO_PICK, key, null)
+            }
+        }
+        val candidates = ArrayList<Triple<Tracks.Group, Int, Format>>()
+        for (group in player.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO) continue
+            for (i in 0 until group.length) {
+                if (group.isTrackSelected(i) || !group.isTrackSupported(i)) continue
+                val f = group.getTrackFormat(i)
+                if (audioSignature(f) in failedAudioSignatures) continue
+                candidates += Triple(group, i, f)
+            }
+        }
+        val pick = candidates.sortedWith(
+            compareBy(
+                { if (failed.language != null && it.third.language != failed.language) 1 else 0 },
+                { if (it.third.sampleMimeType == MimeTypes.AUDIO_AAC) 0 else 1 },
+                { when (it.third.channelCount) { 2 -> 0; 1 -> 1; in 3..6 -> 2; else -> 3 } },
+            ),
+        ).firstOrNull() ?: return false
+        app.tiviate.data.EventLog.note(
+            "Player",
+            "Sound decoder failed (${failed.sampleMimeType} ${failed.channelCount}ch): trying ${pick.third.sampleMimeType} ${pick.third.channelCount}ch instead",
+        )
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            .setOverrideForType(TrackSelectionOverride(pick.first.mediaTrackGroup, pick.second))
+            .build()
+        audioGuardSignature = null
+        startCurrent(keepPlace = true)
+        return true
+    }
+
     private fun handleError(error: PlaybackException) {
         val r = request ?: return
         if (leaveAllAudioPath(r, generateSequence<Throwable>(error) { it.cause }.last().let { it.message ?: it.javaClass.simpleName })) return
@@ -1466,6 +1575,18 @@ class Media3Engine(
                 app.tiviate.data.EventLog.note("Player", "TLS failed on an https link: retrying over plain http")
                 request = r.copy(url = plain, originalUrl = plain, forcedMime = null)
                 workingUrl[r.channelKey] = plain
+                startCurrent()
+                return
+            }
+            // One of several sound tracks failed to decode (Now News' four tracks): another track
+            // first, before software audio for everything or playing silent.
+            audioDecoderFailed(error) && tryOtherAudioTrack(error) -> return
+            // A DASH channel that never started through the manifest-repair path (Catchplay played
+            // before, then would not): once more exactly the previous way, through
+            // DefaultMediaSourceFactory, before decoder avoidance or any format guessing.
+            !r.played && !r.triedPlainDash && isDashRequest(r) && r.subtitle == null -> {
+                app.tiviate.data.EventLog.note("Player", "DASH failed (${error.errorCodeName}): retrying the plain previous way")
+                request = r.copy(triedPlainDash = true)
                 startCurrent()
                 return
             }
@@ -1640,9 +1761,11 @@ class Media3Engine(
         request = request?.let { r ->
             r.copy(
                 url = workingUrl[r.channelKey] ?: r.originalUrl, forcedMime = null,
-                triedOtherFormat = false, triedFlv = false, triedPlainAgent = false, played = false,
+                triedOtherFormat = false, triedFlv = false, triedPlainAgent = false, triedPlainDash = false, played = false,
             )
         }
+        failedAudioSignatures.clear()
+        audioGuardSignature = null
         // Sound disabled after a decoder failure comes back too, as on a fresh play.
         if (soundOff) {
             soundOff = false
@@ -1995,6 +2118,8 @@ class Media3Engine(
         (f.codecs?.substringBefore('.')?.takeIf { it.isNotBlank() } ?: f.sampleMimeType?.substringAfter('/') ?: "?").uppercase(Locale.ROOT)
 
     override fun selectAudio(option: TrackOption) {
+        failedAudioSignatures.clear() // a hand pick may retry a shape that failed automatically
+        audioGuardSignature = null
         request?.channelKey?.let { key -> TextPick(option.language, option.label, option.formatKey).let { audioPicks[key] = it; savePick(AUDIO_PICK, key, it) } }
         app.tiviate.data.EventLog.note("Player", "Audio picked: ${option.label}")
         applyAudio(option)
@@ -2022,7 +2147,7 @@ class Media3Engine(
     private fun keepPicks() {
         val key = request?.channelKey ?: return
         if (subtitlesChecked) textPicks[key]?.let { pick -> matchPick(pick, options(C.TRACK_TYPE_TEXT))?.takeIf { !it.selected }?.let(::applyText) }
-        if (audioChecked && !settings.useTunneling) audioPicks[key]?.let { pick ->
+        if (audioChecked && !effectiveTunneling()) audioPicks[key]?.let { pick ->
             val match = matchPick(pick, options(C.TRACK_TYPE_AUDIO))?.takeIf { !it.selected } ?: return@let
             val (group, index) = findTrack(match, C.TRACK_TYPE_AUDIO) ?: return@let
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
@@ -2063,7 +2188,7 @@ class Media3Engine(
      * (Reddit). The stream restarts where it was, keeping the track just chosen (a channel change is what clears it).
      */
     private fun restartIfTunneled() {
-        if (settings.useTunneling && request != null) main.post { startCurrent(keepPlace = true) }
+        if (effectiveTunneling() && request != null) main.post { startCurrent(keepPlace = true) }
     }
 
     override fun selectText(option: TrackOption?) {

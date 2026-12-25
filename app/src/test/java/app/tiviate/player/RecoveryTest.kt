@@ -436,3 +436,49 @@ class FormatFallbackTest {
         assertFalse("a busy account stays busy", StreamFallback.nextFormWorthTrying(PlaybackIssue.ACCOUNT_BUSY))
     }
 }
+
+class AudioGuardPickTest {
+
+    private fun track(mime: String, channels: Int, language: String? = "yue", supported: Boolean = true, selected: Boolean = false) =
+        AudioTrackChoice(mime, channels, language, supported, selected)
+
+    /** Now News: four sound tracks, the 4-channel one selected and silent; a stereo AAC sits unused. */
+    @Test
+    fun quadSelectedSwitchesToStereoAacSameLanguage() {
+        val tracks = listOf(
+            track(MimeTypes.AUDIO_AAC, 4, selected = true),
+            track(MimeTypes.AUDIO_AAC, 2, language = "cmn"),
+            track(MimeTypes.AUDIO_AAC, 2),
+            track(MimeTypes.AUDIO_E_AC3, 6),
+        )
+        assertEquals(2, audioGuardPick(tracks))
+    }
+
+    @Test
+    fun ac4SelectedSwitchesToStereo() {
+        val tracks = listOf(
+            track(MimeTypes.AUDIO_AC4, 6, selected = true),
+            track(MimeTypes.AUDIO_AAC, 2),
+        )
+        assertEquals(1, audioGuardPick(tracks))
+    }
+
+    @Test
+    fun nothingSelectedPicksSupportedStereo() {
+        val tracks = listOf(
+            track(MimeTypes.AUDIO_E_AC3, 6),
+            track(MimeTypes.AUDIO_AAC, 2),
+        )
+        assertEquals(1, audioGuardPick(tracks))
+    }
+
+    @Test
+    fun normalSelectionsAreUntouched() {
+        assertNull(audioGuardPick(listOf(track(MimeTypes.AUDIO_AAC, 2, selected = true), track(MimeTypes.AUDIO_E_AC3, 6))))
+        assertNull(audioGuardPick(listOf(track(MimeTypes.AUDIO_E_AC3, 6, selected = true), track(MimeTypes.AUDIO_AAC, 2))))
+        // No stereo alternative: keep the quad track rather than silence.
+        assertNull(audioGuardPick(listOf(track(MimeTypes.AUDIO_AAC, 4, selected = true), track(MimeTypes.AUDIO_E_AC3, 6))))
+        // An unsupported stereo track is not a rescue.
+        assertNull(audioGuardPick(listOf(track(MimeTypes.AUDIO_AAC, 4, selected = true), track(MimeTypes.AUDIO_AAC, 2, supported = false))))
+    }
+}

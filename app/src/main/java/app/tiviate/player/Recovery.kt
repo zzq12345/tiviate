@@ -283,6 +283,42 @@ class LowFrameRateWatch(
 internal fun interlacedBroadcast(height: Int, frameRate: Float): Boolean =
     height in 1_000..1_100 && frameRate in 48f..62f
 
+/** One sound track as the multi-audio guard sees it (Now News with four sound tracks played silent). */
+internal data class AudioTrackChoice(
+    val mimeType: String?,
+    val channelCount: Int,
+    val language: String?,
+    val supported: Boolean,
+    val selected: Boolean,
+)
+
+/**
+ * Which sound track to switch to when the automatic choice is silent on a TV, or null to keep it.
+ * Two silent shapes: no sound track selected at all although supported ones exist, and a selected
+ * 4-channel (quad) or AC-4 track — many TV/projector sinks take neither (no quad AudioTrack mask,
+ * AC-4 passthrough only), so the picture plays with no sound while a stereo track sits unused.
+ * The replacement is a supported stereo/mono track, same language first, AAC first. A normal
+ * stereo or 5.1/7.1 selection is never touched, and with no stereo alternative nothing changes.
+ */
+internal fun audioGuardPick(tracks: List<AudioTrackChoice>): Int? {
+    val selected = tracks.indexOfFirst { it.selected }
+    val sel = tracks.getOrNull(selected)
+    val risky = sel == null || sel.channelCount == 4 || sel.mimeType == MimeTypes.AUDIO_AC4
+    if (!risky) return null
+    val stereo = tracks.withIndex().filter { (i, t) -> i != selected && t.supported && t.channelCount <= 2 }
+    if (stereo.isEmpty()) {
+        // Nothing selected and no stereo track: any supported track beats silence.
+        return if (sel == null) tracks.indexOfFirst { it.supported }.takeIf { it >= 0 } else null
+    }
+    return stereo.sortedWith(
+        compareBy(
+            { if (sel?.language != null && it.value.language != sel.language) 1 else 0 },
+            { if (it.value.mimeType == MimeTypes.AUDIO_AAC) 0 else 1 },
+            { when (it.value.channelCount) { 2 -> 0; 1 -> 1; else -> 2 } },
+        ),
+    ).first().index
+}
+
 object StreamType {
     /**
      * Picks the media type from the URL path; null lets ExoPlayer detect progressive formats
