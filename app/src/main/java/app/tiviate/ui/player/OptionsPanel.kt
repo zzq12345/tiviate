@@ -588,7 +588,7 @@ internal fun firstCardShown(focused: Int): Int = if (focused < 8) 0 else focused
 /** The icon for an options tile, by its tag. */
 fun optionIcon(tag: String): ImageVector = when (tag) {
     "option_channels" -> Icons.Rounded.ViewList
-    "option_guide" -> Icons.Rounded.CalendarMonth
+    "option_guide", "option_programme_guide" -> Icons.Rounded.CalendarMonth
     "option_exit_fullscreen" -> Icons.Rounded.FullscreenExit
     "option_exit" -> Icons.AutoMirrored.Rounded.ExitToApp
     "option_library", "option_movies" -> Icons.Rounded.Movie
@@ -646,6 +646,7 @@ internal fun tvBottomLabel(option: OptionItem): String = when (option.tag) {
     "option_subtitles" -> option.value ?: t("Off")
     // "Fit" is the normal, undistorted picture.
     "option_display" -> if (option.value == t("Fit")) t("Normal") else option.value ?: t("Display mode")
+    "option_programme_guide" -> t("Programme guide")
     "option_guide" -> t("Guide")
     else -> option.title
 }

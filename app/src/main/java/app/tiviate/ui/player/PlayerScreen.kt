@@ -235,9 +235,14 @@ fun PlayerScreen() {
         val onAir = catchup?.let { it.stopMs > System.currentTimeMillis() } == true // played from its start (discussion #184)
         return listOfNotNull(
             OptionItem("option_channels", t(if (Tokens.IsTv) "Channel list" else "Channels"), null) { vm.lastOptionTag = "option_channels"; openPanel(categories = false) },
-            // With the guide turned off it stays here when the playlist has one: Right and Back keep their guide-less ways,
-            // and Back from it returns to the channel (Reddit, Vincenz-G).
-            if (settings.guideScreen || hasGuide) OptionItem("option_guide", t("TV guide"), null) { vm.close(); showGuide() } else null,
+            // TV: Programme guide sits right of Clear channels in the bottom row and always
+            // opens the fullscreen guide, even when the guide screen is turned off for
+            // start-up/Right/Back; Back from it returns to the channel.
+            // Phone keeps the upstream card: with the guide turned off it stays here when
+            // the playlist has one (Reddit, Vincenz-G).
+            if (Tokens.IsTv) OptionItem("option_programme_guide", t("Programme guide"), null) {
+                vm.lastOptionTag = "option_programme_guide"; vm.close(); showGuide()
+            } else if (settings.guideScreen || hasGuide) OptionItem("option_guide", t("TV guide"), null) { vm.close(); showGuide() } else null,
             // Discussion #15 (MagedShahen-0o0): with the guide turned off, Movies & Series was hard to reach on a TV.
             if (libraryCount > 0 && !kidsOn) OptionItem("option_library", t("Movies & Series"), null) { vm.close(); nav.push(Screen.Library) } else null,
             // Reddit (polfrey1, Realistic-Balance310): recordings were only in the guide's side menu, and people didn't find them.

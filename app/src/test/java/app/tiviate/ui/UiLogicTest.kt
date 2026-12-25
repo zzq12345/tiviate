@@ -70,13 +70,16 @@ class UiLogicTest {
     fun theOptionsRowShowsItsFirstCardsOnTv() {
         val cards = app.tiviate.data.DEFAULT_OPTION_CARDS
         if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") {
-            // Screenshot defaults: five visible buttons plus clear channels in the one
-            // bottom row; everything after them starts hidden.
+            // Screenshot defaults plus programme guide right of clear channels in the
+            // one bottom row; everything after them starts hidden.
             assertEquals(
-                listOf("option_channels", "option_quality", "option_audio", "option_subtitles", "option_settings", "option_clear_recent"),
-                cards.take(6),
+                listOf(
+                    "option_channels", "option_quality", "option_audio", "option_subtitles", "option_settings",
+                    "option_clear_recent", "option_programme_guide",
+                ),
+                cards.take(7),
             )
-            assertEquals(cards.drop(6).toSet(), app.tiviate.data.DEFAULT_HIDDEN_OPTION_CARDS)
+            assertEquals(cards.drop(7).toSet(), app.tiviate.data.DEFAULT_HIDDEN_OPTION_CARDS)
             assertEquals(cards.lastIndex, cards.indexOf("option_exit")) // Exit Tiviate at the very bottom
         } else {
             // Phone keeps the upstream order: Exit right after TV guide.

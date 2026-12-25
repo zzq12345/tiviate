@@ -134,15 +134,16 @@ enum class LogoStyle(override val english: String) : Labelled { ROUNDED("Rounded
 /**
  * The fullscreen options cards, in their default order. On TV every visible card sits in the
  * one bottom menu row (there is no second row or Playback sub-menu) and Exit stays last; a new
- * installation shows only channel list, video track, audio track, subtitles, settings and clear
- * channels, with everything else hidden until switched on in Settings → Appearance → Button hide switches.
+ * installation shows only channel list, video track, audio track, subtitles, settings, clear
+ * channels and programme guide (right of clear channels), with everything else hidden until
+ * switched on in Settings → Appearance → Button hide switches.
  * Phone keeps the upstream order and shows everything by default.
  */
 val DEFAULT_OPTION_CARDS = if (BuildConfig.FORM_FACTOR == "tv") listOf(
-    "option_channels", "option_quality", "option_audio", "option_subtitles", "option_settings", "option_clear_recent",
+    "option_channels", "option_quality", "option_audio", "option_subtitles", "option_settings", "option_clear_recent", "option_programme_guide",
     "option_search", "option_history", "option_movies", "option_series", "option_recordings", "option_my_list",
     "option_multiview", "option_pip", "option_audio_sync", "option_display",
-    "option_guide", "option_exit_fullscreen", "option_library", "option_archive", "option_start_over", "option_playpause", "option_live", "option_reload",
+    "option_exit_fullscreen", "option_library", "option_archive", "option_start_over", "option_playpause", "option_live", "option_reload",
     "option_previous", "option_recent", "option_speed", "option_zoom", "option_stats", "option_sleep",
     "option_screen_off", "option_record", "option_favorite", "option_channel",
     "option_external", "option_sources", "option_assistant", "option_exit",
@@ -161,7 +162,7 @@ internal val LEGACY_TV_OPTION_CARDS = listOf(
 
 /** TV cards hidden on a new installation: everything after the screenshot's visible row. */
 val DEFAULT_HIDDEN_OPTION_CARDS: Set<String> = if (BuildConfig.FORM_FACTOR == "tv") {
-    DEFAULT_OPTION_CARDS.drop(6).toSet()
+    DEFAULT_OPTION_CARDS.drop(7).toSet()
 } else emptySet()
 
 /** The TV default order just before the screenshot defaults; an untouched copy migrates. */
@@ -1483,6 +1484,14 @@ fun mergeCardOrder(saved: List<String>, defaults: List<String>): List<String> {
             saved == PREVIOUS_TV_OPTION_CARDS - "option_clear_recent") && "option_history" in defaults
     ) return defaults
     val out = saved.filter { it in defaults }.toMutableList()
-    defaults.forEachIndexed { i, card -> if (card !in out) out.add(i.coerceAtMost(out.size), card) }
+    defaults.forEachIndexed { i, card ->
+        if (card !in out) {
+            // The TV programme-guide button is new: on an existing installation it lands
+            // immediately right of Clear channels, wherever the viewer put that button.
+            // Once saved in the order it can be moved or hidden like every other button.
+            val clearAt = if (card == "option_programme_guide") out.indexOf("option_clear_recent") else -1
+            out.add(if (clearAt >= 0) clearAt + 1 else i.coerceAtMost(out.size), card)
+        }
+    }
     return out
 }

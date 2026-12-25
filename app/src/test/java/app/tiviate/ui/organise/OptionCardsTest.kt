@@ -4,6 +4,7 @@ import app.tiviate.data.BOTTOM_MENU_SCALE_STEPS
 import app.tiviate.data.DEFAULT_HIDDEN_OPTION_CARDS
 import app.tiviate.data.DEFAULT_OPTION_CARDS
 import app.tiviate.data.PREVIOUS_TV_OPTION_CARDS
+import app.tiviate.data.mergeCardOrder
 import app.tiviate.data.migratedHiddenOptionCards
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -14,7 +15,9 @@ class OptionCardsTest {
     fun everyOptionCardCanBeOrderedAndHidden() {
         // TV titles also name the extra TV-only buttons, which the phone defaults do not list.
         if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") {
-            assertEquals(emptySet<String>(), OPTION_CARD_TITLES.keys - DEFAULT_OPTION_CARDS.toSet())
+            // option_guide keeps its name for remote-button actions; the TV bottom-row
+            // button is option_programme_guide.
+            assertEquals(setOf("option_guide"), OPTION_CARD_TITLES.keys - DEFAULT_OPTION_CARDS.toSet())
         }
         assertEquals(emptySet<String>(), DEFAULT_OPTION_CARDS.toSet() - OPTION_CARD_TITLES.keys)
     }
@@ -72,7 +75,10 @@ class OptionCardsTest {
         if (app.tiviate.BuildConfig.FORM_FACTOR != "tv") return
         val (visible, hidden) = optionCardGroups(DEFAULT_OPTION_CARDS, DEFAULT_HIDDEN_OPTION_CARDS)
         assertEquals(
-            listOf("option_channels", "option_quality", "option_audio", "option_subtitles", "option_settings", "option_clear_recent"),
+            listOf(
+                "option_channels", "option_quality", "option_audio", "option_subtitles", "option_settings",
+                "option_clear_recent", "option_programme_guide",
+            ),
             visible,
         )
         assertEquals(
@@ -93,5 +99,11 @@ class OptionCardsTest {
                 setOf("option_settings", "option_history", "option_movies", "option_series", "option_my_list", "option_clear_recent"),
             ),
         )
+        // Existing installation: the new Programme guide button appears visible,
+        // immediately right of Clear channels even in a custom order.
+        val existing = listOf("option_settings", "option_clear_recent", "option_channels", "option_guide")
+        val merged = mergeCardOrder(existing, DEFAULT_OPTION_CARDS)
+        assertEquals(merged.indexOf("option_clear_recent") + 1, merged.indexOf("option_programme_guide"))
+        assertEquals(false, "option_programme_guide" in migratedHiddenOptionCards(existing, setOf("option_guide")))
     }
 }
