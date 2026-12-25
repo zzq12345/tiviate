@@ -1549,7 +1549,7 @@ private fun panelBackground() = if (Tokens.IsTv && app.tiviate.ui.theme.ThemeSta
 internal fun groupCountsShown(): Boolean {
     val graph = app.tiviate.ui.LocalGraph.current
     val flow = remember(graph) { graph.settings.screenSettings.map { it.groupCounts }.distinctUntilChanged() }
-    return flow.collectAsState(initial = true).value
+    return flow.collectAsState(initial = !Tokens.IsTv).value // TV defaults counts off: no flash of numbers first
 }
 
 @Composable

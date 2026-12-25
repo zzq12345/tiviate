@@ -57,6 +57,32 @@ class SettingsTest {
         assertFalse("not turned on twice", earlier.settings.first().downloads)
     }
 
+    /** Owner (25 Dec): TV font size defaults to Medium, group channel counts off — also on earlier installs, once. */
+    @Test
+    fun tvFontIsMediumAndGroupCountsOffAlsoForEarlierInstallsOnce() = runBlocking {
+        val tv = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val fresh = SettingsStore.forFile(File(context.filesDir, "settings-font-${System.nanoTime()}.preferences_pb"))
+        assertEquals(FontSize.MEDIUM, fresh.settings.first().fontSize)
+        assertEquals("counts off on TV only", !tv, fresh.settings.first().groupCounts)
+
+        val earlier = SettingsStore.forFile(File(context.filesDir, "settings-font-old-${System.nanoTime()}.preferences_pb"))
+        // An earlier TV install saved every setting, the font as Large and the counts as on.
+        earlier.importRaw(mapOf("font_size" to "LARGE", "group_counts" to true, "defaults_version" to 1))
+        earlier.turnOnNewDefaults()
+        if (tv) {
+            assertEquals(FontSize.MEDIUM, earlier.settings.first().fontSize)
+            assertFalse(earlier.settings.first().groupCounts)
+            earlier.update { it.copy(fontSize = FontSize.LARGE, groupCounts = true) } // the viewer picks them again
+            earlier.turnOnNewDefaults()
+            assertEquals("not set twice", FontSize.LARGE, earlier.settings.first().fontSize)
+            assertTrue("not set twice", earlier.settings.first().groupCounts)
+        } else {
+            assertEquals("the phone is untouched", FontSize.LARGE, earlier.settings.first().fontSize)
+            assertTrue("the phone is untouched", earlier.settings.first().groupCounts)
+        }
+    }
+
     /**
      * Reddit (Cool_Preference4053, 7 Dec 2026): Settings drew its switches from the defaults first and the saved values a
      * moment later. The store remembers what it read last, for a screen's first frame.

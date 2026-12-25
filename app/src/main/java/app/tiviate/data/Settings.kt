@@ -563,8 +563,8 @@ data class AppSettings(
     val aiLiveSubtitles: Boolean = false,
     /** Its speech-to-text model; null = the service's well-known one (OpenAI, Groq). */
     val aiSpeechModel: String? = null,
-    /** The number of channels beside each group (Reddit, flchamp89: some want them gone). */
-    val groupCounts: Boolean = true,
+    /** The number of channels beside each group (Reddit, flchamp89: some want them gone); off on TV by default (owner, 25 Dec). */
+    val groupCounts: Boolean = BuildConfig.FORM_FACTOR != "tv",
     /** Several playlists: "All playlists" and each playlist as a section in the groups (owner 11 Dec, LAUNCHdano); off = one list. */
     val playlistSections: Boolean = true,
     /** The leagues picked (ids from [app.tiviate.core.sports.Leagues]); null = the device country's, empty = none. */
@@ -586,8 +586,8 @@ data class AppSettings(
     // --- B2: appearance
     val accent: AccentColor = if (BuildConfig.FORM_FACTOR == "tv") AccentColor.AMBER else AccentColor.CYAN,
     val backgroundTheme: BackgroundTheme = if (BuildConfig.FORM_FACTOR == "tv") BackgroundTheme.BLUE_GREY else BackgroundTheme.DARK,
-    /** TV defaults one step larger; a size the viewer picked (stored) is kept as is. */
-    val fontSize: FontSize = if (BuildConfig.FORM_FACTOR == "tv") FontSize.LARGE else FontSize.MEDIUM,
+    /** Medium by default, TV included (owner, 25 Dec); the TV type scale still multiplies on top. */
+    val fontSize: FontSize = FontSize.MEDIUM,
     /** Panel transparency, 0 (solid) to 60 %. */
     val panelTransparency: Int = 0,
     val clockSize: ClockSize = ClockSize.MEDIUM,
@@ -691,9 +691,19 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
      */
     suspend fun turnOnNewDefaults() {
         store.edit { p ->
-            if ((p[DEFAULTS_VERSION] ?: 0) >= 1) return@edit
-            for (key in listOf(SEARCH_FAVORITES_FIRST, SHOW_CATCHUP, PLAIN_NAMES, LOOSE_GUIDE, SPORTS_BEST_QUALITY, HOME_WATCH_NEXT, FILM_SPEED, DOWNLOADS)) p[key] = true
-            p[DEFAULTS_VERSION] = 1
+            val version = p[DEFAULTS_VERSION] ?: 0
+            if (version >= 2) return@edit
+            if (version < 1) {
+                for (key in listOf(SEARCH_FAVORITES_FIRST, SHOW_CATCHUP, PLAIN_NAMES, LOOSE_GUIDE, SPORTS_BEST_QUALITY, HOME_WATCH_NEXT, FILM_SPEED, DOWNLOADS)) p[key] = true
+            }
+            // Owner (25 Dec): TV font size defaults to Medium and the channel counts beside the groups are off.
+            // An earlier install saved Large/on with every other setting, so both are set once here; a size or
+            // switch the viewer picks afterwards stays. The phone keeps its own defaults untouched.
+            if (BuildConfig.FORM_FACTOR == "tv") {
+                p[FONT_SIZE] = FontSize.MEDIUM.name
+                p[GROUP_COUNTS] = false
+            }
+            p[DEFAULTS_VERSION] = 2
         }
     }
 
@@ -1174,7 +1184,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         aiTranslationColor = enumOr(p[AI_TRANSLATION_COLOR], SubtitleColor.TV),
         aiLiveSubtitles = p[AI_LIVE_SUBTITLES] ?: false,
         aiSpeechModel = p[AI_SPEECH_MODEL],
-        groupCounts = p[GROUP_COUNTS] ?: true,
+        groupCounts = p[GROUP_COUNTS] ?: (BuildConfig.FORM_FACTOR != "tv"),
         playlistSections = p[PLAYLIST_SECTIONS] ?: true,
         sportsLeagues = p[SPORTS_LEAGUES],
         sportsLeagueOrder = p[SPORTS_LEAGUE_ORDER]?.split(',')?.filter { it.isNotBlank() } ?: emptyList(),
@@ -1186,7 +1196,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         goalAlerts = p[GOAL_ALERTS] ?: true,
         accent = enumOr(p[ACCENT], if (BuildConfig.FORM_FACTOR == "tv") AccentColor.AMBER else AccentColor.CYAN),
         backgroundTheme = enumOr(p[BACKGROUND], if (BuildConfig.FORM_FACTOR == "tv") BackgroundTheme.BLUE_GREY else BackgroundTheme.DARK),
-        fontSize = enumOr(p[FONT_SIZE], if (BuildConfig.FORM_FACTOR == "tv") FontSize.LARGE else FontSize.MEDIUM),
+        fontSize = enumOr(p[FONT_SIZE], FontSize.MEDIUM),
         panelTransparency = p[TRANSPARENCY] ?: 0,
         clockSize = enumOr(p[CLOCK_SIZE], ClockSize.MEDIUM),
         clockShowDate = p[CLOCK_DATE] ?: false,
