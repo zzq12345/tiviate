@@ -249,6 +249,18 @@ class StreamTypeTest {
         assertEquals("video/x-flv", StreamType.mimeFromUrl("http://h/live/channel.FLV?token=x", tv = true))
     }
 
+    /** DASH keeps the previous behaviour however the link was named; other links are untouched. */
+    @Test
+    fun dashLinksHoweverNamed() {
+        assertTrue(StreamType.isDash("https://h/manifest.mpd"))
+        assertTrue(StreamType.isDash("https://h/MANIFEST.MPD?token=x"))
+        assertTrue(StreamType.isDash("https://h/live/1234", manifestMime = MimeTypes.APPLICATION_MPD))
+        assertTrue(StreamType.isDash("https://h/live/1234", forcedMime = MimeTypes.APPLICATION_MPD))
+        assertFalse(StreamType.isDash("https://h/index.m3u8"))
+        assertFalse(StreamType.isDash("http://h/live/u/p/1.ts"))
+        assertFalse(StreamType.isDash("https://h/live/1234", manifestMime = MimeTypes.APPLICATION_M3U8))
+    }
+
     /** Report #234: live links are opened with no length; files keep theirs for seeking. */
     @Test
     fun liveLinksHaveNoLengthToBelieve() {

@@ -1011,7 +1011,9 @@ class Media3Engine(
         // The video decoder this channel needed (the device's or the software one): a new player when it differs.
         val wantSoftware = channelKey in softwareVideoChannels
         if (wantSoftware != softwareVideo) { softwareVideo = wantSoftware; rebuildBeforeStart = true }
-        val wantTunneling = channelKey in tunnelingChannels
+        // A DASH channel never inherits learned tunneling (see StreamType.isDash): channels
+        // learned while the 1080-line rule tunnelled every 1080p50 MPD play as before again.
+        val wantTunneling = channelKey in tunnelingChannels && !isDashRequest(request)
         if (wantTunneling != tunnelingForced) { tunnelingForced = wantTunneling; rebuildBeforeStart = true }
         droppedWatch.reset()
         lowRateWatch.reset()
@@ -1022,6 +1024,10 @@ class Media3Engine(
 
     /** A film keeps its place when reconnecting or resuming after a long pause. */
     private fun isFilm(): Boolean = request?.film == true || archiveSpan != null
+
+    /** The playing link is DASH/MPD: previous behaviour, no forced tunneling or decoder avoidance. */
+    private fun isDashRequest(r: Request? = request): Boolean =
+        r != null && StreamType.isDash(r.url, r.forcedMime, r.manifestMime)
 
     private fun startCurrent(keepPlace: Boolean = false) {
         val r = request ?: return
@@ -1112,10 +1118,17 @@ class Media3Engine(
         val rawSource = try {
             if (isDash && r.subtitle == null) {
                 // Phone and TV: a manifest with raw "&" in its URLs (not "&amp;") is repaired and read
-                // anyway instead of failing as Manifest Malformed (TvDashManifest.kt). DRM keeps
-                // the same session manager the default factory would have used.
+                // anyway instead of failing as Manifest Malformed (TvDashManifest.kt). Everything else
+                // is the previous DASH path exactly as DefaultMediaSourceFactory built it: the same
+                // data source and the same segment extractors (TS flags, subtitle formats, AVS/FLV
+                // routing). DashMediaSource.Factory(dataSource) alone silently swapped in a plain
+                // DefaultExtractorsFactory for the segments, and some MPDs then would not play or
+                // lost their sound. DRM keeps the same session manager the default factory would use.
+                val dashDataSource =
+                    if (live) androidx.media3.datasource.DataSource.Factory { LengthUnknown(dataSource.createDataSource()) } else dataSource
                 androidx.media3.exoplayer.dash.DashMediaSource.Factory(
-                    if (live) androidx.media3.datasource.DataSource.Factory { LengthUnknown(dataSource.createDataSource()) } else dataSource,
+                    androidx.media3.exoplayer.dash.DefaultDashChunkSource.Factory(dashDataSource, extractors),
+                    dashDataSource,
                 ).setManifestParser(TvDashManifestParser())
                     .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network); setDrmSessionManagerProvider { manager } } }
                     .createMediaSource(item)
@@ -1205,6 +1218,9 @@ class Media3Engine(
      * picture it is cleared, or the forced tunneling would never actually engage.
      */
     private fun forceTunneling(reason: String): Boolean {
+        // DASH plays as before: never tunnelled by the 1080-line rule, stutter or frozen-picture
+        // recovery, and never learned. (The viewer's own tunneling switch is untouched.)
+        if (isDashRequest()) return false
         if (!settings.tunnelingAllowed) return false
         val mime = player.videoFormat?.sampleMimeType
         if (TvAvs.anySoftwareForced() && TvAvs.kindForFormat(player.videoFormat?.label, mime) == null) {
@@ -1246,6 +1262,9 @@ class Media3Engine(
             if (!forceTunneling(reason)) rebuildAndResume()
             return
         }
+        // DASH dropped frames are the network/adaptive switch, not a decoder to avoid: avoiding
+        // the chip decoder is learned globally and broke later MPDs. Previous behaviour: play on.
+        if (isDashRequest()) return
         val effectiveTunneling = settings.useTunneling && !TvAvs.anySoftwareForced()
         if (!effectiveTunneling && forceTunneling(reason)) return
         val alternatives = decoders.filter { it.name != name && it.name !in avoidedDecoders }.filter {

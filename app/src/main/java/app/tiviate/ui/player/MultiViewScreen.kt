@@ -590,19 +590,24 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
     val dataSource = DefaultDataSource.Factory(context, network)
     // TV tiles read the same streams as the main player: AVS pictures for the box's decoder,
     // FLV through the TV extractor, hardware video decoders first. The phone build is unchanged.
-    val sources = if (tv) {
+    // The tile's segment extractors, shared by the default factory and the DASH source below:
+    // DASH must keep the previous segment parsing, only the manifest repair is added.
+    val tileExtractors: androidx.media3.extractor.ExtractorsFactory = if (tv) {
         val flags = DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
             DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
         val subtitleFormats = listOf(Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_CEA608).build())
-        val extractors = SubtitleClockExtractorsFactory(
-            DefaultExtractorsFactory().setTsExtractorFlags(flags).setConstantBitrateSeekingEnabled(true)
-                .setTsSubtitleFormats(subtitleFormats),
-            flags, subtitleFormats, tvAvs = true, guardSubtitles = false,
+        FlvFixingExtractors(
+            SubtitleClockExtractorsFactory(
+                DefaultExtractorsFactory().setTsExtractorFlags(flags).setConstantBitrateSeekingEnabled(true)
+                    .setTsSubtitleFormats(subtitleFormats),
+                flags, subtitleFormats, tvAvs = true, guardSubtitles = false,
+            ),
+            tv = true,
         )
-        DefaultMediaSourceFactory(dataSource, FlvFixingExtractors(extractors, tv = true))
     } else {
-        DefaultMediaSourceFactory(dataSource)
+        DefaultExtractorsFactory()
     }
+    val sources = if (tv) DefaultMediaSourceFactory(dataSource, tileExtractors) else DefaultMediaSourceFactory(dataSource)
     app.tiviate.player.DrmSupport.of(channel)?.let { spec -> val manager = app.tiviate.player.DrmSupport.sessionManager(spec, network); sources.setDrmSessionManagerProvider { manager } }
     val renderers = object : DefaultRenderersFactory(context) {
         override fun buildAudioRenderers(
@@ -692,9 +697,13 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
             val mime = app.tiviate.player.DrmSupport.mime(channel.manifestType, tv) ?: StreamType.mimeFromUrl(channel.streamUrl, tv)
             val item = MediaItem.Builder().setUri(channel.streamUrl).setMimeType(mime).build()
             if (tv && mime == MimeTypes.APPLICATION_MPD) {
-                // Same sloppy-manifest repair as the main player (TvDashManifest.kt).
+                // Same sloppy-manifest repair as the main player (TvDashManifest.kt), with the
+                // previous segment extractors, as DefaultMediaSourceFactory would have built it.
                 setMediaSource(
-                    androidx.media3.exoplayer.dash.DashMediaSource.Factory(dataSource)
+                    androidx.media3.exoplayer.dash.DashMediaSource.Factory(
+                        androidx.media3.exoplayer.dash.DefaultDashChunkSource.Factory(dataSource, tileExtractors),
+                        dataSource,
+                    )
                         .setManifestParser(app.tiviate.player.TvDashManifestParser())
                         .apply {
                             app.tiviate.player.DrmSupport.of(channel)?.let { spec ->

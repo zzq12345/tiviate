@@ -305,6 +305,17 @@ object StreamType {
         }
     }
 
+    /**
+     * True for a DASH link, however it was named: the playlist's stated type, a forced type from a
+     * retry, or a ".mpd" path. DASH keeps the player's previous behaviour (no forced/learned
+     * tunneling, no decoder avoidance from dropped frames): an MPD is progressive segments with
+     * separate sound/video adaptation sets, and tunneling it left some channels unwatchable and
+     * others silent, where the same links played before.
+     */
+    fun isDash(url: String, forcedMime: String? = null, manifestMime: String? = null): Boolean =
+        forcedMime == MimeTypes.APPLICATION_MPD || manifestMime == MimeTypes.APPLICATION_MPD ||
+            mimeFromUrl(url) == MimeTypes.APPLICATION_MPD
+
     /** True for a link that says FLV: a ".flv" path (also mid-path) or a type/format query. */
     fun isFlvUrl(url: String): Boolean {
         val path = url.substringBefore('?').substringBefore('#').lowercase()
