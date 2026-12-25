@@ -205,6 +205,37 @@ class TvAvsTest {
     }
 
     @Test
+    fun tclAvs2ComponentUnderAliasTypeStillServesAvs2() {
+        // TCL/MStar: the native player decodes AVS2 (RTP multicast), but no
+        // AVS MIME type is registered for third-party apps -- the component
+        // name says avs2 and its registered type is an AVC/HEVC alias. The
+        // HTTP TS track must be labelled with that alias and routed to that
+        // component, not dropped as decoderless.
+        val named = listOf("OMX.MSTAR.VIDEO.DECODER.AVS2" to listOf("video/avc", "video/hevc"))
+        assertEquals("video/hevc" to "OMX.MSTAR.VIDEO.DECODER.AVS2", TvAvs.chooseDecoder(TvAvs.Kind.AVS2, named))
+        val spelled = listOf("c2.mtk.avs-2.decoder" to listOf("video/x-avs-2"))
+        assertEquals("video/x-avs-2", TvAvs.chooseMime(TvAvs.Kind.AVS2, spelled))
+        // No AVS component exposed at all: on a television the vendor's
+        // unified video decoder is tried under its HEVC type; off a
+        // television (a phone) nothing is invented.
+        val generic = listOf(
+            "OMX.MStar.Video.Decoder" to listOf("video/avc", "video/hevc", "video/mpeg2"),
+            "OMX.google.h264.decoder" to listOf("video/avc"),
+        )
+        assertEquals(null, TvAvs.chooseMime(TvAvs.Kind.AVS2, generic))
+        assertEquals(
+            "video/hevc" to "OMX.MStar.Video.Decoder",
+            TvAvs.chooseDecoder(TvAvs.Kind.AVS2, generic, allowGenericVendor = true),
+        )
+        // An exact AVS registration still wins over the generic fallback.
+        val exact = generic + ("OMX.vendor.avs2.decoder" to listOf("video/avs2"))
+        assertEquals(
+            "video/avs2" to "OMX.vendor.avs2.decoder",
+            TvAvs.chooseDecoder(TvAvs.Kind.AVS2, exact, allowGenericVendor = true),
+        )
+    }
+
+    @Test
     fun vendorAvsDecoderIsChipDecoderOnAndroid9() {
         // E900V22C (S905L3A, Android 9): the Amlogic AVS components are the
         // chip decoders even when hardwareAccelerated misses them; Google /

@@ -1,6 +1,9 @@
 package app.tiviate.player
 
+import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.MediaCodecList
 import android.os.Handler
 import androidx.annotation.OptIn
@@ -11,6 +14,7 @@ import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RendererCapabilities
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
@@ -28,7 +32,12 @@ import java.io.ByteArrayOutputStream
  * box whose chip decodes AVS in hardware never got the chance. The TV build therefore recognises
  * the PMT stream types itself (0x42 AVS+, 0xD2 AVS2, 0xD4 AVS3), asks the box which MIME type its
  * own decoder registered for that codec (Amlogic registers `video/avs` and `video/avs2`; other
- * vendors differ), and hands the elementary stream to that decoder unchanged.
+ * vendors differ), and hands the elementary stream to that decoder unchanged. Some TV firmware
+ * (TCL/MStar) decodes AVS2 in its native player but does not register an AVS MIME type for
+ * third-party apps: the component is then found by name, or -- on a television only -- the
+ * vendor's unified video decoder is tried under one of the MIME types it did register, with
+ * [TvAvsVideoRenderer] forcing that component for the AVS-labelled track so an AVC/HEVC
+ * decoder cannot take the picture instead.
  *
  * With no hardware decoder registered the track is still emitted, under the canonical MIME type
  * (`video/avs`, `video/avs2`, `video/avs3`). Only AVS+ has a bundled FFmpeg software decoder
@@ -158,6 +167,11 @@ internal object TvAvs {
     }
 
     private val probed = mutableMapOf<Kind, String?>()
+    private val probedDecoder = mutableMapOf<Kind, String?>()
+
+    /** Set from the renderer factory's context; gates the generic vendor-decoder fallback. */
+    @Volatile
+    private var tvDevice = false
 
     /**
      * The MIME type to label [kind] with: the one this box's hardware decoder registered when it
@@ -169,13 +183,16 @@ internal object TvAvs {
         // software renderer claims it whatever spelling the box registered.
         if (isSoftwareForced(kind)) return kind.canonicalMime
         if (kind !in probed) {
-            val mime = probe(kind)
-            probed[kind] = mime
-            if (mime != null) {
-                val decoders = decodersFor(mime)
+            val chosen = probe(kind)
+            probed[kind] = chosen?.first
+            probedDecoder[kind] = chosen?.second
+            val mime = chosen?.first
+            if (chosen != null && mime != null) {
                 app.tiviate.data.EventLog.note(
                     "Player",
-                    "${kind.label}: box decoder ${decoders.firstOrNull { it.hardwareAccelerated }?.name ?: decoders.firstOrNull()?.name} ($mime)",
+                    "${kind.label}: box decoder ${chosen.second} ($mime)" +
+                        if (isAvsMime(mime)) "" else " -- no AVS MIME type registered, " +
+                            "the AVS-labelled track is routed to this component under its registered type",
                 )
             } else if (kind == Kind.AVS_PLUS) {
                 app.tiviate.data.EventLog.note(
@@ -220,24 +237,43 @@ internal object TvAvs {
             !n.startsWith("c2.google.") && ".sw." !in n && "ffmpeg" !in n
     }
 
-    private fun probe(kind: Kind): String? {
+    private fun probe(kind: Kind): Pair<String, String>? {
         // Chip decoders only: a software AVS decoder would not keep up with a TV
         // picture. ALL_CODECS, not REGULAR: some vendor firmware registers the
-        // AVS component only as an alias, which REGULAR_CODECS hides.
+        // AVS component only as an alias, which REGULAR_CODECS hides. Every
+        // vendor video decoder is listed, not just AVS-typed ones: TCL/MStar
+        // firmware decodes AVS2 in the native player while registering no AVS
+        // MIME type (or only a component name that says avs2), so filtering by
+        // MIME type first found nothing and the HTTP TS picture stayed black
+        // on a television that decodes the same stream natively over RTP.
         val hardware = runCatching {
             MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
                 .filter { !it.isEncoder && isVendorDecoder(it.name) }
                 .map { it.name to it.supportedTypes.map { type -> type.lowercase() } }
-                .filter { (_, types) -> types.any { isAvsMime(it) } }
+                .filter { (_, types) -> types.any { it.startsWith("video/") } }
         }.getOrDefault(emptyList())
-        if (hardware.isNotEmpty()) {
+        val relevant = hardware.filter { (name, types) ->
+            types.any { isAvsMime(it) } || nameNamesKind(name, kind)
+        }
+        if (relevant.isNotEmpty()) {
             app.tiviate.data.EventLog.note(
                 "Player",
                 "${kind.label}: box AVS decoders " +
-                    hardware.joinToString { (name, types) -> "$name ${types.filter { isAvsMime(it) }}" },
+                    relevant.joinToString { (name, types) -> "$name ${types.filter { it.startsWith("video/") }}" },
             )
         }
-        return chooseMime(kind, hardware)
+        val chosen = chooseDecoder(kind, hardware, allowGenericVendor = tvDevice)
+        if (chosen == null && hardware.isNotEmpty()) {
+            // No route found: name what the box does register, so the next
+            // report shows whether an AVS component exists under a spelling
+            // this probe does not know yet.
+            app.tiviate.data.EventLog.note(
+                "Player",
+                "${kind.label}: no AVS decoder registered; vendor video decoders " +
+                    hardware.joinToString { (name, types) -> "$name ${types.filter { it.startsWith("video/") }}" },
+            )
+        }
+        return chosen
     }
 
     /**
@@ -253,7 +289,12 @@ internal object TvAvs {
         eventHandler: Handler,
         eventListener: VideoRendererEventListener,
         allowedVideoJoiningTimeMs: Long,
+        allowHardwareAvs: Boolean = true,
+        avoidedDecoders: () -> Set<String> = { emptySet() },
     ) {
+        tvDevice = (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)?.currentModeType ==
+            Configuration.UI_MODE_TYPE_TELEVISION ||
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
         val index = out.indexOfFirst { it is MediaCodecVideoRenderer }
         if (index < 0) return
         out[index] = TvAvsVideoRenderer(
@@ -264,6 +305,8 @@ internal object TvAvs {
                 .setEventHandler(eventHandler)
                 .setEventListener(eventListener)
                 .setMaxDroppedFramesToNotify(50),
+            allowHardwareAvs,
+            avoidedDecoders,
         )
     }
 
@@ -271,45 +314,120 @@ internal object TvAvs {
      * Which registered MIME type to label [kind] with, given the box's hardware decoders as
      * (name, supported types). Exact spellings first. Then a decoder whose own name names the
      * codec (several vendors register one unified AVS decoder under the generic `video/avs`
-     * while the component name still says avs2/avs3). Last, that generic unified decoder itself:
-     * labelling AVS2 `video/avs2` when the box only registered `video/avs` left the track with
-     * no decoder at all in native-hardware mode -- sound, no picture, on a chip that decodes
-     * AVS2 fine. The generic decoder is the chip's AVS engine either way; if it truly cannot
-     * take the stream it errors and the fallback chain reports it, instead of silence.
+     * while the component name still says avs2/avs3; TCL/MStar firmware may register the
+     * AVS2 component under an AVC/HEVC type only, or not name AVS in any type at all).
+     * Then that generic unified AVS decoder itself: labelling AVS2 `video/avs2` when the box
+     * only registered `video/avs` left the track with no decoder at all in native-hardware
+     * mode -- sound, no picture, on a chip that decodes AVS2 fine. Last, on a television
+     * only ([allowGenericVendor]), the TV vendor's unified video decoder under its HEVC/AVC
+     * type: the native player on such a set decodes AVS2 through the same VPU, but no AVS
+     * component is exposed to third-party apps, so the AVS-labelled track is routed to that
+     * component explicitly ([TvAvsVideoRenderer]) instead of never reaching the hardware.
+     * The generic decoder is the chip's video engine either way; if it truly cannot take
+     * the stream it errors and the fallback chain reports it, instead of silence.
      */
-    internal fun chooseMime(kind: Kind, hardware: List<Pair<String, List<String>>>): String? {
+    internal fun chooseMime(
+        kind: Kind,
+        hardware: List<Pair<String, List<String>>>,
+        allowGenericVendor: Boolean = false,
+    ): String? = chooseDecoder(kind, hardware, allowGenericVendor)?.first
+
+    /** [chooseMime] with the component that must take the track: (MIME type, decoder name). */
+    internal fun chooseDecoder(
+        kind: Kind,
+        hardware: List<Pair<String, List<String>>>,
+        allowGenericVendor: Boolean = false,
+    ): Pair<String, String>? {
         val types = hardware.flatMap { it.second }.distinct()
-        (kind.candidates + types.filter { namesCodec(it, kind) }).distinct()
-            .firstOrNull { it in types }?.let { return it }
-        val token = when (kind) {
-            Kind.AVS_PLUS -> listOf("avsplus", "avs_plus", "cavs")
-            Kind.AVS2 -> listOf("avs2")
-            Kind.AVS3 -> listOf("avs3")
+        for (mime in (kind.candidates + types.filter { namesCodec(it, kind) }).distinct()) {
+            hardware.firstOrNull { mime in it.second }?.let { return mime to it.first }
         }
-        hardware.firstOrNull { (name, _) -> token.any { it in name.lowercase() } }
-            ?.second?.firstOrNull { isAvsMime(it) }?.let { return it }
+        hardware.firstOrNull { (name, _) -> nameNamesKind(name, kind) }?.let { (name, supported) ->
+            aliasMime(supported)?.let { return it to name }
+        }
         if (kind != Kind.AVS_PLUS) {
-            listOf("video/avs", "video/cavs", "video/avst", "video/x-cavs")
-                .firstOrNull { it in types }?.let { return it }
+            for (mime in listOf("video/avs", "video/cavs", "video/avst", "video/x-cavs")) {
+                hardware.firstOrNull { mime in it.second }?.let { return mime to it.first }
+            }
+        }
+        if (allowGenericVendor) {
+            hardware
+                .filter { (name, supported) ->
+                    val n = name.lowercase()
+                    "decoder" in n && "secure" !in n && "tunnel" !in n &&
+                        TV_VENDOR_TOKENS.any { it in n } &&
+                        supported.any { it == MimeTypes.VIDEO_H265 || it == MimeTypes.VIDEO_H264 }
+                }
+                .maxByOrNull { (name, supported) ->
+                    var score = 0
+                    if (MimeTypes.VIDEO_H265 in supported) score += 2
+                    if (MimeTypes.VIDEO_H264 in supported) score += 2
+                    if (MimeTypes.VIDEO_MPEG2 in supported) score += 1
+                    if ("video" in name.lowercase()) score += 1
+                    score
+                }
+                ?.let { (name, supported) -> aliasMime(supported)?.let { return it to name } }
         }
         return null
+    }
+
+    /** TV SoC vendors whose native player decodes AVS through a unified VPU component. */
+    private val TV_VENDOR_TOKENS = listOf(
+        "mstar", "mediatek", "mtk", "realtek", "tcl", "hisilicon", "hisi", "novatek", "amlogic",
+    )
+
+    /** The registered type to configure a named/generic AVS component under. */
+    private fun aliasMime(supported: List<String>): String? =
+        supported.firstOrNull { isAvsMime(it) }
+            ?: supported.firstOrNull { it == MimeTypes.VIDEO_H265 }
+            ?: supported.firstOrNull { it == MimeTypes.VIDEO_H264 }
+            ?: supported.firstOrNull { it.startsWith("video/") }
+
+    /** Whether a decoder component name itself names [kind] (avs2 / avs-2 / avs20 spellings). */
+    internal fun nameNamesKind(name: String, kind: Kind): Boolean {
+        val n = name.lowercase()
+        return when (kind) {
+            Kind.AVS_PLUS -> listOf("avsplus", "avs_plus", "avs-plus", "cavs", "avs1").any { it in n } &&
+                !nameNamesKind(n, Kind.AVS2) && !nameNamesKind(n, Kind.AVS3)
+            Kind.AVS2 -> listOf("avs2", "avs-2", "avs_2", "avs20").any { it in n }
+            Kind.AVS3 -> listOf("avs3", "avs-3", "avs_3", "avs30").any { it in n }
+        }
     }
 
     /**
      * Whether a registered MIME type itself names [kind] (vendor spellings beyond the exact
      * candidates, e.g. `video/vnd.vendor.avs2`). The generic unified spellings (`video/avs`,
-     * `video/cavs`, `video/avst`) deliberately do not name AVS2/AVS3 here: [chooseMime] only
-     * falls back to those after a decoder whose component name names the codec.
+     * `video/cavs`, `video/avst`) deliberately do not name AVS2/AVS3 here: [chooseDecoder]
+     * only falls back to those after a decoder whose component name names the codec.
      */
     private fun namesCodec(mime: String, kind: Kind): Boolean {
         val type = mime.lowercase()
         if (!isAvsMime(type)) return false
         return when (kind) {
-            Kind.AVS_PLUS -> ("avsplus" in type || "avs_plus" in type || "avs-plus" in type ||
-                "cavs" in type) && "avs2" !in type && "avs3" !in type
-            Kind.AVS2 -> "avs2" in type
-            Kind.AVS3 -> "avs3" in type
+            Kind.AVS_PLUS -> (listOf("avsplus", "avs_plus", "avs-plus", "cavs", "avs1").any { it in type }) &&
+                !namesCodec(type, Kind.AVS2) && !namesCodec(type, Kind.AVS3)
+            Kind.AVS2 -> listOf("avs2", "avs-2", "avs_2", "avs20").any { it in type }
+            Kind.AVS3 -> listOf("avs3", "avs-3", "avs_3", "avs30").any { it in type }
         }
+    }
+
+    /**
+     * The component chosen for [kind] as a [MediaCodecInfo], queried under the MIME type it
+     * registered (which may be an AVC/HEVC alias on TCL/MStar firmware). Null when no
+     * hardware route was probed for the kind.
+     */
+    fun decoderInfoFor(kind: Kind, secure: Boolean): MediaCodecInfo? {
+        mimeFor(kind)
+        val mime = probed[kind] ?: return null
+        val name = probedDecoder[kind] ?: return null
+        val pool = runCatching { MediaCodecUtil.getDecoderInfos(mime, secure, false) }
+            .getOrDefault(emptyList())
+            .ifEmpty {
+                if (secure) runCatching { MediaCodecUtil.getDecoderInfos(mime, false, false) }
+                    .getOrDefault(emptyList())
+                else emptyList()
+            }
+        return pool.firstOrNull { it.name == name }
     }
 
     /** The box hardware MIME for [kind], or null when it registered none. */
@@ -334,18 +452,43 @@ internal object TvAvs {
  * marked the track FORMAT_EXCEEDS_CAPABILITIES and never opened the chip
  * decoder that decodes AVS+ 1080i and AVS2 1080 fine: sound, black screen.
  * When the selector offers a vendor AVS decoder the format is handled;
- * tunneling is never claimed for AVS (the same firmware does not declare
+ * on firmware that registers no AVS MIME type (TCL/MStar) the probed
+ * component is forced for the AVS-labelled track even though the track
+ * carries its AVC/HEVC alias type, and no other AVC/HEVC decoder may take
+ * it. Tunneling is never claimed for AVS (the same firmware does not declare
  * tunneled playback for it, and a tunnelled AVS picture stays black), so
  * the 1080-line tunneling rule cannot take the picture away either.
  * Non-AVS formats keep the stock judgement exactly.
  */
 @OptIn(UnstableApi::class)
-internal class TvAvsVideoRenderer(builder: Builder) : MediaCodecVideoRenderer(builder) {
+internal class TvAvsVideoRenderer(
+    builder: Builder,
+    private val allowHardwareAvs: Boolean = true,
+    private val avoidedDecoders: () -> Set<String> = { emptySet() },
+) : MediaCodecVideoRenderer(builder) {
 
     protected override fun supportsFormat(mediaCodecSelector: MediaCodecSelector, format: Format): Int {
         val kind = TvAvs.kindForFormat(format.label, format.sampleMimeType)
         val mime = format.sampleMimeType
         if (kind != null && mime != null && !TvAvs.isSoftwareForced(kind)) {
+            val chosen = if (allowHardwareAvs) TvAvs.decoderInfoFor(kind, false) else null
+            if (chosen != null && chosen.name !in avoidedDecoders()) {
+                return RendererCapabilities.create(
+                    C.FORMAT_HANDLED,
+                    RendererCapabilities.ADAPTIVE_NOT_SEAMLESS,
+                    RendererCapabilities.TUNNELING_NOT_SUPPORTED,
+                    RendererCapabilities.HARDWARE_ACCELERATION_SUPPORTED,
+                    RendererCapabilities.DECODER_SUPPORT_PRIMARY,
+                )
+            }
+            if (!TvAvs.isAvsMime(mime)) {
+                // An AVS track under an AVC/HEVC alias type (TCL/MStar): only
+                // the probed component may take it. The stock judgement would
+                // hand it to an ordinary AVC/HEVC decoder, which cannot decode
+                // AVS2 -- and in "always software" mode that is exactly the
+                // wrong decoder, so the track is unsupported here instead.
+                return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
+            }
             val decoders = runCatching {
                 mediaCodecSelector.getDecoderInfos(mime, false, false)
             }.getOrDefault(emptyList())
@@ -360,6 +503,28 @@ internal class TvAvsVideoRenderer(builder: Builder) : MediaCodecVideoRenderer(bu
             }
         }
         return super.supportsFormat(mediaCodecSelector, format)
+    }
+
+    protected override fun getDecoderInfos(
+        mediaCodecSelector: MediaCodecSelector,
+        format: Format,
+        requiresSecureDecoder: Boolean,
+    ): MutableList<MediaCodecInfo> {
+        val kind = TvAvs.kindForFormat(format.label, format.sampleMimeType)
+        if (kind != null && allowHardwareAvs && !TvAvs.isSoftwareForced(kind)) {
+            val chosen = TvAvs.decoderInfoFor(kind, requiresSecureDecoder)
+            if (chosen != null && chosen.name !in avoidedDecoders()) {
+                if (!TvAvs.isAvsMime(format.sampleMimeType)) {
+                    // Alias type: the chosen component alone, never the other
+                    // AVC/HEVC decoders the selector would offer for that type.
+                    return mutableListOf(chosen)
+                }
+                val rest = super.getDecoderInfos(mediaCodecSelector, format, requiresSecureDecoder)
+                    .filterNot { it.name == chosen.name }
+                return (listOf(chosen) + rest).toMutableList()
+            }
+        }
+        return super.getDecoderInfos(mediaCodecSelector, format, requiresSecureDecoder)
     }
 }
 

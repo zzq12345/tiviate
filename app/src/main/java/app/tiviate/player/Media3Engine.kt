@@ -800,6 +800,8 @@ class Media3Engine(
                 TvAvs.installVideoRenderer(
                     out, context, mediaCodecSelector, enableDecoderFallback,
                     eventHandler, eventListener, allowedVideoJoiningTimeMs,
+                    allowHardwareAvs = s.tvDecoderMode != DecoderMode.SOFTWARE,
+                    avoidedDecoders = { avoidedDecoders },
                 )
                 // Phone and TV: FFmpeg AVS+ software (Actions-built) only; AVS2/AVS3 have
                 // no software renderer. Normally behind the MediaCodec renderer, so the
