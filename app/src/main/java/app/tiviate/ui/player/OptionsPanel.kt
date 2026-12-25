@@ -347,7 +347,7 @@ fun OptionsPanel(
             val panelMaxHeight = maxHeight
             val panelMaxWidth = maxWidth
             Column(
-                Modifier.fillMaxWidth().padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, bottom = 8.dp),
+                Modifier.fillMaxWidth().padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 // Bottom menu scale (Settings → Appearance): 100% is 1.5× the old compact size;
@@ -360,8 +360,8 @@ fun OptionsPanel(
                 val availableRowWidth = panelMaxWidth - Tokens.SafeMargin * 2 - 4.dp
                 val fitButtonWidth = if (bottomOptions.isEmpty()) desiredButtonWidth else
                     (availableRowWidth - menuGap * (bottomOptions.size - 1)) / bottomOptions.size
-                val buttonWidth = minOf(desiredButtonWidth, fitButtonWidth).coerceAtLeast(48.dp)
-                val fitScale = (buttonWidth / desiredButtonWidth).coerceIn(0.55f, 1f)
+                val buttonWidth = minOf(desiredButtonWidth, fitButtonWidth).coerceAtLeast(40.dp)
+                val fitScale = (buttonWidth / desiredButtonWidth).coerceIn(0.3f, 1f)
                 val contentScale = menuScale * fitScale
                 val menuRowHeight = (panelMaxHeight * 0.10f).coerceIn(38.dp, 50.dp) * contentScale
                 channel?.let {
@@ -503,35 +503,53 @@ fun OptionsPanel(
 /** Compact TV menu item: icon beside one label line. [scale] 1.5 = the 100% size, 1 = the old compact size. */
 @Composable
 private fun TvCompactOptionContent(icon: ImageVector, label: String, focused: Boolean, compact: Boolean, scale: Float = 1.5f) {
-    Row(
-        // The whole button lights up where the remote sits, not just its icon circle.
+    // Auto-fit: the label must show in full, never ellipsised. The icon circle
+    // yields width first, then the type shrinks to the space left (accounting
+    // for the TV font scale, which multiplies every sp).
+    BoxWithConstraints(
         Modifier.fillMaxSize().background(if (focused) Tokens.Selector else Color.Transparent, Tokens.SmallShape).padding(horizontal = 3.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier.size((if (compact) 20.dp else 34.dp) * scale)
-                .background(if (focused) Tokens.Selector else Color.Transparent, androidx.compose.foundation.shape.CircleShape),
-            contentAlignment = Alignment.Center,
+        val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(0.5f)
+        val circle = minOf((if (compact) 20.dp else 34.dp) * scale, maxWidth * 0.30f)
+        val textAvail = (maxWidth - circle - 10.dp).value.coerceAtLeast(12f)
+        val weighted = label.sumOf { ch ->
+            when {
+                ch == ' ' -> 0.35
+                ch.code > 0x2E7F -> 1.0 // CJK glyphs are full-width
+                else -> 0.58
+            }
+        }.toFloat().coerceAtLeast(1f)
+        val baseFont = (if (compact) 11f else 13f) * scale
+        val fittedFont = minOf(baseFont, textAvail / weighted / fontScale * 0.96f).coerceAtLeast(7f)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = if (focused) Color.Black else Tokens.Text,
-                modifier = Modifier.size((if (compact) 13.dp else 20.dp) * scale),
+            Box(
+                Modifier.size(circle)
+                    .background(if (focused) Tokens.Selector else Color.Transparent, androidx.compose.foundation.shape.CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = if (focused) Color.Black else Tokens.Text,
+                    modifier = Modifier.size(circle * 0.59f),
+                )
+            }
+            Text(
+                label,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+                style = TextStyle(
+                    color = if (focused) Color.Black else Tokens.Text,
+                    fontSize = fittedFont.sp,
+                    fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+                ),
             )
         }
-        Text(
-            label,
-            modifier = Modifier.weight(1f, fill = false),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = TextStyle(
-                color = if (focused) Color.Black else Tokens.Text,
-                fontSize = ((if (compact) 11f else 13f) * scale).sp,
-                fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-            ),
-        )
     }
 }
 
