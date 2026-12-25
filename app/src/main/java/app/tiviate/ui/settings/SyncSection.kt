@@ -137,12 +137,12 @@ internal fun SyncSection() {
                 starting = false
             }
         }
+    }
     // Upstream 0.9.26: joining with a sync code reports through here (the cloud section's onJoined).
     suspend fun show(result: SyncResult, store: SyncStore?) {
         choosing = if (result == SyncResult.CHOOSE) store ?: graph.deviceSync.store(graph.settings.settings.first()) else null
         message = graph.deviceSync.lastProblem.value?.takeIf { result == SyncResult.FAILED }?.let(::problemLabel) ?: resultLabel(result.name)
         messageAt = System.currentTimeMillis()
-    }
     }
     SectionColumn {
         SettingsGroup(t("Sync between devices"), "setting_sync_group") {

@@ -1337,6 +1337,7 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                             pending = null
                             save { s -> s.copy(subtitleOffsetMs = now, channelSubtitleOffsets = s.channelSubtitleOffsets - it) }
                         }
+                        true
                     }
                 },
                 tag = "subtitle_sync_dialog",

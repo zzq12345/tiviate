@@ -1186,7 +1186,7 @@ class Media3Engine(
                 val dashDataSource =
                     if (live) androidx.media3.datasource.DataSource.Factory { LengthUnknown(dataSource.createDataSource()) } else dataSource
                 androidx.media3.exoplayer.dash.DashMediaSource.Factory(
-                    androidx.media3.exoplayer.dash.DefaultDashChunkSource.Factory(dashDataSource, extractors),
+                    androidx.media3.exoplayer.dash.DefaultDashChunkSource.Factory(dashDataSource, 5, extractors),
                     dashDataSource,
                 ).setManifestParser(TvDashManifestParser())
                     .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network); setDrmSessionManagerProvider { manager } } }

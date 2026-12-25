@@ -447,6 +447,7 @@ fun VodPlayerScreen(item: VodPlay) {
                             rememberChoice { it.copy(subtitleOffsetMs = null) }
                             graph.appScope.launch { graph.settings.update { it.copy(subtitleOffsetMs = now) } }
                         }
+                        true
                     },
                     tag = "vod_subtitle_sync_picker",
                     onDismiss = { picker = null; touched(); if (controls) toButtons++ },
