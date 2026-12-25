@@ -515,13 +515,16 @@ internal class TvFlvExtractor(
                 if (config.size > 1) state.nalUnitLength = ((config[1].toInt() shr 6) and 3) + 1
             }
             VideoKind.AVS_PLUS, VideoKind.AVS2, VideoKind.AVS3 -> {
-                AvsStartCodes.sequenceHeader(config)?.let { seq ->
+                // This kind's own sequence-header layout (AVS2/AVS3 differ
+                // from AVS+; parsing them as AVS+ gave a nonsense size).
+                val codes = AvsStartCodes.scan(config)
+                AvsStartCodes.sequenceHeader(config, kind.avs ?: TvAvs.Kind.AVS_PLUS, codes)?.let { seq ->
                     state.width = seq.width
                     state.height = seq.height
                     state.frameRate = seq.frameRate
                     state.prefix = config
                     // csd-0 for vendor AVS decoders that ignore an in-band sequence header.
-                    AvsStartCodes.sequenceHeaderBytes(config)?.let { state.initializationData = listOf(it) }
+                    AvsStartCodes.sequenceHeaderBytes(config, codes)?.let { state.initializationData = listOf(it) }
                 }
             }
             else -> Unit
@@ -568,9 +571,10 @@ internal class TvFlvExtractor(
         val sample = when (kind) {
             VideoKind.AVC, VideoKind.HEVC, VideoKind.VVC, VideoKind.DOLBY_VISION -> annexB(data, state.nalUnitLength)
             VideoKind.AVS_PLUS, VideoKind.AVS2, VideoKind.AVS3 -> {
-                AvsStartCodes.sequenceHeader(data)?.let { seq ->
+                val codes = AvsStartCodes.scan(data)
+                AvsStartCodes.sequenceHeader(data, kind.avs ?: TvAvs.Kind.AVS_PLUS, codes)?.let { seq ->
                     if (state.initializationData.isEmpty()) {
-                        AvsStartCodes.sequenceHeaderBytes(data)?.let { state.initializationData = listOf(it) }
+                        AvsStartCodes.sequenceHeaderBytes(data, codes)?.let { state.initializationData = listOf(it) }
                     }
                     if (seq.width != state.width || seq.height != state.height) {
                         state.width = seq.width

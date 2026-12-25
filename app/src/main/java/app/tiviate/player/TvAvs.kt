@@ -90,6 +90,9 @@ internal object TvAvs {
         while (i + 2 <= descriptors.size) {
             val tag = descriptors[i].toInt() and 0xFF
             val length = descriptors[i + 1].toInt() and 0xFF
+            // A declared length running past the descriptor block is a broken
+            // PMT: stop instead of reading the bytes after it as a descriptor.
+            if (i + 2 + length > descriptors.size) break
             if (tag == 0x05 && length >= 4 && i + 6 <= descriptors.size) {
                 val id = descriptors.copyOfRange(i + 2, i + 6).toString(Charsets.US_ASCII).lowercase()
                 when (id) {
@@ -168,6 +171,14 @@ internal object TvAvs {
 
     private val probed = mutableMapOf<Kind, String?>()
     private val probedDecoder = mutableMapOf<Kind, String?>()
+    /** getCapabilitiesForType results by (component, type): the registry does not
+     * change at runtime, and re-querying it on every probe/supportsFormat is
+     * binder work on the playback path. Nulls are cached too (a type the
+     * component rejects stays rejected), hence the wrapper. */
+    private val capabilitiesCache =
+        mutableMapOf<Pair<String, String>, android.media.MediaCodecInfo.CodecCapabilities?>()
+    /** The probed component as a MediaCodecInfo, by (kind, secure). */
+    private val decoderInfoCache = mutableMapOf<Pair<Kind, Boolean>, MediaCodecInfo>()
 
     /** Set from the renderer factory's context; gates the generic vendor-decoder fallback. */
     @Volatile
@@ -258,15 +269,22 @@ internal object TvAvs {
         // 4K one); choosing by list order alone sent a 3840x2160 AVS2 picture
         // to a component that cannot take it -- black on a set whose native
         // player decodes the same stream (TCL 75V2, DIYP native).
-        val maxSizes = codecInfos.associate { info ->
-            val sizes = info.supportedTypes.filter { it.startsWith("video/") }.mapNotNull { type ->
-                runCatching {
-                    val video = info.getCapabilitiesForType(type).videoCapabilities
-                    if (video == null) null
-                    else video.supportedWidths.upper to video.supportedHeights.upper
-                }.getOrNull()
+        val maxSizes = mutableMapOf<String, Pair<Int, Int>>()
+        val capabilityScores = mutableMapOf<String, Int>()
+        for (info in codecInfos) {
+            var bestSize = 0 to 0
+            var bestScore = 0
+            for (type in info.supportedTypes.filter { it.startsWith("video/") }) {
+                val caps = capabilities(info, type) ?: continue
+                val video = caps.videoCapabilities ?: continue
+                val size = video.supportedWidths.upper to video.supportedHeights.upper
+                if (size.first.toLong() * size.second > bestSize.first.toLong() * bestSize.second) {
+                    bestSize = size
+                }
+                bestScore = maxOf(bestScore, capabilityScore(type, caps))
             }
-            info.name to (sizes.maxByOrNull { it.first.toLong() * it.second } ?: (0 to 0))
+            maxSizes[info.name] = bestSize
+            capabilityScores[info.name] = bestScore
         }
         val relevant = hardware.filter { (name, types) ->
             types.any { isAvsMime(it) } || nameNamesKind(name, kind)
@@ -281,7 +299,7 @@ internal object TvAvs {
                     },
             )
         }
-        val chosen = chooseDecoder(kind, hardware, allowGenericVendor = tvDevice, maxSizes = maxSizes)
+        val chosen = chooseDecoder(kind, hardware, allowGenericVendor = tvDevice, maxSizes = maxSizes, capabilityScores = capabilityScores)
         if (chosen == null && hardware.isNotEmpty()) {
             // No route found: name what the box does register, so the next
             // report shows whether an AVS component exists under a spelling
@@ -294,6 +312,56 @@ internal object TvAvs {
         }
         return chosen
     }
+
+    /** Cached [android.media.MediaCodecInfo.getCapabilitiesForType]. */
+    private fun capabilities(
+        info: android.media.MediaCodecInfo,
+        type: String,
+    ): android.media.MediaCodecInfo.CodecCapabilities? =
+        synchronized(capabilitiesCache) {
+            val key = info.name to type
+            if (key in capabilitiesCache) capabilitiesCache[key]
+            else runCatching { info.getCapabilitiesForType(type) }.getOrNull()
+                .also { capabilitiesCache[key] = it }
+        }
+
+    /**
+     * How well a component's declared capabilities cover broadcast AVS: a
+     * 3840x2160 picture at 50/60 fps and 10-bit, not just a 4K width. A TV
+     * registering a 4K30 instance beside the 4K60 one was picked by width
+     * alone, and the 4K50 Main10 stream (the owner's AVS2 sample) then went
+     * to a component that cannot take it. areSizeAndRateSupported is the
+     * vendor's own answer; 10-bit shows as a Main10 profile level (HEVC
+     * alias type) or a P010 colour format where the firmware declares one.
+     */
+    private fun capabilityScore(
+        type: String,
+        caps: android.media.MediaCodecInfo.CodecCapabilities,
+    ): Int {
+        val video = caps.videoCapabilities ?: return 0
+        var score = 0
+        fun sizeAndRate(width: Int, height: Int, rate: Double): Boolean =
+            runCatching { video.areSizeAndRateSupported(width, height, rate) }.getOrDefault(false)
+        when {
+            sizeAndRate(3840, 2160, 60.0) -> score += 80
+            sizeAndRate(3840, 2160, 50.0) -> score += 70
+            sizeAndRate(3840, 2160, 30.0) -> score += 40
+            sizeAndRate(1920, 1080, 60.0) -> score += 25
+            sizeAndRate(1920, 1080, 50.0) -> score += 20
+        }
+        val tenBit = caps.colorFormats?.contains(COLOR_FORMAT_YUV_P010) == true ||
+            (type == MimeTypes.VIDEO_H265 && caps.profileLevels?.any {
+                it.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 ||
+                    it.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 ||
+                    it.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus
+            } == true)
+        if (tenBit) score += 15
+        return score
+    }
+
+    /** CodecCapabilities.COLOR_FormatYUVP010 (API 33); the value is inlined,
+     * so naming it literally keeps old boxes parsing this class. */
+    private const val COLOR_FORMAT_YUV_P010 = 54
 
     /**
      * Replace the factory's plain [MediaCodecVideoRenderer] in [out] with
@@ -368,6 +436,7 @@ internal object TvAvs {
         hardware: List<Pair<String, List<String>>>,
         allowGenericVendor: Boolean = false,
         maxSizes: Map<String, Pair<Int, Int>> = emptyMap(),
+        capabilityScores: Map<String, Int> = emptyMap(),
     ): Pair<String, String>? {
         // Among instances of one decoder prefer the plain (non-secure,
         // non-tunnelled) component with the largest declared picture: the
@@ -382,6 +451,9 @@ internal object TvAvs {
             if (width >= 3840 && height >= 2160) score += 40
             else if (width >= 1920 && height >= 1080) score += 20
             else if (width > 0) score += 5
+            // Declared size/rate/10-bit coverage (see capabilityScore): the
+            // 4K60 Main10 instance must beat the 4K30 one beside it.
+            score += capabilityScores[name] ?: 0
             return score
         }
         fun best(candidates: List<Pair<String, List<String>>>) =
@@ -436,7 +508,10 @@ internal object TvAvs {
      * engine forces it for the channel (Media3Engine).
      */
     internal fun avsTunnelingSupported(width: Int, height: Int): Boolean =
-        width >= 3840 || height >= 2160
+        // Common UHD sizes only: an oversized or portrait picture must not
+        // claim the tunnelled display-plane path by one dimension alone.
+        (width in 3840..4096 && height in 1920..2160) ||
+            (width in 7680..8192 && height in 3840..4320)
 
     /** TV SoC vendors whose native player decodes AVS through a unified VPU component. */
     private val TV_VENDOR_TOKENS = listOf(
@@ -485,6 +560,10 @@ internal object TvAvs {
      * hardware route was probed for the kind.
      */
     fun decoderInfoFor(kind: Kind, secure: Boolean): MediaCodecInfo? {
+        // supportsFormat/getDecoderInfos call this per format change; the
+        // probed component does not change at runtime, so answer from cache
+        // instead of re-querying the codec registry each time.
+        synchronized(decoderInfoCache) { decoderInfoCache[kind to secure] }?.let { return it }
         mimeFor(kind)
         val mime = probed[kind] ?: return null
         val name = probedDecoder[kind] ?: return null
@@ -495,7 +574,9 @@ internal object TvAvs {
                     .getOrDefault(emptyList())
                 else emptyList()
             }
-        return pool.firstOrNull { it.name == name }
+        return pool.firstOrNull { it.name == name }?.also {
+            synchronized(decoderInfoCache) { decoderInfoCache[kind to secure] = it }
+        }
     }
 
     /** The box hardware MIME for [kind], or null when it registered none. */
@@ -626,12 +707,19 @@ internal object AvsStartCodes {
     const val USER_DATA = 0xB2
     const val EXTENSION = 0xB5
 
-    /** Every `00 00 01 xx` start code in [data], as (offset, code). */
+    /** Every `00 00 01 xx` start code in [data], as (offset, code). One pass;
+     * callers with a picture-sized buffer reuse the result (see
+     * [AvsElementaryReader.packetFinished]) instead of rescanning per question:
+     * a 4K50 PES is ~200 KB, and four scans of it per picture is real GC and
+     * CPU on a low-end box. */
     fun scan(data: ByteArray): List<Pair<Int, Int>> {
         val out = mutableListOf<Pair<Int, Int>>()
         var i = 0
-        while (i + 4 <= data.size) {
-            if (data[i].toInt() == 0 && data[i + 1].toInt() == 0 && data[i + 2].toInt() == 1) {
+        val limit = data.size - 4
+        while (i <= limit) {
+            if (data[i].toInt() != 0) {
+                i++
+            } else if (data[i + 1].toInt() == 0 && data[i + 2].toInt() == 1) {
                 out += i to (data[i + 3].toInt() and 0xFF)
                 i += 4
             } else {
@@ -641,11 +729,21 @@ internal object AvsStartCodes {
         return out
     }
 
-    fun has(data: ByteArray, code: Int): Boolean = scan(data).any { it.second == code }
+    fun has(data: ByteArray, code: Int): Boolean {
+        var i = 0
+        val limit = data.size - 4
+        while (i <= limit) {
+            if (data[i].toInt() != 0) i++
+            else if (data[i + 1].toInt() == 0 && data[i + 2].toInt() == 1) {
+                if ((data[i + 3].toInt() and 0xFF) == code) return true
+                i += 4
+            } else i++
+        }
+        return false
+    }
 
     /** The sequence-header unit in [data] (start code included), for csd-0 / re-attachment. */
-    fun sequenceHeaderBytes(data: ByteArray): ByteArray? {
-        val codes = scan(data)
+    fun sequenceHeaderBytes(data: ByteArray, codes: List<Pair<Int, Int>> = scan(data)): ByteArray? {
         val index = codes.indexOfFirst { it.second == SEQUENCE_HEADER }
         if (index < 0) return null
         val end = codes.getOrNull(index + 1)?.first ?: data.size
@@ -661,8 +759,7 @@ internal object AvsStartCodes {
      * profile/colour setup. (0xB5 is an extension, never a keyframe; 0xB6 is
      * an inter picture, P or B, and is not flagged keyframe either.)
      */
-    fun csdBytes(data: ByteArray): ByteArray? {
-        val codes = scan(data)
+    fun csdBytes(data: ByteArray, codes: List<Pair<Int, Int>> = scan(data)): ByteArray? {
         val index = codes.indexOfFirst { it.second == SEQUENCE_HEADER }
         if (index < 0) return null
         var end = data.size
@@ -676,26 +773,53 @@ internal object AvsStartCodes {
     }
 
     /**
-     * The sequence header in [data], if any. AVS+, AVS2 and AVS3 all lay its head out the same:
-     * profile, level, progressive flag, width and height (14 bits each), chroma format, sample
-     * precision, aspect ratio, frame-rate code.
+     * The sequence header in [data], if any. The head layout is NOT the same
+     * for the three kinds, and parsing AVS2/AVS3 with the AVS+ layout gave a
+     * nonsense size (the owner's AVS2-P2 Main10 3840x2160p50 sample parsed as
+     * width 10307, height 0, 29.97 fps): the decoder was configured with that
+     * size, maxInputSize came out 0, the 4K tunneling claim never fired, and
+     * PTS interpolation used the wrong rate -- sound, black screen, on a set
+     * whose native player decodes the same stream. Per kind, after
+     * profile/level/progressive_sequence:
+     *  - AVS+: width(14), height(14), chroma_format(2), sample_precision(3),
+     *    aspect_ratio(4), frame_rate_code(4).
+     *  - AVS2: field_coded_sequence(1), width, height, chroma,
+     *    sample_precision, encoding_precision(3) when profile is 0x22
+     *    (Main10), aspect, frame rate.
+     *  - AVS3: field_coded_sequence(1), library_picture_enable(2) +
+     *    reserved(1), width, reserved(1), height, chroma, sample_precision,
+     *    encoding_precision(3) when profile is 0x22, reserved(1), aspect,
+     *    frame rate.
+     * [codes] lets a caller that already scanned the buffer reuse that scan.
      */
-    fun sequenceHeader(data: ByteArray): AvsSequence? {
-        val at = scan(data).firstOrNull { it.second == SEQUENCE_HEADER }?.first ?: return null
+    fun sequenceHeader(
+        data: ByteArray,
+        kind: TvAvs.Kind = TvAvs.Kind.AVS_PLUS,
+        codes: List<Pair<Int, Int>> = scan(data),
+    ): AvsSequence? {
+        val at = codes.firstOrNull { it.second == SEQUENCE_HEADER }?.first ?: return null
         val start = at + 4
-        if (start + 8 > data.size) return null
+        if (start + (if (kind == TvAvs.Kind.AVS3) 9 else 8) > data.size) return null
         val bits = BitReader(data, start)
         val profile = bits.read(8)
         val level = bits.read(8)
         val progressive = bits.read(1) != 0 // progressive_sequence
+        val fieldCoded = kind != TvAvs.Kind.AVS_PLUS && bits.read(1) != 0
+        if (kind == TvAvs.Kind.AVS3) bits.read(3) // library_picture_enable(2) + reserved(1)
         val width = bits.read(14)
+        if (kind == TvAvs.Kind.AVS3) bits.read(1) // reserved
         val height = bits.read(14)
         if (width <= 0 || height <= 0) return null
         bits.read(2) // chroma_format
         val samplePrecision = bits.read(3)
+        if (kind != TvAvs.Kind.AVS_PLUS && profile == 0x22) bits.read(3) // encoding_precision
+        if (kind == TvAvs.Kind.AVS3) bits.read(1) // reserved
         bits.read(4) // aspect_ratio
         val frameRate = FRAME_RATES.getOrElse(bits.read(4)) { 0f }
-        return AvsSequence(profile, level, width, height, frameRate, samplePrecision, progressive)
+        return AvsSequence(
+            profile, level, width, height, frameRate, samplePrecision,
+            progressive && !fieldCoded,
+        )
     }
 
     private val FRAME_RATES = floatArrayOf(
@@ -812,23 +936,32 @@ internal class AvsElementaryReader(
         val data = packet.toByteArray()
         packet.reset()
         if (data.isEmpty()) return
+        // One scan for every question below (HDR Vivid, sequence header, csd,
+        // unit walk): rescanning a ~200 KB 4K PES four times per picture was
+        // the low-end box's GC/CPU, for answers already in hand.
         val codes = AvsStartCodes.scan(data)
-        if (!hdrVivid && TvHdrVivid.inAvs(data)) {
+        if (!hdrVivid && codes.any { it.second == AvsStartCodes.EXTENSION } &&
+            TvHdrVivid.inAvs(data, codes)
+        ) {
             hdrVivid = true
             app.tiviate.data.EventLog.note("Player", "${kind.label} HDR Vivid metadata: passed to the box decoder unchanged")
             sequence?.let { emitFormat(it) } // re-label the track (and give it HDR colour info)
         }
-        AvsStartCodes.sequenceHeader(data)?.let { seq ->
-            val bytes = AvsStartCodes.csdBytes(data)
-            // The unit runs to the next start code, so it can carry a varying amount of
-            // stuffing (0x80 / zero bytes) from one GOP to the next. That is not a format
-            // change: re-emitting the format for it restarted the vendor decoder every GOP
-            // and flashed green. Compare with the stuffing trimmed (the csd itself is kept
-            // as first seen, untrimmed, since a sequence header may legitimately end in 0x00).
-            if (seq != sequence || trimmed(bytes) != trimmed(sequenceBytes)) {
-                sequence = seq
-                if (bytes != null) sequenceBytes = bytes
-                emitFormat(seq)
+        // Only a PES carrying a sequence header needs it parsed (most carry
+        // none), and with this stream's own kind layout, not AVS+'s.
+        if (codes.any { it.second == AvsStartCodes.SEQUENCE_HEADER }) {
+            AvsStartCodes.sequenceHeader(data, kind, codes)?.let { seq ->
+                val bytes = AvsStartCodes.csdBytes(data, codes)
+                // The unit runs to the next start code, so it can carry a varying amount of
+                // stuffing (0x80 / zero bytes) from one GOP to the next. That is not a format
+                // change: re-emitting the format for it restarted the vendor decoder every GOP
+                // and flashed green. Compare with the stuffing trimmed (the csd itself is kept
+                // as first seen, untrimmed, since a sequence header may legitimately end in 0x00).
+                if (seq != sequence || trimmed(bytes) != trimmed(sequenceBytes)) {
+                    sequence = seq
+                    if (bytes != null) sequenceBytes = bytes
+                    emitFormat(seq)
+                }
             }
         }
         if (codes.isEmpty()) {

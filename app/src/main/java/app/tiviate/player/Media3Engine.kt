@@ -160,8 +160,14 @@ class Media3Engine(
     private val lowRateWatch = LowFrameRateWatch()
     private val silentAudioWatch = SilentAudioWatch()
     private var interlacedTriedKey: String? = null
-    /** Channel whose 4K AVS picture was already routed to tunneling once (see the tick rule). */
-    private var avs4kTriedKey: String? = null
+    /** Channels whose 4K AVS picture was already routed to tunneling once (see
+     * the tick rule). A set, not one key: A->B->A must not force tunneling
+     * (and rebuild the player) again on the return to A. Channel keys are
+     * also persisted through [tunnelingChannels] by forceTunneling, so a
+     * learned channel starts tunnelled after a restart; this set covers
+     * local files (keyed by URL) within the run. */
+    private val avs4kTriedKeys: MutableSet<String> =
+        java.util.Collections.synchronizedSet(mutableSetOf())
     /**
      * Channels whose interlaced picture stuttered until the chip took over via tunneling (deinterlace/order in
      * hardware), by engine channel key. Learned and kept across restarts, like [avoidedDecoders] (#170).
@@ -467,9 +473,9 @@ class Media3Engine(
                     settings.tunnelingAllowed &&
                     TvAvs.kindForFormat(video.label, video.sampleMimeType) != null &&
                     TvAvs.avsTunnelingSupported(video.width, video.height) &&
-                    avs4kTriedKey != (request?.channelKey ?: request?.url)
+                    (request?.channelKey ?: request?.url)?.let { it !in avs4kTriedKeys } == true
                 ) {
-                    avs4kTriedKey = request?.channelKey ?: request?.url
+                    (request?.channelKey ?: request?.url)?.let { avs4kTriedKeys.add(it) }
                     forceTunneling("4K AVS picture, chip display-plane path like the TV native player")
                 }
                 // Shown far slower than the stream rate with data buffered (half-rate
@@ -1230,7 +1236,7 @@ class Media3Engine(
         lowRateWatch.reset()
         silentAudioWatch.reset()
         interlacedTriedKey = null
-        avs4kTriedKey = null
+        // avs4kTriedKeys deliberately survives a channel change (A->B->A).
         _state.value = PlaybackState(channelKey = channelKey, isBuffering = true)
         startCurrent()
     }

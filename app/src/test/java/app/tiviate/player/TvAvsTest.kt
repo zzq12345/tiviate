@@ -108,6 +108,47 @@ class TvAvsTest {
     }
 
     @Test
+    fun avs2Main10SequenceHeaderParsesWithItsOwnLayout() {
+        // The owner's real AVS2-P2 Main10 sample head: profile 0x22, level
+        // 0x66, 3840x2160p50, 10-bit. Parsed with the AVS+ layout this gave
+        // width 10307 / height 0 / 29.97 fps and the picture stayed black.
+        val head = byteArrayOf(
+            0, 0, 1, 0xB0.toByte(), 0x22, 0x66, 0x8F.toByte(), 0x00,
+            0x21, 0xC1.toByte(), 0x48, 0x59,
+        )
+        val seq = AvsStartCodes.sequenceHeader(head, TvAvs.Kind.AVS2)
+        assertEquals(0x22, seq?.profile)
+        assertEquals(3840, seq?.width)
+        assertEquals(2160, seq?.height)
+        assertEquals(50f, seq?.frameRate)
+        assertEquals(2, seq?.samplePrecision) // 10-bit
+        assertTrue(seq?.progressive == true)
+        // The synthetic AVS2/AVS3 layouts round-trip too.
+        val avs2 = AvsStartCodes.sequenceHeader(
+            sequenceHeader(1920, 1080, 6, kind = TvAvs.Kind.AVS2), TvAvs.Kind.AVS2,
+        )
+        assertEquals(1920, avs2?.width)
+        assertEquals(1080, avs2?.height)
+        assertEquals(50f, avs2?.frameRate)
+        val avs3 = AvsStartCodes.sequenceHeader(
+            sequenceHeader(3840, 2160, 8, kind = TvAvs.Kind.AVS3), TvAvs.Kind.AVS3,
+        )
+        assertEquals(3840, avs3?.width)
+        assertEquals(2160, avs3?.height)
+        assertEquals(60f, avs3?.frameRate)
+    }
+
+    @Test
+    fun truncatedRegistrationDescriptorIsNotTrusted() {
+        // Declared length runs past the descriptor block: the "AVS2" bytes
+        // after it are not a descriptor and must not relabel the track.
+        val truncated = byteArrayOf(0x05, 10) + "AVS2".toByteArray()
+        assertEquals(null, TvAvs.kindForDescriptors(truncated))
+        val valid = byteArrayOf(0x05, 4) + "AVS2".toByteArray()
+        assertEquals(TvAvs.Kind.AVS2, TvAvs.kindForDescriptors(valid))
+    }
+
+    @Test
     fun softwareDecoderReuseNeedsTheSamePictureSize() {
         fun format(width: Int, height: Int) = Format.Builder()
             .setSampleMimeType("video/avs").setWidth(width).setHeight(height).build()
@@ -134,7 +175,7 @@ class TvAvsTest {
         assertTrue(output.formats.isEmpty())
         assertTrue(output.samples.isEmpty())
 
-        packet(40_000, sequenceHeader(1920, 1080, 6) + picture(intra = true))
+        packet(40_000, sequenceHeader(1920, 1080, 6, kind = TvAvs.Kind.AVS2) + picture(intra = true))
         assertEquals(listOf("video/avs2"), output.formats.map { it.sampleMimeType })
         assertEquals(1920, output.formats.single().width)
         // csd-0 carries the sequence header for vendor decoders that ignore it in-band.
@@ -162,7 +203,7 @@ class TvAvsTest {
             reader.packetFinished()
         }
 
-        packet(0, sequenceHeader(1280, 720, 5))
+        packet(0, sequenceHeader(1280, 720, 5, kind = TvAvs.Kind.AVS3))
         packet(33_333, picture(intra = true))
         reader.endOfInputReached()
         assertEquals(1, output.samples.size)
@@ -180,7 +221,7 @@ class TvAvsTest {
             reader.consume(ParsableByteArray(data))
             reader.packetFinished()
         }
-        packet(0, sequenceHeader(3840, 2160, 6))
+        packet(0, sequenceHeader(3840, 2160, 6, kind = TvAvs.Kind.AVS3))
         // hdr_dynamic_metadata_extension alone in a PES packet: kept, not dropped.
         packet(20_000, byteArrayOf(0, 0, 1, 0xB5.toByte(), 0x55, 0x26, 0x00, 0x04, 0x00, 0x05, 0x01))
         packet(40_000, picture(intra = true))
@@ -264,8 +305,30 @@ class TvAvsTest {
             TvAvs.chooseDecoder(TvAvs.Kind.AVS2, exact),
         )
         assertTrue(TvAvs.avsTunnelingSupported(3840, 2160))
+        assertTrue(TvAvs.avsTunnelingSupported(4096, 2160))
         assertEquals(false, TvAvs.avsTunnelingSupported(1920, 1080))
         assertEquals(false, TvAvs.avsTunnelingSupported(1280, 720))
+        // One dimension alone must not claim tunneling: portrait / oversized.
+        assertEquals(false, TvAvs.avsTunnelingSupported(2160, 3840))
+        assertEquals(false, TvAvs.avsTunnelingSupported(3840, 720))
+        assertEquals(false, TvAvs.avsTunnelingSupported(10307, 0))
+        // Same declared 4K size: the instance whose capabilities cover
+        // 4K50/60 10-bit beats the 4K30 one listed first.
+        val rates = listOf(
+            "OMX.vendor.avs2.decoder.4k30" to listOf("video/avs2"),
+            "OMX.vendor.avs2.decoder.4k60" to listOf("video/avs2"),
+        )
+        val rateSizes = rates.associate { it.first to (3840 to 2160) }
+        assertEquals(
+            "video/avs2" to "OMX.vendor.avs2.decoder.4k60",
+            TvAvs.chooseDecoder(
+                TvAvs.Kind.AVS2, rates, maxSizes = rateSizes,
+                capabilityScores = mapOf(
+                    "OMX.vendor.avs2.decoder.4k30" to 40,
+                    "OMX.vendor.avs2.decoder.4k60" to 95,
+                ),
+            ),
+        )
     }
 
     @Test
@@ -292,7 +355,7 @@ class TvAvsTest {
             reader.packetFinished()
         }
         // Two pictures in one PES: split, second PTS interpolated at 50 fps.
-        packet(0, sequenceHeader(1920, 1080, 6) + picture(intra = true) + picture(intra = false))
+        packet(0, sequenceHeader(1920, 1080, 6, kind = TvAvs.Kind.AVS2) + picture(intra = true) + picture(intra = false))
         assertEquals(1, output.samples.size)
         // One picture split over two PES packets with the same PTS: joined, not flushed half.
         packet(40_000, picture(intra = false))
@@ -316,7 +379,7 @@ class TvAvsTest {
             reader.packetFinished()
         }
         // Sequence header rides with a dropped inter picture; the keyframe arrives bare.
-        packet(0, sequenceHeader(1920, 1080, 6) + picture(intra = false))
+        packet(0, sequenceHeader(1920, 1080, 6, kind = TvAvs.Kind.AVS2) + picture(intra = false))
         packet(40_000, picture(intra = true))
         reader.endOfInputReached()
         assertEquals(1, output.samples.size)
@@ -396,19 +459,31 @@ class TvAvsTest {
     }
 
     companion object {
-        /** 00 00 01 B0, then profile/level/progressive/width/height/chroma/precision/aspect/frame-rate. */
-        fun sequenceHeader(width: Int, height: Int, frameRateCode: Int, progressive: Boolean = true): ByteArray {
+        /** 00 00 01 B0, then the kind's own head layout (see AvsStartCodes.sequenceHeader). */
+        fun sequenceHeader(
+            width: Int,
+            height: Int,
+            frameRateCode: Int,
+            progressive: Boolean = true,
+            kind: TvAvs.Kind = TvAvs.Kind.AVS_PLUS,
+        ): ByteArray {
             val bits = StringBuilder()
             fun put(value: Int, count: Int) {
                 for (i in count - 1 downTo 0) bits.append(if (value shr i and 1 != 0) '1' else '0')
             }
-            put(0x20, 8) // profile
+            val profile = if (kind == TvAvs.Kind.AVS_PLUS) 0x20 else 0x22
+            put(profile, 8) // profile
             put(0x10, 8) // level
             put(if (progressive) 1 else 0, 1) // progressive_sequence
+            if (kind != TvAvs.Kind.AVS_PLUS) put(0, 1) // field_coded_sequence
+            if (kind == TvAvs.Kind.AVS3) put(0, 3) // library_picture_enable + reserved
             put(width, 14)
+            if (kind == TvAvs.Kind.AVS3) put(0, 1) // reserved
             put(height, 14)
             put(1, 2) // chroma_format
-            put(1, 3) // sample_precision
+            put(if (kind == TvAvs.Kind.AVS_PLUS) 1 else 2, 3) // sample_precision
+            if (kind != TvAvs.Kind.AVS_PLUS) put(2, 3) // encoding_precision (profile 0x22)
+            if (kind == TvAvs.Kind.AVS3) put(0, 1) // reserved
             put(1, 4) // aspect_ratio
             put(frameRateCode, 4)
             while (bits.length % 8 != 0) bits.append('0')

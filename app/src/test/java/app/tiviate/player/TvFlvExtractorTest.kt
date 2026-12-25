@@ -85,7 +85,7 @@ class TvFlvExtractorTest {
     @Test
     fun codec14WithAvsStartCodesIsAvs2ForTheBoxDecoder() {
         val bytes = flv(flags = 1) {
-            tag(9, byteArrayOf(0x1E, 1) + TvAvsTest.sequenceHeader(1920, 1080, 6) +
+            tag(9, byteArrayOf(0x1E, 1) + TvAvsTest.sequenceHeader(1920, 1080, 6, kind = TvAvs.Kind.AVS2) +
                 byteArrayOf(0, 0, 1, 0xB3.toByte(), 0x11, 0x22), 0)
         }
         val output = read(bytes) { kind -> "video/" + kind.name.lowercase() }
@@ -98,7 +98,7 @@ class TvFlvExtractorTest {
     fun enhancedAvs3FourCcIsNamed() {
         val bytes = flv(flags = 1) {
             tag(9, byteArrayOf(0x91.toByte()) + "avs3".toByteArray() +
-                TvAvsTest.sequenceHeader(3840, 2160, 8) + byteArrayOf(0, 0, 1, 0xB3.toByte(), 0x11), 0)
+                TvAvsTest.sequenceHeader(3840, 2160, 8, kind = TvAvs.Kind.AVS3) + byteArrayOf(0, 0, 1, 0xB3.toByte(), 0x11), 0)
         }
         val output = read(bytes) { kind -> "video/" + kind.name.lowercase() }
         assertEquals(listOf("video/avs3"), output.videoFormats.map { it.sampleMimeType })

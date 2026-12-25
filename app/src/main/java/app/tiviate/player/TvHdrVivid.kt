@@ -27,8 +27,8 @@ internal object TvHdrVivid {
     private val HDR10PLUS_SIGNATURE = byteArrayOf(0xB5.toByte(), 0x00, 0x3C, 0x00, 0x01, 0x04)
 
     /** AVS2/AVS3 hdr_dynamic_metadata_extension: extension_id 0x5, type 0x5, then the T.35 bytes. */
-    fun inAvs(data: ByteArray): Boolean {
-        for ((offset, code) in AvsStartCodes.scan(data)) {
+    fun inAvs(data: ByteArray, codes: List<Pair<Int, Int>> = AvsStartCodes.scan(data)): Boolean {
+        for ((offset, code) in codes) {
             if (code != AvsStartCodes.EXTENSION) continue
             val start = offset + 4
             if (start < data.size && data[start].toInt() and 0xFF == 0x55 &&
