@@ -225,10 +225,10 @@ private fun ReorderChannels(playlistId: Long, category: Category) {
                 act {
                     if (category == Category.AllFavorites) {
                         graph.channels.reorderGlobalFavorites(ordered.map { (key, _) -> key.substringBefore('|').toLong() to key.substringAfter('|') })
-                        return@launch
+                    } else {
+                        graph.channels.reorder(playlistId, category, ordered.map { it.first })
+                        if (category == Category.All || category is Category.Group) graph.settings.update { it.copy(channelSort = ChannelSort.MANUAL) }
                     }
-                    graph.channels.reorder(playlistId, category, ordered.map { it.first })
-                    if (category == Category.All || category is Category.Group) graph.settings.update { it.copy(channelSort = ChannelSort.MANUAL) }
                 }
             })
         }

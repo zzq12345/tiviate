@@ -230,7 +230,7 @@ fun LibraryScreen() {
             if (phone) PhoneBottomBar(if (seriesTab) PhoneTab.SERIES else PhoneTab.LIBRARY)
         }
         if (drawer) LibraryDrawer(pid, seriesTab) { drawer = false }
-        holding?.let { ResumeMenu(it, onRemove = { removing = it.progress.itemKey }, onRemoveFailed = { removing = null }) { holding = null } }
+        holding?.let { ResumeMenu(it, onRemove = { removing = it.progress.itemKey }, onClose = { holding = null }, onRemoveFailed = { removing = null }) }
     }
 }
 

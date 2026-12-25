@@ -382,8 +382,8 @@ private fun ExtraButtons(playlistId: Long, itemKey: String, trailer: String?, ti
     val scope = rememberCoroutineScope()
     val onList by remember(playlistId, itemKey) { graph.library.isMarked(playlistId, itemKey, LibraryRepository.MY_LIST) }.collectAsStateWithLifecycle(false)
     val favorite by remember(playlistId, itemKey) { graph.library.isMarked(playlistId, itemKey, LibraryRepository.FAVORITE) }.collectAsStateWithLifecycle(false)
-    var toggling by remember { mutableStateOf<String?>(null) }
-    fun toggle(mark: String) {
+    var toggling by remember { mutableStateOf<Int?>(null) }
+    fun toggle(mark: Int) {
         if (toggling != null) return
         toggling = mark
         scope.launch {
