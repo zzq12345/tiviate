@@ -343,21 +343,37 @@ private class TvSubmenuSlot {
         enterTick++
     }
 
-    fun register(entry: Entry) {
+    /** Registers [entry] and returns the entry actually on the stack (an unchanged one is kept). */
+    fun register(entry: Entry): Entry {
         val current = stack
         val existing = current.firstOrNull { it.tag == entry.tag }
         if (existing != null && existing.title == entry.title && existing.entered == entry.entered &&
             existing.autoFocus == entry.autoFocus && existing.depth == entry.depth &&
             existing.enterTick == entry.enterTick
-        ) return
+        ) return existing
         // One entry per level: registering a shallower group drops the deeper ones above it.
         stack = current.filter { it.depth < entry.depth && it.tag != entry.tag } + entry
+        return entry
     }
 
-    fun unregister(tag: String) {
+    /**
+     * Drops [tag] and everything above it. With [entry] given, only when that exact entry is
+     * still the registered one: a group recreated by a fresh column (enterGeneration) registers
+     * its new entry before the old instance is disposed, and the old instance's dispose must
+     * not unregister the new entry — the panel vanished for a frame and came back (flashing,
+     * the About panel showing twice at two offsets in a photo of the TV).
+     */
+    fun unregister(tag: String, entry: Entry? = null) {
         val index = stack.indexOfFirst { it.tag == tag }
-        if (index >= 0) stack = stack.take(index)
+        if (index < 0) return
+        if (entry != null && stack[index] !== entry) return
+        stack = stack.take(index)
     }
+}
+
+/** The [TvSubmenuSlot.Entry] one [Folded] instance currently has registered, if any. */
+private class TvSubmenuRegistration {
+    var entry: TvSubmenuSlot.Entry? = null
 }
 
 private val LocalTvSubmenuSlot = androidx.compose.runtime.compositionLocalOf<TvSubmenuSlot?> { null }
@@ -1563,13 +1579,23 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                         kotlinx.coroutines.delay(16)
                     }
                 }
-                // Fresh composition per Right/OK entry: scroll and focus memory restart,
-                // so the landing is the submenu's topmost row, not the row left last time.
-                // Entered is part of the key too: the preview's not-focusable trap must never
-                // carry over into the entered panel on the same composition.
-                androidx.compose.runtime.key(entry.enterTick, entry.entered) {
+                // Fresh composition per Right/OK entry: focus memory restarts, so the landing
+                // is the submenu's topmost row, not the row left last time. Entered is NOT
+                // part of the key: recreating the panel on the preview↔entered flip drew the
+                // same content twice at two scroll offsets for a frame (the About panel
+                // duplicated and flashing). The preview's not-focusable trap is a modifier
+                // below and updates in place when entered flips; the scroll resets instead.
+                val scroll = rememberScrollState()
+                LaunchedEffect(entry.entered, entry.enterTick) { scroll.scrollTo(0) }
+                androidx.compose.runtime.key(entry.enterTick) {
                 Column(
                     Modifier.fillMaxSize()
+                        // Lower layers stay composed so Left lands back on the nested header,
+                        // but only the top layer is drawn: drawing every layer stacked the
+                        // same panel twice (preview under entered, parent under nested) and
+                        // the lower copy showed through wherever the top one scrolled or
+                        // recomposed — duplicated content and flashing.
+                        .graphicsLayer { alpha = if (isTop) 1f else 0f }
                         .background(if (Tokens.IsTv) Tokens.Surface else Color(0xFF303239), RoundedCornerShape(11.dp))
                         .onFocusChanged { entry.onInsideFocus(it.hasFocus) }
                         .onPreviewKeyEvent { e ->
@@ -1602,7 +1628,7 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                         )
                         // Preview (not entered): not scrollable, so no scrollbar indicator
                         // stands at the panel's right edge while the remote rests on the header.
-                        .verticalScroll(rememberScrollState(), enabled = entry.entered)
+                        .verticalScroll(scroll, enabled = entry.entered)
                         .padding(horizontal = 5.dp, vertical = 4.dp),
                 ) {
                     // No title on top: the same-level list on the left already names this
@@ -3914,9 +3940,17 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
             Unit
         }
     }
-    LaunchedEffect(open, entered, restorePending, enterGeneration, title, slot) {
+    // Registered in a SideEffect, not a LaunchedEffect: the async effect let a frame draw
+    // with the stack momentarily empty (the old group unregistered, the new one not yet
+    // registered), so the same-level list jumped full width and the panel came back beside
+    // it — flashing, with the panel visible at both widths at once. A SideEffect runs in
+    // the same apply phase as the focus change that opened/closed the group, so the stack
+    // swap is atomic before the next frame. Registering an unchanged entry is a no-op in
+    // the slot, so running this on every recomposition cannot loop.
+    val registration = remember { TvSubmenuRegistration() }
+    androidx.compose.runtime.SideEffect {
         if (Tokens.IsTv && slot != null) {
-            if (open) slot.register(
+            if (open) registration.entry = slot.register(
                 TvSubmenuSlot.Entry(
                     tag = tag,
                     title = title,
@@ -3929,11 +3963,16 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
                     onExit = { latestExit.value() },
                     onInsideFocus = onInsideFocus,
                 ),
-            ) else slot.unregister(tag)
+            ) else if (registration.entry != null) {
+                // Only ever drop this instance's own entry: a closed group that never
+                // registered must not unregister a same-tag group that is open.
+                slot.unregister(tag, registration.entry)
+                registration.entry = null
+            }
         }
     }
     androidx.compose.runtime.DisposableEffect(tag, slot) {
-        onDispose { slot?.unregister(tag) }
+        onDispose { registration.entry?.let { slot?.unregister(tag, it) } }
     }
     FocusSurface(
         onClick = { if (Tokens.IsTv) enter() else savedOpen.value = !savedOpen.value },
