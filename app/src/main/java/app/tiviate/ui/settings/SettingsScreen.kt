@@ -3164,18 +3164,37 @@ private fun AddGuideLinkRows(url: String, onUrl: (String) -> Unit, firstAction: 
             caption = t("Scan the QR code with your phone and paste the guide link there."),
         )
         if (fromPhone) {
-            val inView = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-            var panelHeight by remember { mutableIntStateOf(0) }
-            LaunchedEffect(panelHeight) { if (panelHeight > 0) inView.bringIntoView() }
-            app.tiviate.ui.components.PhonePanel(
-                app.tiviate.data.PhoneLink.Form.GUIDE, { f ->
-                    val link = f["guide"]?.trim().orEmpty()
-                    if (link.startsWith("http://", ignoreCase = true) || link.startsWith("https://", ignoreCase = true)) {
-                        graph.playlists.addEpgSource(link); onUrl("")
-                    } else if (link.isNotEmpty()) onUrl(link)
-                },
-                Modifier.fillMaxWidth().bringIntoViewRequester(inView).onSizeChanged { panelHeight = it.height },
-            )
+            // Its own full-screen window, like the EPG chooser above: inline in the
+            // narrow scrolling submenu the panel folded over itself on device (two QR
+            // codes, steps on top of each other) and the bringIntoView/onSizeChanged
+            // loop made the screen flicker as the panel height kept changing.
+            androidx.compose.ui.window.Dialog(
+                { fromPhone = false },
+                androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+            ) {
+                Box(
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        Modifier.width(560.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        app.tiviate.ui.components.PhonePanel(
+                            app.tiviate.data.PhoneLink.Form.GUIDE, { f ->
+                                val link = f["guide"]?.trim().orEmpty()
+                                if (link.startsWith("http://", ignoreCase = true) || link.startsWith("https://", ignoreCase = true)) {
+                                    graph.playlists.addEpgSource(link); onUrl(""); fromPhone = false
+                                } else if (link.isNotEmpty()) { onUrl(link); fromPhone = false }
+                            },
+                            Modifier.fillMaxWidth(),
+                        )
+                        val cancelFocus = remember { FocusRequester() }
+                        LaunchedEffect(Unit) { app.tiviate.ui.player.focusSoon(cancelFocus) }
+                        ActionButton(t("Cancel"), { fromPhone = false }, tag = "epg_add_phone_cancel", modifier = Modifier.focusRequester(cancelFocus))
+                    }
+                }
+            }
         }
     }
 }

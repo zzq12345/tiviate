@@ -82,7 +82,10 @@ fun PhonePanel(
     // Below 420dp everything stacks in one column instead, so the panel simply grows taller
     // and the surrounding settings column scrolls it into view.
     BoxWithConstraints(modifier) {
-    val narrow = maxWidth < 420.dp
+    // 640, not 420: a settings panel is ~480dp wide before its list column, and at the
+    // large TV font the side-by-side row still folded over itself there (two QR codes
+    // and the steps drawn on top of each other on device).
+    val narrow = maxWidth < 640.dp
     Column(
         Modifier.fillMaxWidth().background(Tokens.Surface, androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).padding(if (narrow) 14.dp else 18.dp).testTag("phone_panel"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
