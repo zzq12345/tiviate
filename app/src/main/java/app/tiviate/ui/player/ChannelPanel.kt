@@ -169,7 +169,7 @@ fun categoryLabel(c: Category) = when (c) {
  * shrink together on a 960 dp TV so all four columns stay on screen; PlayerScreen sizes the
  * preview window from the same numbers (including whether the groups are showing). Focus on
  * the channels (second level) or the timetable (third) hides the groups (first level), and
- * the three visible columns split the screen 25 / 35 / 40 either way: groups / channels /
+ * the three visible columns split the screen 20 / 30 / 50 either way: groups / channels /
  * preview at the first level, channels / timetable / preview deeper in.
  */
 internal object TvChannelPanelLayout {
@@ -177,26 +177,23 @@ internal object TvChannelPanelLayout {
 
     fun widths(screenWidth: androidx.compose.ui.unit.Dp, programmes: Boolean, groupsVisible: Boolean = true): Widths {
         if (!programmes) {
-            val groups = if (groupsVisible) 240.dp else 0.dp
-            val channels = if (groupsVisible) 340.dp else 380.dp
-            return Widths(groups, channels, 0.dp, (screenWidth - groups - channels).coerceAtLeast(240.dp))
+            // Preview takes half the screen even without the timetable.
+            val groups = if (groupsVisible) screenWidth * 0.20f else 0.dp
+            val channels = if (groupsVisible) screenWidth * 0.30f else screenWidth * 0.50f
+            return Widths(groups, channels, 0.dp, screenWidth - groups - channels)
         }
-        // The three columns the user sees split the screen 25 / 35 / 40 either way. Groups
-        // hidden (second/third level): channels / EPG timetable / preview. Groups showing
-        // (first level): the timetable (third level) is hidden, so its share goes to the two
-        // visible menu columns instead of being reserved as empty black space on the right:
-        // groups / channels / preview = 25 / 35 / 40. On a 960 dp TV both states are
-        // 240 / 336 / 384, and PlayerScreen fills the preview column with a 16:9 video
-        // (352x198 after its 16 dp padding each side), so the video keeps its size and the
-        // group and channel names get the full width they need instead of truncating.
+        // The preview window is half the screen (user: big preview): the three visible
+        // columns split 20 / 30 / 50 either way. Groups hidden: channels / timetable /
+        // preview. Groups showing: groups / channels / preview, timetable hidden.
+        // On a 960 dp TV both states are 192 / 288 / 480, video 464x261 after padding.
         if (groupsVisible) {
-            val groups = screenWidth * 0.25f
-            val channels = screenWidth * 0.35f
+            val groups = screenWidth * 0.20f
+            val channels = screenWidth * 0.30f
             // Remainder, so the three columns always add up to the full width (no rounding gap).
             return Widths(groups, channels, 0.dp, screenWidth - groups - channels)
         }
-        val channels = screenWidth * 0.25f
-        val timetable = screenWidth * 0.35f
+        val channels = screenWidth * 0.20f
+        val timetable = screenWidth * 0.30f
         return Widths(0.dp, channels, timetable, screenWidth - channels - timetable)
     }
 }
@@ -668,7 +665,7 @@ fun ChannelPanel(
         // Settings at the top of the right-hand menu; Exit Tiviate is added at the very bottom below.
         val menuEntries = listOf(RailEntry.Settings, RailEntry.Search, RailEntry.Sports).filter { it in railEntries }
         val layout = TvChannelPanelLayout.widths(screenWidth, programmes, groupsVisible = categoriesFocused)
-        val previewHeight = 16.dp + (layout.right - 32.dp) * 9f / 16f + 12.dp
+        val previewHeight = 8.dp + (layout.right - 16.dp) * 9f / 16f + 8.dp
         Box(
             Modifier.fillMaxSize().testTag("channel_panel_tv")
                 .onFocusChanged { panelHasFocus = it.hasFocus },

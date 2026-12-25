@@ -689,15 +689,15 @@ fun PlayerScreen() {
         // Channel list in preview mode: TV layout has groups/channels/the EPG timetable on the
         // left, so the video moves into a box at the top right with the programme's detailed
         // introduction under it, as wide as that right column (ChannelPanel's own widths).
-        val preview = settings.listPreview && overlay is Overlay.Panel
+        val preview = (Tokens.IsTv || settings.listPreview) && overlay is Overlay.Panel // TV panel always has its big preview window
         val videoModifier = if (preview && Tokens.IsTv) {
             val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
             // Same groups-visible state as the panel, so the video fills the preview column
             // ChannelPanel reserved for it (it widens when the groups hide).
             val groupsVisible = (overlay as? Overlay.Panel)?.categoriesFocused ?: true
             val right = TvChannelPanelLayout.widths(screenWidth, settings.programmesBesideList, groupsVisible).right
-            Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 16.dp)
-                .width((right - 32.dp).coerceAtLeast(208.dp)).aspectRatio(16f / 9f)
+            Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)
+                .width((right - 16.dp).coerceAtLeast(208.dp)).aspectRatio(16f / 9f)
         } else if (preview) {
             Modifier.align(Alignment.TopEnd).padding(Tokens.SafeMargin)
                 .width(PreviewLayout.videoWidth(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp)).aspectRatio(16f / 9f)
