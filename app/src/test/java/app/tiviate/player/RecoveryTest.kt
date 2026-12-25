@@ -150,6 +150,35 @@ class DroppedFrameWatchTest {
     }
 }
 
+class LowFrameRateWatchTest {
+    @Test
+    fun halfRateDeinterlaceTriggers() {
+        val w = LowFrameRateWatch()
+        assertFalse(w.onSample(0, playing = true, shown = 0, bufferedMs = 2_000, expectedFps = 50f))
+        // 25 fps shown from a 50 fps stream for 6 s, data buffered: lips lag the sound.
+        assertTrue(w.onSample(6_000, playing = true, shown = 150, bufferedMs = 2_000, expectedFps = 50f))
+        assertFalse(w.onSample(12_000, playing = true, shown = 300, bufferedMs = 2_000, expectedFps = 50f))
+    }
+
+    @Test
+    fun fullRateAndLowBufferDoNot() {
+        val w = LowFrameRateWatch()
+        w.onSample(0, playing = true, shown = 0, bufferedMs = 2_000, expectedFps = 50f)
+        assertFalse(w.onSample(6_000, playing = true, shown = 295, bufferedMs = 2_000, expectedFps = 50f))
+        val w2 = LowFrameRateWatch()
+        w2.onSample(0, playing = true, shown = 0, bufferedMs = 2_000, expectedFps = 50f)
+        assertFalse(w2.onSample(6_000, playing = true, shown = 100, bufferedMs = 300, expectedFps = 50f))
+    }
+
+    @Test
+    fun interlacedBroadcastShape() {
+        assertTrue(interlacedBroadcast(1080, 50f))
+        assertTrue(interlacedBroadcast(1080, 59.94f))
+        assertFalse(interlacedBroadcast(1080, 25f))
+        assertFalse(interlacedBroadcast(720, 50f))
+    }
+}
+
 class StallWatchdogTest {
 
     @Test

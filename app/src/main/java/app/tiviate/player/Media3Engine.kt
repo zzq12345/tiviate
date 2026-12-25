@@ -141,6 +141,8 @@ class Media3Engine(
     @Volatile private var plutoSid = java.util.UUID.randomUUID().toString()
     private val outOfOrder = OutOfOrderWatch()
     private val droppedWatch = DroppedFrameWatch()
+    private val lowRateWatch = LowFrameRateWatch()
+    private var interlacedTriedKey: String? = null
     /**
      * Channels whose interlaced picture stuttered until the chip took over via tunneling (deinterlace/order in
      * hardware), by engine channel key. Learned and kept across restarts, like [avoidedDecoders] (#170).
@@ -334,6 +336,27 @@ class Media3Engine(
                     val shown = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount.toLong() }
                     if (shown != null && droppedWatch.onSample(SystemClock.elapsedRealtime(), p.isPlaying, droppedFrames, shown, p.totalBufferedDuration)) {
                         stutterFallback("dropped $droppedFrames frames with ${p.totalBufferedDuration} ms buffered")
+                    }
+                }
+                // 1080i50/60 broadcast (Hong Kong DTMB): tunnel from the start so the chip
+                // deinterlaces at field rate; waiting for stutter left lips moving slowly
+                // against the sound at half rate. Once per channel; a frozen tunnelled
+                // picture unlearns it above. Progressive 1080p50/60 tunnels too (chip path).
+                if (video != null && BuildConfig.FORM_FACTOR == "tv" && p.isPlaying &&
+                    !(settings.useTunneling && !TvAvs.anySoftwareForced()) && !settings.preferSoftwareVideo &&
+                    settings.tunnelingAllowed && request?.film != true &&
+                    interlacedBroadcast(video.height, video.frameRate) &&
+                    interlacedTriedKey != request?.channelKey
+                ) {
+                    interlacedTriedKey = request?.channelKey
+                    forceTunneling("1080-line field-rate broadcast, chip deinterlace from the start")
+                }
+                // Shown far slower than the stream rate with data buffered (half-rate
+                // deinterlace counts no drops): same hardware route.
+                if (video != null && !(settings.useTunneling && !TvAvs.anySoftwareForced()) && !settings.preferSoftwareVideo) {
+                    val shown = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount.toLong() }
+                    if (shown != null && lowRateWatch.onSample(SystemClock.elapsedRealtime(), p.isPlaying, shown, p.totalBufferedDuration, video.frameRate)) {
+                        stutterFallback("picture shown far slower than ${video.frameRate} fps with ${p.totalBufferedDuration} ms buffered")
                     }
                 }
                 // Tunnelled frames never reach frameRateMeter: count them instead, for "Match refresh rate".
@@ -984,6 +1007,8 @@ class Media3Engine(
         val wantTunneling = channelKey in tunnelingChannels
         if (wantTunneling != tunnelingForced) { tunnelingForced = wantTunneling; rebuildBeforeStart = true }
         droppedWatch.reset()
+        lowRateWatch.reset()
+        interlacedTriedKey = null
         _state.value = PlaybackState(channelKey = channelKey, isBuffering = true)
         startCurrent()
     }

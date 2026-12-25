@@ -233,6 +233,46 @@ class DroppedFrameWatch(
     }
 }
 
+/**
+ * The picture is shown far slower than the stream's frame rate while data is buffered
+ * (Hong Kong DTMB 1080i50: the decoder deinterlaces at half rate / holds fields, so no
+ * frames are counted dropped, yet lips move unnaturally slowly against the sound).
+ * True once when, over [windowMs] of playing with at least [minBufferedMs] buffered,
+ * rendered frames are under 65% of [expectedFps]. Network starvation (buffering, not
+ * playing) never triggers.
+ */
+class LowFrameRateWatch(
+    private val windowMs: Long = 6_000,
+    private val minBufferedMs: Long = 1_000,
+) {
+    private var startMs = -1L
+    private var startShown = 0L
+    private var reported = false
+
+    fun reset() { startMs = -1L; reported = false }
+
+    fun onSample(nowMs: Long, playing: Boolean, shown: Long, bufferedMs: Long, expectedFps: Float): Boolean {
+        if (reported || expectedFps < 40f) return false
+        if (!playing || bufferedMs < minBufferedMs || shown < startShown) {
+            startMs = if (playing && bufferedMs >= minBufferedMs) nowMs else -1L
+            startShown = shown
+            return false
+        }
+        if (startMs < 0) { startMs = nowMs; startShown = shown; return false }
+        if (nowMs - startMs < windowMs) return false
+        val shownDelta = shown - startShown
+        val expected = expectedFps * (nowMs - startMs) / 1_000f
+        startMs = nowMs; startShown = shown
+        if (shownDelta >= expected * 0.65f) return false
+        reported = true
+        return true
+    }
+}
+
+/** 1080-line broadcast at field rate (1080i50/60, reported 50/60 fps): the chip should deinterlace via tunneling from the start. */
+internal fun interlacedBroadcast(height: Int, frameRate: Float): Boolean =
+    height in 1_000..1_100 && frameRate in 48f..62f
+
 object StreamType {
     /**
      * Picks the media type from the URL path; null lets ExoPlayer detect progressive formats
