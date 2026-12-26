@@ -45,6 +45,11 @@ enum class SubtitleColor(override val english: String, val argb: Long?) : Labell
     TV("TV setting", null), WHITE("White", 0xFFFFFFFF), YELLOW("Yellow", 0xFFFFEB3B), CYAN("Cyan", 0xFF4DD0E1), GREEN("Green", 0xFF81C784),
 }
 
+/** Live voice translation display (owner screenshot, 26 Dec 2026): both lines, or only one of them. */
+enum class SubtitleDisplayMode(override val english: String) : Labelled {
+    BILINGUAL("Bilingual"), TRANSLATION_ONLY("Translation only"), ORIGINAL_ONLY("Original only"),
+}
+
 /** Buffer size: minimum/maximum buffer and how much must be buffered to start / restart after a stall. */
 enum class BufferPreset(override val english: String, val minMs: Int, val maxMs: Int, val startMs: Int, val restartMs: Int) : Labelled {
     SMALL("Small (fastest start)", 5_000, 20_000, 750, 2_000),
@@ -648,8 +653,10 @@ data class AppSettings(
     val aiSubtitleLanguage: String? = null,
     /** Translation backend: free key-less endpoints by default (Google), or the AI service. */
     val aiTranslationBackend: app.tiviate.data.ai.TranslationBackend = app.tiviate.data.ai.TranslationBackend.GOOGLE,
-    /** The original line above the translation (discussion #175); off: the translation only. */
-    val aiSubtitlesBilingual: Boolean = false,
+    /** The original line above the translation (discussion #175); kept in step with [aiSubtitleDisplayMode]. */
+    val aiSubtitlesBilingual: Boolean = true,
+    /** Subtitle display: bilingual (default, owner screenshot), translation only, or original only. */
+    val aiSubtitleDisplayMode: SubtitleDisplayMode = SubtitleDisplayMode.BILINGUAL,
     /** Discussion #175: the translated line's colour, apart from the original's. */
     val aiTranslationColor: SubtitleColor = SubtitleColor.TV,
     /** Live subtitles from the sound (a test, off by default): the channel's sound goes to the service's speech-to-text. */
@@ -1029,7 +1036,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[AI_SUBTITLES] = next.aiSubtitles
             p.setOrRemove(AI_SUBTITLE_LANGUAGE, next.aiSubtitleLanguage)
             p[AI_TRANSLATION_BACKEND] = next.aiTranslationBackend.name
-            p[AI_SUBTITLES_BILINGUAL] = next.aiSubtitlesBilingual
+            p[AI_SUBTITLES_BILINGUAL] = next.aiSubtitleDisplayMode == SubtitleDisplayMode.BILINGUAL
+            p[AI_SUBTITLE_DISPLAY_MODE] = next.aiSubtitleDisplayMode.name
             p[AI_TRANSLATION_COLOR] = next.aiTranslationColor.name
             p[AI_LIVE_SUBTITLES] = next.aiLiveSubtitles
             p.setOrRemove(AI_SPEECH_MODEL, next.aiSpeechModel)
@@ -1325,7 +1333,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         aiSubtitles = p[AI_SUBTITLES] ?: false,
         aiSubtitleLanguage = p[AI_SUBTITLE_LANGUAGE],
         aiTranslationBackend = enumOr(p[AI_TRANSLATION_BACKEND], app.tiviate.data.ai.TranslationBackend.GOOGLE),
-        aiSubtitlesBilingual = p[AI_SUBTITLES_BILINGUAL] ?: false,
+        aiSubtitlesBilingual = p[AI_SUBTITLES_BILINGUAL] ?: true,
+        // Older installs only saved the bilingual switch: on = bilingual, off = translation only.
+        aiSubtitleDisplayMode = enumOr(p[AI_SUBTITLE_DISPLAY_MODE], if (p[AI_SUBTITLES_BILINGUAL] == false) SubtitleDisplayMode.TRANSLATION_ONLY else SubtitleDisplayMode.BILINGUAL),
         aiTranslationColor = enumOr(p[AI_TRANSLATION_COLOR], SubtitleColor.TV),
         aiLiveSubtitles = p[AI_LIVE_SUBTITLES] ?: false,
         aiSpeechModel = p[AI_SPEECH_MODEL],
@@ -1635,6 +1645,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val AI_SUBTITLE_LANGUAGE = stringPreferencesKey("ai_subtitle_language")
         private val AI_TRANSLATION_BACKEND = stringPreferencesKey("ai_translation_backend")
         private val AI_SUBTITLES_BILINGUAL = booleanPreferencesKey("ai_subtitles_bilingual")
+        private val AI_SUBTITLE_DISPLAY_MODE = stringPreferencesKey("ai_subtitle_display_mode")
         private val AI_TRANSLATION_COLOR = stringPreferencesKey("ai_translation_color")
         private val AI_LIVE_SUBTITLES = booleanPreferencesKey("ai_live_subtitles")
         private val AI_SPEECH_MODEL = stringPreferencesKey("ai_speech_model")

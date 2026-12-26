@@ -623,7 +623,8 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     val firstWidth = menuWidthFor(
         firstLabels,
         fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-        extra = 44.dp, min = 140.dp, max = 230.dp,
+        // Longest first-level label ("即時語音翻譯與字幕") must show in full, never ellipsised.
+        extra = 56.dp, min = 140.dp, max = 320.dp,
     )
     val openSection = expanded
     val secondWidth = if (openSection == null) 0.dp else {
@@ -1383,7 +1384,12 @@ private fun LiveTranslationSection() {
     var pickingLanguage by remember { mutableStateOf(false) }
     var pickingPack by remember { mutableStateOf(false) }
     var pickingBackend by remember { mutableStateOf(false) }
-    androidx.activity.compose.BackHandler(enabled = pickingLanguage || pickingPack || pickingBackend) { pickingLanguage = false; pickingPack = false; pickingBackend = false }
+    var pickingDisplay by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+    var testOk by remember { mutableStateOf(false) }
+    var savedNote by remember { mutableStateOf<String?>(null) }
+    androidx.activity.compose.BackHandler(enabled = pickingLanguage || pickingPack || pickingBackend || pickingDisplay) { pickingLanguage = false; pickingPack = false; pickingBackend = false; pickingDisplay = false }
     SectionColumn {
         SettingsGroup(t("Live voice subtitles and translation"), "setting_live_translation_group", phoneHeading = false) {
         // Live subtitles from the sound: cloud speech-to-text (the original, default) or on this
@@ -1465,12 +1471,6 @@ private fun LiveTranslationSection() {
             tag = "setting_ai_subtitles",
             caption = t("Subtitles that are on are translated as they appear. Each new line is one short question to the AI service, so a quick, cheap model is best. Subtitles sent as pictures stay as they are."),
         )
-        if (settings.aiSubtitles) ToggleRow(
-            t("Show the original above the translation"), settings.aiSubtitlesBilingual,
-            { scope.launch { graph.settings.update { it.copy(aiSubtitlesBilingual = !it.aiSubtitlesBilingual) } } },
-            tag = "setting_ai_subtitles_bilingual",
-            caption = if (settings.aiSubtitlesBilingual) t("Each stays on one line, a little smaller when it's long.") else null,
-        )
         // Discussion #175: the translation in its own colour, so the two lines are easy to tell apart.
         if (settings.aiSubtitles) ValueRow(t("Translation colour"), t(settings.aiTranslationColor.english), "setting_ai_translation_color") {
             scope.launch { graph.settings.update { it.copy(aiTranslationColor = app.tiviate.data.SubtitleColor.entries.after(it.aiTranslationColor)) } }
@@ -1485,6 +1485,41 @@ private fun LiveTranslationSection() {
         ValueRow(t("Translation backend"), t(settings.aiTranslationBackend.english), "setting_ai_translation_backend") { pickingBackend = true }
         Caption(t("Free backends (Youdao, Bing, DeepL, Tencent, Google, MyMemory) are unofficial free web interfaces: no key, but they may rate-limit or stop working. On failure the recognised words show as they are."))
         if (settings.aiTranslationBackend == app.tiviate.data.ai.TranslationBackend.AI && service == app.tiviate.data.ai.AiService.OFF) Caption(t("Translation uses the AI service: choose one in Settings → AI assistant. Local recognition works without it and shows the words as recognised."))
+        // Screenshot tail: display mode, one-click test, save and apply — all really execute.
+        ValueRow(t("Subtitle display"), t(settings.aiSubtitleDisplayMode.english), "setting_ai_subtitle_display") { pickingDisplay = true }
+        NavRow(
+            if (testing) t("Testing…") else t("Test the current translation setup and delay"),
+            {
+                if (!testing) {
+                    testing = true; testResult = null
+                    scope.launch {
+                        val r = withContext(Dispatchers.IO) { graph.subtitleTranslator.test() }
+                        testing = false; testOk = r.ok
+                        testResult = if (r.ok) tf("Works · %d ms · %s", r.millis.toInt(), r.sample)
+                            else tf("Failed · %d ms · %s", r.millis.toInt(), r.detail)
+                    }
+                }
+            },
+            tag = "setting_ai_translation_test",
+            caption = t("Really translates one sample line with the chosen backend and language, and times it."),
+        )
+        testResult?.let { InfoRow(it, color = if (testOk) Tokens.Cyan else Tokens.Danger) }
+        NavRow(
+            t("Save and apply"),
+            {
+                scope.launch {
+                    // Rows save as they change; this writes the whole section back in one go and
+                    // applies it now: cached translations and any failure pause are dropped and
+                    // recognition restarts, so playback picks the new setup up without a restart.
+                    graph.settings.update { it.copy(aiSubtitlesBilingual = it.aiSubtitleDisplayMode == app.tiviate.data.SubtitleDisplayMode.BILINGUAL) }
+                    graph.subtitleTranslator.applySettings()
+                    app.tiviate.data.ai.LiveCaptions.clear()
+                    savedNote = t("Saved and applied")
+                }
+            },
+            tag = "setting_ai_translation_save",
+        )
+        savedNote?.let { InfoRow(it, color = Tokens.Cyan) }
         }
     }
     if (pickingLanguage) {
@@ -1512,6 +1547,25 @@ private fun LiveTranslationSection() {
                 }
             },
             tag = "ai_pack_dialog", onDismiss = { pickingPack = false },
+        )
+    }
+    if (pickingDisplay) {
+        app.tiviate.ui.player.ChoiceDialog(
+            t("Subtitle display"),
+            app.tiviate.data.SubtitleDisplayMode.entries.map { mode ->
+                app.tiviate.ui.player.Choice(t(mode.english), mode == settings.aiSubtitleDisplayMode) {
+                    pickingDisplay = false
+                    scope.launch {
+                        graph.settings.update {
+                            it.copy(
+                                aiSubtitleDisplayMode = mode,
+                                aiSubtitlesBilingual = mode == app.tiviate.data.SubtitleDisplayMode.BILINGUAL,
+                            )
+                        }
+                    }
+                }
+            },
+            tag = "ai_display_dialog", onDismiss = { pickingDisplay = false },
         )
     }
     if (pickingBackend) {

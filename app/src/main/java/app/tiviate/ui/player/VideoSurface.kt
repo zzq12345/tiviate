@@ -61,7 +61,8 @@ private fun PlayerSurface(engine: PlaybackEngine, modifier: Modifier, blackOnSwi
     val live = engine is app.tiviate.player.Media3Engine && settings.aiLiveSubtitles &&
         (settings.aiLiveSubtitleSource == app.tiviate.data.ai.LiveSubtitleSource.LOCAL || ai)
     val pictures by androidx.compose.runtime.remember(engine) { engine.state.map { it.pictureSubtitles }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
-    val translating = ai && settings.aiSubtitles
+    // Free backends need no AI service; only the AI backend does.
+    val translating = settings.aiSubtitles && (settings.aiTranslationBackend != app.tiviate.data.ai.TranslationBackend.AI || ai)
     // With live subtitles on, the words come from the sound (and are translated there when that's on too), not the channel's lines.
     if (translating && !live) {
         androidx.compose.runtime.DisposableEffect(engine) {
@@ -120,10 +121,16 @@ private fun PlayerSurface(engine: PlaybackEngine, modifier: Modifier, blackOnSwi
         translating -> translated
         else -> null
     }
-    // Discussion #175: with "Show the original above the translation" the original keeps its small line on top from the
-    // moment it shows, and the translation comes under it (it took the original's place, then moved it up).
-    val source = if (settings.aiSubtitlesBilingual && translating) (if (live) heard else original) else null
-    val main = if (source != null) line?.takeIf { it != source } else line
+    // Subtitle display (owner screenshot): bilingual keeps the original's small line on top with the
+    // translation under it; translation only drops the original; original only shows the recognised /
+    // channel line and no translation.
+    val heardOrOriginal = if (live) heard else original
+    val source = if (translating && settings.aiSubtitleDisplayMode == app.tiviate.data.SubtitleDisplayMode.BILINGUAL) heardOrOriginal else null
+    val main = when {
+        translating && settings.aiSubtitleDisplayMode == app.tiviate.data.SubtitleDisplayMode.ORIGINAL_ONLY -> heardOrOriginal
+        source != null -> line?.takeIf { it != source }
+        else -> line
+    }
     if (main != null || source != null) TranslatedSubtitle(main, source, settings.subtitleSize, settings.subtitlePosition, settings.subtitleBackground, settings.aiTranslationColor)
     }
 }

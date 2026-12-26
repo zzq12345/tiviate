@@ -3,7 +3,7 @@ package app.tiviate.data.ai
 
 import app.tiviate.data.*
 
-/** Every Settings row the assistant knows: 217 rows, 131 of them it can change. */
+/** Every Settings row the assistant knows: 219 rows, 131 of them it can change. */
 internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("setting_profiles", "Profiles", "Profiles", null, "Everyone who watches gets their own favourites, recent channels, Continue watching, My list and teams; Tiviate asks who's watching when it starts. A kids profile shows only the groups you choose, and leaving it needs the PIN."),
     SettingInfo("setting_add_profile", "Add profile", "Profiles", null, null),
@@ -14,7 +14,9 @@ internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("setting_ai_changes", "Let the assistant change settings", "AI assistant", null, "Each change shows Undo. Off: it only says where a setting is."),
     SettingInfo("setting_ai_open", "Talk to Tiviate now", "AI assistant", null, null),
     SettingInfo("setting_ai_subtitles", "Translate subtitles with AI", "Live voice subtitles and translation", null, "Subtitles that are on are translated as they appear. Each new line is one short question to the AI service, so a quick, cheap model is best. Subtitles sent as pictures stay as they are."),
-    SettingInfo("setting_ai_subtitles_bilingual", "Show the original above the translation", "Live voice subtitles and translation", null, null),
+    SettingInfo("setting_ai_subtitle_display", "Subtitle display", "Live voice subtitles and translation", null, "Bilingual (original above the translation), translation only, or original only."),
+    SettingInfo("setting_ai_translation_test", "Test the current translation setup and delay", "Live voice subtitles and translation", null, "Really translates one sample line with the chosen backend and language, and shows whether it works and how long it took."),
+    SettingInfo("setting_ai_translation_save", "Save and apply", "Live voice subtitles and translation", null, "Saves the live translation setup and applies it at once: cached translations are dropped and recognition restarts."),
     SettingInfo("setting_ai_translation_color", "Translation colour", "Live voice subtitles and translation", null, null),
     SettingInfo("setting_ai_live_subtitles", "Live subtitles from the sound (test)", "Live voice subtitles and translation", null, "Turns what's said into subtitles. Cloud sends the channel's sound to the AI service's speech-to-text, a few seconds behind the speech; on this device the sound never leaves the box."),
     // AI-assistant rows are open-only for the assistant (SettingsCatalogueTest), source and pack included.

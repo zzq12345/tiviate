@@ -4,6 +4,18 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 即時語音翻譯與字幕：字幕顯示三檔、一鍵檢測、保存並應用、一級菜單加寬
+
+菜單名稱改「即時語音翻譯與字幕」（簡體「即时语音翻译与字幕」），一級菜單寬度上限 230→320dp、額外留白 44→56dp，完整顯示不截斷。二級菜單最後補齊截圖三項且都真執行：字幕顯示雙語（預設）／僅譯文／僅原文（選擇對話框，播放疊加照模式顯示，舊雙語開關存檔自動遷移）；一鍵檢測目前翻譯配置與延時（用所選後端與語言真翻譯一句範例、繞過快取與失敗暫停、計時，結果常駐顯示可用毫秒與譯文或失敗原因）；保存並應用（整段寫回保存、清翻譯快取與失敗暫停、重啟辨識，播放中立即生效並顯示已保存）。順修免費後端時字幕軌翻譯被 AI 服務未選擋住的問題。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：新增 SubtitleDisplayMode（雙語/僅譯文/僅原文）與 aiSubtitleDisplayMode 欄位/key/讀寫，舊 ai_subtitles_bilingual 存檔遷移（開=雙語、關=僅譯文），寫入時雙語旗標與模式同步。
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：新增 test()（真翻譯範例句計時、回成功/毫秒/譯文或失敗原因）與 applySettings()（清當前行、快取與失敗暫停）；translate 拆出帶設定參數的內部版供檢測共用。
+- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：疊加字幕照顯示模式（雙語原文上譯文下、僅譯文、僅原文）；免費後端不需 AI 服務即可翻譯字幕軌。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：一級菜單加寬完整顯示長標籤；移除舊雙語開關列，後端說明後加字幕顯示（選擇對話框）、一鍵檢測（執行中/結果常駐）、保存並應用（寫回+清快取+重啟辨識+已保存提示）三列。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：雙語列換成字幕顯示/一鍵檢測/保存並應用三列登記（助手 open-only 不變）。
+- `app/src/main/assets/i18n/zh.json`、`app/src/main/assets/i18n/zh-Hant.json`：菜單名改即時語音翻譯與字幕，新增字幕顯示三檔、檢測、保存並應用等簡繁文案。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 即時語音字幕二級菜單照影視截圖對齊＋免費翻譯後端
 
 二級菜單照截圖：說明文、啟用播放音訊辨識開關、辨識語種（中英雙語預設）、語言包未下載（約大小）／下載／刪除、字幕翻譯語言、翻譯後端；各行開關關閉時仍顯示，辨識來源預設改本機。翻譯後端新增免 key 免費後端 Google（預設）／有道／Bing／DeepL／騰訊／MyMemory（照影視 FreeTextTranslation 非官方介面，可能限流/失效，失敗顯示辨識原文），另保留 AI 服務選項；免費後端不需 AI key 即時字幕也可翻譯。已本地修改、未推送、未編譯、未實機驗證。逐檔：

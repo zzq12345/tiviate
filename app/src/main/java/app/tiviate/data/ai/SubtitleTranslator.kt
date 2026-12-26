@@ -62,8 +62,34 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         _text.value = null
     }
 
-    private suspend fun translate(lines: String): String {
+    /** Save and apply: forget cached lines and any failure pause, so the new backend/language take effect at once. */
+    fun applySettings() {
+        clear()
+        cache.evictAll()
+        pausedUntil = 0L
+    }
+
+    data class TranslationTest(val ok: Boolean, val millis: Long, val sample: String, val detail: String)
+
+    /**
+     * One-click test (owner screenshot): really translate one sample line with the current backend
+     * and target language, bypassing the cache and the failure pause, and time it.
+     */
+    suspend fun test(): TranslationTest {
         val s = graph.settings.settings.first()
+        val sample = "Hello, welcome to the evening news."
+        val started = clock()
+        return try {
+            val out = translate(sample, s)
+            TranslationTest(out.isNotBlank(), clock() - started, out, "")
+        } catch (e: Exception) {
+            TranslationTest(false, clock() - started, "", (e as? AiException)?.kind?.name ?: e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    private suspend fun translate(lines: String): String = translate(lines, graph.settings.settings.first())
+
+    private suspend fun translate(lines: String, s: app.tiviate.data.AppSettings): String {
         val tag = s.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current
         if (s.aiTranslationBackend != TranslationBackend.AI) {
             return FreeTranslation.translate(graph.http, s.aiTranslationBackend, lines, tag)
