@@ -748,7 +748,10 @@ fun PlayerScreen() {
         // introduction under it, as wide as that right column (ChannelPanel's own widths).
         val preview = (Tokens.IsTv || settings.listPreview) && overlay is Overlay.Panel // TV panel always has its big preview window
         val videoModifier = if (preview && Tokens.IsTv) {
-            val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+            // Same 960 dp design canvas as ChannelPanel's columns (see there): using the
+            // system's screenWidthDp oversized the preview on non-320dpi boxes and the
+            // panel columns covered most of it, leaving a cropped strip at the right.
+            val screenWidth = Tokens.TvDesignWidthDp.dp
             // Same groups-visible state as the panel, so the video fills the preview column
             // ChannelPanel reserved for it (it widens when the groups hide).
             val groupsVisible = (overlay as? Overlay.Panel)?.categoriesFocused ?: true

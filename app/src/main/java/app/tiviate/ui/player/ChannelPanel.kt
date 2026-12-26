@@ -522,7 +522,13 @@ fun ChannelPanel(
         }
     }
 
-    val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    // TV layout is drawn on the fixed 960 dp design canvas (Theme normalizes density to it),
+    // so column widths must come from that canvas, not the system's screenWidthDp: on a box
+    // reporting e.g. 1280 dp the 20/30/50 columns overflowed the canvas, the preview column
+    // was squeezed and the 16:9 preview (sized from the same numbers in PlayerScreen) was
+    // covered/cropped by the channel and programme columns.
+    val screenWidth = if (Tokens.IsTv) Tokens.TvDesignWidthDp.dp
+        else androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     LaunchedEffect(categoriesFocused) { if (categoriesFocused) expandedCategory = null }
     @Composable
     fun ChannelColumn(modifier: Modifier) {

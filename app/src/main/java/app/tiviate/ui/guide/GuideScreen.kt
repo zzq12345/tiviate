@@ -969,7 +969,9 @@ private fun GuideScreenBody() {
         // list (weight 1f) keeps time + title readable. Details below follow the column.
         // side == RAIL never reaches here (the column is hidden then): the narrow
         // preview is for when the groups column is open beside it.
-        val previewWidth = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp *
+        // Share of the fixed 960 dp TV design canvas, not the system's screenWidthDp
+        // (non-320dpi boxes overflowed and cropped the 16:9 preview; see ChannelPanel).
+        val previewWidth = (Tokens.TvDesignWidthDp *
             if (side == SideNav.GROUPS) 0.34f else 0.44f).dp
         Column(
             Modifier.width(previewWidth).fillMaxHeight().padding(start = 4.dp, end = 16.dp, top = 16.dp, bottom = 16.dp)
