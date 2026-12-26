@@ -876,9 +876,11 @@ class Media3Engine(
                 )
                 // Phone and TV: DRA audio software fallback (FFmpeg libdra) behind the
                 // MediaCodec renderer; it claims only when the device has no hardware DRA
-                // decoder, or under a software preference (then in front).
+                // decoder, under a software preference, or after the hardware DRA decoder
+                // failed (then in front). Without the last case a registered-but-failing
+                // hardware DRA decoder shadowed libdra and the channel went silent.
                 run {
-                    val claimAll = s.tvDecoderMode == DecoderMode.SOFTWARE ||
+                    val claimAll = draSoftwareForced || s.tvDecoderMode == DecoderMode.SOFTWARE ||
                         (BuildConfig.FORM_FACTOR != "tv" && s.preferSoftwareAudio)
                     val dra = TvDraSoftRenderer(eventHandler, eventListener, audioSink, claimAll)
                     if (claimAll) out.add(0, dra) else out.add(dra)
@@ -1417,6 +1419,13 @@ class Media3Engine(
     /** The box's own sound decoder failed: FFmpeg's from now on, for this run of the app (GitHub #88). */
     private var softwareAudio = false
 
+    /**
+     * The box's hardware DRA decoder failed: libdra takes DRA from now on, for this run.
+     * DRA-only, unlike [softwareAudio], so an AVS2+DRA channel cannot change the sound
+     * route of every later channel (MPD included).
+     */
+    private var draSoftwareForced = false
+
     /** The box's own video decoder froze the picture: the software one from now on, for this run of the app (report #240). */
     private var softwareVideo = false
 
@@ -1783,6 +1792,47 @@ class Media3Engine(
         return true
     }
 
+    /**
+     * A private sound track (DRA / AV3A) failed on an AVS broadcast: degrade the sound,
+     * never the picture. DRA goes to libdra first; AV3A has no bundled software decoder,
+     * and DRA whose software decoder also failed (or is absent) plays picture-only.
+     * Deliberately not the generic software-audio route: that flag is run-wide and would
+     * change later channels' sound, and FFmpeg's renderer cannot take DRA/AV3A anyway.
+     * DASH/DRM requests are excluded untouched -- their recovery order is settled.
+     */
+    private fun privateAudioDegrade(error: PlaybackException): Boolean {
+        val r = request ?: return false
+        if (r.drm != null || isDashRequest(r) || !audioDecoderFailed(error)) return false
+        val format = (error as androidx.media3.exoplayer.ExoPlaybackException).rendererFormat ?: return false
+        val draAlreadySoftware = draSoftwareForced || settings.tvDecoderMode == DecoderMode.SOFTWARE ||
+            (BuildConfig.FORM_FACTOR != "tv" && settings.preferSoftwareAudio)
+        return when (privateAudioFallback(format.sampleMimeType, draAlreadySoftware, TvDraSoft.available)) {
+            PrivateAudioFallback.DRA_SOFTWARE -> {
+                draSoftwareForced = true
+                app.tiviate.data.EventLog.note(
+                    "Player",
+                    "Hardware DRA decoder failed (${format.sampleMimeType}): libdra software DRA from now on",
+                )
+                rebuildAndResume()
+                true
+            }
+            PrivateAudioFallback.PICTURE_ONLY -> {
+                if (soundOff) return false
+                soundOff = true
+                app.tiviate.data.EventLog.note(
+                    "Player",
+                    "No decoder takes this sound (${format.sampleMimeType}, ${format.channelCount} channels): playing the picture without it",
+                )
+                player.trackSelectionParameters =
+                    player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+                onNotice?.invoke("This channel's sound can't be played on this device: playing without it")
+                startCurrent(keepPlace = true)
+                true
+            }
+            null -> false
+        }
+    }
+
     private fun handleError(error: PlaybackException) {
         val r = request ?: return
         if (leaveAllAudioPath(r, generateSequence<Throwable>(error) { it.cause }.last().let { it.message ?: it.javaClass.simpleName })) return
@@ -1833,6 +1883,9 @@ class Media3Engine(
             // One of several sound tracks failed to decode (Now News' four tracks): another track
             // first, before software audio for everything or playing silent.
             audioDecoderFailed(error) && tryOtherAudioTrack(error) -> return
+            // DRA/AV3A sound failed and no other sound track is left: libdra, or the
+            // picture without sound -- before any generic route can blame the picture.
+            privateAudioDegrade(error) -> return
             // A DASH channel that never started through the manifest-repair path (Catchplay played
             // before, then would not): once more exactly the previous way, through
             // DefaultMediaSourceFactory, before decoder avoidance or any format guessing.
@@ -2685,6 +2738,26 @@ internal fun hlsTracksMismatch(error: PlaybackException): Boolean =
 internal fun audioDecoderFailed(error: PlaybackException): Boolean =
     error is androidx.media3.exoplayer.ExoPlaybackException && error.type == androidx.media3.exoplayer.ExoPlaybackException.TYPE_RENDERER &&
         error.rendererFormat?.sampleMimeType?.let(MimeTypes::isAudio) == true
+
+/** How a failed private sound track degrades; see Media3Engine.privateAudioDegrade. */
+internal enum class PrivateAudioFallback { DRA_SOFTWARE, PICTURE_ONLY }
+
+/**
+ * DRA first tries libdra (once: [draAlreadySoftware] means that route is already the
+ * one that failed); AV3A, and DRA with no software decoder bundled, play picture-only.
+ * Any other sound keeps the generic recovery chain.
+ */
+internal fun privateAudioFallback(
+    mimeType: String?,
+    draAlreadySoftware: Boolean,
+    draSoftwareAvailable: Boolean,
+): PrivateAudioFallback? = when {
+    TvDra.isDraMime(mimeType) ->
+        if (!draAlreadySoftware && draSoftwareAvailable) PrivateAudioFallback.DRA_SOFTWARE
+        else PrivateAudioFallback.PICTURE_ONLY
+    TvAv3a.isAv3aMime(mimeType) -> PrivateAudioFallback.PICTURE_ONLY
+    else -> null
+}
 
 /** A decoder of the picture (not the sound) failed to start or to decode. */
 internal fun videoDecoderFailed(error: PlaybackException): Boolean =

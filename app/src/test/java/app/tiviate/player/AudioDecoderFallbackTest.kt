@@ -6,6 +6,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -35,6 +36,20 @@ class AudioDecoderFallbackTest {
         assertFalse(videoDecoderFailed(rendererError(MimeTypes.AUDIO_AAC)))
         // No decoder-init cause in the chain: no name to avoid (the remembered name is stale then).
         assertNull(failedDecoderName(rendererError(MimeTypes.VIDEO_H264)))
+    }
+
+    /** AVS2+DRA/AV3A broadcast: a failing private sound track must not take the picture with it. */
+    @Test
+    fun aPrivateSoundTrackDegradesWithoutBlamingThePicture() {
+        // Hardware DRA failed: libdra first, picture-only only if that fails too.
+        assertEquals(PrivateAudioFallback.DRA_SOFTWARE, privateAudioFallback("audio/vnd.dra", draAlreadySoftware = false, draSoftwareAvailable = true))
+        assertEquals(PrivateAudioFallback.PICTURE_ONLY, privateAudioFallback("audio/vnd.dra", draAlreadySoftware = true, draSoftwareAvailable = true))
+        assertEquals(PrivateAudioFallback.PICTURE_ONLY, privateAudioFallback("audio/dra", draAlreadySoftware = false, draSoftwareAvailable = false))
+        // AV3A has no bundled software decoder: straight to picture-only, no generic
+        // software-audio detour that would change every later channel's sound route.
+        assertEquals(PrivateAudioFallback.PICTURE_ONLY, privateAudioFallback("audio/av3a", draAlreadySoftware = false, draSoftwareAvailable = true))
+        assertNull(privateAudioFallback(MimeTypes.AUDIO_AAC, draAlreadySoftware = false, draSoftwareAvailable = true))
+        assertNull(privateAudioFallback(MimeTypes.VIDEO_H265, draAlreadySoftware = false, draSoftwareAvailable = true))
     }
 
     @Test
