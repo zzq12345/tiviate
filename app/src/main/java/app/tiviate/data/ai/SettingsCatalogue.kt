@@ -3,7 +3,7 @@ package app.tiviate.data.ai
 
 import app.tiviate.data.*
 
-/** Every Settings row the assistant knows: 213 rows, 130 of them it can change. */
+/** Every Settings row the assistant knows: 214 rows, 131 of them it can change. */
 internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("setting_profiles", "Profiles", "Profiles", null, "Everyone who watches gets their own favourites, recent channels, Continue watching, My list and teams; Tiviate asks who's watching when it starts. A kids profile shows only the groups you choose, and leaving it needs the PIN."),
     SettingInfo("setting_add_profile", "Add profile", "Profiles", null, null),
@@ -151,6 +151,7 @@ internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("setting_software", "Prefer software video decoder", "Playback", "For all channels", null, Change.Switch({ it.preferSoftwareDecoder }, { s, v -> s.copy(preferSoftwareDecoder = v) })),
     SettingInfo("setting_software_audio", "Prefer software audio decoder", "Playback", "For all channels", "Turn on if a channel plays without sound or the sound stutters.", Change.Switch({ it.preferSoftwareAudio }, { s, v -> s.copy(preferSoftwareAudio = v) })),
     SettingInfo("setting_tunneling", "Tunneled playback", "Playback", "For all channels", null, Change.Switch({ it.tunneling }, { s, v -> s.copy(tunneling = v) })),
+    SettingInfo("setting_force_native_avs2", "Force system player for AVS2", "Playback", "Decoder", "Off by default. AVS2 channels go straight to the TV's own player (the firmware's decoder), the way a native decoder choice does. Takes effect on the next channel change; channels that work this way are remembered.", Change.Switch({ it.avs.forceNativeAvs2 }, { s, v -> s.copy(avs = s.avs.copy(forceNativeAvs2 = v)) })),
     SettingInfo("setting_texture_view", "Use TextureView for the video", "Playback", "For all channels", "Keeps the last picture on screen while switching (some TVs turn green without it); may cost HDR or overlays on others.", Change.Switch({ it.videoTextureView }, { s, v -> s.copy(videoTextureView = v) })),
     SettingInfo("setting_sync_dvb_subs", "Sync DVB subtitles to the picture (beta)", "Playback", "For all channels", "On: subtitle pages from providers that send them on another clock are put back on the stream's clock. Off keeps the player exactly as before.", Change.Switch({ it.syncDvbSubtitles }, { s, v -> s.copy(syncDvbSubtitles = v) })),
     SettingInfo("setting_hls_all_audio", "Every sound track on HLS channels", "Playback", "For all channels", "For live channels that show one sound track where other players show more. Not while Rewind live TV is on.", Change.Switch({ it.hlsAllAudio }, { s, v -> s.copy(hlsAllAudio = v) })),

@@ -4,6 +4,21 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 AVS2 強制系統播放器開關＋學習表持久化
+
+審計用戶上傳的 AVS2 原生補丁包（基於 226496f，git apply 乾淨套入）：核心原生路徑既有，兩個真缺口補上。新增預設關閉開關「Force system player for AVS2」（設定→播放→解碼），打開後 demux 一識別 AVS2 就直交系統 MediaPlayer，不再要求探測到 MStar 組件名；系統播放器真正出畫的頻道學習表持久化（native_avs2_channels，裝置本地、上限 512），重啟後直達原生，失敗移除、換解碼模式清空。既有 gate 全保留（電視版、非軟解/外部、無 DASH/DRM/回看/外掛字幕、rtp2http 組播優先、N1 MPD 不變），開關預設關不影響現有行為。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：新增 forceNativeAvs2 判定與 nativeAvs2Diagnosis 診斷日誌純函數。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：avs2NativeFirst 統一判定（開關或 MStar HAL）、學習表恢復/持久化回調、診斷日誌。
+- `app/src/main/java/app/tiviate/player/PlayerController.kt`：onLearnedNativeAvs2 寫回 SettingsStore。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：AvsPrefs 嵌套類、force_native_avs2 與 native_avs2_channels 兩個 key、裝置本地分類。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：登記 setting_force_native_avs2。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：解碼組加開關列。
+- `app/src/main/assets/i18n/zh.json`、`app/src/main/assets/i18n/zh-Hant.json`：簡繁文本。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：新增開關邊界與診斷測試。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：key 分類與讀寫往返測試。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 MStar AVS2 rtp2http 先直投原始組播、失敗再 http
 
 TCL 實測 AVS2 黑屏有聲音：DIYP「原生」是把原始 rtp 組播 URL 交系統 MediaPlayer 出畫，rtp2http http 單播形固件私有鏈路不認出畫。原生路徑順序翻轉，只限 MStar AVS2 的 rtp2http 單播連結：先從路徑還原原始 rtp/udp 組播直投系統 MediaPlayer，失敗（setDataSource 拒絕／無畫超時／格式／網絡，SERVER_DIED 除外不重試已崩的 mediaserver）再試 http 單播一次；出畫後清除備援連結，之後串流結束不換路。非 MStar／AVS3 維持 http 先、無畫才重試原始組播；原始 rtp 改寫代理、DRM/DASH/回看/外掛字幕、N1 MPD 路徑不變。已本地修改、未推送、未編譯、未實機驗證。逐檔：

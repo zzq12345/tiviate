@@ -27,6 +27,24 @@ class SettingsTest {
         assertFalse("favourites and looks still sync", SettingsStore.syncLocal("accent"))
     }
 
+    /** The AVS2 system-player switch and its learned channels belong to this box's firmware, not another device's. */
+    @Test
+    fun avs2NativeSettingsStayOnTheirDevice() = runBlocking {
+        assertTrue("force_native_avs2", SettingsStore.syncLocal("force_native_avs2"))
+        assertFalse("force_native_avs2 is still in a backup", SettingsStore.deviceOnly("force_native_avs2"))
+        assertTrue("native_avs2_channels", SettingsStore.deviceOnly("native_avs2_channels"))
+        assertTrue("native_avs2_channels", SettingsStore.syncLocal("native_avs2_channels"))
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = SettingsStore.forFile(File(context.filesDir, "settings-avs2-${System.nanoTime()}.preferences_pb"))
+        assertFalse("off by default", store.settings.first().avs.forceNativeAvs2)
+        store.update { it.copy(avs = it.avs.copy(forceNativeAvs2 = true, nativeAvs2Channels = setOf("pl:1:ch:2"))) }
+        val raw = store.exportRaw()
+        assertEquals(true, raw["force_native_avs2"])
+        assertEquals(setOf("pl:1:ch:2"), raw["native_avs2_channels"])
+        assertEquals(true, store.settings.first().avs.forceNativeAvs2)
+        assertEquals(setOf("pl:1:ch:2"), store.settings.first().avs.nativeAvs2Channels)
+    }
+
     /** Trakt and Simkl sign-ins and client IDs stay on the device that made them: out of backups, syncs and MCP snapshots. */
     @Test
     fun trackerSignInsStayOnTheirDevice() = runBlocking {

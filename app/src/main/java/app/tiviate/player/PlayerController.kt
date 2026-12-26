@@ -228,6 +228,18 @@ class PlayerController(
                             }
                         }
                     }
+                    // The AVS2 channels that only the system player could show are this box's:
+                    // kept here so a restart goes straight to MediaPlayer for them.
+                    it.onLearnedNativeAvs2 = { keys ->
+                        val loaded = settingsLoaded
+                        scope.launch {
+                            settingsStore.update { s ->
+                                s.copy(avs = s.avs.copy(
+                                    nativeAvs2Channels = if (loaded) keys else s.avs.nativeAvs2Channels + keys,
+                                ))
+                            }
+                        }
+                    }
                     syncSubtitleOffset()
                 }
             }

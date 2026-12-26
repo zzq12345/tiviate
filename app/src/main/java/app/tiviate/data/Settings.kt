@@ -276,6 +276,17 @@ data class NasPrefs(
     val nasPass: String? = null,
 )
 
+/**
+ * Settings → Playback → Decoder: the AVS2 system-player switch and what this box learned.
+ * A nested class keeps [AppSettings]' constructor under the JVM's 255-parameter limit.
+ */
+data class AvsPrefs(
+    /** Off by default: AVS2 goes to the system MediaPlayer as soon as demux identifies it (TvAvs2NativeRoute.kt). */
+    val forceNativeAvs2: Boolean = false,
+    /** Channel keys whose picture only the system player could show; kept on this box across restarts. */
+    val nativeAvs2Channels: Set<String> = emptySet(),
+)
+
 data class AppSettings(
     val activePlaylistId: Long? = null,
     val bufferPreset: BufferPreset = BufferPreset.MEDIUM,
@@ -458,6 +469,8 @@ data class AppSettings(
     val recordingFolder: String? = null,
     /** [NasPrefs]: one class, as AppSettings' constructor and copy() would pass the JVM's limit of 255 parameters. */
     val nas: NasPrefs = NasPrefs(),
+    /** [AvsPrefs]: the AVS2 system-player switch and its learned channels (one constructor slot). */
+    val avs: AvsPrefs = AvsPrefs(),
     val lastUpdateCheck: Long = 0,
     // Sync between devices (Settings → Sync). Kept on this device only: never in backups or synced setups ("sync_" keys).
     /** off, cloud (a sync code), wifi, drive, webdav or folder. */
@@ -727,7 +740,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
      */
     val screenSettings: Flow<AppSettings> = settings
         // The learned decoder/tunneling sets are left out too: saving them must not redraw every screen.
-        .map { it.copy(lastChannelKey = null, lastChannelPlaylistId = null, lastGroup = null, lastUpdateCheck = 0L, avoidedDecoders = emptySet(), tunnelingChannels = emptySet()) }
+        .map { it.copy(lastChannelKey = null, lastChannelPlaylistId = null, lastGroup = null, lastUpdateCheck = 0L, avoidedDecoders = emptySet(), tunnelingChannels = emptySet(), avs = it.avs.copy(nativeAvs2Channels = emptySet())) }
         .distinctUntilChanged()
 
     /** Every stored setting, by key name (for backups). */
@@ -801,6 +814,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[TUNNELING] = next.tunneling
             p[AVOIDED_DECODERS] = next.avoidedDecoders
             p[TUNNELING_CHANNELS] = next.tunnelingChannels
+            p[FORCE_NATIVE_AVS2] = next.avs.forceNativeAvs2
+            p[NATIVE_AVS2_CHANNELS] = next.avs.nativeAvs2Channels
             p[HIGHEST_QUALITY] = next.highestQuality
             p[MATCH_REFRESH] = next.matchRefreshRate
             p.setOrRemove(USER_AGENT, next.defaultUserAgent)
@@ -1083,6 +1098,10 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         tunneling = p[TUNNELING] ?: false,
         avoidedDecoders = p[AVOIDED_DECODERS] ?: emptySet(),
         tunnelingChannels = p[TUNNELING_CHANNELS] ?: emptySet(),
+        avs = AvsPrefs(
+            forceNativeAvs2 = p[FORCE_NATIVE_AVS2] ?: false,
+            nativeAvs2Channels = p[NATIVE_AVS2_CHANNELS] ?: emptySet(),
+        ),
         highestQuality = p[HIGHEST_QUALITY] ?: true,
         matchRefreshRate = p[MATCH_REFRESH] ?: false,
         defaultUserAgent = p[USER_AGENT],
@@ -1375,6 +1394,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val TUNNELING = booleanPreferencesKey("tunneling")
         private val AVOIDED_DECODERS = stringSetPreferencesKey("avoided_decoders")
         private val TUNNELING_CHANNELS = stringSetPreferencesKey("tunneling_channels")
+        private val FORCE_NATIVE_AVS2 = booleanPreferencesKey("force_native_avs2")
+        private val NATIVE_AVS2_CHANNELS = stringSetPreferencesKey("native_avs2_channels")
         private val HIGHEST_QUALITY = booleanPreferencesKey("highest_quality")
         private val MATCH_REFRESH = booleanPreferencesKey("match_refresh_rate")
         private val USER_AGENT = stringPreferencesKey("default_user_agent")
@@ -1498,7 +1519,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         // The learned decoder/tunneling sets (#170) are this box's too: its decoder names, its playlists' channel keys.
         fun deviceOnly(key: String) = key.startsWith("sync_") || key.startsWith("mcp_") || key == "last_update_check" || key == "ai_key" || key == "phone_fixed_code" ||
             key == "seen_version_code" || key == "nas_pass" || key.startsWith("trakt_") || key.startsWith("simkl_") ||
-            key == "avoided_decoders" || key == "tunneling_channels" ||
+            key == "avoided_decoders" || key == "tunneling_channels" || key == "native_avs2_channels" ||
             key == "sports_alert_state" // the last: what this device's sports notifications already told
         /** Also left out of a synced setup (a backup keeps them): where this device is, its profile and folders, its upgrade step. */
         fun syncLocal(key: String) = deviceOnly(key) || key in SYNC_LOCAL
@@ -1509,7 +1530,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             "defaults_version", "skipped_update",
             // Reddit (n8th8n): what suits this box's decoders, screen and speakers. Tunnelling that fixed a Sony travelled to
             // an onn box, and synced back off again, bringing the stutter back.
-            "prefer_software_decoder", "prefer_software_audio", "tunneling", "match_refresh_rate", "buffer_preset",
+            "prefer_software_decoder", "prefer_software_audio", "tunneling", "force_native_avs2", "match_refresh_rate", "buffer_preset",
             "audio_passthrough", "video_texture_view", "audio_offset_ms", "stereo_upmix", "stereo_upmix_mode", "prefer_surround",
             "volume_boost_db", "night_mode",
             // Notifications while closed are each device's own choice (a phone wants them, the TV it syncs with may not).

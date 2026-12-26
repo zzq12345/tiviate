@@ -4108,6 +4108,12 @@ private fun PlayerSection() {
                     }
                 }
             }
+            // AVS2 has no software decoder: on firmware that only decodes it in the
+            // system player, Media3 can never name the component. Off by default,
+            // as a change to the playback route must be tried without affecting everyone.
+            ToggleRow(t("Force system player for AVS2"), settings.avs.forceNativeAvs2, { update { it.copy(avs = it.avs.copy(forceNativeAvs2 = !it.avs.forceNativeAvs2)) } }, tag = "setting_force_native_avs2",
+                caption = t("Off by default. AVS2 channels go straight to the TV's own player (the firmware's decoder), the way a native decoder choice does. Takes effect on the next channel change; channels that work this way are remembered."),
+            )
             }
         }
         // HDR / Dolby Vision and decoder-by-name, phone and TV (the FongMi decoder panel's
