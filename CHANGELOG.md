@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 頻道面板欄寬調整（左側加大、預覽稍窄）
+
+左側頻道欄稍微加大、頻道名保留顯示約 6 個字，右側預覽欄稍微窄點：分組顯示時三欄 20／35／45（分組／頻道／預覽），分組隱藏時 25／30／45（頻道／節目表／預覽），960dp 時頻道欄 240dp、預覽欄 432dp。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/player/ChannelPanel.kt`：`TvChannelPanelLayout.widths` 欄寬比例調整（原 20／30／50），PlayerScreen 預覽尺寸同源自動跟隨。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 修頻道面板右側視頻預覽裁切
 
 截圖右欄預覽被裁切、比例不對：電視版界面在固定 960dp 設計畫布上繪製（Theme 正規化 density），但頻道面板欄寬與預覽尺寸用系統 `screenWidthDp` 計算，非 320dpi 設備（如回報 1280dp）20/30/50 欄寬溢出畫布，預覽欄被擠窄、16:9 預覽被頻道／節目表欄蓋住只剩右側一條。改用設計畫布寬度，預覽恢復右欄上方完整 16:9（960dp 時 464×261dp）。已本地修改、未推送、未編譯、未實機驗證。逐檔：

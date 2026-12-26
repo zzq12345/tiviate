@@ -195,30 +195,30 @@ fun categoryLabel(c: Category) = when (c) {
  * shrink together on a 960 dp TV so all four columns stay on screen; PlayerScreen sizes the
  * preview window from the same numbers (including whether the groups are showing). Focus on
  * the channels (second level) or the timetable (third) hides the groups (first level), and
- * the three visible columns split the screen 20 / 30 / 50 either way: groups / channels /
- * preview at the first level, channels / timetable / preview deeper in.
+ * the three visible columns split the screen 20 / 35 / 45 at the first level (groups / channels /
+ * preview) and 25 / 30 / 45 deeper in (channels / timetable / preview), so channel names
+ * keep about six characters and the preview is a little narrower.
  */
 internal object TvChannelPanelLayout {
     data class Widths(val groups: androidx.compose.ui.unit.Dp, val channels: androidx.compose.ui.unit.Dp, val programmes: androidx.compose.ui.unit.Dp, val right: androidx.compose.ui.unit.Dp)
 
     fun widths(screenWidth: androidx.compose.ui.unit.Dp, programmes: Boolean, groupsVisible: Boolean = true): Widths {
         if (!programmes) {
-            // Preview takes half the screen even without the timetable.
             val groups = if (groupsVisible) screenWidth * 0.20f else 0.dp
-            val channels = if (groupsVisible) screenWidth * 0.30f else screenWidth * 0.50f
+            val channels = if (groupsVisible) screenWidth * 0.35f else screenWidth * 0.55f
             return Widths(groups, channels, 0.dp, screenWidth - groups - channels)
         }
-        // The preview window is half the screen (user: big preview): the three visible
-        // columns split 20 / 30 / 50 either way. Groups hidden: channels / timetable /
-        // preview. Groups showing: groups / channels / preview, timetable hidden.
-        // On a 960 dp TV both states are 192 / 288 / 480, video 464x261 after padding.
+        // Groups showing: groups / channels / preview = 20 / 35 / 45, timetable hidden.
+        // Groups hidden: channels / timetable / preview = 25 / 30 / 45, so the channel
+        // column keeps about six characters of the name and the preview is a little
+        // narrower. On a 960 dp TV: 192 / 336 / 432 and 240 / 288 / 432.
         if (groupsVisible) {
             val groups = screenWidth * 0.20f
-            val channels = screenWidth * 0.30f
+            val channels = screenWidth * 0.35f
             // Remainder, so the three columns always add up to the full width (no rounding gap).
             return Widths(groups, channels, 0.dp, screenWidth - groups - channels)
         }
-        val channels = screenWidth * 0.20f
+        val channels = screenWidth * 0.25f
         val timetable = screenWidth * 0.30f
         return Widths(0.dp, channels, timetable, screenWidth - channels - timetable)
     }
