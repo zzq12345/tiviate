@@ -8,6 +8,7 @@ import androidx.room.withTransaction
 import app.tiviate.core.match.ChannelMatch
 import app.tiviate.core.match.NameEditor
 import app.tiviate.core.match.NameNormalizer
+import app.tiviate.core.match.QualityFamily
 import app.tiviate.data.db.CategoryRow
 import app.tiviate.data.db.CustomGroupEntity
 import app.tiviate.data.db.CustomGroupMemberEntity
@@ -121,6 +122,8 @@ class ChannelRepository(
     private val plainNames: Flow<Boolean> = flowOf(false),
     /** Settings → Playlists → Sort favorites (Reddit, r/Tiviate): "My order" keeps them as added or moved. */
     private val favoritesSort: Flow<ChannelSort> = flowOf(ChannelSort.MANUAL),
+    /** "Show a channel's quality copies as one" (GitHub #202): the quality to play first as a rank, 0 = off. */
+    private val qualityFirst: Flow<Int> = flowOf(0),
 ) {
 
     private suspend fun sort() = sortSetting.first()
@@ -146,19 +149,30 @@ class ChannelRepository(
 
     fun allGroups(playlistId: Long): Flow<List<GroupRow>> = db.channels().allGroups(playlistId).distinctUntilChanged()
 
-    fun customGroups(playlistId: Long): Flow<List<CustomGroupEntity>> = db.organise().customGroups(playlistId)
+    /** The viewer's own groups: the same in every playlist. */
+    fun customGroups(): Flow<List<CustomGroupEntity>> = db.organise().customGroups()
+
+    /** The own groups [playlistId]'s lists show (see the query). */
+    fun customGroupsIn(playlistId: Long): Flow<List<CustomGroupEntity>> = db.organise().customGroupsIn(playlistId)
+
+    /** Lists the viewer browses, where a channel's quality copies show as one; favourites, recents and own groups are their own picks. */
+    private fun foldsQuality(category: Category) =
+        category == Category.All || category is Category.Group || category == Category.AllChannels || category == Category.CatchUp
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun page(playlistId: Long, category: Category, includeHidden: Boolean = false): Flow<PagingData<ChannelEntity>> =
-        combine(sortSetting.distinctUntilChanged(), favoritesSort.distinctUntilChanged(), repeatsAsSources.distinctUntilChanged(), groupQualityVariants.distinctUntilChanged()) { s, fav, repeats, quality ->
-            Triple(if (isFavorites(category)) fav else s, repeats, quality)
+        combine(sortSetting.distinctUntilChanged(), favoritesSort.distinctUntilChanged(), repeatsAsSources.distinctUntilChanged(), groupQualityVariants.distinctUntilChanged(), qualityFirst.distinctUntilChanged()) { s, fav, repeats, quality, qualityRank ->
+            Triple(if (isFavorites(category)) fav else s, repeats, quality) to qualityRank
         }
-            .distinctUntilChanged().flatMapLatest { (sort, repeats, quality) ->
+            .distinctUntilChanged().flatMapLatest { (picked, qualityRank) ->
+            val (sort, repeats, quality) = picked
             // With a folding setting on the viewer browses one row per channel: repeats (multi-source lists) and
             // quality variants stay out of the list and play as its extra sources. Favorites, recents and
             // managers keep their rows.
             val browsable = !includeHidden && (category == Category.All || category is Category.Group)
-            val query = ChannelQuery.select(playlistId, category, sort, includeHidden = includeHidden, foldRepeats = repeats && browsable, foldQuality = quality && browsable)
+            val qualityFold = if (!includeHidden && foldsQuality(category)) qualityRank else 0
+            if (qualityFold > 0) rankUnranked()
+            val query = ChannelQuery.select(playlistId, category, sort, includeHidden = includeHidden, foldRepeats = repeats && browsable, foldQuality = quality && browsable, qualityFirst = qualityFold)
             val channelsOnly = (category == Category.All || category is Category.Group) && sort != ChannelSort.MOST_WATCHED
             Pager(PagingConfig(pageSize = 60, prefetchDistance = 40, enablePlaceholders = true, maxSize = 600, jumpThreshold = 180)) {
                 // A history write every minute used to reload every open list (a stutter 5 s after each tune).
@@ -174,12 +188,25 @@ class ChannelRepository(
     // With the setting on, the browsing lists show one row per channel (repeats play as extra sources): zapping skips the repeats too.
     private suspend fun orderedIds(playlistId: Long, category: Category): List<Long> {
         val browsable = category == Category.All || category is Category.Group
+        val quality = if (foldsQuality(category)) qualityFirst.first() else 0
+        if (quality > 0) rankUnranked()
         return db.channels().idsRaw(
             ChannelQuery.select(
                 playlistId, category, sortFor(category), columns = "c.id",
                 foldRepeats = browsable && repeatsAsSources.first(), foldQuality = browsable && groupQualityVariants.first(),
+                qualityFirst = quality,
             ),
         )
+    }
+
+    @Volatile private var ranked = false
+
+    /** Rows synced before GitHub #202 get their quality family now, once, instead of at the next playlist update. */
+    private suspend fun rankUnranked() {
+        if (ranked) return
+        ranked = true
+        val rows = db.channels().unranked().map { r -> (r.originalName ?: r.name).let { Triple(r.id, QualityFamily.of(it), QualityFamily.rank(it)) } }
+        if (rows.isNotEmpty()) db.withTransaction { rows.forEach { (id, family, rank) -> db.channels().setQuality(id, family, rank) } }
     }
 
     /** All channels of [category] in list order (managers and pickers). */
@@ -219,6 +246,10 @@ class ChannelRepository(
 
     suspend fun setHidden(playlistId: Long, keys: Collection<String>, hidden: Boolean) =
         chunkedIn(keys.toList()) { db.channels().setHidden(playlistId, it, hidden); emptyList<Unit>() }
+
+    /** Each channel in its own playlist (an own group mixes playlists). */
+    suspend fun setHidden(channels: List<ChannelEntity>, hidden: Boolean) =
+        channels.groupBy({ it.playlistId }, { it.stableKey }).forEach { (playlistId, keys) -> setHidden(playlistId, keys, hidden) }
 
     suspend fun showAllChannels(playlistId: Long) = db.channels().showAll(playlistId)
 
@@ -328,9 +359,13 @@ class ChannelRepository(
                 }
             }
             is Category.Custom -> {
-                val current = db.organise().memberPositions(category.id).associate { it.stableKey to it.position }.toMutableMap()
+                // Members keep their own playlist now (upstream v13/v15): the same stable key can sit in the
+                // group once per playlist, so each key in the new order takes the next member with that key.
+                val waiting = db.organise().members(category.id).groupBy { it.stableKey }
+                    .mapValues { ArrayDeque(it.value) }
                 orderedKeys.forEachIndexed { i, k ->
-                    if (current[k] != i) { db.organise().setMemberPosition(category.id, k, i); current[k] = i }
+                    val member = waiting[k]?.removeFirstOrNull() ?: return@forEachIndexed
+                    if (member.position != i) db.organise().setMemberPosition(category.id, member.playlistId, k, i)
                 }
             }
             Category.Recent, Category.AllFavorites, Category.AllChannels, Category.AllRecent, Category.CatchUp -> Unit
@@ -348,9 +383,14 @@ class ChannelRepository(
         }
     }
 
+    /** An own group's channels in the viewer's order, across playlists (playlist id, channel key). */
+    suspend fun reorderCustomGroup(groupId: Long, ordered: List<Pair<Long, String>>) = db.withTransaction {
+        ordered.forEachIndexed { i, (playlistId, key) -> db.organise().setMemberPosition(groupId, playlistId, key, i) }
+    }
+
     suspend fun createCustomGroup(playlistId: Long, name: String): Long? {
         val clean = name.trim().takeIf { it.isNotEmpty() } ?: return null
-        val next = db.organise().customGroups(playlistId).first().size
+        val next = db.organise().customGroups().first().size
         return db.organise().insertCustomGroup(CustomGroupEntity(playlistId = playlistId, name = clean, position = next))
     }
 
@@ -364,15 +404,17 @@ class ChannelRepository(
         db.organise().deleteCustomGroup(groupId)
     }
 
-    suspend fun addToCustomGroup(groupId: Long, keys: List<String>) {
+    /** [keys] of playlist [playlistId] join the group, after its channels (from any playlist). */
+    suspend fun addToCustomGroup(groupId: Long, playlistId: Long, keys: List<String>) {
         var pos = db.organise().lastMemberPosition(groupId)
-        db.organise().addMembers(keys.map { CustomGroupMemberEntity(groupId, it, ++pos) })
+        db.organise().addMembers(keys.map { CustomGroupMemberEntity(groupId, playlistId, it, ++pos) })
     }
 
-    suspend fun removeFromCustomGroup(groupId: Long, keys: List<String>) =
-        chunkedIn(keys) { db.organise().removeMembers(groupId, it); emptyList<Unit>() }
+    suspend fun removeFromCustomGroup(groupId: Long, playlistId: Long, keys: List<String>) =
+        chunkedIn(keys) { db.organise().removeMembers(groupId, playlistId, it); emptyList<Unit>() }
 
-    suspend fun customGroupKeys(groupId: Long): Set<String> = db.organise().memberKeys(groupId).toSet()
+    /** The group's channels as (playlist id, channel key), in its order. */
+    suspend fun customGroupMembers(groupId: Long): List<Pair<Long, String>> = db.organise().members(groupId).map { it.playlistId to it.stableKey }
 
     /** Guide link chosen by hand; null goes back to automatic matching at the next guide update. */
     /** Assign guide → No guide: the channel shows no guide and is never matched again (imd-tv idea, 0.7.4). */
@@ -468,22 +510,30 @@ class ChannelRepository(
 
     /**
      * The same channel's other streams inside its own playlist (multi-source lists and quality variants):
-     * best quality first, then list order, only rows that really match. The foldKey rows (#202) count even
-     * when the name match misses them (Chinese quality tags, say).
+     * its quality copies ("Show a channel's quality copies as one", the best suited first), its foldKey
+     * variants ("Group quality variants", best quality first; they count even when the name match misses
+     * them, Chinese quality tags say), then its repeats ("Play a channel's repeats as its sources", list
+     * order, only rows that really match).
      */
     suspend fun siblingSources(channel: ChannelEntity): List<PlaylistChannel> {
+        val playlist = db.playlists().get(channel.playlistId) ?: return emptyList()
+        val quality = qualityFirst.first()
+        val copies = if (quality > 0 && channel.qualityFamily != null) {
+            db.channels().qualityCopies(channel.playlistId, channel.qualityFamily, channel.id).sortedByDescending { QualityFamily.fit(it.qualityRank, quality) }
+        } else emptyList()
+        val folded = if (groupQualityVariants.first() && channel.foldKey != null) {
+            db.channels().foldSiblings(channel.playlistId, channel.id, channel.foldKey)
+        } else emptyList()
+        val repeats = if (repeatsAsSources.first()) repeatsOf(channel) else emptyList()
+        return (copies + folded + repeats).distinctBy { it.id }.filter { it.streamUrl != channel.streamUrl }.distinctBy { it.streamUrl }.map { PlaylistChannel(it, playlist) }
+    }
+
+    private suspend fun repeatsOf(channel: ChannelEntity): List<ChannelEntity> {
         val own = matchIds(channel)
         val ids = listOfNotNull(ChannelMatch.usable(own.tvgId), ChannelMatch.usable(own.guideId)).distinct()
         val pattern = NameNormalizer.words(own.name).takeIf { it.isNotEmpty() }?.joinToString("%", prefix = "%", postfix = "%")
-        val playlist = db.playlists().get(channel.playlistId) ?: return emptyList()
-        val byName = if (ids.isEmpty() && pattern == null) emptyList()
-        else db.channels().siblingCandidates(channel.playlistId, channel.id, ids.ifEmpty { listOf("\u0000") }, pattern)
-            .filter { ChannelMatch.rank(own, matchIds(it)) != null }
-        val byFold = channel.foldKey?.let { db.channels().foldSiblings(channel.playlistId, channel.id, it) } ?: emptyList()
-        return (byFold + byName).distinctBy { it.id }
-            .sortedWith(compareByDescending<ChannelEntity> { it.foldRank }.thenBy { it.sortIndex })
-            .distinctBy { it.streamUrl }
-            .map { PlaylistChannel(it, playlist) }
+        if (ids.isEmpty() && pattern == null) return emptyList()
+        return db.channels().siblingCandidates(channel.playlistId, channel.id, ids, pattern).filter { ChannelMatch.rank(own, matchIds(it)) != null }
     }
 
     /** The provider's own ids and name ([ChannelEntity.name] may be the viewer's). */
@@ -641,9 +691,16 @@ class ChannelRepository(
         // thousands the channel typed in full must not sit under fifty longer names.
         found = found.sortedBy { searchRank(it.name, text) }
         // Search folds like the browsing lists do: quality variants (#202) keep their best row, repeats
-        // ("#k" keys) their first — the rest remain extra sources of the row kept here.
+        // ("#k" keys) their first — the rest remain extra sources of the row kept here. Upstream's
+        // "quality copies as one" keeps the copy that best suits the quality to play first, in its place.
+        val quality = qualityFirst.first()
         found = when {
             groupQualityVariants.first() -> dedupeQuality(found)
+            quality > 0 -> {
+                val kept = found.filter { it.qualityFamily != null }.groupBy { it.qualityFamily }
+                    .mapValues { (_, copies) -> copies.maxWith(compareBy<ChannelEntity> { QualityFamily.fit(it.qualityRank, quality) }.thenByDescending { it.sortIndex }.thenByDescending { it.id }) }
+                found.filter { it.qualityFamily == null || kept[it.qualityFamily] === it }
+            }
             repeatsAsSources.first() -> found.distinctBy { it.stableKey.replace(REPEAT_SUFFIX, "") }
             else -> found
         }
@@ -661,7 +718,7 @@ class ChannelRepository(
         // the past part took the week's oldest airings, so the latest could be left out.
         // Typed "%" and "_" are letters to find, not LIKE wildcards (searching "%" found the whole guide).
         val like = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        val found = db.epg().searchProgrammes(like, now - 7 * day, now + 7 * day, now, limit = 400, details = details && q.length >= 3)
+        val found = db.epg().searchProgrammes(playlistIds, like, now - 7 * day, now + 7 * day, now, limit = 400, details = details && q.length >= 3)
         val programmes = found.filter { it.stopMs > now && it.startMs < soon }.sortedBy { it.startMs }.take(60)
         val later = found.filter { it.startMs >= soon }.sortedBy { it.startMs }.take(60)
         val past = found.filter { it.stopMs <= now }

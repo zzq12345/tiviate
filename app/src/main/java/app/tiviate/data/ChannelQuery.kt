@@ -55,28 +55,42 @@ object ChannelQuery {
                 "channel c JOIN history h ON h.playlistId = c.playlistId AND h.stableKey = c.stableKey",
                 "c.playlistId = ? AND $hiddenOnly", "h.lastWatchedAt DESC", listOf(playlistId),
             )
+            // An own group holds channels of every enabled playlist ([playlistId] isn't used), in the viewer's order.
             is Category.Custom -> Parts(
-                "channel c JOIN custom_group_member m ON m.stableKey = c.stableKey",
-                "m.groupId = ? AND c.playlistId = ? AND $hiddenOnly", "m.position, c.sortIndex", listOf(category.id, playlistId),
+                "channel c JOIN custom_group_member m ON m.playlistId = c.playlistId AND m.stableKey = c.stableKey JOIN playlist p ON p.id = c.playlistId",
+                "m.groupId = ? AND p.enabled = 1 AND $hiddenOnly", "m.position, p.sortIndex, c.sortIndex", listOf(category.id),
             )
         }
     }
 
     /**
      * [foldRepeats]: a channel listed several times shows once (its first row): the repeats carry the "#k" key
-     * suffix [app.tiviate.core.match.StableKeyAssigner] gives them. [foldQuality] (#202): a channel listed once
+     * suffix [app.tiviate.core.match.StableKeyAssigner] gives them. [foldQuality] (#202, this build): a channel listed once
      * per quality shows once too, as its best variant (highest foldRank, then earliest row); the other variants
      * stay reachable as its sources. Quality folding supersedes repeat folding — applied together, the best
      * variant could be a "#k" repeat and both filters would hide the channel altogether.
+     * [qualityFirst] (upstream GitHub #202, 0 = off): of a channel's quality copies in this list (one playlist's rows of one quality family) only the
+     * one that best suits that rank shows, in its own place; a copy alone in the list stays. [foldQuality] supersedes it too:
+     * both fold the same copies, and applying both could hide the channel altogether.
      */
-    fun select(playlistId: Long, category: Category, sort: ChannelSort, columns: String = "c.*", includeHidden: Boolean = false, foldRepeats: Boolean = false, foldQuality: Boolean = false): SimpleSQLiteQuery {
+    fun select(
+        playlistId: Long, category: Category, sort: ChannelSort, columns: String = "c.*", includeHidden: Boolean = false, foldRepeats: Boolean = false,
+        foldQuality: Boolean = false, qualityFirst: Int = 0,
+    ): SimpleSQLiteQuery {
         val p = parts(playlistId, category, sort, includeHidden)
-        val where = when {
-            foldQuality -> "${p.where} AND ${representative(category)}"
-            foldRepeats -> "${p.where} AND $NOT_A_REPEAT"
-            else -> p.where
+        if (foldQuality) {
+            val where = "${p.where} AND ${representative(category)}"
+            return SimpleSQLiteQuery("SELECT $columns FROM ${p.from} WHERE $where ORDER BY ${p.orderBy}", p.args.toTypedArray())
         }
-        return SimpleSQLiteQuery("SELECT $columns FROM ${p.from} WHERE $where ORDER BY ${p.orderBy}", p.args.toTypedArray())
+        val listed = if (foldRepeats) "${p.where} AND $NOT_A_REPEAT" else p.where
+        if (qualityFirst <= 0) return SimpleSQLiteQuery("SELECT $columns FROM ${p.from} WHERE $listed ORDER BY ${p.orderBy}", p.args.toTypedArray())
+        // The better copy must be in the same list: the list's own conditions, asked of it (as `q`) with the same arguments.
+        val fitC = fit("c", qualityFirst)
+        val fitQ = fit("q", qualityFirst)
+        val better = "NOT EXISTS (SELECT 1 FROM channel q WHERE q.playlistId = c.playlistId AND q.qualityFamily = c.qualityFamily AND q.id != c.id " +
+            "AND ${listed.replace(OUTER, "q.")} AND ($fitQ > $fitC OR ($fitQ = $fitC AND (q.sortIndex < c.sortIndex OR (q.sortIndex = c.sortIndex AND q.id < c.id)))))"
+        val where = "$listed AND (c.qualityFamily IS NULL OR $better)"
+        return SimpleSQLiteQuery("SELECT $columns FROM ${p.from} WHERE $where ORDER BY ${p.orderBy}", (p.args + p.args).toTypedArray())
     }
 
     /**
@@ -95,6 +109,11 @@ object ChannelQuery {
     /** [KIDS_OK] for the competing variant row `o`. */
     private const val KIDS_OK_O =
         "(NOT EXISTS (SELECT 1 FROM kids_group) OR EXISTS (SELECT 1 FROM kids_group kg WHERE kg.playlistId = o.playlistId AND kg.name = o.groupName))"
+
+    /** [app.tiviate.core.match.QualityFamily.fit] in SQL, for the channel table as [t]. */
+    private fun fit(t: String, preferred: Int) = "(CASE WHEN $t.qualityRank <= $preferred THEN 100 + $t.qualityRank ELSE 100 - $t.qualityRank END)"
+
+    private val OUTER = Regex("""c\.""")
 
     // shortcut: up to 999 rows of one channel, far beyond any real multi-source list.
     private const val NOT_A_REPEAT = "NOT (c.stableKey GLOB '*#[0-9]' OR c.stableKey GLOB '*#[0-9][0-9]' OR c.stableKey GLOB '*#[0-9][0-9][0-9]')"

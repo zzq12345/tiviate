@@ -58,6 +58,9 @@ class TiviateActivity : ComponentActivity() {
             lifecycleScope.launch {
                 graph.settings.settings.map { it.followTilt }.distinctUntilChanged().collect { app.tiviate.ui.phone.Rotation.setFollowTilt(this@TiviateActivity, it) }
             }
+            lifecycleScope.launch {
+                graph.settings.settings.map { it.fullscreenUpright }.distinctUntilChanged().collect { app.tiviate.ui.phone.Rotation.keepUpright = it }
+            }
             // The theme's fullscreen flag (for TVs) hid the status bar on phones too (GitHub #73). AppRoot shows or hides it,
             // following "Show the status bar when the phone is upright": the old flag lost to AppRoot after fullscreen video.
             window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
@@ -82,6 +85,8 @@ class TiviateActivity : ComponentActivity() {
         // intent that opened the file there; GitHub #45).
         if (savedInstanceState == null && intent.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
             backupFileIn(intent)?.let { graph.restoreRequest.value = it }
+            // A sports notification tapped: Sports opens on its game (AppRoot's start reads it).
+            intent?.getStringExtra(app.tiviate.data.SportsAlertWorker.EXTRA_GAME)?.let { app.tiviate.ui.search.SportsMode.pendingGame = it }
         }
         HomeChannels.start(this, graph)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -94,11 +99,39 @@ class TiviateActivity : ComponentActivity() {
         }
         lifecycleScope.launch(Dispatchers.IO) {
             SyncScheduler.schedulePeriodic(this@TiviateActivity, graph.settings.settings.first().updateIntervalHours)
+            // Series followed on another device or in a restored backup ("Notify me") get their daily check here too.
+            if (app.tiviate.data.Follows.decode(graph.settings.settings.first().followedSeries).isNotEmpty()) app.tiviate.data.Follows.schedule(this@TiviateActivity, true)
+        }
+        // Settings → Sports → Sports alerts when Tiviate is closed: the 15-minute look runs while it, the scores and a followed
+        // team are on, and stops when any of them goes (also after a restore, a synced setup or an update).
+        lifecycleScope.launch(Dispatchers.IO) {
+            graph.settings.settings.map(app.tiviate.data.SportsAlertWorker::wanted).distinctUntilChanged()
+                .collect { app.tiviate.data.SportsAlertWorker.schedule(this@TiviateActivity, it) }
+        }
+        // Trakt and Simkl: their lists once a day while an account is connected; no work at all otherwise.
+        lifecycleScope.launch(Dispatchers.IO) {
+            graph.trackers.connected.map { it.isNotEmpty() }.distinctUntilChanged().collect { app.tiviate.data.TrackerWorker.schedule(this@TiviateActivity, it) }
         }
         // Sleep timer fired: playback has stopped; leave the app so the TV can go to sleep.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 graph.player.sleepDue.collect { due -> if (due) { graph.player.consumeSleepDue(); finish() } }
+            }
+        }
+        // Optional local MCP / Skill REST server (GitHub #140): listens only while Tiviate is open in the foreground
+        // (never after boot or during background syncs), and only while enabled with a 6+ digit fixed code.
+        lifecycleScope.launch(Dispatchers.IO) {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                try {
+                    graph.settings.settings
+                        .map { listOf(it.mcpEnabled, it.skillServerEnabled, it.mcpPort, it.phoneFixedCode) }
+                        .distinctUntilChanged()
+                        .collect {
+                            graph.mcp.sync(graph.settings.settings.first(), foreground = true)
+                        }
+                } finally {
+                    if (!isChangingConfigurations) graph.mcp.stop()
+                }
             }
         }
     }
@@ -164,6 +197,7 @@ class TiviateActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (!isChangingConfigurations) graph.mcp.stop()
         app.tiviate.ui.phone.Rotation.release()
         super.onDestroy()
     }
@@ -178,6 +212,10 @@ class TiviateActivity : ComponentActivity() {
         HomeChannels.parse(intent.dataString)?.let { graph.openChannel.value = it }
         HomeChannels.parseTitle(intent.dataString)?.let { graph.openTitle.value = it }
         backupFileIn(intent)?.let { graph.restoreRequest.value = it }
+        intent.getStringExtra(app.tiviate.data.SportsAlertWorker.EXTRA_GAME)?.let {
+            app.tiviate.ui.search.SportsMode.pendingGame = it
+            graph.openScreen.tryEmit(app.tiviate.ui.Screen.Sports)
+        }
     }
 
     /** "Keep playing in the background" took over when Tiviate left the screen (see [onPause]). */
