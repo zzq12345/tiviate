@@ -4,6 +4,29 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 顯示頻道號碼預設關閉（電視版）
+
+用戶要求這些設置作預設，並補充顯示頻道號碼預設關閉。電視版「顯示頻道號碼」改為預設關（手機版維持預設開、不動）：新裝無存值時不顯示號碼；遷移 defaults_version 5→6，電視版舊安裝存下的開啟一次性改關，之後用戶再打開不再被關閉。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：AppSettings.showChannelNumbers 預設改電視版關/手機開、read() 無存值同預設；turnOnNewDefaults 遷移版號 5→6（電視版一次性關閉該開關）。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：新增遷移單測（新裝電視預設關/手機開、舊版開啟一次性關閉且不重複、手機不動）。
+- `CHANGELOG.md`：本條逐檔說明。
+
+### 2026-12-27 AVS2 預設先調私有庫（系統播放器），失敗再換 Media3 公共庫
+
+用戶確認設置方向：預設優先啟動調用 TCL 私有庫、播放不成功再換公共庫。電視版「AVS2 強制使用系統播放器」改為預設開（手機版維持預設關）：AVS2 頻道 demux 識別後先交系統 MediaPlayer 走固件私有解碼（如 TCL），失敗（格式/無畫判定用完、或系統播放器打不開源）不再直接彈錯誤卡，改換 Media3 公共庫接手（完整聲音與軌道），在本輪運行內記住該頻道、切回來直達 Media3 不再坐黑屏等私有判定，Try again 清除後私有庫重新領先；demux 再識別 AVS2 不會把頻道彈回私有庫造成循環，Media3 也無解碼器時給誠實錯誤卡而非黑屏有聲。例外守衛不變：MStar AVS2（TCL）永不換 Media3（其 MediaCodec HAL 開了就崩 mediaserver，仍只走系統播放器＋可選命名解碼器第二級）、SERVER_DIED 不重試不換庫、已出畫過的已學頻道維持靜默重試不彈卡（TCL 顯示面競態）；未學頻道且 Media3 在後等待時私有判定縮短（全新播放器重試 3→1 次、取消靜默輪次），免得非 MStar 盒子黑屏近一分鐘才換公共庫。遷移：defaults_version 4→5，電視版舊安裝存下的關閉一次性改開，之後用戶關掉不再被打開，手機版不動。命名解碼器開關仍預設關、只在 Media3 不能接手時（MStar）才輪到。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：AvsPrefs.forceNativeAvs2 預設改電視版開/手機關、read() 無存值同預設；turnOnNewDefaults 遷移版號 4→5（電視版一次性打開該開關）。
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：文件改電視版預設開；新增純函數 avs2Media3FallbackAllowed（AVS2＋非 SERVER_DIED＋開關開＋非 MStar＋本輪未換過）與 nativeNoPictureRetryLimit（Media3 等待時 1 次、否則 3 次）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：新增 media3AfterNativeKeys 本輪記憶；avs2NativeFirst 對已換庫頻道不再彈回私有庫；nativeFailed 未學頻道縮短判定（重試上限/取消靜默輪次）、格式與打不開源失敗改 startMedia3AfterNativeFailure 換 Media3（記頻道、清學習/不可用、緩衝狀態、日誌記 falling back to Media3）；Media3 無解碼器時錯誤卡；Try again/解碼模式變更/開關切換清除記憶；出畫清除記憶；persist 註解同步。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：開關說明改電視版預設開、私有庫先行失敗換 Media3，註解同步。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：同一說明同步（設定目錄/MCP）。
+- `app/src/main/assets/i18n/zh.json`：說明簡體譯文同步。
+- `app/src/main/assets/i18n/zh-Hant.json`：說明繁體譯文同步。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：預設斷言改電視開/手機關；新增遷移單測（新裝預設、舊版關閉一次性打開且不重複、手機不動）。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：預設測試改電視版開；新增 avs2Media3FallbackAllowed 真值表（MStar/SERVER_DIED/開關關/已換過/非 AVS2 全拒）與重試上限斷言。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 解碼預設：原生硬解優先，不行再換 Media3 公共庫
 
 用戶要求優先預設硬件原生解碼、不行再換公共庫讀取。檢查結果：電視版新裝預設本來就是原生硬解，但該模式原為嚴格「只用硬解、不兜底」——晶片沒有該格式硬解、硬解開不了或凍結時直接失敗；舊安裝存下的平台順序預設也不會遷移。改為原生硬解優先＋Media3 兜底：選擇器把晶片解碼器排最前、Media3 其餘解碼器排後（decoder fallback 已開，硬解缺席/初始化失敗自動換下一個），凍結/卡住/卡頓的軟體逃生在該模式開放，FFmpeg/libdav1d/libvpx 擴展渲染器不再被剝除（排在 MediaCodec 之後）；tunneling 查詢仍只給硬解（軟體不能 tunneling），DV/基礎層/AVS/多畫面同規則。遷移：defaults_version 3→4，電視版存有舊平台順序預設（或未存）一次性遷到原生硬解優先，明確選的軟體/ExoPlayer/外部/系統檢視保留，之後改回平台順序不再被覆蓋；手機版不動（其選擇器本來就硬解優先、除非用戶偏好軟體）。菜單名稱改「優先使用原生硬體解碼器」。N1 MPD/DRM 路徑未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：

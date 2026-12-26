@@ -4,7 +4,7 @@ import app.tiviate.data.AppSettings
 import app.tiviate.data.DecoderMode
 
 /**
- * The "Force system player for AVS2" switch (Settings → Playback → Decoder), off by default.
+ * The "Force system player for AVS2" switch (Settings → Playback → Decoder), on by default on TV.
  *
  * AVS2 (GB/T 33475.2, TS stream_type 0xD2) is hardware-only: the FFmpeg build in this app
  * has no AVS2 decoder and Android registers no standard video/avs2 MIME. Some TV firmware
@@ -45,3 +45,34 @@ internal fun nativeAvs2Diagnosis(decoderName: String?, url: String, forced: Bool
         } else {
             "system MediaPlayer takes its own path to the chip"
         }
+
+/**
+ * The system player (private firmware route) could not show this AVS2
+ * channel: may Media3 (the public library) take over? Only on the
+ * native-first route (switch on) -- otherwise Media3 already had its turn
+ * and handing back would loop. Never for an MStar AVS2 component: opening
+ * it through MediaCodec is what crashes mediaserver on TCL, so there the
+ * system player (and the opt-in named-decoder level) stays the only route.
+ * Never after SERVER_DIED. Once per channel per run; "Try again" clears it
+ * and the private route is tried first again. Pure, for tests.
+ */
+internal fun avs2Media3FallbackAllowed(
+    kind: TvAvs.Kind?,
+    failure: NativeFailure,
+    forceSwitchOn: Boolean,
+    mStarNativeOnly: Boolean,
+    alreadyFellBack: Boolean,
+): Boolean = kind == TvAvs.Kind.AVS2 &&
+    failure != NativeFailure.SERVER_DIED &&
+    forceSwitchOn && !mStarNativeOnly && !alreadyFellBack
+
+/**
+ * Fresh-player retries after a black-with-sound verdict. When Media3 is
+ * waiting as the fallback (non-MStar), one fresh player is enough to tell
+ * the display-plane race from a real refusal -- the full three plus the
+ * silent rounds would sit black for the better part of a minute before the
+ * public library ever got the channel. Where no fallback exists (MStar),
+ * the settled three stay. Pure, for tests.
+ */
+internal fun nativeNoPictureRetryLimit(media3FallbackWaiting: Boolean): Int =
+    if (media3FallbackWaiting) 1 else NATIVE_NO_PICTURE_RETRIES

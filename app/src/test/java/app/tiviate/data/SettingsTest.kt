@@ -36,7 +36,8 @@ class SettingsTest {
         assertTrue("native_avs2_channels", SettingsStore.syncLocal("native_avs2_channels"))
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = SettingsStore.forFile(File(context.filesDir, "settings-avs2-${System.nanoTime()}.preferences_pb"))
-        assertFalse("off by default", store.settings.first().avs.forceNativeAvs2)
+        assertEquals("on by default on TV, off on phone",
+            app.tiviate.BuildConfig.FORM_FACTOR == "tv", store.settings.first().avs.forceNativeAvs2)
         store.update { it.copy(avs = it.avs.copy(forceNativeAvs2 = true, nativeAvs2Channels = setOf("pl:1:ch:2"))) }
         val raw = store.exportRaw()
         assertEquals(true, raw["force_native_avs2"])
@@ -182,6 +183,51 @@ class SettingsTest {
         explicit.importRaw(mapOf("decoder_mode" to "SOFTWARE", "defaults_version" to 3))
         explicit.turnOnNewDefaults()
         assertEquals(DecoderMode.SOFTWARE, explicit.settings.first().decoderMode)
+    }
+
+    /** Owner (27 Dec): TV AVS2 goes to the system player (private route) first by default,
+     *  Media3 fallback -- also on earlier installs, once; phone untouched. */
+    @Test
+    fun tvAvs2SystemPlayerFirstAlsoForEarlierInstallsOnce() = runBlocking {
+        val tv = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val fresh = SettingsStore.forFile(File(context.filesDir, "settings-avs2-default-${System.nanoTime()}.preferences_pb"))
+        assertEquals(tv, fresh.settings.first().avs.forceNativeAvs2)
+
+        // An earlier install saved the switch off.
+        val earlier = SettingsStore.forFile(File(context.filesDir, "settings-avs2-old-${System.nanoTime()}.preferences_pb"))
+        earlier.importRaw(mapOf("force_native_avs2" to false, "defaults_version" to 4))
+        earlier.turnOnNewDefaults()
+        if (tv) {
+            assertEquals(true, earlier.settings.first().avs.forceNativeAvs2)
+            earlier.update { it.copy(avs = it.avs.copy(forceNativeAvs2 = false)) } // the viewer turns it off again
+            earlier.turnOnNewDefaults()
+            assertEquals("not set twice", false, earlier.settings.first().avs.forceNativeAvs2)
+        } else {
+            assertEquals("the phone is untouched", false, earlier.settings.first().avs.forceNativeAvs2)
+        }
+    }
+
+    /** Owner (27 Dec): TV does not show channel numbers by default — also on earlier installs, once; phone untouched. */
+    @Test
+    fun tvChannelNumbersOffAlsoForEarlierInstallsOnce() = runBlocking {
+        val tv = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val fresh = SettingsStore.forFile(File(context.filesDir, "settings-numbers-${System.nanoTime()}.preferences_pb"))
+        assertEquals("numbers off on TV only", !tv, fresh.settings.first().showChannelNumbers)
+
+        // An earlier install saved the switch on.
+        val earlier = SettingsStore.forFile(File(context.filesDir, "settings-numbers-old-${System.nanoTime()}.preferences_pb"))
+        earlier.importRaw(mapOf("show_channel_numbers" to true, "defaults_version" to 5))
+        earlier.turnOnNewDefaults()
+        if (tv) {
+            assertFalse(earlier.settings.first().showChannelNumbers)
+            earlier.update { it.copy(showChannelNumbers = true) } // the viewer turns it on again
+            earlier.turnOnNewDefaults()
+            assertTrue("not set twice", earlier.settings.first().showChannelNumbers)
+        } else {
+            assertTrue("the phone is untouched", earlier.settings.first().showChannelNumbers)
+        }
     }
 
     /**

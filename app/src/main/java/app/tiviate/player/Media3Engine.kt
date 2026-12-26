@@ -152,7 +152,7 @@ class Media3Engine(
     var onLearnedNativeAvs2: ((Set<String>) -> Unit)? = null
 
     private fun persistNativeAvs2() {
-        // The switch is off by default: only a viewer who chose this route keeps its learned channels.
+        // Only while the route is on (the TV default) are its learned channels kept.
         if (settings.avs.forceNativeAvs2) {
             onLearnedNativeAvs2?.invoke(nativeChannels.keys.take(MAX_NATIVE_AVS2_CHANNELS).toSet())
         }
@@ -333,6 +333,10 @@ class Media3Engine(
     )
     /** Channels the system player proved it cannot show this run: fail fast on re-tune. */
     private val nativeUnavailable = HashMap<String, TvAvs.Kind>()
+    /** AVS2 channels the system player (private route) failed on this run and Media3 (public
+     *  library) took over: re-tunes go straight to Media3 instead of sitting black through the
+     *  private verdict again. "Try again" clears a channel, so the private route leads again. */
+    private val media3AfterNativeKeys = mutableSetOf<String>()
     /** Channels demux already identified as MStar AVS2: straight to TvNativePlayer on (re)start, no Media3 first. */
     private val mStarNativeChannels = HashMap<String, TvAvs.Kind>()
     /** Original rtp/udp link behind the current native attempt, for the raw-multicast retry. */
@@ -778,6 +782,10 @@ class Media3Engine(
                                         gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, kind.label)
                                     }
                                 }
+                                // Already fell back from the system player and Media3 has no
+                                // decoder either: an honest card, not sound over black.
+                                r.channelKey in media3AfterNativeKeys ->
+                                    gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, kind?.label)
                                 else -> nativeFallback(unsupportedAvs, "no MediaCodec decoder registered for this picture")
                             }
                         }
@@ -1325,6 +1333,7 @@ class Media3Engine(
         // restore its learned channels then, and whenever the viewer turns it on. Turning it off
         // clears them, so the whole route really is behind a setting that is off by default.
         if (newSettings.avs.forceNativeAvs2 != settings.avs.forceNativeAvs2) {
+            media3AfterNativeKeys.clear()
             nativeChannels.clear()
             if (newSettings.avs.forceNativeAvs2) {
                 nativeChannels.putAll(newSettings.avs.nativeAvs2Channels.associateWith { TvAvs.Kind.AVS2 })
@@ -1347,6 +1356,7 @@ class Media3Engine(
             mStarNativeChannels.clear()
             nativeTriedKeys.clear()
             nativeUnavailable.clear()
+            media3AfterNativeKeys.clear()
             persistNativeAvs2()
         }
         audioOffsetUs = newSettings.audioOffsetMs * 1_000L
@@ -1508,6 +1518,9 @@ class Media3Engine(
      */
     private fun avs2NativeFirst(kind: TvAvs.Kind?): Boolean {
         if (kind != TvAvs.Kind.AVS2 || !mStarAvs2NativeRoute()) return false
+        // The private route already failed this channel this run and Media3
+        // took over: demux identifying AVS2 again must not bounce it back.
+        if (request?.channelKey?.let { it in media3AfterNativeKeys } == true) return false
         val forced = forceNativeAvs2(
             settings, kind, BuildConfig.FORM_FACTOR == "tv", settings.tvDecoderMode,
             hasDrm = request?.drm != null, isDash = isDashRequest(), isArchive = archiveSpan != null,
@@ -2074,6 +2087,7 @@ class Media3Engine(
                     nativeChannels[req.channelKey] = k
                     nativeLastUrl?.let { nativePictureUrls[req.channelKey] = it }
                     nativeUnavailable.remove(req.channelKey)
+                    media3AfterNativeKeys.remove(req.channelKey)
                     nativeSilentRounds = 0
                     pendingNativeKind = null
                     // Kept on this box: the next tune (and the next app start) goes
@@ -2185,12 +2199,24 @@ class Media3Engine(
         // a format verdict: one fresh system player on the same link form
         // before the channel is unlearned and marked unavailable. The
         // alternate-form fallbacks above are already spent by here.
+        // A channel that already pictured through the system player keeps the
+        // settled silent-retry behaviour (the TCL display-plane race). A
+        // not-yet-learned AVS2 channel with Media3 waiting behind the private
+        // route gets a shorter verdict: one fresh player, no silent rounds,
+        // then the public library -- not the better part of a minute black.
+        val learnedNative = nativeChannels[r.channelKey] != null || mStarNativeChannels[r.channelKey] != null
+        val media3FallbackWaiting = !learnedNative && avs2Media3FallbackAllowed(
+            kind, failure, settings.avs.forceNativeAvs2,
+            TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind)),
+            r.channelKey in media3AfterNativeKeys,
+        )
+        val retryLimit = nativeNoPictureRetryLimit(media3FallbackWaiting)
         val lastUrl = nativeLastUrl
-        if (failure == NativeFailure.FORMAT && kind != null && lastUrl != null && nativeNoPictureRetries < NATIVE_NO_PICTURE_RETRIES) {
+        if (failure == NativeFailure.FORMAT && kind != null && lastUrl != null && nativeNoPictureRetries < retryLimit) {
             nativeNoPictureRetries++
             app.tiviate.data.EventLog.note(
                 "Player",
-                "${kind.label}: no picture ($why); fresh system player retry ${nativeNoPictureRetries}/$NATIVE_NO_PICTURE_RETRIES",
+                "${kind.label}: no picture ($why); fresh system player retry ${nativeNoPictureRetries}/$retryLimit",
             )
             if (startNative(
                     kind, "no picture on switch; fresh system player retry", force = true,
@@ -2200,8 +2226,7 @@ class Media3Engine(
                 )
             ) return
         }
-        val learnedNative = nativeChannels[r.channelKey] != null || mStarNativeChannels[r.channelKey] != null
-        if (kind != null && nativeSilentRetryAllowed(learnedNative, failure, nativeSilentRounds)) {
+        if (kind != null && !media3FallbackWaiting && nativeSilentRetryAllowed(learnedNative, failure, nativeSilentRounds)) {
             if (!learnedNative) nativeSilentRounds++
             pendingNativeKind = kind
             // This channel has pictured through the system player before
@@ -2232,6 +2257,10 @@ class Media3Engine(
             )
             gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, kind?.label)
         } else if (failure == NativeFailure.FORMAT) {
+            // Private route first, public library second: Media3 takes the
+            // channel (full sound and tracks) before the opt-in named-decoder
+            // level, which stays for MStar, where Media3 must not open AVS2.
+            if (startMedia3AfterNativeFailure(kind, failure, why)) return
             nativeChannels.remove(r.channelKey)
             persistNativeAvs2()
             kind?.let { nativeUnavailable[r.channelKey] = it }
@@ -2242,12 +2271,49 @@ class Media3Engine(
             app.tiviate.data.EventLog.problem("Player", "${kind?.label ?: "AVS"}: $why; no route left for this picture")
             gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, kind?.label)
         } else {
+            // The system player could not even open the source (headers,
+            // redirects it does not follow): Media3 gets its turn before the
+            // no-connection card. Learned channels never reach here (silent
+            // retry above), so their learning is untouched either way.
+            if (startMedia3AfterNativeFailure(kind, failure, why)) return
             // Network/source failure says nothing about the firmware decoder:
             // keep any learned native channel and allow another native try.
             nativeTriedKeys.remove(r.channelKey)
             app.tiviate.data.EventLog.problem("Player", "${kind?.label ?: "AVS"}: $why; source/network failure, not a format verdict")
             gaveUp(PlaybackIssue.NO_CONNECTION, kind?.label)
         }
+    }
+
+    /**
+     * The system player (the firmware's private route) failed this AVS2
+     * channel: hand it to Media3 (the public library) instead of the error
+     * card. The channel is remembered for this run, so demux identifying
+     * AVS2 again does not bounce it back into the private route, and a
+     * re-tune goes straight to Media3; "Try again" clears that and the
+     * private route leads again. MStar AVS2 never takes this path (its
+     * MediaCodec HAL crashes mediaserver), nor does SERVER_DIED.
+     */
+    private fun startMedia3AfterNativeFailure(kind: TvAvs.Kind?, failure: NativeFailure, why: String): Boolean {
+        val r = request ?: return false
+        if (!avs2Media3FallbackAllowed(
+                kind, failure, settings.avs.forceNativeAvs2,
+                TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind)),
+                r.channelKey in media3AfterNativeKeys,
+            )
+        ) return false
+        media3AfterNativeKeys.add(r.channelKey)
+        nativeChannels.remove(r.channelKey)
+        mStarNativeChannels.remove(r.channelKey)
+        nativeUnavailable.remove(r.channelKey)
+        pendingNativeKind = null
+        persistNativeAvs2()
+        app.tiviate.data.EventLog.note(
+            "Player",
+            "${kind?.label ?: "AVS2"}: system player failed ($why); falling back to Media3 (public library)",
+        )
+        _state.update { it.copy(isBuffering = true, isPlaying = false, issue = null, issueDetail = null, error = null, retrying = 0, notice = null) }
+        startCurrent()
+        return true
     }
 
     /**
@@ -2808,7 +2874,7 @@ class Media3Engine(
         nativeSilentRounds = 0
         pendingNativeKind = null
         main.removeCallbacks(nativeSilentRetry)
-        request?.channelKey?.let { nativeTriedKeys.remove(it); nativeUnavailable.remove(it) }
+        request?.channelKey?.let { nativeTriedKeys.remove(it); nativeUnavailable.remove(it); media3AfterNativeKeys.remove(it) }
         val learnedNative = request?.channelKey?.let { nativeChannels[it] ?: mStarNativeChannels[it] }
         if (learnedNative != null) {
             stopNative()

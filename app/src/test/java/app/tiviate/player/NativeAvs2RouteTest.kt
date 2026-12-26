@@ -3,13 +3,14 @@ package app.tiviate.player
 import app.tiviate.data.AppSettings
 import app.tiviate.data.AvsPrefs
 import app.tiviate.data.DecoderMode
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-/** The AVS2 system-player switch: off by default, and only ever on the routes MediaPlayer can take. */
+/** The AVS2 system-player switch: on by default on TV, and only ever on the routes MediaPlayer can take. */
 @RunWith(RobolectricTestRunner::class)
 class NativeAvs2RouteTest {
 
@@ -30,12 +31,35 @@ class NativeAvs2RouteTest {
     )
 
     @Test
-    fun offByDefault() {
+    fun onByDefaultOnTv() {
         assertFalse(forced(on = false))
-        assertFalse("a fresh install with no stored choice", forceNativeAvs2(
-            AppSettings(), TvAvs.Kind.AVS2, true, DecoderMode.HARDWARE,
-            false, false, false, false, "http://example.test/live.ts", true,
-        ))
+        assertEquals("a fresh install with no stored choice",
+            app.tiviate.BuildConfig.FORM_FACTOR == "tv", forceNativeAvs2(
+                AppSettings(), TvAvs.Kind.AVS2, true, DecoderMode.HARDWARE,
+                false, false, false, false, "http://example.test/live.ts", true,
+            ))
+    }
+
+    @Test
+    fun media3TakesOverWhenThePrivateRouteFails() {
+        fun allowed(
+            kind: TvAvs.Kind? = TvAvs.Kind.AVS2,
+            failure: NativeFailure = NativeFailure.FORMAT,
+            on: Boolean = true,
+            mStar: Boolean = false,
+            already: Boolean = false,
+        ) = avs2Media3FallbackAllowed(kind, failure, on, mStar, already)
+        assertTrue("format verdict on a non-MStar box", allowed())
+        assertTrue("system player could not open the source", allowed(failure = NativeFailure.NETWORK))
+        assertFalse("mediaserver already crashed", allowed(failure = NativeFailure.SERVER_DIED))
+        assertFalse("MStar MediaCodec crashes mediaserver: never Media3", allowed(mStar = true))
+        assertFalse("switch off: Media3 already had its turn", allowed(on = false))
+        assertFalse("once per channel per run", allowed(already = true))
+        assertFalse(allowed(kind = TvAvs.Kind.AVS3))
+        assertFalse(allowed(kind = null))
+        // A shorter private verdict when the public library is waiting.
+        assertEquals(1, nativeNoPictureRetryLimit(media3FallbackWaiting = true))
+        assertEquals(NATIVE_NO_PICTURE_RETRIES, nativeNoPictureRetryLimit(media3FallbackWaiting = false))
     }
 
     @Test

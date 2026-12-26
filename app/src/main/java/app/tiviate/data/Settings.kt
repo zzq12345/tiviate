@@ -287,8 +287,10 @@ data class NasPrefs(
  * A nested class keeps [AppSettings]' constructor under the JVM's 255-parameter limit.
  */
 data class AvsPrefs(
-    /** Off by default: AVS2 goes to the system MediaPlayer as soon as demux identifies it (TvAvs2NativeRoute.kt). */
-    val forceNativeAvs2: Boolean = false,
+    /** On by default on TV (off on phone): AVS2 goes to the system MediaPlayer (the firmware's private
+     *  decoder) as soon as demux identifies it; if that fails, Media3 (the public library) takes over
+     *  (TvAvs2NativeRoute.kt). */
+    val forceNativeAvs2: Boolean = BuildConfig.FORM_FACTOR == "tv",
     /** Off by default: after the system player fails (format/no picture), try the named AVS2 MediaCodec component directly (Avs2CodecFallback.kt). Video only. */
     val tryNamedAvs2Decoder: Boolean = false,
     /** Channel keys whose picture only the system player could show; kept on this box across restarts. */
@@ -319,7 +321,8 @@ data class AppSettings(
     val highestQuality: Boolean = true,
     val matchRefreshRate: Boolean = false,
     val defaultUserAgent: String? = null,
-    val showChannelNumbers: Boolean = true,
+    /** Channel numbers beside names; off by default on TV (owner, 27 Dec), on on the phone. */
+    val showChannelNumbers: Boolean = BuildConfig.FORM_FACTOR != "tv",
     val showClock: Boolean = true,
     val bannerTimeoutMs: Int = 4_000,
     val lastChannelKey: String? = null,
@@ -788,7 +791,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
     suspend fun turnOnNewDefaults() {
         store.edit { p ->
             val version = p[DEFAULTS_VERSION] ?: 0
-            if (version >= 4) return@edit
+            if (version >= 6) return@edit
             if (version < 1) {
                 for (key in listOf(SEARCH_FAVORITES_FIRST, SHOW_CATCHUP, PLAIN_NAMES, LOOSE_GUIDE, SPORTS_BEST_QUALITY, HOME_WATCH_NEXT, FILM_SPEED, DOWNLOADS)) p[key] = true
             }
@@ -820,7 +823,23 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             ) {
                 p[DECODER_MODE] = DecoderMode.HARDWARE.name
             }
-            p[DEFAULTS_VERSION] = 4
+            // Owner (27 Dec): on TV an AVS2 channel goes to the system player
+            // (the firmware's private decoder, e.g. TCL's) first by default,
+            // and only falls back to Media3 (the public library) when that
+            // cannot show it. An earlier install saved the switch off with
+            // every other setting, so it is turned on once here; turning it
+            // off afterwards stays off. Phone untouched.
+            if (version < 5 && BuildConfig.FORM_FACTOR == "tv") {
+                p[FORCE_NATIVE_AVS2] = true
+            }
+            // Owner (27 Dec): channel numbers are not shown by default on TV.
+            // An earlier install saved the switch on with every other setting,
+            // so it is turned off once here; turning it on afterwards stays
+            // on. Phone untouched.
+            if (version < 6 && BuildConfig.FORM_FACTOR == "tv") {
+                p[SHOW_NUMBERS] = false
+            }
+            p[DEFAULTS_VERSION] = 6
         }
     }
 
@@ -1133,14 +1152,16 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         avoidedDecoders = p[AVOIDED_DECODERS] ?: emptySet(),
         tunnelingChannels = p[TUNNELING_CHANNELS] ?: emptySet(),
         avs = AvsPrefs(
-            forceNativeAvs2 = p[FORCE_NATIVE_AVS2] ?: false,
+            // No stored choice yet: TV defaults to the system player first for AVS2, phone stays off.
+            forceNativeAvs2 = p[FORCE_NATIVE_AVS2] ?: (BuildConfig.FORM_FACTOR == "tv"),
             tryNamedAvs2Decoder = p[TRY_NAMED_AVS2_DECODER] ?: false,
             nativeAvs2Channels = p[NATIVE_AVS2_CHANNELS] ?: emptySet(),
         ),
         highestQuality = p[HIGHEST_QUALITY] ?: true,
         matchRefreshRate = p[MATCH_REFRESH] ?: false,
         defaultUserAgent = p[USER_AGENT],
-        showChannelNumbers = p[SHOW_NUMBERS] ?: true,
+        // No stored choice yet: TV defaults to no channel numbers, phone shows them.
+        showChannelNumbers = p[SHOW_NUMBERS] ?: (BuildConfig.FORM_FACTOR != "tv"),
         showClock = p[SHOW_CLOCK] ?: true,
         bannerTimeoutMs = p[BANNER_TIMEOUT] ?: 4_000,
         lastChannelKey = p[LAST_CHANNEL],
