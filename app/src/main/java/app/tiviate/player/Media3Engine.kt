@@ -33,7 +33,6 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.PlayerView
 import app.tiviate.BuildConfig
-import app.tiviate.core.drm.Drm
 import app.tiviate.data.AppSettings
 import app.tiviate.data.DecoderMode
 import app.tiviate.data.StereoUpmixMode
@@ -1189,9 +1188,9 @@ class Media3Engine(
         request = Request(
             workingUrl[channelKey]?.takeIf { StreamFallback.otherFormat(it) == url } ?: url, headers, userAgent, channelKey,
             originalUrl = url, startAtMs = startAtMs, drm = drm, manifestMime = manifestMime, alternatives = alternatives, subtitle = subtitle,
-            // DRM always starts at stage 0 and escalates only after failures
-            // (fresh player -> one session -> one session at Widevine L3).
-            // Starting directly at L3 broke MPD playback on the Phicomm N1.
+            // A channel that only played at a DRM retry stage goes straight there next tune
+            // instead of failing through the earlier stages again (this run of the app).
+            drmRetries = if (drm == null) 0 else drmStages[channelKey] ?: 0,
         )
         reconnector.reset()
         reconnector.quick = quick
@@ -1237,10 +1236,7 @@ class Media3Engine(
         lowRateWatch.reset()
         silentAudioWatch.reset()
         interlacedTriedKey = null
-        // avs4kTriedKeys deliberately survives a channel change (A->B->A), bounded so
-        // years of local-file URLs cannot grow it without end; a dropped channel that
-        // learned tunneling stays tunnelled through tunnelingChannels regardless.
-        if (avs4kTriedKeys.size > 200) avs4kTriedKeys.clear()
+        // avs4kTriedKeys deliberately survives a channel change (A->B->A).
         _state.value = PlaybackState(channelKey = channelKey, isBuffering = true)
         startCurrent()
     }
@@ -1439,6 +1435,8 @@ class Media3Engine(
      */
     private val softwareVideoChannels = mutableSetOf<String>()
 
+    /** The DRM retry stage each protected channel needed (see drmRetryStage), this run of the app. */
+    private val drmStages = HashMap<String, Int>()
     private val frozenPicture = FrozenPictureWatch()
 
     /** When the current AVS picture started buffering with data but no frame out (tick watch). */
@@ -1804,11 +1802,11 @@ class Media3Engine(
             // DRM_REFUSED card with no retry at all). Stage 1: fresh player (the old
             // player's sessions close first). Stage 2: a single DRM session instead of one
             // per track. Stage 3: the same at Widevine security level L3, as the players
-            // that play these MPDs on the box ask. Every tune starts at stage 0;
-            // L3 is reached only after the earlier stages fail.
+            // that play these MPDs on the box ask. Only then the card.
             r.drm != null && drmRetryStage(error.errorCode, r.drmRetries) != null -> {
                 val stage = drmRetryStage(error.errorCode, r.drmRetries)!!
                 request = r.copy(drmRetries = stage)
+                drmStages[r.channelKey] = stage
                 app.tiviate.data.EventLog.note(
                     "Player",
                     "DRM failed (${error.errorCodeName}): fresh player" + when (stage) {
@@ -2019,6 +2017,8 @@ class Media3Engine(
                 decoderInitRetries = 0, drmRetries = 0,
             )
         }
+        // "Try again" also gives the box's own DRM security level another chance.
+        request?.channelKey?.let { drmStages.remove(it) }
         failedAudioSignatures.clear()
         audioGuardSignature = null
         // Sound disabled after a decoder failure comes back too, as on a fresh play.

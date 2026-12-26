@@ -78,7 +78,6 @@ class PlaybackIssueTest {
     }
 }
 
-
 /** Report #240: a decoder that stops showing frames while the sound (the clock) carries on. */
 class FrozenPictureWatchTest {
 
@@ -417,6 +416,7 @@ class FormatFallbackTest {
         assertNull(StreamFallback.otherFormat("http://h/movie.mp4"))
     }
 
+    @Test
     @Test
     fun httpsLinkToPlainHttpPortRetriesOverHttp() {
         assertEquals("http://h:8484/live/1.flv?token=x", StreamFallback.plainHttp("https://h:8484/live/1.flv?token=x"))
