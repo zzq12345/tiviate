@@ -4114,6 +4114,9 @@ private fun PlayerSection() {
             ToggleRow(t("Force system player for AVS2"), settings.avs.forceNativeAvs2, { update { it.copy(avs = it.avs.copy(forceNativeAvs2 = !it.avs.forceNativeAvs2)) } }, tag = "setting_force_native_avs2",
                 caption = t("Off by default. AVS2 channels go straight to the TV's own player (the firmware's decoder), the way a native decoder choice does. Takes effect on the next channel change; channels that work this way are remembered."),
             )
+            ToggleRow(t("Try a named AVS2 decoder after the system player"), settings.avs.tryNamedAvs2Decoder, { update { it.copy(avs = it.avs.copy(tryNamedAvs2Decoder = !it.avs.tryNamedAvs2Decoder)) } }, tag = "setting_try_named_avs2_decoder",
+                caption = t("Off by default. If the system player cannot show an AVS2 channel, the named firmware decoder component is tried directly. Video only, no audio."),
+            )
             }
         }
         // HDR / Dolby Vision and decoder-by-name, phone and TV (the FongMi decoder panel's

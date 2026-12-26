@@ -343,7 +343,11 @@ class Media3Engine(
     private var nativeHttpFallbackUrl: String? = null
     private var nativeHttpFallbackTried = false
     private val nativeActive: Boolean get() = nativePlayer?.active == true
-    internal val nativeSurfaceActive: Boolean get() = nativeActive
+    /** Second-level AVS2 named-decoder fallback (Avs2CodecFallback.kt), off by default. */
+    private var codecFallbackPlayer: Avs2CodecPlayer? = null
+    private val codecFallbackTriedKeys = mutableSetOf<String>()
+    private val codecFallbackActive: Boolean get() = codecFallbackPlayer?.active == true
+    internal val nativeSurfaceActive: Boolean get() = nativeActive || codecFallbackActive
 
     private val retryRunnable = Runnable { startCurrent(keepPlace = true) }
     private val reconnector: Reconnector = Reconnector(
@@ -378,7 +382,7 @@ class Media3Engine(
             val p = player
             // The system player owns the picture now: the Media3 watches below
             // would read a stopped ExoPlayer and "recover" over it.
-            if (nativeActive) {
+            if (nativeActive || codecFallbackActive) {
                 main.postDelayed(this, 1_000)
                 return
             }
@@ -2133,6 +2137,10 @@ class Media3Engine(
             nativeChannels.remove(r.channelKey)
             persistNativeAvs2()
             kind?.let { nativeUnavailable[r.channelKey] = it }
+            // Second level, opt-in only: rtp retries above are spent, so the
+            // named firmware component is tried directly. NETWORK keeps its
+            // reconnect path and SERVER_DIED never reaches here.
+            if (startCodecFallback(kind, why)) return
             app.tiviate.data.EventLog.problem("Player", "${kind?.label ?: "AVS"}: $why; no route left for this picture")
             gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, kind?.label)
         } else {
@@ -2144,10 +2152,70 @@ class Media3Engine(
         }
     }
 
+    /**
+     * Opt-in second level after the system player's format/no-picture
+     * verdict: pull the TS over http and feed the named AVS2 component
+     * directly (video only). False when the switch is off, the failure is
+     * not FORMAT, no component is registered, or this channel already tried.
+     */
+    private fun startCodecFallback(kind: TvAvs.Kind?, why: String): Boolean {
+        val r = request ?: return false
+        val decoderName = if (kind == TvAvs.Kind.AVS2) TvAvs.selectedDecoderName(kind) else null
+        val url = if (r.url.startsWith("http", ignoreCase = true)) r.url else playableUrl(r.url)
+        if (!avs2CodecFallbackAllowed(settings.avs.tryNamedAvs2Decoder, NativeFailure.FORMAT, kind, url, decoderName)) {
+            if (settings.avs.tryNamedAvs2Decoder && kind == TvAvs.Kind.AVS2 && decoderName == null) {
+                app.tiviate.data.EventLog.problem(
+                    "Player",
+                    "AVS2 codec fallback: no public route to the firmware decoder (no component registered for apps)",
+                )
+            }
+            return false
+        }
+        if (!codecFallbackTriedKeys.add(r.channelKey)) return false
+        val mime = TvAvs.hardwareMime(TvAvs.Kind.AVS2) ?: TvAvs.Kind.AVS2.canonicalMime
+        app.tiviate.data.EventLog.note(
+            "Player",
+            "AVS2: system player failed ($why); trying named decoder $decoderName directly (video only, no audio)",
+        )
+        val fallback = codecFallbackPlayer ?: Avs2CodecPlayer(
+            http,
+            onRenderingStart = { width, height ->
+                _state.update {
+                    it.copy(isPlaying = true, isBuffering = false, isPaused = false,
+                        videoWidth = width, videoHeight = height, issue = null, issueDetail = null, error = null)
+                }
+            },
+            onError = { message ->
+                stopCodecFallback()
+                app.tiviate.data.EventLog.problem("Player", message)
+                gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, TvAvs.Kind.AVS2.label)
+            },
+            onEnded = {
+                stopCodecFallback()
+                gaveUp(PlaybackIssue.NO_CONNECTION, TvAvs.Kind.AVS2.label)
+            },
+        ).also { codecFallbackPlayer = it }
+        boundView?.player = null
+        boundView?.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+        fallback.attach(boundView)
+        _state.update { it.copy(isBuffering = true, isPlaying = false, issue = null, issueDetail = null, error = null, retrying = 0) }
+        fallback.start(url, r.headers, r.userAgent, decoderName!!, mime)
+        return true
+    }
+
+    private fun stopCodecFallback() {
+        if (codecFallbackPlayer == null) return
+        codecFallbackPlayer?.stop()
+        boundView?.setShutterBackgroundColor(android.graphics.Color.BLACK)
+        boundView?.player = player
+    }
+
     /** Stop the system player and give the surface back to Media3. */
     private fun stopNative() {
+        stopCodecFallback()
         if (nativePlayer?.active != true && nativeKind == null) return
         nativePlayer?.stop()
+        codecFallbackPlayer?.stop()
         multicastProxy.stop()
         nativeKind = null
         nativeWidth = 0
@@ -2966,9 +3034,9 @@ class Media3Engine(
 
     // The system player chooses its own tracks; listing Media3's stale ones
     // would offer picks that do nothing.
-    override fun audioTracks(): List<TrackOption> = if (nativeActive) emptyList() else options(C.TRACK_TYPE_AUDIO)
-    override fun textTracks(): List<TrackOption> = if (nativeActive) emptyList() else options(C.TRACK_TYPE_TEXT)
-    override fun videoTracks(): List<TrackOption> = if (nativeActive) emptyList() else options(C.TRACK_TYPE_VIDEO)
+    override fun audioTracks(): List<TrackOption> = if (nativeActive || codecFallbackActive) emptyList() else options(C.TRACK_TYPE_AUDIO)
+    override fun textTracks(): List<TrackOption> = if (nativeActive || codecFallbackActive) emptyList() else options(C.TRACK_TYPE_TEXT)
+    override fun videoTracks(): List<TrackOption> = if (nativeActive || codecFallbackActive) emptyList() else options(C.TRACK_TYPE_VIDEO)
 
     override fun selectVideo(option: TrackOption?) {
         val builder = player.trackSelectionParameters.buildUpon()
@@ -3172,10 +3240,11 @@ class Media3Engine(
 
     override fun bindView(view: PlayerView) {
         boundView = view
-        if (nativeActive) {
+        if (nativeActive || codecFallbackActive) {
             view.player = null
             view.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
             nativePlayer?.attach(view)
+            codecFallbackPlayer?.attach(view)
         } else {
             view.setShutterBackgroundColor(android.graphics.Color.BLACK)
             view.player = player

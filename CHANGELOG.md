@@ -4,6 +4,19 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 AVS2 MediaCodec 第二級兜底（開關預設關）
+
+用戶要求接上命名解碼器兜底：新增預設關閉開關「Try a named AVS2 decoder after the system player」（設定→播放→解碼）。系統播放器 FORMAT／10 秒無畫且 rtp2http 重試走完才啟：OkHttp 拉 http TS、自寫解複用（PAT→PMT 0xD2→PES）送命名固件組件（如 OMX.MS.AVS2.Decoder）到 PlayerView Surface，csd-0＋全尺寸 maxInputSize、普通 surface 不 tunneling、PTS 100/9 換算並按 PTS 配速、EOS flush 不丟尾幀。NETWORK 不進（走重連）、SERVER_DIED 絕不進（避免再崩 mediaserver）；無註冊組件日誌明示 no public route。只有視頻、無音頻/字幕/時移，事件日誌明示；每頻道每輪只試一次。N1 MPD 不變。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/Avs2CodecFallback.kt`：新增 avs2CodecFallbackAllowed 純判定、Avs2TsDemuxer（PAT/PMT/PES、PTS）、Avs2CodecPlayer（OkHttp 拉流→命名 MediaCodec→Surface、配速、EOS flush、取消/釋放）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：nativeFailed FORMAT 分支在 rtp 重試耗盡後啟第二級兜底；codecFallbackActive 納入 tick/bindView/音軌清單守衛；stopNative/release 連帶停止；出畫/錯誤/結束狀態回報。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：AvsPrefs 加 tryNamedAvs2Decoder（預設 false）與 try_named_avs2_decoder key 讀寫。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：登記 setting_try_named_avs2_decoder。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：解碼組加開/關選擇列（預設關）。
+- `app/src/main/assets/i18n/zh.json`、`app/src/main/assets/i18n/zh-Hant.json`：簡繁開關與說明文本。
+- `app/src/test/java/app/tiviate/player/Avs2CodecFallbackTest.kt`：新增 gate 邊界、PTS 換算、PAT→PMT(0xD2)→PES 端到端與非 AVS2 忽略測試。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 AVS2 強制系統播放器開關＋學習表持久化
 
 審計用戶上傳的 AVS2 原生補丁包（基於 226496f，git apply 乾淨套入）：核心原生路徑既有，兩個真缺口補上。新增預設關閉開關「Force system player for AVS2」（設定→播放→解碼），打開後 demux 一識別 AVS2 就直交系統 MediaPlayer，不再要求探測到 MStar 組件名；系統播放器真正出畫的頻道學習表持久化（native_avs2_channels，裝置本地、上限 512），重啟後直達原生，失敗移除、換解碼模式清空。既有 gate 全保留（電視版、非軟解/外部、無 DASH/DRM/回看/外掛字幕、rtp2http 組播優先、N1 MPD 不變），開關預設關不影響現有行為。已本地修改、未推送、未編譯、未實機驗證。逐檔：

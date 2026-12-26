@@ -1677,5 +1677,7 @@
 "Signal %s dBm": "信號 %.1f dBm",
 "SNR %d%%": "訊噪比 %d%%",
 "Force system player for AVS2": "AVS2 強制使用系統播放器",
+"Try a named AVS2 decoder after the system player": "系統播放器失敗後嘗試命名 AVS2 解碼器",
+"Off by default. If the system player cannot show an AVS2 channel, the named firmware decoder component is tried directly. Video only, no audio.": "預設關閉。系統播放器無法顯示 AVS2 頻道時，直接嘗試固件命名的解碼器組件。只有視頻，沒有聲音。",
 "Off by default. AVS2 channels go straight to the TV's own player (the firmware's decoder), the way a native decoder choice does. Takes effect on the next channel change; channels that work this way are remembered.": "預設關閉。開啟後 AVS2 頻道直接交給電視內建播放器（韌體解碼器）播放，與其他播放器的「原生解碼」選項相同。下一次換台生效；能正常播放的頻道會被記住。"
 }

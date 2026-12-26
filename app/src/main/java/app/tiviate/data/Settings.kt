@@ -283,6 +283,8 @@ data class NasPrefs(
 data class AvsPrefs(
     /** Off by default: AVS2 goes to the system MediaPlayer as soon as demux identifies it (TvAvs2NativeRoute.kt). */
     val forceNativeAvs2: Boolean = false,
+    /** Off by default: after the system player fails (format/no picture), try the named AVS2 MediaCodec component directly (Avs2CodecFallback.kt). Video only. */
+    val tryNamedAvs2Decoder: Boolean = false,
     /** Channel keys whose picture only the system player could show; kept on this box across restarts. */
     val nativeAvs2Channels: Set<String> = emptySet(),
 )
@@ -815,6 +817,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[AVOIDED_DECODERS] = next.avoidedDecoders
             p[TUNNELING_CHANNELS] = next.tunnelingChannels
             p[FORCE_NATIVE_AVS2] = next.avs.forceNativeAvs2
+            p[TRY_NAMED_AVS2_DECODER] = next.avs.tryNamedAvs2Decoder
             p[NATIVE_AVS2_CHANNELS] = next.avs.nativeAvs2Channels
             p[HIGHEST_QUALITY] = next.highestQuality
             p[MATCH_REFRESH] = next.matchRefreshRate
@@ -1100,6 +1103,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         tunnelingChannels = p[TUNNELING_CHANNELS] ?: emptySet(),
         avs = AvsPrefs(
             forceNativeAvs2 = p[FORCE_NATIVE_AVS2] ?: false,
+            tryNamedAvs2Decoder = p[TRY_NAMED_AVS2_DECODER] ?: false,
             nativeAvs2Channels = p[NATIVE_AVS2_CHANNELS] ?: emptySet(),
         ),
         highestQuality = p[HIGHEST_QUALITY] ?: true,
@@ -1395,6 +1399,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val AVOIDED_DECODERS = stringSetPreferencesKey("avoided_decoders")
         private val TUNNELING_CHANNELS = stringSetPreferencesKey("tunneling_channels")
         private val FORCE_NATIVE_AVS2 = booleanPreferencesKey("force_native_avs2")
+        private val TRY_NAMED_AVS2_DECODER = booleanPreferencesKey("try_named_avs2_decoder")
         private val NATIVE_AVS2_CHANNELS = stringSetPreferencesKey("native_avs2_channels")
         private val HIGHEST_QUALITY = booleanPreferencesKey("highest_quality")
         private val MATCH_REFRESH = booleanPreferencesKey("match_refresh_rate")
@@ -1530,7 +1535,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             "defaults_version", "skipped_update",
             // Reddit (n8th8n): what suits this box's decoders, screen and speakers. Tunnelling that fixed a Sony travelled to
             // an onn box, and synced back off again, bringing the stutter back.
-            "prefer_software_decoder", "prefer_software_audio", "tunneling", "force_native_avs2", "match_refresh_rate", "buffer_preset",
+            "prefer_software_decoder", "prefer_software_audio", "tunneling", "force_native_avs2", "try_named_avs2_decoder", "match_refresh_rate", "buffer_preset",
             "audio_passthrough", "video_texture_view", "audio_offset_ms", "stereo_upmix", "stereo_upmix_mode", "prefer_surround",
             "volume_boost_db", "night_mode",
             // Notifications while closed are each device's own choice (a phone wants them, the TV it syncs with may not).
