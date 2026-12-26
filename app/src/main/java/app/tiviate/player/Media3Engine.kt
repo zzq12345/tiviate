@@ -319,6 +319,12 @@ class Media3Engine(
     private val nativeChannels = HashMap<String, TvAvs.Kind>()
     /** Channels the system player proved it cannot show this run: fail fast on re-tune. */
     private val nativeUnavailable = HashMap<String, TvAvs.Kind>()
+    /** Channels demux already identified as MStar AVS2: straight to TvNativePlayer on (re)start, no Media3 first. */
+    private val mStarNativeChannels = HashMap<String, TvAvs.Kind>()
+    /** Original rtp/udp link behind the current native attempt, for the raw-multicast retry. */
+    private var nativeOriginalUrl: String? = null
+    private var nativeRewrittenFromMulticast = false
+    private var nativeOriginalMulticastTried = false
     private val nativeActive: Boolean get() = nativePlayer?.active == true
     internal val nativeSurfaceActive: Boolean get() = nativeActive
 
@@ -669,6 +675,36 @@ class Media3Engine(
             }
             val video = tracks.selectedFormat(C.TRACK_TYPE_VIDEO)
             val audio = tracks.selectedFormat(C.TRACK_TYPE_AUDIO)
+            // Demux identified MStar AVS2: remember the channel and cut
+            // straight to TvNativePlayer now, not via the unsupported-track
+            // fallback below (which remains as the safety net).
+            if (!nativeActive) {
+                val mStarFormat = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+                    .flatMap { g -> (0 until g.length).map { g.getTrackFormat(it) } }
+                    .firstOrNull { f ->
+                        val k = TvAvs.kindForFormat(f.label, f.sampleMimeType)
+                        k != null && TvAvs.mStarAvs2NativeOnly(k, TvAvs.selectedDecoderName(k))
+                    }
+                val req = request
+                if (mStarFormat != null && req != null && mStarAvs2NativeRoute()) {
+                    mStarNativeChannels[req.channelKey] = TvAvs.Kind.AVS2
+                    main.post {
+                        if (request?.channelKey == req.channelKey && request?.url == req.url && !nativeActive) {
+                            if (nativeUnavailable[req.channelKey] != null) {
+                                gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, TvAvs.Kind.AVS2.label)
+                            } else if (!startNative(
+                                    TvAvs.Kind.AVS2,
+                                    "MStar AVS2 identified by demux; system player is the default path",
+                                    force = true,
+                                )
+                            ) {
+                                gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, TvAvs.Kind.AVS2.label)
+                            }
+                        }
+                    }
+                    return
+                }
+            }
             // An AVS2/AVS3 picture no MediaCodec component claims (firmware never
             // registered it for third-party apps): sound plays, picture never
             // will through Media3. The system player may still reach the chip.
@@ -1239,6 +1275,7 @@ class Media3Engine(
             persistLearned()
             TvAvs.clearSoftwareForced()
             nativeChannels.clear()
+            mStarNativeChannels.clear()
             nativeTriedKeys.clear()
             nativeUnavailable.clear()
         }
@@ -1349,7 +1386,7 @@ class Media3Engine(
         _state.value = PlaybackState(channelKey = channelKey, isBuffering = true)
         // A channel only the system player could show goes straight there,
         // without the black-screen wait that proved it last time.
-        val learned = nativeChannels[channelKey]
+        val learned = nativeChannels[channelKey] ?: mStarNativeChannels[channelKey]
         val unavailable = nativeUnavailable[channelKey]
         when {
             learned != null && startNative(learned, "this channel only played through the system player", force = true) -> Unit
@@ -1370,9 +1407,11 @@ class Media3Engine(
 
     /**
      * The current request may take the system-player route for MStar AVS2:
-     * TV build, a decoder mode that did not forbid the chip or demand
-     * another player, and none of the settled Media3-only routes
-     * (DRM/DASH/archive/external subtitle). Multicast counts: startNative
+     * TV build and a decoder mode that did not forbid the chip or demand
+     * another player. DRM/DASH are NOT refused here: on MStar those AVS2
+     * streams crash mediaserver through MediaCodec too, so they go to the
+     * system player and failure reports unsupported format. Archive and
+     * external subtitle still keep Media3. Multicast counts: startNative
      * rewrites it through the local proxy and re-checks eligibility with
      * the rewritten URL. Amlogic/N1 requests are untouched by this gate --
      * it only ever refuses an MStar AVS2 component (see TvAvs).
@@ -1381,8 +1420,8 @@ class Media3Engine(
         val r = request ?: return false
         return BuildConfig.FORM_FACTOR == "tv" &&
             s.tvDecoderMode != DecoderMode.SOFTWARE && s.tvDecoderMode != DecoderMode.EXTERNAL &&
-            r.drm == null && !isDashRequest(r) && archiveSpan == null && r.subtitle == null &&
-            nativeAvsUrlOk(r.url, hasUdpProxy = true)
+            archiveSpan == null && r.subtitle == null &&
+            nativeAvsUrlOk(r.url, hasUdpProxy = true, allowMpd = true)
     }
 
     /** Force the system player for an MStar AVS2 picture; false keeps the ordinary path. */
@@ -1404,9 +1443,9 @@ class Media3Engine(
         // (re)start, before Media3 demux -- and a channel the system player
         // proved it cannot show (incl. SERVER_DIED) fails fast instead of
         // re-entering either route. "Try again" clears unavailable first.
-        val learnedNative = nativeChannels[r.channelKey]
+        val learnedNative = nativeChannels[r.channelKey] ?: mStarNativeChannels[r.channelKey]
         if (learnedNative != null &&
-            startNative(learnedNative, "this channel only played through the system player", force = true)
+            startNative(learnedNative, "MStar AVS2 channel; system player before Media3 demux", force = true)
         ) return
         val unavailableNative = nativeUnavailable[r.channelKey]
         if (unavailableNative != null) {
@@ -1819,23 +1858,58 @@ class Media3Engine(
         return startNative(kind, reason, force = false)
     }
 
-    private fun startNative(kind: TvAvs.Kind, reason: String, force: Boolean): Boolean {
+    private fun startNative(
+        kind: TvAvs.Kind,
+        reason: String,
+        force: Boolean,
+        urlOverride: String? = null,
+        originalMulticastRetry: Boolean = false,
+    ): Boolean {
         val r = request ?: return false
         if (nativeActive) return true
         // Rewrite first: eligibility follows the URL actually handed over.
         // A multicast link only counts as proxied when the rewrite really
         // produced an http:// URL (udpxy or the built-in local proxy);
-        // if the proxy could not start, udp/rtp stays ineligible.
-        val url = playableUrl(r.url)
+        // if the proxy could not start, udp/rtp stays ineligible -- except
+        // the deliberate raw-multicast retry, which hands the original
+        // rtp/udp link to the firmware player itself.
+        val url = urlOverride ?: playableUrl(r.url)
         val proxied = url != r.url && url.startsWith("http", ignoreCase = true)
+        val mStar = TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))
         if (!nativeAvsEligible(
                 kind, BuildConfig.FORM_FACTOR == "tv", settings.tvDecoderMode,
                 hasDrm = r.drm != null, isDash = isDashRequest(r), isArchive = archiveSpan != null,
-                hasExternalSubtitle = r.subtitle != null, url = url, hasUdpProxy = proxied,
+                hasExternalSubtitle = r.subtitle != null, url = url,
+                hasUdpProxy = proxied || originalMulticastRetry,
+                mStarAvs2NativeOnly = mStar,
             )
         ) {
             if (proxied) multicastProxy.stop()
             return false
+        }
+        if (!originalMulticastRetry) {
+            nativeOriginalUrl = r.url
+            nativeOriginalMulticastTried = false
+            nativeRewrittenFromMulticast = proxied &&
+                r.url.substringBefore("://", "").lowercase() in setOf("rtp", "udp")
+            if (nativeRewrittenFromMulticast) {
+                // Keep the original group visible: whether the firmware
+                // private path still recognises the stream after the
+                // rtp->http rewrite is the open question on MStar.
+                val uri = runCatching { android.net.Uri.parse(r.url) }.getOrNull()
+                app.tiviate.data.EventLog.note(
+                    "Player",
+                    "${kind.label}: original multicast ${uri?.scheme}://${uri?.host}:${uri?.port} " +
+                        "rewritten to http for the system player",
+                )
+            }
+        } else {
+            nativeOriginalMulticastTried = true
+            val uri = runCatching { android.net.Uri.parse(url) }.getOrNull()
+            app.tiviate.data.EventLog.note(
+                "Player",
+                "${kind.label}: rewritten multicast failed; trying original ${uri?.scheme}://${uri?.host}:${uri?.port} directly",
+            )
         }
         if (!force && !nativeTriedKeys.add(r.channelKey)) return false
         nativeTriedKeys.add(r.channelKey)
@@ -1893,9 +1967,15 @@ class Media3Engine(
                 "system native player (MediaPlayer) for this channel",
         )
         if (!native.start(url, r.headers, r.userAgent, place, playWhenReady = pausedAtMs == null)) {
-            // Could not even be fed the link: hand the surface back and let the
-            // caller's ordinary path decide, as if this route did not exist.
             stopNative()
+            // Rewritten multicast could not even be fed: one raw attempt
+            // with the original rtp/udp link before giving the route up.
+            val original = nativeOriginalUrl
+            if (nativeRewrittenFromMulticast && !nativeOriginalMulticastTried && original != null) {
+                return startNative(kind, "rewritten multicast refused; original link", force = true, urlOverride = original, originalMulticastRetry = true)
+            }
+            // Hand the surface back and let the caller's ordinary path
+            // decide, as if this route did not exist.
             return false
         }
         return true
@@ -1925,6 +2005,30 @@ class Media3Engine(
         val r = request ?: return
         val kind = nativeKind
         stopNative()
+        // The rtp->http rewrite may be what the firmware private path does
+        // not recognise: one attempt handing over the original multicast
+        // link itself. Never after SERVER_DIED (mediaserver already crashed).
+        val original = nativeOriginalUrl
+        if (failure != NativeFailure.SERVER_DIED && kind != null &&
+            nativeRewrittenFromMulticast && !nativeOriginalMulticastTried && original != null &&
+            startNative(kind, "rewritten multicast failed ($why); original link", force = true, urlOverride = original, originalMulticastRetry = true)
+        ) return
+        // MStar AVS2 DRM/DASH was handed to the system player only because
+        // MediaCodec crashes mediaserver: any failure there is reported as
+        // unsupported format, never sent back into the HAL.
+        val mStarDrmDash = kind != null &&
+            TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind)) &&
+            (r.drm != null || isDashRequest(r))
+        if (mStarDrmDash && kind != null && failure != NativeFailure.SERVER_DIED) {
+            nativeChannels.remove(r.channelKey)
+            nativeUnavailable[r.channelKey] = kind
+            app.tiviate.data.EventLog.problem(
+                "Player",
+                "${kind.label}: $why; MStar DRM/DASH system-player route failed, unsupported format",
+            )
+            gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, kind.label)
+            return
+        }
         if (failure == NativeFailure.SERVER_DIED) {
             // mediaserver crashed under the system player too: record the
             // channel unavailable so a re-tune fails fast instead of
@@ -2443,7 +2547,7 @@ class Media3Engine(
         // "Try again" may hand the picture to the system player again; a channel
         // learned to need it goes straight there.
         request?.channelKey?.let { nativeTriedKeys.remove(it); nativeUnavailable.remove(it) }
-        val learnedNative = request?.channelKey?.let { nativeChannels[it] }
+        val learnedNative = request?.channelKey?.let { nativeChannels[it] ?: mStarNativeChannels[it] }
         if (learnedNative != null) {
             stopNative()
             if (startNative(learnedNative, "try again through the system player", force = true)) return

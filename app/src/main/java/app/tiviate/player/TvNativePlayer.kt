@@ -28,18 +28,19 @@ import app.tiviate.data.DecoderMode
  * only: Media3 hardware first, tunneling and other decoders next, this last,
  * because MediaPlayer gives up track choice, subtitles, stats and the
  * reconnect machinery. AVS+ keeps its FFmpeg software fallback and never
- * comes here; DASH/DRM never come here either (their recovery order is
- * settled and MediaPlayer has no Widevine session handling of ours).
+ * comes here; DASH/DRM only come here for MStar AVS2, whose MediaCodec
+ * HAL crashes mediaserver -- elsewhere their recovery order is settled
+ * and MediaPlayer has no Widevine session handling of ours.
  */
 
 /** Whether [url] is a shape the system player can be handed at all. Multicast only via a configured udpxy rewrite. */
-internal fun nativeAvsUrlOk(url: String, hasUdpProxy: Boolean = false): Boolean {
+internal fun nativeAvsUrlOk(url: String, hasUdpProxy: Boolean = false, allowMpd: Boolean = false): Boolean {
     val scheme = url.substringBefore("://", "").lowercase()
     if ((scheme == "udp" || scheme == "rtp") && !hasUdpProxy) return false
     if (scheme !in setOf("http", "https", "rtp", "udp", "rtsp", "file", "content")) return false
     val path = url.substringBefore('?').lowercase()
-    // DASH is excluded by the caller as well; FLV the system player does not read.
-    return !path.endsWith(".mpd") && !path.endsWith(".flv")
+    // DASH is excluded by the caller except MStar AVS2 (below); FLV the system player does not read.
+    return (allowMpd || !path.endsWith(".mpd")) && !path.endsWith(".flv")
 }
 
 /**
@@ -47,6 +48,12 @@ internal fun nativeAvsUrlOk(url: String, hasUdpProxy: Boolean = false): Boolean 
  * AVS2/AVS3 (no software decoder exists for them), a decoder mode that did
  * not forbid the chip or demand another player, no DRM/DASH/archive/external
  * subtitle, and a link shape [nativeAvsUrlOk] accepts. Pure, for tests.
+ *
+ * MStar AVS2 is the exception for DRM/DASH: its MediaCodec HAL crashes
+ * mediaserver on those streams too, so they go to the system player as
+ * well and failure is reported as unsupported format rather than taking
+ * the system media service down. Archive/external-subtitle still keep
+ * Media3 (seek/subtitle machinery the system player cannot replace).
  */
 internal fun nativeAvsEligible(
     kind: TvAvs.Kind?,
@@ -58,12 +65,13 @@ internal fun nativeAvsEligible(
     hasExternalSubtitle: Boolean,
     url: String,
     hasUdpProxy: Boolean = false,
+    mStarAvs2NativeOnly: Boolean = false,
 ): Boolean =
     tvBuild &&
         (kind == TvAvs.Kind.AVS2 || kind == TvAvs.Kind.AVS3) &&
         mode != DecoderMode.SOFTWARE && mode != DecoderMode.EXTERNAL &&
-        !hasDrm && !isDash && !isArchive && !hasExternalSubtitle &&
-        nativeAvsUrlOk(url, hasUdpProxy)
+        (mStarAvs2NativeOnly || (!hasDrm && !isDash)) && !isArchive && !hasExternalSubtitle &&
+        nativeAvsUrlOk(url, hasUdpProxy, allowMpd = mStarAvs2NativeOnly)
 
 internal enum class NativeFailure { NETWORK, FORMAT, SERVER_DIED }
 
