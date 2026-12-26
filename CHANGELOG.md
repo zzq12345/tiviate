@@ -4,6 +4,11 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 建置修復：Spacer import
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：補 `Spacer` import，修 phone/tv 編譯 Unresolved reference。
+- `CHANGELOG.md`：本條逐檔說明。
+
+
 這是 Xivimate 自訂 fork 的更新記錄，與下方 Tiviate 官方版本更新分開。**以後每次推送都要同步在這裡補一條**（最新在最上面），寫明日期、改了什麼、影響哪台裝置／哪個 APK、驗證狀態（已推送／已建置／已實機驗證），並且**逐檔列出哪個文件更新什麼內容**（含新增文件與測試文件；只改說明的文件也要列）。回退或取消的改動也要記錄並逐檔列明，不把已取消的功能寫成生效。提交訊息不能代替這裡的說明。
 
 ### 2026-12-26
