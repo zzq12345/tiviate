@@ -8,6 +8,14 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ### 2026-12-26
 
+#### 修 0.9.28 同步後建置錯誤（3 處）
+
+phone/tv 兩 flavor Kotlin 編譯失敗：SearchScreen ToggleChoice lambda 需回 Boolean、SettingsScreen PlaylistCard 殘留未定義 more、Folded 的 LaunchedEffect 誤入 SideEffect。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/search/SearchScreen.kt`：ToggleChoice lambda 回傳 it
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：What to load 改只看 hasLibrary；設定搜尋 LaunchedEffect 移出 SideEffect
+- `CHANGELOG.md`：自訂區段加本次逐檔說明
+
 #### 原生兜底審計修復＋本地組播代理（rtp/udp）
 
 電視版 AVS2/AVS3 系統原生兜底：prepared 不再算成功，10 秒無 rendering-start 判格式失敗且不記成功頻道，成功只在真正出畫時記錄；原生失敗分網絡（NO_CONNECTION、可再試、保留已學頻道）與格式（UNSUPPORTED_FORMAT）。新增真正本地組播代理：rtp://／udp:// 加入 multicast、剝 RTP 頭、轉 localhost HTTP TS，Media3 與原生都可用，未配 udpxy 也能播（配了 udpxy 仍優先外部）。原生模式跳過 VideoSurface setFixedSize；headers User-Agent 去重。DRM 階段持久化維持取消、不做。已本地修改、未推送、未編譯、未實機驗證。逐檔：

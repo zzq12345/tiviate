@@ -945,7 +945,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
                     play(c.channel)
                 }
             },
-            toggle = team?.let { side -> app.tiviate.ui.player.ToggleChoice(tf("Always use it for %s", side.name), forTeam) { forTeam = it } },
+            toggle = team?.let { side -> app.tiviate.ui.player.ToggleChoice(tf("Always use it for %s", side.name), forTeam) { forTeam = it; it } },
             tag = "sports_channels", onDismiss = ::closeGameChoice,
         )
         BackHandler { closeGameChoice() }

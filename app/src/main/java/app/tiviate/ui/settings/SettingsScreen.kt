@@ -3262,7 +3262,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
             }
         }
     }
-    if (more && hasLibrary) {
+    if (hasLibrary) {
         NavRow(
             t("What to load"), { guarded { loadChoices = !loadChoices } }, tag = "playlist_load_$index", icon = Icons.Rounded.Tune,
             caption = if (loadChoices) t("Turn off what you don't watch from this account: it loads faster and uses less storage. The playlist updates now.") else null,
@@ -4292,6 +4292,8 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
     androidx.compose.runtime.SideEffect {
         if (Tokens.IsTv) {
             if (entered) SettingsMemory.tvEnteredGroups += tag else SettingsMemory.tvEnteredGroups -= tag
+        }
+    }
     // A searched setting that didn't show in a moment is folded away, maybe in here: phones open
     // every group (upstream); on TV only the group the catalogue names enters, so the hidden
     // submenu stack is not buried under every group at once.
@@ -4304,8 +4306,6 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
                 val heading = app.tiviate.data.ai.CATALOGUE.firstOrNull { it.id == searchTarget }?.heading
                 if (heading != null && t(heading) == title) { entered = true; suppressed = false }
             }
-        }
-    }
         }
     }
     val open = if (Tokens.IsTv) entered || (preview && !suppressed) else savedOpen.value
