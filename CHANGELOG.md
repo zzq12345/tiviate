@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 TCL AVS2 切台黑屏有聲不穩定修復
+
+TCL 上 AVS2 已能出畫、聲音正常，但切新頻道有概率黑屏只出聲音。查到四個切台競態缺口：原生播放器釋放時未先交還 surface（廠商顯示面異步釋放、壓到下一台）；每次切台 attach 都拆 holder 回調並無條件 setSizeFromLayout 重建 surface；surface 只在 prepare 前交一次，上一台顯示面未放完時新畫面掛不上；黑屏有聲（10 秒無 rendering-start）直接判 FORMAT、取消學習並標記頻道不可用，且出畫過的連結形式（原始組播／rtp2http 單播）沒記住、切回來重擲一次。修法：釋放前 setSurface(null)+reset；同一 holder 切台不拆不重建、尺寸真的不同才 setSizeFromLayout；prepared 後與首次拿到視頻尺寸時各重交一次 surface；出畫的連結形式按頻道記住（本輪運行）、切回優先試它、另一形式作備援（備援已試判定按形式分開，防重複嘗試）；黑屏有聲先同連結形式換一個全新系統播放器重試一次（每台一次、Try again 重置），仍無畫才判 FORMAT 取消學習。SERVER_DIED 不重試、N1 MPD 不動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：新增 nativeAttemptsPicturedFirst/nativeIsRawMulticast 純函數；attach 同 holder 快路徑（不拆回調、不重建 surface）、setSizeFromLayout 改尺寸真的不同才做；prepared 後 start 完與 onVideoSizeChanged 首次真尺寸時 reattachSurface 重交 surface；stop 清視頻尺寸監聽、setSurface(null) 交還顯示面、stop+reset+release。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：nativePictureUrls 記每頻道出畫連結形式、rendering-start 時學習、起播 attempts 出畫形式優先、第二形式作備援（備援起播按形式選 originalMulticastRetry/httpFallbackRetry 與已試判定）；nativeLastUrl 記當前形式；黑屏有聲 FORMAT 在備援用完後同形式全新播放器重試一次（nativeNoPictureRetries，play/Try again 重置），仍失敗才取消學習標記不可用。
+- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：新增 picturedRouteFirstOnSwitchBack（出畫形式優先、無記錄/陌生連結保持原序、raw multicast 判定）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 即時語音翻譯與字幕：字幕顯示三檔、一鍵檢測、保存並應用、一級菜單加寬
 
 菜單名稱改「即時語音翻譯與字幕」（簡體「即时语音翻译与字幕」），一級菜單寬度上限 230→320dp、額外留白 44→56dp，完整顯示不截斷。二級菜單最後補齊截圖三項且都真執行：字幕顯示雙語（預設）／僅譯文／僅原文（選擇對話框，播放疊加照模式顯示，舊雙語開關存檔自動遷移）；一鍵檢測目前翻譯配置與延時（用所選後端與語言真翻譯一句範例、繞過快取與失敗暫停、計時，結果常駐顯示可用毫秒與譯文或失敗原因）；保存並應用（整段寫回保存、清翻譯快取與失敗暫停、重啟辨識，播放中立即生效並顯示已保存）。順修免費後端時字幕軌翻譯被 AI 服務未選擋住的問題。已本地修改、未推送、未編譯、未實機驗證。逐檔：

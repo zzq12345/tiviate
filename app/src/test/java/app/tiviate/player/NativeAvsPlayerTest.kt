@@ -101,4 +101,18 @@ class NativeAvsPlayerTest {
         assertEquals(12 until 200, rtpPayload(packet, packet.size))
         assertEquals(null, rtpPayload(ByteArray(8), 8))
     }
+
+    @Test
+    fun picturedRouteFirstOnSwitchBack() {
+        val unicast = "http://192.168.31.1:5140/rtp/239.77.1.16:5146"
+        val group = "rtp://239.77.1.16:5146"
+        // The form that pictured last time leads, whichever the default order was.
+        assertEquals(listOf(unicast, group), nativeAttemptsPicturedFirst(listOf(group, unicast), unicast))
+        assertEquals(listOf(group, unicast), nativeAttemptsPicturedFirst(listOf(unicast, group), group))
+        assertEquals(listOf(group, unicast), nativeAttemptsPicturedFirst(listOf(group, unicast), null))
+        assertEquals(listOf(group, unicast), nativeAttemptsPicturedFirst(listOf(group, unicast), "http://other.test/x"))
+        assertEquals(true, nativeIsRawMulticast(group))
+        assertEquals(true, nativeIsRawMulticast("udp://239.0.0.1:1234"))
+        assertEquals(false, nativeIsRawMulticast(unicast))
+    }
 }

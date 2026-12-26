@@ -342,6 +342,12 @@ class Media3Engine(
     /** rtp2http http unicast kept behind an MStar AVS2 original-multicast first attempt. */
     private var nativeHttpFallbackUrl: String? = null
     private var nativeHttpFallbackTried = false
+    /** Link form that actually pictured each channel this run: tried first on a switch back. */
+    private val nativePictureUrls = HashMap<String, String>()
+    /** Link form the current native attempt is playing (for learning + the no-picture retry). */
+    private var nativeLastUrl: String? = null
+    /** Same-route fresh-player retries spent on this tune after a black-with-sound verdict. */
+    private var nativeNoPictureRetries = 0
     private val nativeActive: Boolean get() = nativePlayer?.active == true
     /** Second-level AVS2 named-decoder fallback (Avs2CodecFallback.kt), off by default. */
     private var codecFallbackPlayer: Avs2CodecPlayer? = null
@@ -1344,6 +1350,7 @@ class Media3Engine(
         alternatives: List<String>, subtitle: ExternalSubtitle?, quick: Boolean,
     ) {
         main.removeCallbacks(retryRunnable)
+        nativeNoPictureRetries = 0
         stopNative()
         if (parseMulticast(url) == null) multicastProxy.stop()
         // A new channel: forget the last one's SEI-detected HDR kind (HDR10+/Vivid).
@@ -1932,23 +1939,28 @@ class Media3Engine(
         val derived = if (urlOverride == null) originalMulticastFromRtp2Http(r.url) else null
         val multicastFirst = derived != null &&
             TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))
-        val attempts = nativeRtp2HttpAttempts(requestedUrl, derived, multicastFirst)
+        val attempts = nativeAttemptsPicturedFirst(
+            nativeRtp2HttpAttempts(requestedUrl, derived, multicastFirst),
+            if (urlOverride == null) nativePictureUrls[r.channelKey] else null,
+        )
         val url = attempts.first()
         val proxied = requestedUrl != r.url && requestedUrl.startsWith("http", ignoreCase = true)
         if (!nativeAvsEligible(
                 kind, BuildConfig.FORM_FACTOR == "tv", settings.tvDecoderMode,
                 hasDrm = r.drm != null, isDash = isDashRequest(r), isArchive = archiveSpan != null,
                 hasExternalSubtitle = r.subtitle != null, url = url,
-                hasUdpProxy = proxied || originalMulticastRetry || multicastFirst,
+                hasUdpProxy = proxied || originalMulticastRetry || multicastFirst || nativeIsRawMulticast(url),
             )
         ) {
             if (proxied) multicastProxy.stop()
             return false
         }
         if (!originalMulticastRetry && !httpFallbackRetry) {
-            nativeOriginalMulticastTried = multicastFirst
+            nativeOriginalMulticastTried = nativeIsRawMulticast(url)
             nativeHttpFallbackTried = false
-            nativeHttpFallbackUrl = if (multicastFirst) attempts.getOrNull(1) else null
+            // Whatever form is second (unicast behind multicast, or the
+            // group behind a pictured-first unicast) is the one fallback.
+            nativeHttpFallbackUrl = attempts.getOrNull(1)
             val rawMulticast = proxied &&
                 r.url.substringBefore("://", "").lowercase() in setOf("rtp", "udp")
             nativeOriginalUrl = if (rawMulticast) r.url else derived
@@ -2018,6 +2030,7 @@ class Media3Engine(
                 val k = nativeKind
                 if (req != null && k != null) {
                     nativeChannels[req.channelKey] = k
+                    nativeLastUrl?.let { nativePictureUrls[req.channelKey] = it }
                     nativeUnavailable.remove(req.channelKey)
                     // Kept on this box: the next tune (and the next app start) goes
                     // straight to the system player, without waiting for a picture verdict.
@@ -2046,6 +2059,7 @@ class Media3Engine(
                 }
             },
         ).also { nativePlayer = it }
+        nativeLastUrl = url
         native.attach(boundView)
         _state.update { it.copy(isBuffering = true, isPlaying = false, issue = null, issueDetail = null, error = null, retrying = 0, notice = null) }
         app.tiviate.data.EventLog.note(
@@ -2064,8 +2078,10 @@ class Media3Engine(
             // MStar AVS2 original multicast could not even be fed: fall
             // back to the rtp2http http unicast it was derived from.
             val httpFallback = nativeHttpFallbackUrl
-            if (!nativeHttpFallbackTried && httpFallback != null) {
-                return startNative(kind, "original multicast refused; rtp2http http unicast fallback", force = true, urlOverride = httpFallback, httpFallbackRetry = true)
+            if (httpFallback != null &&
+                !(if (nativeIsRawMulticast(httpFallback)) nativeOriginalMulticastTried else nativeHttpFallbackTried)
+            ) {
+                return startNative(kind, "alternate link form refused; trying the other form", force = true, urlOverride = httpFallback, originalMulticastRetry = nativeIsRawMulticast(httpFallback), httpFallbackRetry = !nativeIsRawMulticast(httpFallback))
             }
             // Rewritten multicast could not even be fed: one raw attempt
             // with the original rtp/udp link before giving the route up.
@@ -2109,8 +2125,9 @@ class Media3Engine(
         // http unicast. Never after SERVER_DIED (mediaserver crashed).
         val httpFallback = nativeHttpFallbackUrl
         if (failure != NativeFailure.SERVER_DIED && kind != null &&
-            !nativeHttpFallbackTried && httpFallback != null &&
-            startNative(kind, "original multicast failed ($why); rtp2http http unicast fallback", force = true, urlOverride = httpFallback, httpFallbackRetry = true)
+            httpFallback != null &&
+            !(if (nativeIsRawMulticast(httpFallback)) nativeOriginalMulticastTried else nativeHttpFallbackTried) &&
+            startNative(kind, "alternate link form failed ($why); trying the other form", force = true, urlOverride = httpFallback, originalMulticastRetry = nativeIsRawMulticast(httpFallback), httpFallbackRetry = !nativeIsRawMulticast(httpFallback))
         ) return
         // The rtp->http rewrite may be what the firmware private path does
         // not recognise: one attempt handing over the original multicast
@@ -2120,6 +2137,25 @@ class Media3Engine(
             nativeRewrittenFromMulticast && !nativeOriginalMulticastTried && original != null &&
             startNative(kind, "rewritten multicast failed ($why); original link", force = true, urlOverride = original, originalMulticastRetry = true)
         ) return
+        // Black with sound on a switch is often the display-plane race, not
+        // a format verdict: one fresh system player on the same link form
+        // before the channel is unlearned and marked unavailable. The
+        // alternate-form fallbacks above are already spent by here.
+        val lastUrl = nativeLastUrl
+        if (failure == NativeFailure.FORMAT && kind != null && lastUrl != null && nativeNoPictureRetries < 1) {
+            nativeNoPictureRetries++
+            app.tiviate.data.EventLog.note(
+                "Player",
+                "${kind.label}: no picture ($why); fresh system player on the same link once more",
+            )
+            if (startNative(
+                    kind, "no picture on switch; fresh system player retry", force = true,
+                    urlOverride = lastUrl,
+                    originalMulticastRetry = nativeIsRawMulticast(lastUrl),
+                    httpFallbackRetry = !nativeIsRawMulticast(lastUrl),
+                )
+            ) return
+        }
         if (failure == NativeFailure.SERVER_DIED) {
             // mediaserver crashed under the system player too: record the
             // channel unavailable so a re-tune fails fast instead of
@@ -2704,6 +2740,7 @@ class Media3Engine(
         _state.update { it.copy(error = null, issue = null, issueDetail = null, isBuffering = true) }
         // "Try again" may hand the picture to the system player again; a channel
         // learned to need it goes straight there.
+        nativeNoPictureRetries = 0
         request?.channelKey?.let { nativeTriedKeys.remove(it); nativeUnavailable.remove(it) }
         val learnedNative = request?.channelKey?.let { nativeChannels[it] ?: mStarNativeChannels[it] }
         if (learnedNative != null) {

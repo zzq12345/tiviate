@@ -91,6 +91,19 @@ internal fun nativeRtp2HttpAttempts(
     else -> listOf(unicastUrl, originalMulticast)
 }
 
+/**
+ * Attempt order with the route that actually pictured this channel last time
+ * first (learned per run): a switch back to a channel should not re-roll the
+ * multicast-vs-unicast dice that already came up black once. Pure, for tests.
+ */
+internal fun nativeAttemptsPicturedFirst(attempts: List<String>, picturedUrl: String?): List<String> =
+    if (picturedUrl != null && picturedUrl in attempts) listOf(picturedUrl) + attempts.filter { it != picturedUrl }
+    else attempts
+
+/** Whether a native retry link is the raw multicast form (needs the multicast eligibility grant). Pure. */
+internal fun nativeIsRawMulticast(url: String): Boolean =
+    url.substringBefore("://", "").lowercase() in setOf("rtp", "udp")
+
 internal fun nativeAvsEligible(
     kind: TvAvs.Kind?,
     tvBuild: Boolean,
@@ -184,22 +197,41 @@ internal class NativeAvsPlayer(
         }
     }
 
+    /** Hand the bound surface to [mp] again (prepared / size-known rebind). */
+    private fun reattachSurface(mp: MediaPlayer) {
+        holder?.takeIf { it.surface?.isValid == true }?.let { runCatching { mp.setSurface(it.surface) } }
+            ?: textureSurface?.let { runCatching { mp.setSurface(it) } }
+    }
+
     /** Point the player at [view]'s surface (guide ⇄ fullscreen hand-over), or detach with null. */
     fun attach(view: PlayerView?) {
+        val surfaceView = view?.videoSurfaceView
+        // Same surface as last tune (ordinary channel switch): do not tear the
+        // holder callback down and rebuild it, and do not reset the buffer
+        // size -- each rebuild races the firmware display plane and is one
+        // way a switch lands black with sound. Just keep the binding.
+        if (surfaceView is SurfaceView && surfaceView.holder === holder && textureSurface == null) {
+            player?.let { reattachSurface(it) }
+            return
+        }
         player?.let { runCatching { it.setSurface(null) } }
         holder?.removeCallback(holderCallback)
         holder = null
         textureSurface?.release()
         textureSurface = null
-        val surfaceView = view?.videoSurfaceView
         when (surfaceView) {
             is SurfaceView -> {
                 holder = surfaceView.holder.also { it.addCallback(holderCallback) }
                 // Media3 pins the buffer to the stream size (3840x2160 for
                 // this AVS2); the firmware private path wants the layout
                 // size -- a leftover 4K fixed buffer can stay black with
-                // sound. Undo it before handing the surface over.
-                runCatching { holder?.setSizeFromLayout() }
+                // sound. Undo it before handing the surface over, but only
+                // when it really differs: setSizeFromLayout rebuilds the
+                // surface, and rebuilding on every tune is itself a race.
+                val frame = holder?.surfaceFrame
+                if (surfaceView.width > 0 && surfaceView.height > 0 &&
+                    (frame?.width() != surfaceView.width || frame?.height() != surfaceView.height)
+                ) runCatching { holder?.setSizeFromLayout() }
                 app.tiviate.data.EventLog.note(
                     "Player",
                     "system native player attach surface ${surfaceView.width}x${surfaceView.height} " +
@@ -260,6 +292,12 @@ internal class NativeAvsPlayer(
                 if (startAtMs > 0) runCatching { it.seekTo(startAtMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) }
                 if (playWhenReady) {
                     runCatching { it.start() }
+                    // Rebind the surface after start: on a channel switch the
+                    // surface was handed over before prepare, while the last
+                    // channel's display plane was still being released, and
+                    // MStar firmware can keep the new picture off it (sound
+                    // only) until it is handed over again.
+                    reattachSurface(it)
                     // Prepared is not a picture: TCL firmware can prepare, play
                     // sound and stay black. Only rendering-start proves video.
                     main.postAtTime(
@@ -277,6 +315,9 @@ internal class NativeAvsPlayer(
                 ) {
                     preparedWidth = width
                     preparedHeight = height
+                    // First real size known: rebind once more, same reason as
+                    // the prepared rebind above.
+                    player?.let { reattachSurface(it) }
                     onPrepared(width, height, durationMs)
                 }
             }
@@ -368,7 +409,13 @@ internal class NativeAvsPlayer(
             runCatching { mp.setOnErrorListener(null) }
             runCatching { mp.setOnCompletionListener(null) }
             runCatching { mp.setOnInfoListener(null) }
+            runCatching { mp.setOnVideoSizeChangedListener(null) }
+            // Give the display plane back before release: releasing while
+            // still bound lets the vendor stack free it asynchronously,
+            // under the next channel's player on the same surface.
+            runCatching { mp.setSurface(null) }
             runCatching { mp.stop() }
+            runCatching { mp.reset() }
             runCatching { mp.release() }
         }
         player = null
