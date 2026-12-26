@@ -310,10 +310,12 @@ fun ChannelPanel(
     // TV layout: the menu (Search / Sports / Settings) is a far-right column, opened with Right.
     var menuFocused by remember { mutableStateOf(false) }
     // TV: Left from the groups (first level) flips to the main side menu (Search/TV/My list/
-    // Recordings/Settings) over the groups column, focus on TV; Right/Back returns to the groups.
+    // Recordings/Settings) over the groups column, focus on TV; Right from the far-right menu
+    // (the last level) flips there too. Right/Left/Back/TV returns to where it was opened from.
     var mainMenuFocused by remember { mutableStateOf(false) }
     // Where closing that menu hands the focus back: "channels", "programmes" or "groups".
     var menuReturn by remember { mutableStateOf("channels") }
+    var mainMenuReturn by remember { mutableStateOf("groups") }
     var panelHasFocus by remember { mutableStateOf(false) }
     var railRefocus by remember { mutableIntStateOf(0) }
     // Right-hand menu rows (Settings/Search/Sports plus Exit at the bottom): handles so
@@ -436,6 +438,7 @@ fun ChannelPanel(
         }
     }
     fun openMenu(from: String) { menuReturn = from; menuFocused = true }
+    fun openMainMenu(from: String) { mainMenuReturn = from; menuFocused = false; mainMenuFocused = true }
     fun closeMenu() {
         menuFocused = false
         when (menuReturn) {
@@ -453,6 +456,13 @@ fun ChannelPanel(
             else -> focusChannelRow()
         }
     }
+    fun closeMainMenu() {
+        mainMenuFocused = false
+        // Hand the focus back to the level the main menu was opened from (groups take it
+        // back themselves when their column becomes active again).
+        menuReturn = mainMenuReturn
+        closeMenu()
+    }
     // Right from the channels: into the programmes when there are any, else the far-right menu.
     fun openRightFromChannels() {
         if (programmes && focused?.epgRef != null) {
@@ -464,7 +474,7 @@ fun ChannelPanel(
     }
     androidx.activity.compose.BackHandler(enabled = menuFocused) { closeMenu() }
     // Back from the main side menu returns to the channel panel groups, as Right does.
-    androidx.activity.compose.BackHandler(enabled = mainMenuFocused) { mainMenuFocused = false }
+    androidx.activity.compose.BackHandler(enabled = mainMenuFocused) { closeMainMenu() }
     // Back steps up one level: groups -> channels -> closed, as Left does. Without
     // this the player's Back closed the whole panel from the groups column.
     androidx.activity.compose.BackHandler(enabled = tvAccordion && categoriesFocused && !menuFocused && !mainMenuFocused) { onCloseRail() }
@@ -472,8 +482,8 @@ fun ChannelPanel(
     // can hand it to nothing when it goes; take it back to wherever the viewer was. Never
     // while something modal is still up ([focusSuspended]).
     LaunchedEffect(tvAccordion) {
-        snapshotFlow { listOf(panelHasFocus, focusSuspended, menuFocused, categoriesFocused, focused?.id) }.collectLatest {
-            if (!tvAccordion || focusSuspended || panelHasFocus) return@collectLatest
+        snapshotFlow { listOf(panelHasFocus, focusSuspended, menuFocused, mainMenuFocused, categoriesFocused, focused?.id) }.collectLatest {
+            if (!tvAccordion || focusSuspended || panelHasFocus || mainMenuFocused) return@collectLatest
             delay(400)
             when {
                 menuFocused -> repeat(30) { if (menuFocus.tryFocus()) return@collectLatest; delay(16) }
@@ -734,7 +744,7 @@ fun ChannelPanel(
                     onRail = { menuFocused = false; mainMenuFocused = false; onRail(it) },
                     onClose = onCloseRail, onBrowse = onBrowse, onHold = onGroupMenu,
                     leftSide = true, active = !menuFocused && !mainMenuFocused, railWidth = layout.groups,
-                    onLeftMenu = { mainMenuFocused = true }, refocus = railRefocus,
+                    onLeftMenu = { openMainMenu("groups") }, refocus = railRefocus,
                 )
                 ChannelColumn(Modifier.width(layout.channels).fillMaxHeight())
                 val ch = settled ?: current
@@ -788,12 +798,12 @@ fun ChannelPanel(
                     app.tiviate.ui.guide.TvGuideLeftMenu(
                         active = true,
                         onSearch = { mainMenuFocused = false; onRail(RailEntry.Search) },
-                        onTv = { mainMenuFocused = false },
+                        onTv = { closeMainMenu() },
                         onRecordings = { mainMenuFocused = false; onRail(RailEntry.Recordings) },
                         onMyList = { mainMenuFocused = false; onRail(RailEntry.MyList) },
                         onSettings = { mainMenuFocused = false; onRail(RailEntry.Settings) },
-                        onRight = { mainMenuFocused = false },
-                        onLeft = { mainMenuFocused = false },
+                        onRight = { closeMainMenu() },
+                        onLeft = { closeMainMenu() },
                         order = menuOrder, hidden = menuHidden,
                         focusOnTv = true,
                     )
@@ -807,9 +817,14 @@ fun ChannelPanel(
                         .testTag("channel_menu_right")
                         .onPreviewKeyEvent { e ->
                             when {
-                                // Left/Right close back to the column the menu was opened from.
-                                e.key == Key.DirectionLeft || e.key == Key.DirectionRight -> {
+                                // Left closes back to the column the menu was opened from;
+                                // Right (this is the last level) flips to the main side menu, focus on TV.
+                                e.key == Key.DirectionLeft -> {
                                     if (e.type == KeyEventType.KeyDown) closeMenu()
+                                    true
+                                }
+                                e.key == Key.DirectionRight -> {
+                                    if (e.type == KeyEventType.KeyDown) openMainMenu(menuReturn)
                                     true
                                 }
                                 e.key == Key.DirectionUp || e.key == Key.DirectionDown -> {
