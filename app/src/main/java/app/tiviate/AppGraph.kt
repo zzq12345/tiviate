@@ -76,7 +76,11 @@ class AppGraph(context: Context) {
     init { hookLiveCaptions() }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun hookLiveCaptions() { app.tiviate.data.ai.LiveCaptions.graph = this }
+    private fun hookLiveCaptions() {
+        app.tiviate.data.ai.LiveCaptions.graph = this
+        // On-device live subtitles: models live in filesDir/asr/<modelId>, downloaded on demand.
+        app.tiviate.data.ai.SherpaModelManager.init(appContext.filesDir) { http }
+    }
     val meta: app.tiviate.data.MetaRepository by lazy {
         val version = runCatching { appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName }.getOrNull() ?: "1"
         app.tiviate.data.MetaRepository(db, http, settings, "$APP_NAME v$version")

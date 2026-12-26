@@ -1132,13 +1132,14 @@ private fun AiSection() {
     // GitHub #192 (trmdi): OpenRouter lists hundreds of models; words typed here ("free", "deepseek") narrow the list.
     var modelFilter by remember(service) { mutableStateOf("") }
     var pickingLanguage by remember { mutableStateOf(false) }
+    var pickingPack by remember { mutableStateOf(false) }
     var status by remember(service) { mutableStateOf<Pair<String, Boolean>?>(null) }
     var checking by remember { mutableStateOf(false) }
     var pendingServerCodeFor by remember { mutableStateOf<String?>(null) } // "mcp" or "skill"
     val mcpState by graph.mcp.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     LaunchedEffect(settings.mcpEnabled, settings.skillServerEnabled, settings.phoneFixedCode) { graph.mcp.sync(settings) }
-    androidx.activity.compose.BackHandler(enabled = pickingService || pickingModel || pickingLanguage) { pickingService = false; pickingModel = false; pickingLanguage = false }
+    androidx.activity.compose.BackHandler(enabled = pickingService || pickingModel || pickingLanguage || pickingPack) { pickingService = false; pickingModel = false; pickingLanguage = false; pickingPack = false }
 
     suspend fun save() = graph.settings.update { s ->
         s.copy(aiKey = key.trim().ifEmpty { null }, aiAddress = address.trim().takeIf { it.isNotEmpty() && it != service.address })
@@ -1241,22 +1242,6 @@ private fun AiSection() {
             if (settings.aiSubtitles) ValueRow(t("Translation colour"), t(settings.aiTranslationColor.english), "setting_ai_translation_color") {
                 scope.launch { graph.settings.update { it.copy(aiTranslationColor = app.tiviate.data.SubtitleColor.entries.after(it.aiTranslationColor)) } }
             }
-            ToggleRow(
-                t("Live subtitles from the sound (test)"), settings.aiLiveSubtitles,
-                { scope.launch { graph.settings.update { it.copy(aiLiveSubtitles = !it.aiLiveSubtitles) } } },
-                tag = "setting_ai_live_subtitles",
-                caption = t("Turns what's said into subtitles, a few seconds behind the speech. While it's on, the channel's sound goes to the AI service's speech-to-text (OpenAI, Groq, or another that offers it; Claude has none)."),
-            )
-            if (settings.aiLiveSubtitles) {
-                if (service.isClaude) InfoRow(t("Claude has no speech-to-text: choose OpenAI, Groq or another service for live subtitles."), color = Tokens.Danger)
-                else {
-                    var speech by remember(settings.aiSpeechModel) { mutableStateOf(settings.aiSpeechModel.orEmpty()) }
-                    TvTextField(
-                        t("Speech model"), speech, { v -> speech = v; scope.launch { graph.settings.update { it.copy(aiSpeechModel = v.trim().ifEmpty { null }) } } },
-                        Modifier.fillMaxWidth(), tag = "ai_speech_model", hint = app.tiviate.data.ai.speechModelFor(settings.copy(aiSpeechModel = null)) ?: "whisper-1",
-                    )
-                }
-            }
             if (settings.aiSubtitles) {
                 ValueRow(
                     t("Translate into"),
@@ -1265,6 +1250,76 @@ private fun AiSection() {
                 ) { pickingLanguage = true }
             }
             Caption(t("What goes to the AI service: your questions, and the names of the channels, programmes, films and settings Tiviate looks up to answer them. Never your logins, playlist links or PIN. The key stays on this device and isn't in backups."))
+        }
+        // Live subtitles from the sound: cloud speech-to-text (the original, default) or on this
+        // device with sherpa-onnx. Outside the AI-service block, because the local source needs
+        // no service or key; translation of the recognised words still uses the AI service.
+        ToggleRow(
+            t("Live subtitles from the sound (test)"), settings.aiLiveSubtitles,
+            { scope.launch { graph.settings.update { it.copy(aiLiveSubtitles = !it.aiLiveSubtitles) } } },
+            tag = "setting_ai_live_subtitles",
+            caption = t("Turns what's said into subtitles. Cloud sends the channel's sound to the AI service's speech-to-text, a few seconds behind the speech; on this device the sound never leaves the box."),
+        )
+        if (settings.aiLiveSubtitles) {
+            ValueRow(t("Live subtitle source"), t(settings.aiLiveSubtitleSource.english), "setting_ai_live_subtitle_source") {
+                scope.launch {
+                    graph.settings.update {
+                        it.copy(aiLiveSubtitleSource = app.tiviate.data.ai.LiveSubtitleSource.entries.after(it.aiLiveSubtitleSource))
+                    }
+                }
+            }
+            if (settings.aiLiveSubtitleSource == app.tiviate.data.ai.LiveSubtitleSource.LOCAL) {
+                val pack = app.tiviate.data.ai.SherpaLanguagePack.fromCode(settings.aiLiveSubtitlePack)
+                val modelState by app.tiviate.data.ai.SherpaModelManager.state.collectAsStateWithLifecycle()
+                LaunchedEffect(pack) { app.tiviate.data.ai.SherpaModelManager.refresh(pack) }
+                ValueRow(
+                    t("Local language pack"),
+                    t(pack.english) + " · " + (pack.downloadBytes / 1_000_000) + " MB",
+                    "setting_ai_live_subtitle_pack",
+                ) { pickingPack = true }
+                if (!app.tiviate.data.ai.SherpaRuntime.available()) {
+                    InfoRow(t("Local speech recognition is not in this build (no sherpa-onnx runtime). The cloud source still works."), color = Tokens.Danger)
+                }
+                val state = modelState.takeIf { it.pack == pack }
+                NavRow(
+                    when (state) {
+                        is app.tiviate.data.ai.SherpaModelState.Downloading -> t("Cancel model download")
+                        is app.tiviate.data.ai.SherpaModelState.Ready -> t("Delete local speech model")
+                        else -> t("Download local speech model")
+                    },
+                    {
+                        when (state) {
+                            is app.tiviate.data.ai.SherpaModelState.Downloading ->
+                                app.tiviate.data.ai.SherpaModelManager.cancelDownload()
+                            is app.tiviate.data.ai.SherpaModelState.Ready -> {
+                                app.tiviate.data.ai.SherpaModelManager.delete(pack)
+                                app.tiviate.data.ai.SherpaRecognizerPool.evict(pack)
+                            }
+                            // Really downloads (appScope, so leaving Settings doesn't stop it);
+                            // progress and the result stay on this row.
+                            else -> graph.appScope.launch { app.tiviate.data.ai.SherpaModelManager.download(pack) }
+                        }
+                    },
+                    tag = "setting_ai_live_subtitle_model",
+                    caption = when (state) {
+                        is app.tiviate.data.ai.SherpaModelState.Downloading -> tf("Downloading… %d%%", state.percent)
+                        is app.tiviate.data.ai.SherpaModelState.Ready -> tf("Ready · %d MB on this device", state.installedBytes / 1_000_000)
+                        is app.tiviate.data.ai.SherpaModelState.Failed -> tf("Download failed: %s", state.message)
+                        else -> tf("Not downloaded · about %d MB", pack.downloadBytes / 1_000_000)
+                    },
+                )
+                Caption(t("Recognised on this device; only the words go to the AI service when subtitle translation is on. Without an AI service the words show as recognised."))
+            } else if (service.isClaude) {
+                InfoRow(t("Claude has no speech-to-text: choose OpenAI, Groq or another service for live subtitles."), color = Tokens.Danger)
+            } else if (service == app.tiviate.data.ai.AiService.OFF) {
+                InfoRow(t("Choose an AI service above for cloud live subtitles, or switch the source to this device."), color = Tokens.Danger)
+            } else {
+                var speech by remember(settings.aiSpeechModel) { mutableStateOf(settings.aiSpeechModel.orEmpty()) }
+                TvTextField(
+                    t("Speech model"), speech, { v -> speech = v; scope.launch { graph.settings.update { it.copy(aiSpeechModel = v.trim().ifEmpty { null }) } } },
+                    Modifier.fillMaxWidth(), tag = "ai_speech_model", hint = app.tiviate.data.ai.speechModelFor(settings.copy(aiSpeechModel = null)) ?: "whisper-1",
+                )
+            }
         }
         // Optional local MCP & Skill (REST API) server (GitHub #140): works without an in-app AI key; both require a fixed code (6+ digits).
         Heading(t("Local AI server"))
@@ -1400,6 +1455,21 @@ private fun AiSection() {
                 }
             },
             tag = "ai_language_dialog", onDismiss = { pickingLanguage = false },
+        )
+    }
+    if (pickingPack) {
+        app.tiviate.ui.player.ChoiceDialog(
+            t("Local language pack"),
+            app.tiviate.data.ai.SherpaLanguagePack.entries.map { pack ->
+                app.tiviate.ui.player.Choice(
+                    t(pack.english) + " · " + (pack.downloadBytes / 1_000_000) + " MB",
+                    pack.code == settings.aiLiveSubtitlePack,
+                ) {
+                    pickingPack = false
+                    scope.launch { graph.settings.update { it.copy(aiLiveSubtitlePack = pack.code) } }
+                }
+            },
+            tag = "ai_pack_dialog", onDismiss = { pickingPack = false },
         )
     }
     if (pickingModel) {

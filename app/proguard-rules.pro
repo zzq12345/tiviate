@@ -24,3 +24,9 @@
 -dontwarn javax.el.**
 -dontwarn org.ietf.jgss.**
 -dontwarn org.slf4j.impl.**
+
+# sherpa-onnx (local live subtitles) is reached only by reflection and its JNI binds by name:
+# without this, R8 strips/renames the workflow-injected jar and local recognition silently dies
+# in release builds while debug works.
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**

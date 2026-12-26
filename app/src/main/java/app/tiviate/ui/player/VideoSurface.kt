@@ -57,7 +57,9 @@ private fun PlayerSurface(engine: PlaybackEngine, modifier: Modifier, blackOnSwi
     val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(graph.settings.latest)
     // AI subtitles (Settings → AI assistant, off by default): the player's own lines hide and the translated ones show.
     val ai = settings.aiService != app.tiviate.data.ai.AiService.OFF && engine is app.tiviate.player.Media3Engine
-    val live = ai && settings.aiLiveSubtitles
+    // Live subtitles recognised on this device need no AI service; the cloud source still does.
+    val live = engine is app.tiviate.player.Media3Engine && settings.aiLiveSubtitles &&
+        (settings.aiLiveSubtitleSource == app.tiviate.data.ai.LiveSubtitleSource.LOCAL || ai)
     val pictures by androidx.compose.runtime.remember(engine) { engine.state.map { it.pictureSubtitles }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
     val translating = ai && settings.aiSubtitles
     // With live subtitles on, the words come from the sound (and are translated there when that's on too), not the channel's lines.
@@ -112,7 +114,8 @@ private fun PlayerSurface(engine: PlaybackEngine, modifier: Modifier, blackOnSwi
     )
     }
     val line = when {
-        live && translating -> translated
+        // Local partials show at once; the translation of the final segment replaces them when it lands.
+        live && translating -> translated ?: heard
         live -> heard
         translating -> translated
         else -> null

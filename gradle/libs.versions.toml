@@ -16,6 +16,7 @@ okio = "3.16.4"
 moshi = "1.15.2"
 coil = "3.5.0"
 xz = "1.12"
+commonsCompress = "1.28.0"
 coreKtx = "1.17.0"
 coroutines = "1.11.0"
 junit = "4.13.2"
@@ -75,6 +76,8 @@ coil-svg = { module = "io.coil-kt.coil3:coil-svg", version.ref = "coil" }
 # Network folders (SMB 2/3) for recordings; Apache-2.0, brings BouncyCastle (MIT) for NTLM and SMB 3 signing.
 smbj = { module = "com.hierynomus:smbj", version = "0.15.0" }
 xz = { module = "org.tukaani:xz", version.ref = "xz" }
+# Streams the sherpa-onnx model .tar.bz2 archives (only the recognizer files are kept).
+commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commonsCompress" }
 xmlpull = { module = "xmlpull:xmlpull", version.ref = "xmlpull" }
 kxml2 = { module = "net.sf.kxml:kxml2", version.ref = "kxml2" }
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }

@@ -3,7 +3,7 @@ package app.tiviate.data.ai
 
 import app.tiviate.data.*
 
-/** Every Settings row the assistant knows: 214 rows, 131 of them it can change. */
+/** Every Settings row the assistant knows: 217 rows, 131 of them it can change. */
 internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("setting_profiles", "Profiles", "Profiles", null, "Everyone who watches gets their own favourites, recent channels, Continue watching, My list and teams; Tiviate asks who's watching when it starts. A kids profile shows only the groups you choose, and leaving it needs the PIN."),
     SettingInfo("setting_add_profile", "Add profile", "Profiles", null, null),
@@ -16,7 +16,11 @@ internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("setting_ai_subtitles", "Translate subtitles with AI", "AI assistant", null, "Subtitles that are on are translated as they appear. Each new line is one short question to the AI service, so a quick, cheap model is best. Subtitles sent as pictures stay as they are."),
     SettingInfo("setting_ai_subtitles_bilingual", "Show the original above the translation", "AI assistant", null, null),
     SettingInfo("setting_ai_translation_color", "Translation colour", "AI assistant", null, null),
-    SettingInfo("setting_ai_live_subtitles", "Live subtitles from the sound (test)", "AI assistant", null, "Turns what's said into subtitles, a few seconds behind the speech. While it's on, the channel's sound goes to the AI service's speech-to-text (OpenAI, Groq, or another that offers it; Claude has none)."),
+    SettingInfo("setting_ai_live_subtitles", "Live subtitles from the sound (test)", "AI assistant", null, "Turns what's said into subtitles. Cloud sends the channel's sound to the AI service's speech-to-text, a few seconds behind the speech; on this device the sound never leaves the box."),
+    // AI-assistant rows are open-only for the assistant (SettingsCatalogueTest), source and pack included.
+    SettingInfo("setting_ai_live_subtitle_source", "Live subtitle source", "AI assistant", null, "Cloud speech-to-text (the default), or on this device with sherpa-onnx, where the sound never leaves the box."),
+    SettingInfo("setting_ai_live_subtitle_pack", "Local language pack", "AI assistant", null, "The spoken language recognised on this device: Chinese + English by default, also Mandarin, Cantonese, English, French, Spanish, Japanese, German and Korean. Each pack is a model downloaded onto this device."),
+    SettingInfo("setting_ai_live_subtitle_model", "Download local speech model", "AI assistant", null, "Downloads the chosen language pack's sherpa-onnx model (tens of MB to about 1 GB) onto this device; the row shows not downloaded, downloading percent, ready, or the failure. Press it again to cancel a download, or to delete a ready model."),
     SettingInfo("setting_ai_subtitle_language", "Translate into", "AI assistant", null, null),
     SettingInfo("setting_mcp_enabled", "MCP server", "AI assistant", "Local AI server", "Lets an external AI assistant on your Wi-Fi configure and control Tiviate using your fixed code. Off by default; turn off when not needed."),
     SettingInfo("setting_skill_enabled", "Skill server (REST API)", "AI assistant", "Local AI server", "Exposes all tools over REST (/api/tools) and serves SKILL.md for AI agents that use skills instead of MCP. Requires a fixed code."),

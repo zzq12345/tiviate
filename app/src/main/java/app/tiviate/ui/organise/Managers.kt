@@ -546,7 +546,7 @@ val OPTION_CARD_TITLES = mapOf(
     "option_quality" to if (Tokens.IsTv) "Video track" else "Quality", "option_audio_sync" to if (Tokens.IsTv) "Audio offset" else "Audio sync", "option_stats" to "Stats", "option_sleep" to "Sleep timer", "option_screen_off" to "Screen off",
     "option_record" to "Record", "option_multiview" to if (Tokens.IsTv) "Multi-screen" else "Multi-view", "option_favorite" to "Favorite", "option_channel" to "Channel options", "option_pip" to "Picture-in-picture",
     "option_external" to "Other player", "option_live" to "Back to live", "option_sources" to "Sources", "option_search" to "Search", "option_settings" to "Settings", "option_reload" to "Reload",
-    "option_assistant" to "Ask Tiviate", "option_subtitle_sync" to "Subtitle sync", "option_this_game" to "This game",
+    "option_assistant" to "Ask Tiviate", "option_subtitle_sync" to "Subtitle sync", "option_this_game" to "This game", "option_live_translation" to "Live translation",
 )
 
 /** Visible first, then hidden, each group keeping the viewer's saved order. */

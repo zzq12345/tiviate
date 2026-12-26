@@ -188,6 +188,11 @@ dependencies {
     implementation(libs.paging.runtime)
     implementation(libs.paging.compose)
     implementation(libs.okhttp)
+    implementation(libs.commons.compress)
+    // sherpa-onnx Java API jar, compiled and dropped into app/libs by the build workflow
+    // (local speech recognition is reached by reflection, so a build without it still compiles
+    // and reports the runtime missing instead of crashing).
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))
     implementation(libs.work.runtime)
     implementation(libs.datastore.preferences)
     implementation(libs.media3.exoplayer)

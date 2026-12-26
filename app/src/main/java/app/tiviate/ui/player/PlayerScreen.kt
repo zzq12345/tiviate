@@ -432,6 +432,32 @@ fun PlayerScreen() {
             },
             ch?.let { OptionItem("option_channel", t("Channel options"), null) { vm.lastOptionTag = "option_channel"; vm.close(); sheet = SheetTarget(it.playlistId, it, category, vm.nowNext[it.epgRef]?.now?.title) } },
             OptionItem("option_search", t("Search"), null) { vm.close(); nav.push(Screen.Search) },
+            // TV bottom row, just before Settings (owner, 26 Dec): live voice translation on/off
+            // without leaving the picture. Its state is the button's value; it can be hidden or
+            // moved like every other button (Settings → Appearance → Button hide switches).
+            if (Tokens.IsTv) OptionItem(
+                "option_live_translation", t("Live translation"),
+                if (settings.aiLiveSubtitles) t("On") else t("Off"),
+            ) {
+                vm.lastOptionTag = "option_live_translation"
+                val turningOn = !settings.aiLiveSubtitles
+                graph.appScope.launch { graph.settings.update { it.copy(aiLiveSubtitles = turningOn) } }
+                if (turningOn) {
+                    val pack = app.tiviate.data.ai.SherpaLanguagePack.fromCode(settings.aiLiveSubtitlePack)
+                    when {
+                        settings.aiLiveSubtitleSource == app.tiviate.data.ai.LiveSubtitleSource.LOCAL &&
+                            !app.tiviate.data.ai.SherpaRuntime.available() ->
+                            vm.showToast(t("Local speech recognition is not in this build (no sherpa-onnx runtime). The cloud source still works."))
+                        settings.aiLiveSubtitleSource == app.tiviate.data.ai.LiveSubtitleSource.LOCAL &&
+                            !app.tiviate.data.ai.SherpaModelManager.isInstalled(pack) ->
+                            vm.showToast(t("Download the local speech model in Settings → AI assistant first"))
+                        settings.aiLiveSubtitleSource == app.tiviate.data.ai.LiveSubtitleSource.CLOUD &&
+                            (settings.aiService == app.tiviate.data.ai.AiService.OFF || settings.aiService.isClaude) ->
+                            vm.showToast(t("Choose an AI service in Settings → AI assistant, or switch live subtitles to this device"))
+                        else -> vm.showToast(t("Live translation on"))
+                    }
+                } else vm.showToast(t("Live translation off"))
+            } else null,
             OptionItem("option_settings", t("Settings"), null) { vm.close(); nav.push(Screen.Settings) },
             // Ask Tiviate as an option card, so a remote button can open it too (Settings → Remote control → Remote buttons).
             if (!kidsOn && settings.assistantShown) OptionItem("option_assistant", t("Ask Tiviate"), null) { vm.close(); nav.push(Screen.Assistant) } else null,

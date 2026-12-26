@@ -26,7 +26,7 @@ class OptionCardsTest {
     @Test
     fun clearChannelsButtonIsTvOnlyAndHideable() {
         if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") {
-            assertEquals(5, DEFAULT_OPTION_CARDS.indexOf("option_clear_recent"))
+            assertEquals(6, DEFAULT_OPTION_CARDS.indexOf("option_clear_recent"))
             assertEquals(false, "option_clear_recent" in DEFAULT_HIDDEN_OPTION_CARDS)
             val (visible, hidden) = optionCardGroups(DEFAULT_OPTION_CARDS, setOf("option_clear_recent"))
             assertEquals(false, "option_clear_recent" in visible)
@@ -35,6 +35,27 @@ class OptionCardsTest {
             assertEquals(false, "option_clear_recent" in DEFAULT_OPTION_CARDS)
         }
         assertEquals("Clear channels", OPTION_CARD_TITLES["option_clear_recent"])
+    }
+
+    /** Live translation (owner, 26 Dec): visible by default, immediately before Settings, hideable. */
+    @Test
+    fun liveTranslationButtonSitsBeforeSettings() {
+        if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") {
+            assertEquals(
+                DEFAULT_OPTION_CARDS.indexOf("option_settings") - 1,
+                DEFAULT_OPTION_CARDS.indexOf("option_live_translation"),
+            )
+            assertEquals(false, "option_live_translation" in DEFAULT_HIDDEN_OPTION_CARDS)
+            val (visible, hidden) = optionCardGroups(DEFAULT_OPTION_CARDS, setOf("option_live_translation"))
+            assertEquals(false, "option_live_translation" in visible)
+            assertEquals(true, "option_live_translation" in hidden)
+            // An existing installation's saved order gains it visible, before Settings.
+            val existing = listOf("option_channels", "option_settings", "option_clear_recent")
+            val merged = mergeCardOrder(existing, DEFAULT_OPTION_CARDS)
+            assertEquals(merged.indexOf("option_settings") - 1, merged.indexOf("option_live_translation"))
+            assertEquals(false, "option_live_translation" in migratedHiddenOptionCards(existing, emptySet()))
+        }
+        assertEquals("Live translation", OPTION_CARD_TITLES["option_live_translation"])
     }
 
     /** TV bottom menu size (Settings → Appearance): 100% (twice the old size) down to 50%. */
@@ -85,7 +106,8 @@ class OptionCardsTest {
         val (visible, hidden) = optionCardGroups(DEFAULT_OPTION_CARDS, DEFAULT_HIDDEN_OPTION_CARDS)
         assertEquals(
             listOf(
-                "option_channels", "option_quality", "option_audio", "option_subtitles", "option_settings",
+                "option_channels", "option_quality", "option_audio", "option_subtitles",
+                "option_live_translation", "option_settings",
                 "option_clear_recent", "option_programme_guide",
             ),
             visible,

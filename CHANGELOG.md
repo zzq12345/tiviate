@@ -4,6 +4,29 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 本地 sherpa-onnx 即時語音翻譯（電視版優先）＋底部菜單翻譯開關
+
+把影視（FongMi 自訂版）的本地 sherpa-onnx 即時語音翻譯移植進 Xivimate：設定→AI 助手→「根據聲音生成實時字幕」新增來源切換（雲端語音轉文字／本機辨識，預設雲端、現行為不變）與本地語言包（zh-en 預設、zh、yue 粵語 paraformer、en、fr、es、ja、de、ko），模型按需下載到 filesDir/asr/<modelId>（串流解 tar.bz2 只留 encoder/decoder/joiner/tokens、.part+rename+.complete、狀態未下載/下載中%/已就緒/失敗，失敗可重試、已就緒可刪除）。本地模式把既有 16k mono PCM 串流餵 sherpa OnlineRecognizer（endpoint 分段、partial 即時顯示、final 走既有 AI 字幕翻譯銜接；無 AI 服務/key 時顯示辨識原文，翻譯仍需 AI 服務）。sherpa 類全反射載入：無 workflow 注入 jar/so 也能編譯，缺運行庫或未下載模型時字幕行與事件日誌誠實報錯不崩、雲端路徑不受影響。電視版播放底部單行菜單在「設定」前新增「即時翻譯 開/關」按鈕（狀態可見、遙控可達、預設可見，既有存檔順序自動併入設定前，納入按鈕顯示/隱藏與排序設定；開關即時字幕會觸發播放器重建、短暫重新緩衝，同設定頁開關）。N1 MPD 路徑不動。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；模型下載大（約 57 MB–1 GB，粵語約 1 GB 且吃效能）、首次建置要編 sherpa 兩 ABI 較久（之後快取）。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/SherpaModels.kt`：新增 LiveSubtitleSource（雲端預設/本機）、9 個語言包（同影視上游資產與大小）、模型管理器（StateFlow 狀態、單一下載、串流解包只留所需檔、進度、取消、刪除、舊 epoch 檔名相容）。
+- `app/src/main/java/app/tiviate/data/ai/SherpaRecognizer.kt`：新增反射式 OnlineRecognizer 池與 session（transducer/paraformer 兩種 config 照影視參數：16k/80 維、greedy、endpoint 1.2s/0.6s/12s、執行緒數），缺 jar/so 丟 SherpaUnavailableException 誠實報錯。
+- `app/src/main/java/app/tiviate/data/ai/LiveCaptions.kt`：本地模式串流餵 50ms 切片、partial 顯示尾段、endpoint/強制分段（160 字/4 秒）、短片段合併、語言包播放中切換、final 送既有 subtitleTranslator；雲端 6 秒分塊路徑原樣保留。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：aiLiveSubtitleSource（預設雲端）/aiLiveSubtitlePack（預設 zh-en）欄位與持久化；TV 預設按鈕列在設定前插入 option_live_translation（預設可見、隱藏集改 drop 8）、NEWER_CARDS 與 mergeCardOrder 保證既有存檔順序也落在設定前。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：即時字幕區塊移出 AI 服務條件（本地無 key 可用）；來源切換列、語言包選擇對話框、模型下載/取消/刪除列（真執行、進度與結果常駐、appScope 下載離開設定頁不中斷）、缺運行庫警告、雲端無服務/Claude 提示。
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：電視版底部菜單「即時翻譯」按鈕（值顯示開/關、點擊切換 aiLiveSubtitles、本地缺運行庫/未下載模型/雲端無服務時 toast 指引）。
+- `app/src/main/java/app/tiviate/ui/player/OptionsPanel.kt`：翻譯按鈕 Translate 圖標與「即時翻譯 開/關」標籤。
+- `app/src/main/java/app/tiviate/ui/organise/Managers.kt`：按鈕顯示/隱藏排序清單加「Live translation」名稱。
+- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：本地即時字幕不需 AI 服務即可疊加顯示；翻譯開啟時 partial 先顯示、final 譯文到達後替換。
+- `app/src/main/java/app/tiviate/AppGraph.kt`：初始化 SherpaModelManager（filesDir＋http）。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：登記來源/語言包/模型下載三列（AI 助手區 open-only，助手不可代改）。
+- `app/src/main/assets/i18n/zh.json`、`app/src/main/assets/i18n/zh-Hant.json`：簡繁各新增 28 條（來源、語言包、模型狀態、即時翻譯按鈕與提示）。
+- `gradle/libs.versions.toml`、`app/build.gradle.kts`：commons-compress 1.28.0 依賴；app/libs/*.jar 注入點（workflow 放 sherpa jar，無 jar 也能編譯）。
+- `app/proguard-rules.pro`：keep com.k2fsa.sherpa.onnx.**，防 R8 剝掉/改名反射與 JNI 類。
+- `app/src/test/java/app/tiviate/data/ai/SherpaModelsTest.kt`：新增語言包解析/預設來源與語言包/下載 URL/paraformer 無 joiner/模型路徑/slot 與 int8 排名/已安裝判定/片段與 PCM 純邏輯測試。
+- `app/src/test/java/app/tiviate/ui/organise/OptionCardsTest.kt`：預設可見列含即時翻譯（設定前）、clear channels 位置更新、既有順序併入與可隱藏測試。
+- `build-tiviate.yml`（用戶檔案，不在 repo 推送清單）：加 sherpa-onnx v1.13.4 兩 ABI 編譯/快取/注入 jar+so、NDK 28.2、timeout 180、APK 內含 libsherpa-onnx-jni.so 驗證；需用戶重新上傳覆蓋到 GitHub 後再 Run，本地即時翻譯才有運行庫。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 AVS2 MediaCodec 第二級兜底（開關預設關）
 
 用戶要求接上命名解碼器兜底：新增預設關閉開關「Try a named AVS2 decoder after the system player」（設定→播放→解碼）。系統播放器 FORMAT／10 秒無畫且 rtp2http 重試走完才啟：OkHttp 拉 http TS、自寫解複用（PAT→PMT 0xD2→PES）送命名固件組件（如 OMX.MS.AVS2.Decoder）到 PlayerView Surface，csd-0＋全尺寸 maxInputSize、普通 surface 不 tunneling、PTS 100/9 換算並按 PTS 配速、EOS flush 不丟尾幀。NETWORK 不進（走重連）、SERVER_DIED 絕不進（避免再崩 mediaserver）；無註冊組件日誌明示 no public route。只有視頻、無音頻/字幕/時移，事件日誌明示；每頻道每輪只試一次。N1 MPD 不變。已本地修改、未推送、未編譯、未實機驗證。逐檔：
