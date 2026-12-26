@@ -182,7 +182,7 @@ internal object TvAvs {
      */
     private val softwareForced = java.util.Collections.synchronizedSet(mutableSetOf<Kind>())
 
-    fun isSoftwareForced(kind: Kind): Boolean = kind in softwareForced
+    fun isSoftwareForced(kind: Kind?): Boolean = kind != null && kind in softwareForced
 
     fun anySoftwareForced(): Boolean = softwareForced.isNotEmpty()
 
@@ -569,7 +569,8 @@ internal object TvAvs {
     }
 
     /** The component probed for [kind], for the event log and tunneling gate. */
-    fun selectedDecoderName(kind: Kind): String? {
+    fun selectedDecoderName(kind: Kind?): String? {
+        if (kind == null) return null
         mimeFor(kind)
         return probedDecoder[kind]
     }
@@ -612,8 +613,8 @@ internal object TvAvs {
         decoderName != null && !isMStarDecoder(decoderName) && decoderName in tunneledDecoders
 
     /** [avsTunnelingSupported] for the decoder actually selected for [kind]. */
-    internal fun avsTunnelingSupportedFor(kind: Kind): Boolean =
-        avsTunnelingSupported(selectedDecoderName(kind), tunneledDecoderNames(kind))
+    internal fun avsTunnelingSupportedFor(kind: Kind?): Boolean =
+        kind != null && avsTunnelingSupported(selectedDecoderName(kind), tunneledDecoderNames(kind))
 
     /** TV SoC vendors whose native player decodes AVS through a unified VPU component. */
     private val TV_VENDOR_TOKENS = listOf(

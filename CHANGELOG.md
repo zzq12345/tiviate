@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 全面審計同類可空型別編譯錯誤：介面放寬根治＋workflow 快速編譯閘門
+
+用戶問總出現 Argument type mismatch（可空型別傳給非空參數）能否避免。審計結論：本次 build log 只報 Media3Engine 兩處，代表同一 module 其餘主源碼已通過型別檢查；靜態掃描近期改動 59 檔的可空傳參，命中皆為 smart-cast／同名 overload／遮蔽的非空局部變數等誤報，無其他真缺口。根治改介面而非逐處打補丁：TvAvs 三個常被可空 kind 呼叫的查詢改接受 Kind?（null 回 null/false），之後任何呼叫端傳可空 kind 都不再編譯失敗；Media3Engine 兩處安全呼叫簡化回直傳。另在 workflow 加快速編譯閘門：SDK 裝好後、FFmpeg/sherpa 長編譯前先跑 phone/tv Kotlin 編譯，同類錯誤幾分鐘內暴露、不再等原生編譯完。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvAvs.kt`：isSoftwareForced／selectedDecoderName／avsTunnelingSupportedFor 參數 Kind→Kind?，null 安全回 false/null/false，既有非空呼叫行為不變。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：2210、2300 兩處 kind?.let 安全呼叫簡化為直傳 selectedDecoderName(kind)。
+- `build-tiviate.yml`（用戶檔案，不在 repo 推送清單）：Install SDK 後新增 Compile Kotlin first 步驟（compilePhoneReleaseKotlin＋compileTvReleaseKotlin），需用戶重新上傳覆蓋後生效。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 修建置錯誤：Media3Engine TvAvs.Kind? 型別
 
 建置 log 兩處 Argument type mismatch（Media3Engine.kt:2210、2300，phone/tv 都失敗）：kind 為 TvAvs.Kind?，直接傳給要求非空 Kind 的 TvAvs.selectedDecoderName。改 kind?.let { TvAvs.selectedDecoderName(it) }，kind 為空時解碼器名為 null，mStarAvs2NativeOnly 本就接受可空、回 false，行為不變。已本地修改、未推送、未編譯、未實機驗證。逐檔：

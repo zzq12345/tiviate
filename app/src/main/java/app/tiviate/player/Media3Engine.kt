@@ -2207,7 +2207,7 @@ class Media3Engine(
         val learnedNative = nativeChannels[r.channelKey] != null || mStarNativeChannels[r.channelKey] != null
         val media3FallbackWaiting = !learnedNative && avs2Media3FallbackAllowed(
             kind, failure, settings.avs.forceNativeAvs2,
-            TvAvs.mStarAvs2NativeOnly(kind, kind?.let { TvAvs.selectedDecoderName(it) }),
+            TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind)),
             r.channelKey in media3AfterNativeKeys,
         )
         val retryLimit = nativeNoPictureRetryLimit(media3FallbackWaiting)
@@ -2297,7 +2297,7 @@ class Media3Engine(
         val r = request ?: return false
         if (!avs2Media3FallbackAllowed(
                 kind, failure, settings.avs.forceNativeAvs2,
-                TvAvs.mStarAvs2NativeOnly(kind, kind?.let { TvAvs.selectedDecoderName(it) }),
+                TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind)),
                 r.channelKey in media3AfterNativeKeys,
             )
         ) return false
