@@ -71,6 +71,13 @@ class NativeAvsPlayerTest {
         assertTrue(isServerDiedCause(RuntimeException("wrap", RuntimeException("MediaCodec server died"))))
         assertFalse(isServerDiedCause(RuntimeException("connection reset")))
         assertEquals(NativeFailure.FORMAT, nativeFailureKind(1, -1010)) // UNSUPPORTED
+        // Learned channel black tune: silent retry, no error card; SERVER_DIED never.
+        assertTrue(nativeLearnedSilentRetry(true, NativeFailure.FORMAT))
+        assertTrue(nativeLearnedSilentRetry(true, NativeFailure.NETWORK))
+        assertFalse(nativeLearnedSilentRetry(true, NativeFailure.SERVER_DIED))
+        assertFalse(nativeLearnedSilentRetry(false, NativeFailure.FORMAT))
+        assertEquals(4_000L, NATIVE_RENDER_TIMEOUT_MS)
+        assertEquals(3, NATIVE_NO_PICTURE_RETRIES)
         val kept = nativeHeaders(mapOf("user-agent" to "Playlist"), "Default")
         assertEquals(mapOf("user-agent" to "Playlist"), kept)
         assertEquals("Default", nativeHeaders(emptyMap(), "Default")["User-Agent"])

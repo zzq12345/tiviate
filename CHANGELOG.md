@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 TCL AVS2 已學頻道黑屏：縮短無畫判定、自動重試、不彈錯誤卡
+
+用戶回報只開「AVS2 強制使用系統播放器」、原本能解 AVS2，新進 app 選台黑屏出聲音 7-8 秒後彈錯誤。無畫判定由 prepared 後 10 秒縮短為 4 秒（固件會出畫通常聲音後兩秒內，久等只拖延真正能修顯示面競態的全新播放器重試）；同連結全新系統播放器重試由 1 次增至 3 次（備援連結形式仍先試）；已學頻道（出畫過學習/持久化/MStar 識別）黑屏不再取消學習、不標記不可用、不彈錯誤卡，改緩衝狀態下 2 秒後靜默重調、失敗 5 秒再試直至出畫，換台/Try again/stop 取消待定靜默重試。SERVER_DIED 仍不重試並彈錯（mediaserver 已崩）；未學頻道維持原判定與錯誤卡；第二級命名解碼器開關不變、預設關。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：新增 NATIVE_RENDER_TIMEOUT_MS=4000（原 companion 10000）、NATIVE_NO_PICTURE_RETRIES=3、nativeLearnedSilentRetry 純函數（已學且非 SERVER_DIED）；prepared/resume 無畫超時改用新常數。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：同連結重試上限改 NATIVE_NO_PICTURE_RETRIES 並日誌記次數；nativeFailed 已學頻道分支（保留學習、緩衝無錯誤、2 秒靜默重調、起播失敗 5 秒再排）；play/Try again/stop 取消待定靜默重試。
+- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：nativeLearnedSilentRetry 真值表與兩個常數斷言。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 頻道面板右欄：視頻窗占高度約 60%、下方台名與 EPG 詳情
 
 用戶提出右側視頻口加大、占右欄約 60%，下面放電視台名稱與 EPG。電視版頻道面板右欄改為上下 60／40：960×540dp 設計畫布下視頻窗預留高 324dp（原 16:9 約 223dp），下方 216dp 放電視台名稱、節目名、時間、進度與簡介（標題改最多兩行、簡介照剩餘空間省略）。欄寬不變（30／30／40、左欄約 8 漢字）；視頻窗比 16:9 高，面板預覽改填滿窗口（ZOOM 裁左右兩邊、不拉伸變形），全屏仍用頻道自己的顯示模式。已本地修改、未推送、未編譯、未實機驗證。逐檔：

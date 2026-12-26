@@ -123,6 +123,22 @@ internal fun nativeAvsEligible(
 
 internal enum class NativeFailure { NETWORK, FORMAT, SERVER_DIED }
 
+/** No-picture verdict after prepared+started: 4 s, not 10 -- TCL black-with-sound
+ *  was sitting 7-8 s before anything reacted. A picture that will come on this
+ *  firmware comes within a couple of seconds of sound; waiting longer only
+ *  delays the fresh-player retry that actually fixes the display-plane race. */
+internal const val NATIVE_RENDER_TIMEOUT_MS = 4_000L
+
+/** Fresh-player same-link retries after a no-picture verdict before giving up
+ *  (learned channels then keep retrying silently instead of an error card). */
+internal const val NATIVE_NO_PICTURE_RETRIES = 3
+
+/** A channel already proved to picture through the system player (learned /
+ *  persisted / MStar-identified) never gets an error card for a black tune:
+ *  it retries silently. SERVER_DIED is excluded -- mediaserver crashed. Pure. */
+internal fun nativeLearnedSilentRetry(learned: Boolean, failure: NativeFailure): Boolean =
+    learned && failure != NativeFailure.SERVER_DIED
+
 /**
  * MediaPlayer error codes: IO/timeout are source/network, malformed/
  * unsupported are format. SERVER_DIED is its own verdict: mediaserver has
@@ -301,8 +317,8 @@ internal class NativeAvsPlayer(
                     // Prepared is not a picture: TCL firmware can prepare, play
                     // sound and stay black. Only rendering-start proves video.
                     main.postAtTime(
-                        { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player prepared but showed no picture in ${RENDER_TIMEOUT_MS / 1000} s") },
-                        mine, android.os.SystemClock.uptimeMillis() + RENDER_TIMEOUT_MS,
+                        { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player prepared but showed no picture in ${NATIVE_RENDER_TIMEOUT_MS / 1000} s") },
+                        mine, android.os.SystemClock.uptimeMillis() + NATIVE_RENDER_TIMEOUT_MS,
                     )
                 }
                 preparedWidth = width
@@ -385,8 +401,8 @@ internal class NativeAvsPlayer(
         if (!rendering) {
             val mine = session
             main.postAtTime(
-                { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player showed no picture in ${RENDER_TIMEOUT_MS / 1000} s") },
-                mine, android.os.SystemClock.uptimeMillis() + RENDER_TIMEOUT_MS,
+                { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player showed no picture in ${NATIVE_RENDER_TIMEOUT_MS / 1000} s") },
+                mine, android.os.SystemClock.uptimeMillis() + NATIVE_RENDER_TIMEOUT_MS,
             )
         }
     }
@@ -425,6 +441,5 @@ internal class NativeAvsPlayer(
 
     private companion object {
         const val PREPARE_TIMEOUT_MS = 20_000L
-        const val RENDER_TIMEOUT_MS = 10_000L
     }
 }
