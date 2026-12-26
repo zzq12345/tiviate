@@ -1,4 +1,4 @@
-name: Build Xivimate APK (phone/tv 32/64-bit)
+name: Build Xivimate APK (phone/tv 32/64-bit)v3
 
 on:
   workflow_dispatch:
