@@ -60,7 +60,7 @@
 - 部分 MPD 在斐訊 N1（Android 7）上仍可能受盒子 DRM／解碼缺陷限制（安卓 12 設備正常）。
 
 ## 更新說明
-Xivimate 自訂版的逐次更新記錄在 [CHANGELOG.md](CHANGELOG.md) 頂部的「Xivimate 自訂版更新說明」區段，與下方 Tiviate 官方版本更新分開。**以後每次推送都要在同一批檔案裡同步更新該區段**：最新在最上面，寫明日期、改了什麼、影響哪台裝置／哪個 APK、驗證狀態（已推送／已建置／已實機驗證）；回退或取消也要記錄，不把已取消的功能寫成生效。簡短提交訊息不能代替更新說明。
+Xivimate 自訂版的逐次更新記錄在 [CHANGELOG.md](CHANGELOG.md) 頂部的「Xivimate 自訂版更新說明」區段，與下方 Tiviate 官方版本更新分開。**以後每次推送都要在同一批檔案裡同步更新該區段**：最新在最上面，寫明日期、改了什麼、影響哪台裝置／哪個 APK、驗證狀態（已推送／已建置／已實機驗證），並逐檔列出哪個文件更新什麼內容（含新增文件與測試文件；只改說明的文件也要列）；回退或取消也要記錄並逐檔列明，不把已取消的功能寫成生效。簡短提交訊息不能代替更新說明。
 
 ## 建置
 GitHub Actions workflow `build-tiviate.yml`（`assemblePhoneRelease assembleTvRelease`，SDK 36，NDK 固定版，FFmpeg AVS+/DRA 在 Actions 編譯）產出上述 4 個 APK。本地建置需 JDK 17＋Android SDK；workflow 改版時需重新上傳覆蓋 `.github/workflows/build-tiviate.yml` 後再 Run。**不要按 Sync fork**（會沖掉自訂版），上游同步由維護者保留自訂合併。

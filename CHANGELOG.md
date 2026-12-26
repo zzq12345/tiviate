@@ -4,15 +4,46 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
-這是 Xivimate 自訂 fork 的更新記錄，與下方 Tiviate 官方版本更新分開。**以後每次推送都要同步在這裡補一條**（最新在最上面），寫明日期、改了什麼、影響哪台裝置／哪個 APK、驗證狀態（已推送／已建置／已實機驗證）；回退或取消的改動也要記錄，不把已取消的功能寫成生效。提交訊息不能代替這裡的說明。
+這是 Xivimate 自訂 fork 的更新記錄，與下方 Tiviate 官方版本更新分開。**以後每次推送都要同步在這裡補一條**（最新在最上面），寫明日期、改了什麼、影響哪台裝置／哪個 APK、驗證狀態（已推送／已建置／已實機驗證），並且**逐檔列出哪個文件更新什麼內容**（含新增文件與測試文件；只改說明的文件也要列）。回退或取消的改動也要記錄並逐檔列明，不把已取消的功能寫成生效。提交訊息不能代替這裡的說明。
 
 ### 2026-12-26
 
-- **EPG 全載入、加速與啟動自動加載**：電視版頻道列表／指南一打開就整類預載當前／下一節目及未來 24 小時節目表，不等遙控選到才載；節目寫入批次加大到 16000、指南頻道批次 8000、EPG 下載改 6 線程；啟動立即背景加載 M3U 與 EPG（電視版預設開，已裝裝置一次性遷移打開，之後可自行關閉）。已推送並建置，實機效果待驗證。
-- **AVS2／AVS3 序列頭解析修正**：按 AVS+／AVS2／AVS3 各自的位布局解析（AVS2 的 `field_coded` 與 Main10 的 `encoding_precision`、AVS3 的保留位），AVS2-P2 4K50 樣本正確讀出 3840×2160、50fps、10-bit，不再誤判寬高與幀率；解碼器選擇同時看 4K@50/60 與 10-bit 能力。已推送並建置，TCL 實機出畫面待驗證。
-- **DRA／AV3A 音軌降級**：DRA 硬解失敗時改走 libdra 軟解（只影響 DRA，不動其他音路）；AV3A 無硬解、或 libdra 也失敗時關音軌保畫面並提示，不再整台播放失敗。DASH／DRM 不走此降級。已推送並建置，實機出聲待驗證。
-- **AVS2 解析補強**：剝除 CBR 填充 extension（樣本中佔視頻流約 38%），不再餵給解碼器或撐大 csd；新增 PMT AVS2 video 描述符（tag 0x40，私有 stream_type 時）識別。已推送並建置，是否為黑屏根因未實機證實。
-- **系統 MediaPlayer 原生兜底**：電視版 AVS2／AVS3 在 Media3 硬解黑屏／失敗／韌體未向第三方註冊解碼器時，最後改走系統原生播放器（Android MediaPlayer，與電視原生播放器的「原生」同一條系統路徑）；成功後該頻道本輪直達原生路徑。只限電視版 AVS2／AVS3，DASH／DRM／回看不走此路，音軌／字幕選擇在原生路徑不可用。已推送並建置（build #53 成功），TCL／E900V22C 實機出畫面待驗證。
+- **EPG 全載入、加速與啟動自動加載**：電視版頻道列表／指南一打開就整類預載當前／下一節目及未來 24 小時節目表，不等遙控選到才載；節目寫入批次加大到 16000、指南頻道批次 8000、EPG 下載改 6 線程；啟動立即背景加載 M3U 與 EPG（電視版預設開，已裝裝置一次性遷移打開，之後可自行關閉）。已推送並建置，實機效果待驗證。逐檔內容：
+  - `README.md`：EPG 說明改為 6 線程下載、節目批次 16000、啟動立即背景加載、頻道列表／指南整類預載。
+  - `app/src/main/java/app/tiviate/MainActivity.kt`：啟動時先套用一次性新預設（`turnOnNewDefaults()`）。
+  - `app/src/main/java/app/tiviate/data/ChannelRepository.kt`：新增 `epgRefs()`，只讀整類頻道的 EPG 連結供預載。
+  - `app/src/main/java/app/tiviate/data/Settings.kt`：一次性遷移版本升到 3，電視版把節目源與 EPG 啟動自動加載兩個開關打開一次。
+  - `app/src/main/java/app/tiviate/data/db/Daos.kt`：新增單欄文字 raw query；頻道批次寫入 2000 改 8000。
+  - `app/src/main/java/app/tiviate/data/sync/EpgSyncer.kt`：EPG 下載 3 改 6 線程、緩衝 64KB 改 256KB、寫入佇列 1 改 2 批、節目批次 4000 改 16000、指南頻道批次 2000 改 8000。
+  - `app/src/main/java/app/tiviate/data/sync/SyncWorker.kt`：電視版啟動更新延遲 5 秒改 0 秒。
+  - `app/src/main/java/app/tiviate/ui/AppRoot.kt`：讀啟動開關前先套用一次性新預設，註解改為立即背景加載。
+  - `app/src/main/java/app/tiviate/ui/guide/GuideScreen.kt`：指南就緒／換分組時觸發整類 EPG 預載。
+  - `app/src/main/java/app/tiviate/ui/guide/GuideViewModel.kt`：新增 `preloadAllProgrammes()` 整類預載（900 連結一批）、預載資料不被捲動淘汰；後續修正補 `kotlinx.coroutines.isActive` import。
+  - `app/src/main/java/app/tiviate/ui/player/ChannelPanel.kt`：接收預載節目表，電視版取消焦點停留與可見列 debounce 延遲，節目欄直接讀預載快取。
+  - `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：把預載節目表傳給頻道面板。
+  - `app/src/main/java/app/tiviate/ui/player/PlayerViewModel.kt`：新增 `preloadCategoryEpg()` 整類預載當前／下一節目與節目表（900 連結一批、未來 24 小時），換分組與 EPG 更新後重載；後續修正補 `kotlinx.coroutines.isActive` import。
+  - `app/src/test/java/app/tiviate/data/ChannelRepositoryTest.kt`：新增整類 EPG 連結去重與順序測試。
+  - `app/src/test/java/app/tiviate/data/SettingsTest.kt`：新增電視版啟動自動加載一次性遷移測試。
+- **AVS2／AVS3 序列頭解析修正**：按 AVS+／AVS2／AVS3 各自的位布局解析（AVS2 的 `field_coded` 與 Main10 的 `encoding_precision`、AVS3 的保留位），AVS2-P2 4K50 樣本正確讀出 3840×2160、50fps、10-bit，不再誤判寬高與幀率；解碼器選擇同時看 4K@50/60 與 10-bit 能力。已推送並建置，TCL 實機出畫面待驗證。逐檔內容：
+  - `app/src/main/java/app/tiviate/player/Media3Engine.kt`：4K AVS tunneling 已試頻道由單一 key 改集合，A→B→A 切台不重複重建。
+  - `app/src/main/java/app/tiviate/player/TvAvs.kt`：序列頭按 kind 分派解析；PMT 描述符長度越界即停止；解碼器能力打分看 4K@50/60 與 10-bit 並快取能力查詢；tunneling 只認常見 UHD 尺寸區間；PES 只掃描一次並重用 start code 結果。
+  - `app/src/main/java/app/tiviate/player/TvFlvExtractor.kt`：FLV 的 AVS config／sample 序列頭改傳 kind 解析，並重用掃描結果。
+  - `app/src/main/java/app/tiviate/player/TvHdrVivid.kt`：HDR Vivid 偵測可接收已掃描的 start code 結果，不重掃。
+  - `app/src/test/java/app/tiviate/player/TvAvsTest.kt`：新增真實 AVS2 Main10 序列頭、AVS2／AVS3 合成布局、截斷描述符、tunneling 尺寸與 4K 能力選解碼器測試；測試序列頭改按 kind 生成。
+  - `app/src/test/java/app/tiviate/player/TvFlvExtractorTest.kt`：FLV AVS2／AVS3 測試序列頭改按 kind 生成。
+- **DRA／AV3A 音軌降級**：DRA 硬解失敗時改走 libdra 軟解（只影響 DRA，不動其他音路）；AV3A 無硬解、或 libdra 也失敗時關音軌保畫面並提示，不再整台播放失敗。DASH／DRM 不走此降級。已推送並建置，實機出聲待驗證。逐檔內容：
+  - `app/src/main/java/app/tiviate/player/Media3Engine.kt`：新增 `draSoftwareForced` 與 `privateAudioDegrade()`，DRA 硬解失敗後 libdra 排最前，AV3A 或 libdra 失敗時關音保畫面；明確排除 DASH／DRM。
+  - `app/src/test/java/app/tiviate/player/AudioDecoderFallbackTest.kt`：新增 DRA→libdra→保畫面、AV3A 直接保畫面、AAC／視頻不介入的降級判定測試。
+- **AVS2 解析補強**：剝除 CBR 填充 extension（樣本中佔視頻流約 38%），不再餵給解碼器或撐大 csd；新增 PMT AVS2 video 描述符（tag 0x40，私有 stream_type 時）識別。已推送並建置，是否為黑屏根因未實機證實。逐檔內容：
+  - `README.md`：AVS 說明補 PMT AVS2 video 描述符識別與 CBR 填充不餵解碼器。
+  - `app/src/main/java/app/tiviate/player/TvAvs.kt`：新增 `avs2VideoDescriptor()` 解析並驗證 tag 0x40 描述符；新增填充 extension 辨認與剝除，TS AU 與 csd-0 都跳過填充。
+  - `app/src/main/java/app/tiviate/player/TvFlvExtractor.kt`：FLV AVS sample 同樣剝除填充 extension。
+  - `app/src/test/java/app/tiviate/player/TvAvsTest.kt`：新增樣本 PMT 描述符識別（私有類型認、已知視頻類型與台名／截斷不認）及填充不進 AU／csd 測試。
+- **系統 MediaPlayer 原生兜底**：電視版 AVS2／AVS3 在 Media3 硬解黑屏／失敗／韌體未向第三方註冊解碼器時，最後改走系統原生播放器（Android MediaPlayer，與電視原生播放器的「原生」同一條系統路徑）；成功後該頻道本輪直達原生路徑。只限電視版 AVS2／AVS3，DASH／DRM／回看不走此路，音軌／字幕選擇在原生路徑不可用。已推送並建置（build #53 成功），TCL／E900V22C 實機出畫面待驗證。逐檔內容：
+  - `README.md`：AVS 說明補系統原生播放器兜底與其限制，已知限制改為原生路徑未開放時仍沒圖像。
+  - `app/src/main/java/app/tiviate/player/Media3Engine.kt`：接入原生兜底觸發（無註冊解碼器、黑屏／凍結、解碼失敗、緩衝有數據無畫面）、頻道學習、Surface 交接、暫停／seek／速度／Stats 與切台停止。
+  - `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：新增系統 MediaPlayer 包裝（URL 資格檢查、Surface attach、prepared／出畫／錯誤回調、20 秒未 prepared 失敗釋放）。
+  - `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：新增原生兜底 URL 與資格條件測試。
 - **回退記錄**：同日曾加入的 DRM 階段持久化與 N1 直接 Widevine L3 起播已取消，代碼回退到當日 07:40 的逐級 DRM 重試行為（每次開播從頭、失敗才逐級重試）；這兩項不生效，不要再重引入，除非重新明確要求並實機驗證。
 
 ## 0.9.27 — 2026-12-25
