@@ -58,8 +58,9 @@ internal fun nativeAvsUrlOk(url: String, hasUdpProxy: Boolean = false): Boolean 
  * The original multicast behind an rtp2http/udpxy-style unicast link
  * (`http://host:5140/rtp/239.77.1.16:5146`), or null. DIYP's native path
  * pictures the raw `rtp://` group on TCL/MStar while the http unicast form
- * can come up audio-only, so a no-picture native attempt on the unicast
- * form retries the group itself. Pure, for tests.
+ * can come up audio-only: MStar AVS2 hands the group to the system player
+ * first and keeps the unicast as fallback; other native pictures try the
+ * unicast first and retry the group on a no-picture verdict. Pure, for tests.
  */
 internal fun originalMulticastFromRtp2Http(url: String): String? {
     val scheme = url.substringBefore("://", "").lowercase()
@@ -77,6 +78,17 @@ internal fun originalMulticastFromRtp2Http(url: String): String? {
     val octets = ip.split('.').map { it.toIntOrNull() ?: return null }
     if (octets.size != 4 || octets.any { it !in 0..255 } || octets[0] !in 224..239) return null
     return "$proto://$ip:$port"
+}
+
+/** Native attempt order for an rtp2http link: group first only when [multicastFirst] (MStar AVS2). Pure, for tests. */
+internal fun nativeRtp2HttpAttempts(
+    unicastUrl: String,
+    originalMulticast: String?,
+    multicastFirst: Boolean,
+): List<String> = when {
+    originalMulticast == null -> listOf(unicastUrl)
+    multicastFirst -> listOf(originalMulticast, unicastUrl)
+    else -> listOf(unicastUrl, originalMulticast)
 }
 
 internal fun nativeAvsEligible(

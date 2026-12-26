@@ -84,6 +84,12 @@ class NativeAvsPlayerTest {
         assertEquals(null, originalMulticastFromRtp2Http("http://host/rtp/192.168.1.1:5146")) // not multicast
         assertEquals(null, originalMulticastFromRtp2Http("rtp://239.77.1.16:5146")) // already raw
         assertEquals(null, originalMulticastFromRtp2Http("http://host/rtp/239.77.1.16:99999"))
+        // MStar AVS2: original group first, http unicast fallback.
+        // Everyone else: unicast first, group as the no-picture retry.
+        val unicast = "http://192.168.31.1:5140/rtp/239.77.1.16:5146"
+        assertEquals(listOf("rtp://239.77.1.16:5146", unicast), nativeRtp2HttpAttempts(unicast, "rtp://239.77.1.16:5146", multicastFirst = true))
+        assertEquals(listOf(unicast, "rtp://239.77.1.16:5146"), nativeRtp2HttpAttempts(unicast, "rtp://239.77.1.16:5146", multicastFirst = false))
+        assertEquals(listOf(unicast), nativeRtp2HttpAttempts(unicast, null, multicastFirst = true))
     }
 
     @Test

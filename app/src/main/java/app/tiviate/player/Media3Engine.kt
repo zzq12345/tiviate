@@ -325,6 +325,9 @@ class Media3Engine(
     private var nativeOriginalUrl: String? = null
     private var nativeRewrittenFromMulticast = false
     private var nativeOriginalMulticastTried = false
+    /** rtp2http http unicast kept behind an MStar AVS2 original-multicast first attempt. */
+    private var nativeHttpFallbackUrl: String? = null
+    private var nativeHttpFallbackTried = false
     private val nativeActive: Boolean get() = nativePlayer?.active == true
     internal val nativeSurfaceActive: Boolean get() = nativeActive
 
@@ -1864,6 +1867,7 @@ class Media3Engine(
         force: Boolean,
         urlOverride: String? = null,
         originalMulticastRetry: Boolean = false,
+        httpFallbackRetry: Boolean = false,
     ): Boolean {
         val r = request ?: return false
         if (nativeActive) return true
@@ -1871,29 +1875,39 @@ class Media3Engine(
         // A multicast link only counts as proxied when the rewrite really
         // produced an http:// URL (udpxy or the built-in local proxy);
         // if the proxy could not start, udp/rtp stays ineligible -- except
-        // the deliberate raw-multicast retry, which hands the original
+        // the deliberate raw-multicast attempt, which hands the original
         // rtp/udp link to the firmware player itself.
-        val url = urlOverride ?: playableUrl(r.url)
-        val proxied = url != r.url && url.startsWith("http", ignoreCase = true)
+        //
+        // MStar AVS2 behind an rtp2http unicast link is that deliberate
+        // attempt, first: DIYP's native choice pictures the raw group on
+        // TCL while the http unicast form comes up audio-only, so waiting
+        // for a no-picture verdict on http only delays the route that
+        // works. The http unicast stays as the one fallback if the group
+        // itself fails. Every other native picture keeps http first with
+        // the group as its no-picture retry.
+        val requestedUrl = urlOverride ?: playableUrl(r.url)
+        val derived = if (urlOverride == null) originalMulticastFromRtp2Http(r.url) else null
+        val multicastFirst = derived != null &&
+            TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))
+        val attempts = nativeRtp2HttpAttempts(requestedUrl, derived, multicastFirst)
+        val url = attempts.first()
+        val proxied = requestedUrl != r.url && requestedUrl.startsWith("http", ignoreCase = true)
         if (!nativeAvsEligible(
                 kind, BuildConfig.FORM_FACTOR == "tv", settings.tvDecoderMode,
                 hasDrm = r.drm != null, isDash = isDashRequest(r), isArchive = archiveSpan != null,
                 hasExternalSubtitle = r.subtitle != null, url = url,
-                hasUdpProxy = proxied || originalMulticastRetry,
+                hasUdpProxy = proxied || originalMulticastRetry || multicastFirst,
             )
         ) {
             if (proxied) multicastProxy.stop()
             return false
         }
-        if (!originalMulticastRetry) {
-            nativeOriginalMulticastTried = false
+        if (!originalMulticastRetry && !httpFallbackRetry) {
+            nativeOriginalMulticastTried = multicastFirst
+            nativeHttpFallbackTried = false
+            nativeHttpFallbackUrl = if (multicastFirst) attempts.getOrNull(1) else null
             val rawMulticast = proxied &&
                 r.url.substringBefore("://", "").lowercase() in setOf("rtp", "udp")
-            // An rtp2http unicast link (http://host/rtp/239.x:port) is not a
-            // rewrite of ours, so it never armed the raw-group retry -- yet
-            // that is exactly the form that comes up audio-only on TCL while
-            // DIYP pictures the raw group. Derive the group from the path.
-            val derived = if (rawMulticast) null else originalMulticastFromRtp2Http(r.url)
             nativeOriginalUrl = if (rawMulticast) r.url else derived
             nativeRewrittenFromMulticast = rawMulticast || derived != null
             if (rawMulticast) {
@@ -1907,10 +1921,21 @@ class Media3Engine(
                 val uri = runCatching { android.net.Uri.parse(derived) }.getOrNull()
                 app.tiviate.data.EventLog.note(
                     "Player",
-                    "${kind.label}: rtp2http unicast for the system player; " +
-                        "original multicast ${uri?.scheme}://${uri?.host}:${uri?.port} kept for a no-picture retry",
+                    if (multicastFirst) {
+                        "${kind.label}: MStar rtp2http unicast; trying original multicast " +
+                            "${uri?.scheme}://${uri?.host}:${uri?.port} directly first, http unicast kept as fallback"
+                    } else {
+                        "${kind.label}: rtp2http unicast for the system player; " +
+                            "original multicast ${uri?.scheme}://${uri?.host}:${uri?.port} kept for a no-picture retry"
+                    },
                 )
             }
+        } else if (httpFallbackRetry) {
+            nativeHttpFallbackTried = true
+            app.tiviate.data.EventLog.note(
+                "Player",
+                "${kind.label}: original multicast failed; trying rtp2http http unicast fallback",
+            )
         } else {
             nativeOriginalMulticastTried = true
             val uri = runCatching { android.net.Uri.parse(url) }.getOrNull()
@@ -1951,6 +1976,10 @@ class Media3Engine(
                 if (req != null && k != null) {
                     nativeChannels[req.channelKey] = k
                     nativeUnavailable.remove(req.channelKey)
+                    // Picture proven on this route: the alternate link is
+                    // no longer a fallback for a later stream end.
+                    nativeHttpFallbackUrl = null
+                    nativeRewrittenFromMulticast = false
                     if (!nativeRenderingNoted) {
                         nativeRenderingNoted = true
                         app.tiviate.data.EventLog.note("Player", "${k.label}: system native player is showing the picture")
@@ -1980,6 +2009,12 @@ class Media3Engine(
         )
         if (!native.start(url, r.headers, r.userAgent, place, playWhenReady = pausedAtMs == null)) {
             stopNative()
+            // MStar AVS2 original multicast could not even be fed: fall
+            // back to the rtp2http http unicast it was derived from.
+            val httpFallback = nativeHttpFallbackUrl
+            if (!nativeHttpFallbackTried && httpFallback != null) {
+                return startNative(kind, "original multicast refused; rtp2http http unicast fallback", force = true, urlOverride = httpFallback, httpFallbackRetry = true)
+            }
             // Rewritten multicast could not even be fed: one raw attempt
             // with the original rtp/udp link before giving the route up.
             val original = nativeOriginalUrl
@@ -2017,6 +2052,14 @@ class Media3Engine(
         val r = request ?: return
         val kind = nativeKind
         stopNative()
+        // MStar AVS2 tried the original multicast first and it failed
+        // (refused, no picture, network): one attempt on the rtp2http
+        // http unicast. Never after SERVER_DIED (mediaserver crashed).
+        val httpFallback = nativeHttpFallbackUrl
+        if (failure != NativeFailure.SERVER_DIED && kind != null &&
+            !nativeHttpFallbackTried && httpFallback != null &&
+            startNative(kind, "original multicast failed ($why); rtp2http http unicast fallback", force = true, urlOverride = httpFallback, httpFallbackRetry = true)
+        ) return
         // The rtp->http rewrite may be what the firmware private path does
         // not recognise: one attempt handing over the original multicast
         // link itself. Never after SERVER_DIED (mediaserver already crashed).

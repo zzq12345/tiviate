@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 MStar AVS2 rtp2http 先直投原始組播、失敗再 http
+
+TCL 實測 AVS2 黑屏有聲音：DIYP「原生」是把原始 rtp 組播 URL 交系統 MediaPlayer 出畫，rtp2http http 單播形固件私有鏈路不認出畫。原生路徑順序翻轉，只限 MStar AVS2 的 rtp2http 單播連結：先從路徑還原原始 rtp/udp 組播直投系統 MediaPlayer，失敗（setDataSource 拒絕／無畫超時／格式／網絡，SERVER_DIED 除外不重試已崩的 mediaserver）再試 http 單播一次；出畫後清除備援連結，之後串流結束不換路。非 MStar／AVS3 維持 http 先、無畫才重試原始組播；原始 rtp 改寫代理、DRM/DASH/回看/外掛字幕、N1 MPD 路徑不變。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：startNative 判定 MStar AVS2＋rtp2http 還原組播時首試原始組播（eligibility 按實際交出的 rtp 連結、deliberate raw 放行），http 單播存 nativeHttpFallbackUrl；新增 httpFallbackRetry 參數與 nativeHttpFallbackTried 防循環；同步拒絕與 nativeFailed（SERVER_DIED 除外）切 http 備援一次；rendering-start 出畫後清備援；事件日誌記首試組播 scheme/host/port 與切 http 備援。
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：新增 nativeRtp2HttpAttempts 純函數定嘗試順序（組播先／單播先／無組播單一連結）；originalMulticastFromRtp2Http 說明更新為 MStar AVS2 組播先行。
+- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：nativeRtp2HttpAttempts 三種順序用例（MStar 組播先、其他單播先、無還原組播只單播）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 TCL AVS2 原生路徑有聲無畫修復
 
 用戶實測 TCL AVS2 只有聲音沒畫面。查出三個真缺口：rtp2http 單播連結（http://host/rtp/239.x:port）不是我們的改寫、從未武裝原始組播重試，而 DIYP 正是播原始 rtp 組播出畫；Media3 先把 surface buffer 固定成串流尺寸 3840×2160，原生路徑只跳過後續 setFixedSize、未還原，固件私有路徑可能黑屏有聲；PlayerView 在 player=null（原生路徑狀態）時黑色 shutter 蓋住 surface，同樣讀作有聲黑屏。另 prepared 時 0×0 不再立即判死（廠商播放器可能 start 後才報尺寸），改由 10 秒無 rendering-start 超時判有聲無畫並觸發原始組播重試。已本地修改、未推送、未編譯、未實機驗證。逐檔：
