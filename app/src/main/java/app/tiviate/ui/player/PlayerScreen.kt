@@ -866,6 +866,11 @@ fun PlayerScreen() {
                             RailEntry.Search -> { vm.close(); nav.push(Screen.Search) }
                             RailEntry.Sports -> { vm.close(); nav.push(Screen.Sports) }
                             RailEntry.Settings -> { vm.close(); nav.push(Screen.Settings) }
+                            RailEntry.Recordings -> { vm.close(); nav.push(Screen.Recordings) }
+                            RailEntry.MyList -> {
+                                if (libraryCount > 0 && !kidsOn) { vm.close(); app.tiviate.ui.guide.GuideLaunch.menuOnLibrary = true; nav.push(Screen.Library) }
+                                else { browsing = null; vm.selectCategory(app.tiviate.data.Category.Favorites); panelIndex = 0; vm.open(Overlay.Panel(categoriesFocused = false)) }
+                            }
                             is RailEntry.SwitchPlaylist -> { vm.close(); vm.switchPlaylist(entry.playlist.id) }
                             is RailEntry.Header -> Unit // the list opens and closes its section itself
                             is RailEntry.Pick -> {
@@ -918,6 +923,7 @@ fun PlayerScreen() {
                     descriptionUnderVideo = settings.listPreview,
                     currentBadges = streamBadges(playback),
                     focusSuspended = playback.issue != null || sheet != null,
+                    menuOrder = settings.menuEntries, menuHidden = settings.hiddenMenuEntries,
                     playable = { c, p ->
                         app.tiviate.core.catchup.Catchup.available(
                             app.tiviate.core.catchup.Catchup.effectiveType(c.catchupType, c.catchupSource, settings.catchupGuess), c.catchupSource, c.catchupDays,

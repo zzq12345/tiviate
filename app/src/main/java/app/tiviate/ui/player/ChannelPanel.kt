@@ -102,6 +102,9 @@ sealed interface RailEntry {
     /** A section's title in [railTree]: "All playlists" (null), or the playlist in use, which OK closes and opens again. */
     data class Header(val playlist: PlaylistEntity?) : RailEntry
     data object Settings : RailEntry
+    /** TV main side menu (Left from the groups): My list and Recordings, as in the guide menu. */
+    data object MyList : RailEntry
+    data object Recordings : RailEntry
 }
 
 /**
@@ -114,6 +117,8 @@ internal fun railEntryKey(e: RailEntry): String = when (e) {
     RailEntry.Search -> "search"
     RailEntry.Sports -> "sports"
     RailEntry.Settings -> "settings"
+    RailEntry.MyList -> "my_list"
+    RailEntry.Recordings -> "recordings"
     is RailEntry.Pick -> "pick:" + when (val c = e.category) {
         is Category.Group -> "group:${c.name}"
         is Category.Custom -> "custom:${c.id}"
@@ -272,6 +277,9 @@ fun ChannelPanel(
     currentBadges: List<String> = emptyList(),
     /** Something modal is over the panel (error card, channel menu): don't take the focus back until it goes. */
     focusSuspended: Boolean = false,
+    /** TV main side menu order/hidden (Settings \u2192 Side menu), as in the guide. */
+    menuOrder: List<String> = app.tiviate.data.DEFAULT_MENU_ENTRIES,
+    menuHidden: Set<String> = emptySet(),
 ) {
     val programmeFocus = remember { FocusRequester() }
     // Attached to the programme row that last had the focus, so closing the right-hand
@@ -301,6 +309,9 @@ fun ChannelPanel(
     val tvAccordion = app.tiviate.ui.flavorFormFactor == app.tiviate.ui.FormFactor.TV
     // TV layout: the menu (Search / Sports / Settings) is a far-right column, opened with Right.
     var menuFocused by remember { mutableStateOf(false) }
+    // TV: Left from the groups (first level) flips to the main side menu (Search/TV/My list/
+    // Recordings/Settings) over the groups column, focus on TV; Right/Back returns to the groups.
+    var mainMenuFocused by remember { mutableStateOf(false) }
     // Where closing that menu hands the focus back: "channels", "programmes" or "groups".
     var menuReturn by remember { mutableStateOf("channels") }
     var panelHasFocus by remember { mutableStateOf(false) }
@@ -321,9 +332,9 @@ fun ChannelPanel(
     // recomposed the whole panel on every Up/Down step. collectLatest keeps the same
     // debounce (a new focus cancels the pending tune/settle).
     LaunchedEffect(autoplayDelaySec) {
-        snapshotFlow { listOf(focused?.id, focused?.stableKey, categoriesFocused, menuFocused) }.collectLatest { keys ->
+        snapshotFlow { listOf(focused?.id, focused?.stableKey, categoriesFocused, menuFocused, mainMenuFocused) }.collectLatest { keys ->
             val f = focused
-            if (f == null || keys[2] == true || keys[3] == true) return@collectLatest
+            if (f == null || keys[2] == true || keys[3] == true || keys[4] == true) return@collectLatest
             val waitMs = when {
                 Tokens.IsTv -> 600L
                 autoplayDelaySec > 0 -> autoplayDelaySec * 1_000L
@@ -452,9 +463,11 @@ fun ChannelPanel(
         } else openMenu("channels")
     }
     androidx.activity.compose.BackHandler(enabled = menuFocused) { closeMenu() }
+    // Back from the main side menu returns to the channel panel groups, as Right does.
+    androidx.activity.compose.BackHandler(enabled = mainMenuFocused) { mainMenuFocused = false }
     // Back steps up one level: groups -> channels -> closed, as Left does. Without
     // this the player's Back closed the whole panel from the groups column.
-    androidx.activity.compose.BackHandler(enabled = tvAccordion && categoriesFocused && !menuFocused) { onCloseRail() }
+    androidx.activity.compose.BackHandler(enabled = tvAccordion && categoriesFocused && !menuFocused && !mainMenuFocused) { onCloseRail() }
     // Focus recovery (TV): the error card or channel menu over the panel takes the focus and
     // can hand it to nothing when it goes; take it back to wherever the viewer was. Never
     // while something modal is still up ([focusSuspended]).
@@ -472,7 +485,7 @@ fun ChannelPanel(
     LaunchedEffect(categoriesFocused, expandedCategory, channels.itemCount, targetLoaded, initialIndex) {
         // TV: never steal the focus from the right-hand menu or a modal over the panel when
         // the paging count changes under them; recovery above hands it back afterwards.
-        if (tvAccordion && (menuFocused || focusSuspended)) return@LaunchedEffect
+        if (tvAccordion && (menuFocused || mainMenuFocused || focusSuspended)) return@LaunchedEffect
         if (!categoriesFocused || expandedCategory != null) {
             // DeepListTest (upstream): the list opens before its rows load. Taken for an empty group, the message got the
             // focus, and when the rows came it fell to the first one on screen, 4 above the playing channel. The message
@@ -566,7 +579,7 @@ fun ChannelPanel(
                         // TV: only while this column is the active level, so Up/Down focus
                         // search in the groups/menu can't escape sideways into here (the
                         // level state would still say groups/menu and Left would be dead).
-                        .focusProperties { canFocus = !tvAccordion || (!categoriesFocused && !menuFocused) }
+                        .focusProperties { canFocus = !tvAccordion || (!categoriesFocused && !menuFocused && !mainMenuFocused) }
                         .onFocusChanged { emptyFocused = it.isFocused }
                         .onPreviewKeyEvent { e ->
                             val back = e.key == Key.DirectionLeft || e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
@@ -674,7 +687,7 @@ fun ChannelPanel(
                             .then(if (channel != null) Modifier.focusRequester(rowHandles.getOrPut(channel.id) { FocusRequester() }) else Modifier)
                             .then(if (tvAccordion) Modifier.focusRequester(rowIndexHandles.getOrPut(index) { FocusRequester() }) else Modifier)
                             // TV: only while this column is the active level (see the empty row above).
-                            .focusProperties { canFocus = !tvAccordion || (!categoriesFocused && !menuFocused) }
+                            .focusProperties { canFocus = !tvAccordion || (!categoriesFocused && !menuFocused && !mainMenuFocused) }
                             .onFocusChanged {
                                 rowFocused = it.isFocused
                                 // TV: a placeholder row counts too: leaving focusedIndex on the
@@ -718,10 +731,10 @@ fun ChannelPanel(
                     // A tap on a group while the far-right menu is up (its rows can't take
                     // focus then, but taps still land) must close the menu too, or it stays
                     // over the groups with the level state saying groups.
-                    onRail = { menuFocused = false; onRail(it) },
+                    onRail = { menuFocused = false; mainMenuFocused = false; onRail(it) },
                     onClose = onCloseRail, onBrowse = onBrowse, onHold = onGroupMenu,
-                    leftSide = true, active = !menuFocused, railWidth = layout.groups,
-                    onLeftMenu = { openMenu("groups") }, refocus = railRefocus,
+                    leftSide = true, active = !menuFocused && !mainMenuFocused, railWidth = layout.groups,
+                    onLeftMenu = { mainMenuFocused = true }, refocus = railRefocus,
                 )
                 ChannelColumn(Modifier.width(layout.channels).fillMaxHeight())
                 val ch = settled ?: current
@@ -738,7 +751,7 @@ fun ChannelPanel(
                             onAbout = { about = it },
                             onRight = { openMenu("programmes") },
                             width = layout.programmes, rightSide = true, entryTick = programmeEntryTick,
-                            active = !menuFocused, returnFocus = programmeReturnFocus,
+                            active = !menuFocused && !mainMenuFocused, returnFocus = programmeReturnFocus,
                             modifier = Modifier.fillMaxHeight(),
                         )
                     } else {
@@ -764,6 +777,26 @@ fun ChannelPanel(
                     // First level: details (third level) hidden, but the area under the
                     // preview is still panel, not a black void where the video isn't.
                     } else Spacer(Modifier.weight(1f).fillMaxWidth().background(panelBackground()))
+                }
+            }
+            if (mainMenuFocused) {
+                Column(
+                    Modifier.align(Alignment.CenterStart).width(layout.groups).fillMaxHeight()
+                        .background(Tokens.PanelSlate.copy(alpha = 0.98f * (1f - app.tiviate.ui.theme.ThemeState.transparency / 100f)))
+                        .testTag("channel_main_menu"),
+                ) {
+                    app.tiviate.ui.guide.TvGuideLeftMenu(
+                        active = true,
+                        onSearch = { mainMenuFocused = false; onRail(RailEntry.Search) },
+                        onTv = { mainMenuFocused = false },
+                        onRecordings = { mainMenuFocused = false; onRail(RailEntry.Recordings) },
+                        onMyList = { mainMenuFocused = false; onRail(RailEntry.MyList) },
+                        onSettings = { mainMenuFocused = false; onRail(RailEntry.Settings) },
+                        onRight = { mainMenuFocused = false },
+                        onLeft = { mainMenuFocused = false },
+                        order = menuOrder, hidden = menuHidden,
+                        focusOnTv = true,
+                    )
                 }
             }
             if (menuFocused) {
@@ -1498,6 +1531,8 @@ private fun CategoriesRail(
                 RailEntry.Search -> t("Search")
                 RailEntry.Sports -> t("Sports")
                 RailEntry.Settings -> t("Settings")
+                RailEntry.MyList -> t("My list")
+                RailEntry.Recordings -> t("Recordings")
                 is RailEntry.SwitchPlaylist -> if (tree) entry.playlist.name else tf("Playlist: %s", entry.playlist.name)
                 is RailEntry.Header -> entry.playlist!!.name
                 is RailEntry.Pick -> entry.label
@@ -1506,6 +1541,8 @@ private fun CategoriesRail(
                 RailEntry.Search -> androidx.compose.material.icons.Icons.Rounded.Search
                 RailEntry.Sports -> androidx.compose.material.icons.Icons.Rounded.SportsSoccer
                 RailEntry.Settings -> androidx.compose.material.icons.Icons.Rounded.Settings
+                RailEntry.MyList -> androidx.compose.material.icons.Icons.Rounded.Bookmark
+                RailEntry.Recordings -> androidx.compose.material.icons.Icons.Rounded.FiberManualRecord
                 is RailEntry.SwitchPlaylist, is RailEntry.Header -> androidx.compose.material.icons.Icons.Rounded.PlaylistPlay
                 is RailEntry.Pick -> app.tiviate.ui.guide.groupIcon(entry.category)
             }

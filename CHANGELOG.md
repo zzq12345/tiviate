@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 電視版頻道面板左鍵翻主側邊菜單
+
+電視版頻道面板一級分組菜單（左列）按左鍵，改為翻到主側邊菜單（搜尋／TV／我的片單／錄像／設定，覆蓋分組列）並焦點落 TV，不再開右側菜單；右鍵／左鍵／返回／OK 選 TV 回到頻道面板分組，焦點回原分組。右側菜單仍由頻道／節目表右鍵打開。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/player/ChannelPanel.kt`：新增 mainMenuFocused 主菜單狀態與左側覆蓋層（TvGuideLeftMenu，寬同分組列、跟隨側邊菜單順序/隱藏設定）；分組左鍵改開主菜單；右鍵/左鍵/返回關閉回分組；主菜單開啟時分組/頻道/節目表不可聚焦、自動預覽停、焦點恢復不搶；RailEntry 新增 MyList/Recordings 及標籤/圖標。
+- `app/src/main/java/app/tiviate/ui/guide/GuideSideNav.kt`：TvGuideLeftMenu 新增 focusOnTv，開啟時不論順序/隱藏都焦點落 TV。
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：主菜單錄像開 Recordings、我的片單開 Library（無片單/兒童模式落收藏頻道）；傳入側邊菜單順序/隱藏設定。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 回退 MStar AVS2 放寬兩項（DRM・DASH／起播前強行原生）
 
 回退上一條放寬中的兩項：MStar AVS2 不再放寬 DRM/DASH eligibility（系統播放器同樣播不了 MPD/Widevine，放寬只把明確的不支持格式變成不明錯誤），DRM/DASH 回到既定 Media3 路徑；不做起播前強行原生（切台瞬間拿不到編碼類型，強行原生會誤傷 H.264/H.265），保留 demux 識別 MStar AVS2 後攔截交系統播放器、以及已學頻道直達原生。原始 rtp/udp 重試保留。已本地修改、未推送、未編譯、未實機驗證。逐檔：

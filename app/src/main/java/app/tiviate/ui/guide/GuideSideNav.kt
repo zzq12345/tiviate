@@ -622,6 +622,8 @@ fun TvGuideLeftMenu(
     hidden: Set<String> = emptySet(),
     initialIndex: Int = 1,
     onFocusedIndex: (Int) -> Unit = {},
+    /** Land on TV whatever the order/hidden entries (channel panel Left from the groups). */
+    focusOnTv: Boolean = false,
 ) {
     val movable = mapOf(
         "rail_search" to (Triple(Icons.Rounded.Search, t("Search"), "guide_menu_search") to onSearch),
@@ -633,7 +635,7 @@ fun TvGuideLeftMenu(
         listOf(Triple(Icons.Rounded.Settings, t("Settings"), "guide_menu_settings") to onSettings)
     val focus = remember(entries.map { it.first.third }) { entries.map { FocusRequester() } }
     // Land on the item last operated on (TV on a fresh open, Settings after returning from it).
-    LaunchedEffect(active) { if (active) focusSoon(focus[initialIndex.coerceIn(0, focus.lastIndex)]) }
+    LaunchedEffect(active) { if (active) focusSoon(focus[if (focusOnTv) entries.indexOfFirst { it.first.third == "guide_menu_tv" }.coerceAtLeast(0) else initialIndex.coerceIn(0, focus.lastIndex)]) }
     Column(
         Modifier.fillMaxWidth().fillMaxHeight().padding(12.dp)
             .background(Tokens.PanelSlate, RoundedCornerShape(18.dp))
