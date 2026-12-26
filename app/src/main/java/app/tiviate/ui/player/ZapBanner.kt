@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import app.tiviate.data.NowNext
+import app.tiviate.data.tvheadend.TvheadendSignal
 import app.tiviate.data.db.ChannelEntity
 import app.tiviate.player.PlaybackState
 import app.tiviate.ui.components.ChannelLogo
@@ -49,6 +50,7 @@ fun ZapBanner(
     catchup: app.tiviate.player.PlayerController.CatchupPlay? = null,
     /** The channel's place in a group that counts from 1 (discussion #56); null shows its own number. */
     number: Int? = null,
+    signal: TvheadendSignal? = null,
     /** The seek bar, drawn right above the channel info inside the fade: above the whole banner it floated over the
      *  fade's empty top, mid-screen on a phone held sideways (owner, 3 Dec). */
     above: @Composable () -> Unit = {},
@@ -65,14 +67,14 @@ fun ZapBanner(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             above()
-            ChannelInfo(channel, info, playback, showNumber, now, source, catchup, number)
+            ChannelInfo(channel, info, playback, showNumber, now, source, catchup, number, signal)
         }
     }
 }
 
 /** Logo, number and name, stream badges, programme on now with progress, next programme and the clock. */
 @Composable
-fun ChannelInfo(channel: ChannelEntity, info: NowNext?, playback: PlaybackState, showNumber: Boolean, now: Long, source: String? = null, catchup: app.tiviate.player.PlayerController.CatchupPlay? = null, number: Int? = null) {
+fun ChannelInfo(channel: ChannelEntity, info: NowNext?, playback: PlaybackState, showNumber: Boolean, now: Long, source: String? = null, catchup: app.tiviate.player.PlayerController.CatchupPlay? = null, number: Int? = null, signal: TvheadendSignal? = null) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         ChannelLogo(channel, 88.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -82,6 +84,16 @@ fun ChannelInfo(channel: ChannelEntity, info: NowNext?, playback: PlaybackState,
                 if (showNumber) Text("${number ?: channel.number}", style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Bold))
                 Text(channel.name, style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (app.tiviate.ui.theme.ThemeState.showStreamBadges) Badges(playback)
+            }
+            signal?.let { sig ->
+                // Tvheadend tuner reading, as the screenshot: frequency, strength, SNR.
+                BadgeRow(buildList {
+                    sig.frequencyMHz?.let { add(if (it % 1.0 == 0.0) "${it.toInt()}MHz" else "${"%.1f".format(java.util.Locale.US, it)}MHz") }
+                    sig.signalPercent?.let { add(tf("Signal %d%%", it)) }
+                    sig.signalDbm?.let { add(tf("Signal %s dBm", "%.1f".format(java.util.Locale.US, it))) }
+                    sig.snrDb?.let { add("SNR ${"%.1f".format(java.util.Locale.US, it)} dB") }
+                    sig.snrPercent?.let { add(tf("SNR %d%%", it)) }
+                }, Modifier.testTag("tvheadend_signal"))
             }
             val current = info?.now
             if (catchup != null) {

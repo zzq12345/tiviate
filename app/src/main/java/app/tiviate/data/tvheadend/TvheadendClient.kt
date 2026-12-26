@@ -27,6 +27,15 @@ data class TvheadendChannel(
     val enabled: Boolean,
 )
 
+/** Live tuner reading for the playing channel; null fields are readings the server did not give. */
+data class TvheadendSignal(
+    val frequencyMHz: Double?,
+    val signalPercent: Int?,
+    val signalDbm: Double?,
+    val snrPercent: Int?,
+    val snrDb: Double?,
+)
+
 /** A channel tag: a group of channels, as the server's web interface shows them. */
 data class TvheadendTag(val uuid: String, val name: String, val enabled: Boolean)
 
@@ -112,6 +121,16 @@ class TvheadendClient(
 
     /** The server's recordings: scheduled, recording and finished, as its DVR list has them. */
     fun listRecordings(): List<TvheadendRecording> = grid("/api/dvr/entry/grid", "Recordings").mapNotNull(::recordingOf)
+
+    /**
+     * The tuner reading for [channelName] as it plays: the active subscription names the service
+     * ("DVB-T #0/Network/602MHz/Channel"), the input status carries signal/SNR for that mux.
+     * Null when no subscription/input matches or the login may not read status (admin-only on
+     * Tvheadend); callers simply hide the reading then.
+     */
+    fun signalFor(channelName: String): TvheadendSignal? = runCatching {
+        parseSignal(get("/api/status/subscriptions", "Signal"), get("/api/status/inputs", "Signal"), channelName)
+    }.getOrNull()
 
     /**
      * Books a recording of one guide event ([eventId], the server's EPG event id) under the DVR profile
@@ -206,6 +225,44 @@ class TvheadendClient(
 
         /** A DVR grid answer, as [listRecordings] reads it. */
         fun parseRecordings(json: String): List<TvheadendRecording> = entries(json).mapNotNull(::recordingOf)
+
+        /** Subscription + input status answers, matched to [channelName]; see [signalFor]. */
+        fun parseSignal(subscriptionsJson: String, inputsJson: String, channelName: String): TvheadendSignal? {
+            val subs = entries(subscriptionsJson)
+            val sub = subs.firstOrNull { it.optString("channel").equals(channelName, ignoreCase = true) }
+                ?: subs.firstOrNull { it.optString("service").substringAfterLast('/').equals(channelName, ignoreCase = true) }
+                ?: return null
+            val service = sub.optString("service")
+            val frequency = frequencyMHz(service)
+            val adapter = service.substringBefore('/').trim()
+            val inputs = entries(inputsJson).filter { it.optInt("subs", 0) > 0 || it.has("signal") || it.has("snr") }
+            val input = inputs.firstOrNull { o ->
+                val stream = o.optString("stream")
+                (frequency == null || frequencyMHz(stream) == frequency) &&
+                    (adapter.isEmpty() || o.optString("input").contains(adapter, ignoreCase = true) || stream.contains(adapter, ignoreCase = true))
+            } ?: inputs.firstOrNull { frequency != null && frequencyMHz(it.optString("stream")) == frequency }
+                ?: inputs.singleOrNull()
+                ?: return null
+            val (signalPercent, signalDbm) = reading(input, "signal", "signal_scale")
+            val (snrPercent, snrDb) = reading(input, "snr", "snr_scale")
+            if (frequency == null && signalPercent == null && signalDbm == null && snrPercent == null && snrDb == null) return null
+            return TvheadendSignal(frequency ?: frequencyMHz(input.optString("stream")), signalPercent, signalDbm, snrPercent, snrDb)
+        }
+
+        private fun frequencyMHz(text: String): Double? =
+            Regex("""(\d+(?:\.\d+)?)\s*MHz""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toDoubleOrNull()
+
+        /** Scale 1: relative, 65535 = 100%. Scale 2: absolute, 1000 = 1 dB. No scale: negative is dB, else relative. */
+        private fun reading(o: JSONObject, value: String, scale: String): Pair<Int?, Double?> {
+            if (!o.has(value) || o.isNull(value)) return null to null
+            val raw = o.optDouble(value, Double.NaN)
+            if (raw.isNaN()) return null to null
+            return when (o.optInt(scale, if (raw < 0) 2 else 1)) {
+                1 -> (raw * 100.0 / 65535.0).toInt().coerceIn(0, 100) to null
+                2 -> null to raw / 1000.0
+                else -> null to null
+            }
+        }
 
         private fun entries(json: String): List<JSONObject> {
             val array = runCatching { JSONObject(json).optJSONArray("entries") }.getOrNull() ?: return emptyList()

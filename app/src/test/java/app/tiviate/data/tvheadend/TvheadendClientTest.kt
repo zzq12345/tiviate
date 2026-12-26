@@ -191,4 +191,17 @@ class TvheadendClientTest {
         assertEquals("http://192.168.1.10:9981", edited.url)
         assertEquals("the old guide link goes with the old server", null, edited.detectedEpgUrl)
     }
+
+    @Test
+    fun signalReadingMatchesThePlayingChannel() {
+        val subs = """{"entries":[{"channel":"翡翠台","service":"DVB-T #0/HK/602MHz/翡翠台","state":"Running"}]}"""
+        val inputs = """{"entries":[
+            {"input":"Other : DVB-T #1","stream":"586MHz in HK","subs":1,"signal":1000,"signal_scale":1,"snr":1000,"snr_scale":1},
+            {"input":"Tuner : DVB-T #0","stream":"602MHz in HK","subs":1,"signal":65535,"signal_scale":1,"snr":27900,"snr_scale":2}]}"""
+        val sig = TvheadendClient.parseSignal(subs, inputs, "翡翠台")!!
+        assertEquals(602.0, sig.frequencyMHz!!, 0.0)
+        assertEquals(100, sig.signalPercent)
+        assertEquals(27.9, sig.snrDb!!, 0.001)
+        assertNull(TvheadendClient.parseSignal(subs, inputs, "Other"))
+    }
 }

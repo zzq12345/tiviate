@@ -8,6 +8,20 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ### 2026-12-26
 
+#### Tvheadend 信號顯示（電視版信息欄）
+
+播放 Tvheadend 頻道時信息欄顯示頻率／信號強度／SNR（如 602MHz、信號 100%、SNR 27.9 dB），每 2 秒輪詢 `/api/status/subscriptions`＋`/api/status/inputs` 按頻道名配對 mux；非 Tvheadend、手機版不輪詢不顯示。status 接口需 Tvheadend 管理員權限，登入無權限或無讀數時自動隱藏。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/tvheadend/TvheadendClient.kt`：新增 TvheadendSignal、signalFor 輪詢接口與 parseSignal 配對／刻度換算（相對 65535=100%、絕對 1000=1dB）
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：電視版播放 Tvheadend 頻道時每 2 秒輪詢信號並傳入信息欄
+- `app/src/main/java/app/tiviate/ui/player/ZapBanner.kt`：信息欄加頻率／信號／SNR 標籤行
+- `app/src/main/java/app/tiviate/ui/player/OptionsPanel.kt`：底部菜單信息區同步顯示信號標籤
+- `app/src/main/assets/i18n/zh.json`：新增信號／信噪比簡體譯文 3 條
+- `app/src/main/assets/i18n/zh-Hant.json`：新增信號／訊噪比繁體譯文 3 條
+- `app/src/test/java/app/tiviate/data/tvheadend/TvheadendClientTest.kt`：新增 602MHz／100%／27.9dB 配對解析測試
+- `CHANGELOG.md`：自訂區段加本次逐檔說明
+
+
 #### 修 Room schema 15.json 截斷建置錯誤
 
 kspPhoneReleaseKotlin 讀到截斷的 15.json（JsonDecodingException）：DB v15 無完整 schema 檔，且 phone/tv KSP 並行共用同一 schema 資料夾會邊寫邊讀。補齊完整 15.json（v14 基礎＋channel qualityFamily/qualityRank 與索引、custom_group_member playlistId 主鍵，identityHash 取建置 log 值）並讓 KSP 任務串行。已本地修改、未推送、未編譯、未實機驗證。逐檔：

@@ -769,6 +769,21 @@ fun PlayerScreen() {
             value = bannerPlaceKey to bannerChannel?.takeIf { fromOne }?.let { runCatching { vm.placeOf(category, it) }.getOrNull() }
         }
         val bannerPlace = if (loadedBannerPlace.first == bannerPlaceKey) loadedBannerPlace.second else null
+    // TV + Tvheadend only: poll the tuner reading for the info bar; other sources never ask.
+    val tvheadendSignal by produceState<app.tiviate.data.tvheadend.TvheadendSignal?>(null, current?.id, Tokens.IsTv) {
+        value = null
+        val ch = current ?: return@produceState
+        if (!Tokens.IsTv) return@produceState
+        val pl = graph.playlists.get(ch.playlistId) ?: return@produceState
+        if (pl.type != app.tiviate.data.db.PlaylistType.TVHEADEND || pl.url.isNullOrBlank()) return@produceState
+        val client = app.tiviate.data.tvheadend.TvheadendClient(graph.http, pl.url, pl.xtreamUser.orEmpty(), pl.xtreamPass.orEmpty(), pl.userAgent)
+        while (true) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                client.signalFor(ch.originalName ?: ch.tvgName ?: ch.name)
+            }
+            kotlinx.coroutines.delay(2_000)
+        }
+    }
         when (val o = overlay) {
             Overlay.None -> Unit
             Overlay.Banner -> bannerChannel?.let {
@@ -784,6 +799,7 @@ fun PlayerScreen() {
                         above = { SeekBar(engine, interactive = false, span = catchup?.let { it.startMs to it.stopMs }) },
                         catchup = catchup,
                         number = bannerPlace,
+                        signal = tvheadendSignal.takeIf { pending == null },
                     )
                 }
             }
@@ -938,6 +954,7 @@ fun PlayerScreen() {
                     focusSuspended = playback.issue != null,
                     catchup = catchup,
                     number = bannerPlace.takeIf { ch?.id == bannerChannel?.id },
+                    signal = tvheadendSignal,
                     options = optionItems(subtitle).filter { (if (it.tag.startsWith("option_recent_")) (if (Tokens.IsTv) "option_recent" else "option_previous") else it.tag) !in settings.hiddenOptionCards }
                         .sortedBy { optionOrder(settings.optionCards, it.tag, exitLast = Tokens.IsTv) },
                     wrap = settings.wrapLists,

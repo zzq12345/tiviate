@@ -128,6 +128,7 @@ fun OptionsPanel(
     catchup: app.tiviate.player.PlayerController.CatchupPlay? = null,
     /** The channel's place in a group that counts from 1 (discussion #56); null shows its own number. */
     number: Int? = null,
+    signal: app.tiviate.data.tvheadend.TvheadendSignal? = null,
     /** Where the row was scrolled when the panel last closed (first card, offset), so it reopens unmoved. */
     savedScroll: Pair<Int, Int>? = null,
     onLeave: (scroll: Pair<Int, Int>) -> Unit = {},
@@ -402,7 +403,7 @@ fun OptionsPanel(
                             .border(2.dp, if (infoFocused) Tokens.Selector else Color.Transparent, Tokens.SmallShape)
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                             .testTag("options_info"),
-                    ) { ChannelInfo(it, info, playback, showNumber, now, source = source, catchup = catchup, number = number) }
+                    ) { ChannelInfo(it, info, playback, showNumber, now, source = source, catchup = catchup, number = number, signal = signal) }
                 }
                 Box(
                     Modifier.focusRequester(seekFocus).focusGroup()
@@ -469,7 +470,7 @@ fun OptionsPanel(
         val backing = if (app.tiviate.ui.theme.ThemeState.solidInfoBar) Brush.verticalGradient(listOf(Color.Black, Color.Black))
             else Brush.verticalGradient(0f to Color.Transparent, 0.12f to Tokens.InfoScrim, 1f to Tokens.InfoScrim)
         Column(Modifier.fillMaxWidth().background(backing).padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, top = 24.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            channel?.let { ChannelInfo(it, info, playback, showNumber, now, source = source, catchup = catchup, number = number) }
+            channel?.let { ChannelInfo(it, info, playback, showNumber, now, source = source, catchup = catchup, number = number, signal = signal) }
             top()
             // Tiles are sized so a whole number fits the width: no tile is cut at the screen edge.
             BoxWithConstraints(Modifier.fillMaxWidth()) {

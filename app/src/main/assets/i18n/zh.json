@@ -1296,8 +1296,8 @@
 "Fire TV: Settings → My Fire TV → Developer options → Install unknown apps → Tiviate.": "Fire TV：设置 → 我的 Fire TV → 开发者选项 → 安装未知应用 → Tiviate。",
 "Tiviate": "Tiviate",
 "HDR": "HDR",
-"Sync DVB subtitles to the picture (beta)": "将 DVB 字幕与画面同步（测试版）",
-"On: subtitle pages from providers that send them on another clock are put back on the stream's clock. Off keeps the player exactly as before.": "开启：提供商以另一时钟发送的字幕页会校正到直播流的时钟。关闭则保持播放器原样。",
+"Sync DVB subtitles to the picture (beta)": "让 DVB 字幕与画面同步（测试版）",
+"On: subtitle pages from providers that send them on another clock are put back on the stream's clock. Off keeps the player exactly as before.": "开启：来自按其他时钟发送字幕页的提供商的字幕会被调回到直播流的时钟。关闭则播放器与以前完全一样。",
 "DataStore, Paging (Apache-2.0); OkHttp & Okio, Moshi (Apache-2.0); Coil (Apache-2.0); XZ for Java (0BSD); Kotlin (Apache-2.0); ": "DataStore, Paging (Apache-2.0); OkHttp & Okio, Moshi (Apache-2.0); Coil (Apache-2.0); XZ for Java (0BSD); Kotlin (Apache-2.0); ",
 "Up one folder": "返回上一层文件夹",
 "%d days": "%d 天",
@@ -1536,8 +1536,6 @@
 "Episodes offer Skip intro, Skip recap and, at the credits, Next episode, from times viewers share on introdb.app. To find the series, IntroDB gets its IMDb id (looked up with your TMDB key), season and episode. Your own \"Intro ends here\" comes first.": "剧集会根据观众在 introdb.app 上分享的时间提供 跳过片头、跳过前情提要，并在片尾提供 下一集。为找到剧集，IntroDB 会收到它的 IMDb ID（用你的 TMDB 密钥查到）、季和集。你自己标记的“片头到此结束”优先。",
 "Fullscreen stays upright": "全屏保持竖屏",
 "The fullscreen button fills the upright screen instead of turning it sideways. Back returns to the list.": "全屏按钮会填满竖屏，而不是把屏幕转为横屏。返回键回到列表。",
-"Sync DVB subtitles to the picture (beta)": "让 DVB 字幕与画面同步（测试版）",
-"On: subtitle pages from providers that send them on another clock are put back on the stream's clock. Off keeps the player exactly as before.": "开启：来自按其他时钟发送字幕页的提供商的字幕会被调回到直播流的时钟。关闭则播放器与以前完全一样。",
 "Show what's new after an update": "更新后显示新功能",
 "A few lines about the new version, once, the first time it opens.": "关于新版本的几行介绍，只在首次打开时显示一次。",
 "Already syncing on another device? On it, choose Settings → Sync → \"Link a device with a one-time code\" and enter that code here (its sync code works too):": "已在其他设备上同步？在该设备上选择 设置 → 同步 → “用一次性代码连接设备”，然后在这里输入那个代码（它的同步码也可以）：",
@@ -1674,5 +1672,8 @@
 "Open the page": "打开页面",
 "Best": "最佳",
 "Full HD": "全高清",
-"Settings → API keys: connect with a code, and what you watch is marked watched there.": "设置 → API 密钥：用代码连接后，你观看的内容会在那边标为已看。"
+"Settings → API keys: connect with a code, and what you watch is marked watched there.": "设置 → API 密钥：用代码连接后，你观看的内容会在那边标为已看。",
+"Signal %d%%": "信号 %d%%",
+"Signal %s dBm": "信号 %.1f dBm",
+"SNR %d%%": "信噪比 %d%%"
 }
