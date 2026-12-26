@@ -16,6 +16,7 @@ import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.SettingsInputAntenna
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.foundation.shape.CircleShape
@@ -193,6 +194,7 @@ private enum class Section(val tag: String, val english: String, val icon: Image
     AI("section_ai", "AI assistant", Icons.Rounded.AutoAwesome),
     PLAYLISTS("section_playlists", "Playlists", Icons.Rounded.PlaylistPlay),
     GUIDE("section_guide", "TV guide", Icons.Rounded.CalendarMonth),
+    LIVE_TRANSLATION("section_live_translation", "Live voice subtitles and translation", Icons.Rounded.ClosedCaption),
     SPORTS("section_sports", "Sports", Icons.Rounded.SportsSoccer),
     APPEARANCE("section_appearance", "Appearance", Icons.Rounded.Palette),
     PLAYER("section_player", "Playback", Icons.Rounded.PlayCircle),
@@ -218,7 +220,7 @@ private enum class Section(val tag: String, val english: String, val icon: Image
 
 /** The TV first level, in screenshot order; everything else is under About → More. */
 private val ClassicSections = listOf(
-    Section.GENERAL, Section.PLAYLISTS, Section.GUIDE, Section.APPEARANCE,
+    Section.GENERAL, Section.PLAYLISTS, Section.GUIDE, Section.LIVE_TRANSLATION, Section.APPEARANCE,
     Section.PLAYER, Section.RECORDING, Section.REMOTE, Section.PARENTAL,
     Section.OTHER, Section.ABOUT,
 )
@@ -488,6 +490,7 @@ private fun sectionMenuLabels(section: Section): List<String> = when (section) {
     Section.GENERAL -> listOf(t("When Tiviate starts"), t("Connection"), t("Backup"))
     Section.PLAYLISTS -> listOf(t("Add another playlist"), t("Update all playlists"), t("Options"))
     Section.GUIDE -> listOf(t("Add a guide link"), t("Update guide now"), t("Options"))
+    Section.LIVE_TRANSLATION -> listOf(t("Live voice subtitles and translation"))
     Section.APPEARANCE -> listOf(
         t("Appearance"), t("Language"), t("Channels"), t("Groups list"), t("TV guide"), t("Screens"),
         t("Search"), t("Info bar"), t("Bottom menu size"), t("Button hide switches"),
@@ -620,7 +623,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     val firstWidth = menuWidthFor(
         firstLabels,
         fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-        extra = 44.dp, min = 140.dp, max = 180.dp,
+        extra = 44.dp, min = 140.dp, max = 230.dp,
     )
     val openSection = expanded
     val secondWidth = if (openSection == null) 0.dp else {
@@ -906,6 +909,7 @@ private fun sectionSummary(s: Section, settings: AppSettings): String? = when (s
     Section.PROFILES -> if (settings.profiles) t("On") else t("Off")
     Section.SYNC -> t("Sync between devices")
     Section.AI -> if (settings.aiService == app.tiviate.data.ai.AiService.OFF) t("Off") else settings.aiService.label
+    Section.LIVE_TRANSLATION -> if (settings.aiLiveSubtitles) t("On") else t("Off")
     Section.OTHER -> t("Recent channels")
     Section.ABOUT -> BuildConfig.VERSION_NAME
     else -> null
@@ -918,6 +922,7 @@ private fun SectionContent(section: Section, onOpenSection: (Section) -> Unit = 
                 Section.AI -> AiSection()
                 Section.PLAYLISTS -> PlaylistsSection()
                 Section.GUIDE -> GuideSection()
+                Section.LIVE_TRANSLATION -> LiveTranslationSection()
                 Section.SPORTS -> SportsSection()
                 Section.APPEARANCE -> AppearanceSection()
                 Section.PLAYER -> PlayerSection()
@@ -1131,15 +1136,13 @@ private fun AiSection() {
     var pickingModel by remember { mutableStateOf(false) }
     // GitHub #192 (trmdi): OpenRouter lists hundreds of models; words typed here ("free", "deepseek") narrow the list.
     var modelFilter by remember(service) { mutableStateOf("") }
-    var pickingLanguage by remember { mutableStateOf(false) }
-    var pickingPack by remember { mutableStateOf(false) }
     var status by remember(service) { mutableStateOf<Pair<String, Boolean>?>(null) }
     var checking by remember { mutableStateOf(false) }
     var pendingServerCodeFor by remember { mutableStateOf<String?>(null) } // "mcp" or "skill"
     val mcpState by graph.mcp.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     LaunchedEffect(settings.mcpEnabled, settings.skillServerEnabled, settings.phoneFixedCode) { graph.mcp.sync(settings) }
-    androidx.activity.compose.BackHandler(enabled = pickingService || pickingModel || pickingLanguage || pickingPack) { pickingService = false; pickingModel = false; pickingLanguage = false; pickingPack = false }
+    androidx.activity.compose.BackHandler(enabled = pickingService || pickingModel) { pickingService = false; pickingModel = false }
 
     suspend fun save() = graph.settings.update { s ->
         s.copy(aiKey = key.trim().ifEmpty { null }, aiAddress = address.trim().takeIf { it.isNotEmpty() && it != service.address })
@@ -1225,101 +1228,7 @@ private fun AiSection() {
                 tag = "setting_ai_changes", caption = t("Each change shows Undo. Off: it only says where a setting is."),
             )
             NavRow(t("Talk to Tiviate now"), { scope.launch { save(); nav.push(Screen.Assistant) } }, tag = "setting_ai_open")
-            // AI subtitles: their own switch, off until turned on (owner: "give option to on off ai subtitle").
-            ToggleRow(
-                t("Translate subtitles with AI"), settings.aiSubtitles,
-                { scope.launch { graph.settings.update { it.copy(aiSubtitles = !it.aiSubtitles) } } },
-                tag = "setting_ai_subtitles",
-                caption = t("Subtitles that are on are translated as they appear. Each new line is one short question to the AI service, so a quick, cheap model is best. Subtitles sent as pictures stay as they are."),
-            )
-            if (settings.aiSubtitles) ToggleRow(
-                t("Show the original above the translation"), settings.aiSubtitlesBilingual,
-                { scope.launch { graph.settings.update { it.copy(aiSubtitlesBilingual = !it.aiSubtitlesBilingual) } } },
-                tag = "setting_ai_subtitles_bilingual",
-                caption = if (settings.aiSubtitlesBilingual) t("Each stays on one line, a little smaller when it's long.") else null,
-            )
-            // Discussion #175: the translation in its own colour, so the two lines are easy to tell apart.
-            if (settings.aiSubtitles) ValueRow(t("Translation colour"), t(settings.aiTranslationColor.english), "setting_ai_translation_color") {
-                scope.launch { graph.settings.update { it.copy(aiTranslationColor = app.tiviate.data.SubtitleColor.entries.after(it.aiTranslationColor)) } }
-            }
-            if (settings.aiSubtitles) {
-                ValueRow(
-                    t("Translate into"),
-                    app.tiviate.ui.I18n.LANGUAGES.firstOrNull { it.first == (settings.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current) }?.second ?: (settings.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current),
-                    "setting_ai_subtitle_language",
-                ) { pickingLanguage = true }
-            }
             Caption(t("What goes to the AI service: your questions, and the names of the channels, programmes, films and settings Tiviate looks up to answer them. Never your logins, playlist links or PIN. The key stays on this device and isn't in backups."))
-        }
-        // Live subtitles from the sound: cloud speech-to-text (the original, default) or on this
-        // device with sherpa-onnx. Outside the AI-service block, because the local source needs
-        // no service or key; translation of the recognised words still uses the AI service.
-        ToggleRow(
-            t("Live subtitles from the sound (test)"), settings.aiLiveSubtitles,
-            { scope.launch { graph.settings.update { it.copy(aiLiveSubtitles = !it.aiLiveSubtitles) } } },
-            tag = "setting_ai_live_subtitles",
-            caption = t("Turns what's said into subtitles. Cloud sends the channel's sound to the AI service's speech-to-text, a few seconds behind the speech; on this device the sound never leaves the box."),
-        )
-        if (settings.aiLiveSubtitles) {
-            ValueRow(t("Live subtitle source"), t(settings.aiLiveSubtitleSource.english), "setting_ai_live_subtitle_source") {
-                scope.launch {
-                    graph.settings.update {
-                        it.copy(aiLiveSubtitleSource = app.tiviate.data.ai.LiveSubtitleSource.entries.after(it.aiLiveSubtitleSource))
-                    }
-                }
-            }
-            if (settings.aiLiveSubtitleSource == app.tiviate.data.ai.LiveSubtitleSource.LOCAL) {
-                val pack = app.tiviate.data.ai.SherpaLanguagePack.fromCode(settings.aiLiveSubtitlePack)
-                val modelState by app.tiviate.data.ai.SherpaModelManager.state.collectAsStateWithLifecycle()
-                LaunchedEffect(pack) { app.tiviate.data.ai.SherpaModelManager.refresh(pack) }
-                ValueRow(
-                    t("Local language pack"),
-                    t(pack.english) + " · " + (pack.downloadBytes / 1_000_000) + " MB",
-                    "setting_ai_live_subtitle_pack",
-                ) { pickingPack = true }
-                if (!app.tiviate.data.ai.SherpaRuntime.available()) {
-                    InfoRow(t("Local speech recognition is not in this build (no sherpa-onnx runtime). The cloud source still works."), color = Tokens.Danger)
-                }
-                val state = modelState.takeIf { it.pack == pack }
-                NavRow(
-                    when (state) {
-                        is app.tiviate.data.ai.SherpaModelState.Downloading -> t("Cancel model download")
-                        is app.tiviate.data.ai.SherpaModelState.Ready -> t("Delete local speech model")
-                        else -> t("Download local speech model")
-                    },
-                    {
-                        when (state) {
-                            is app.tiviate.data.ai.SherpaModelState.Downloading ->
-                                app.tiviate.data.ai.SherpaModelManager.cancelDownload()
-                            is app.tiviate.data.ai.SherpaModelState.Ready -> {
-                                app.tiviate.data.ai.SherpaModelManager.delete(pack)
-                                app.tiviate.data.ai.SherpaRecognizerPool.evict(pack)
-                            }
-                            // Really downloads (appScope, so leaving Settings doesn't stop it);
-                            // progress and the result stay on this row.
-                            else -> graph.appScope.launch { app.tiviate.data.ai.SherpaModelManager.download(pack) }
-                        }
-                    },
-                    tag = "setting_ai_live_subtitle_model",
-                    caption = when (state) {
-                        is app.tiviate.data.ai.SherpaModelState.Downloading -> tf("Downloading… %d%%", state.percent)
-                        is app.tiviate.data.ai.SherpaModelState.Ready -> tf("Ready · %d MB on this device", state.installedBytes / 1_000_000)
-                        is app.tiviate.data.ai.SherpaModelState.Failed -> tf("Download failed: %s", state.message)
-                        else -> tf("Not downloaded · about %d MB", pack.downloadBytes / 1_000_000)
-                    },
-                )
-                Caption(t("Recognised on this device; only the words go to the AI service when subtitle translation is on. Without an AI service the words show as recognised."))
-            } else if (service.isClaude) {
-                InfoRow(t("Claude has no speech-to-text: choose OpenAI, Groq or another service for live subtitles."), color = Tokens.Danger)
-            } else if (service == app.tiviate.data.ai.AiService.OFF) {
-                InfoRow(t("Choose an AI service above for cloud live subtitles, or switch the source to this device."), color = Tokens.Danger)
-            } else {
-                var speech by remember(settings.aiSpeechModel) { mutableStateOf(settings.aiSpeechModel.orEmpty()) }
-                TvTextField(
-                    t("Speech model"), speech, { v -> speech = v; scope.launch { graph.settings.update { it.copy(aiSpeechModel = v.trim().ifEmpty { null }) } } },
-                    Modifier.fillMaxWidth(), tag = "ai_speech_model", hint = app.tiviate.data.ai.speechModelFor(settings.copy(aiSpeechModel = null)) ?: "whisper-1",
-                )
-            }
         }
         // Optional local MCP & Skill (REST API) server (GitHub #140): works without an in-app AI key; both require a fixed code (6+ digits).
         Heading(t("Local AI server"))
@@ -1445,6 +1354,135 @@ private fun AiSection() {
             tag = "ai_service_dialog", onDismiss = { pickingService = false },
         )
     }
+    if (pickingModel) {
+        app.tiviate.ui.player.ChoiceDialog(
+            t("Model"),
+            filterModels(models.orEmpty(), modelFilter).map { m ->
+                app.tiviate.ui.player.Choice(m, m == (settings.aiModel ?: service.defaultModel)) {
+                    pickingModel = false
+                    scope.launch { graph.settings.update { it.copy(aiModel = m) } }
+                }
+            },
+            empty = t("No models found"), tag = "ai_model_dialog", onDismiss = { pickingModel = false },
+        )
+    }
+}
+
+
+/**
+ * Live voice subtitles and translation (owner, 26 Dec 2026): its own first-level section under
+ * EPG. Sherpa-onnx on this device (or cloud speech-to-text) turns the sound into subtitles;
+ * translation of the recognised words and of subtitle tracks uses the AI service.
+ */
+@Composable
+private fun LiveTranslationSection() {
+    val graph = LocalGraph.current
+    val scope = rememberCoroutineScope()
+    val settings by graph.settings.settings.collectAsStateWithLifecycle(graph.settings.latest)
+    val service = settings.aiService
+    var pickingLanguage by remember { mutableStateOf(false) }
+    var pickingPack by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = pickingLanguage || pickingPack) { pickingLanguage = false; pickingPack = false }
+    SectionColumn {
+        SettingsGroup(t("Live voice subtitles and translation"), "setting_live_translation_group", phoneHeading = false) {
+        // Live subtitles from the sound: cloud speech-to-text (the original, default) or on this
+        // device with sherpa-onnx. Outside the AI-service block, because the local source needs
+        // no service or key; translation of the recognised words still uses the AI service.
+        ToggleRow(
+            t("Live subtitles from the sound (test)"), settings.aiLiveSubtitles,
+            { scope.launch { graph.settings.update { it.copy(aiLiveSubtitles = !it.aiLiveSubtitles) } } },
+            tag = "setting_ai_live_subtitles",
+            caption = t("Turns what's said into subtitles. Cloud sends the channel's sound to the AI service's speech-to-text, a few seconds behind the speech; on this device the sound never leaves the box."),
+        )
+        if (settings.aiLiveSubtitles) {
+            ValueRow(t("Live subtitle source"), t(settings.aiLiveSubtitleSource.english), "setting_ai_live_subtitle_source") {
+                scope.launch {
+                    graph.settings.update {
+                        it.copy(aiLiveSubtitleSource = app.tiviate.data.ai.LiveSubtitleSource.entries.after(it.aiLiveSubtitleSource))
+                    }
+                }
+            }
+            if (settings.aiLiveSubtitleSource == app.tiviate.data.ai.LiveSubtitleSource.LOCAL) {
+                val pack = app.tiviate.data.ai.SherpaLanguagePack.fromCode(settings.aiLiveSubtitlePack)
+                val modelState by app.tiviate.data.ai.SherpaModelManager.state.collectAsStateWithLifecycle()
+                LaunchedEffect(pack) { app.tiviate.data.ai.SherpaModelManager.refresh(pack) }
+                ValueRow(
+                    t("Local language pack"),
+                    t(pack.english) + " · " + (pack.downloadBytes / 1_000_000) + " MB",
+                    "setting_ai_live_subtitle_pack",
+                ) { pickingPack = true }
+                if (!app.tiviate.data.ai.SherpaRuntime.available()) {
+                    InfoRow(t("Local speech recognition is not in this build (no sherpa-onnx runtime). The cloud source still works."), color = Tokens.Danger)
+                }
+                val state = modelState.takeIf { it.pack == pack }
+                NavRow(
+                    when (state) {
+                        is app.tiviate.data.ai.SherpaModelState.Downloading -> t("Cancel model download")
+                        is app.tiviate.data.ai.SherpaModelState.Ready -> t("Delete local speech model")
+                        else -> t("Download local speech model")
+                    },
+                    {
+                        when (state) {
+                            is app.tiviate.data.ai.SherpaModelState.Downloading ->
+                                app.tiviate.data.ai.SherpaModelManager.cancelDownload()
+                            is app.tiviate.data.ai.SherpaModelState.Ready -> {
+                                app.tiviate.data.ai.SherpaModelManager.delete(pack)
+                                app.tiviate.data.ai.SherpaRecognizerPool.evict(pack)
+                            }
+                            // Really downloads (appScope, so leaving Settings doesn't stop it);
+                            // progress and the result stay on this row.
+                            else -> graph.appScope.launch { app.tiviate.data.ai.SherpaModelManager.download(pack) }
+                        }
+                    },
+                    tag = "setting_ai_live_subtitle_model",
+                    caption = when (state) {
+                        is app.tiviate.data.ai.SherpaModelState.Downloading -> tf("Downloading… %d%%", state.percent)
+                        is app.tiviate.data.ai.SherpaModelState.Ready -> tf("Ready · %d MB on this device", state.installedBytes / 1_000_000)
+                        is app.tiviate.data.ai.SherpaModelState.Failed -> tf("Download failed: %s", state.message)
+                        else -> tf("Not downloaded · about %d MB", pack.downloadBytes / 1_000_000)
+                    },
+                )
+                Caption(t("Recognised on this device; only the words go to the AI service when subtitle translation is on. Without an AI service the words show as recognised."))
+            } else if (service.isClaude) {
+                InfoRow(t("Claude has no speech-to-text: choose OpenAI, Groq or another service for live subtitles."), color = Tokens.Danger)
+            } else if (service == app.tiviate.data.ai.AiService.OFF) {
+                InfoRow(t("Choose an AI service in Settings → AI assistant for cloud live subtitles, or switch the source to this device."), color = Tokens.Danger)
+            } else {
+                var speech by remember(settings.aiSpeechModel) { mutableStateOf(settings.aiSpeechModel.orEmpty()) }
+                TvTextField(
+                    t("Speech model"), speech, { v -> speech = v; scope.launch { graph.settings.update { it.copy(aiSpeechModel = v.trim().ifEmpty { null }) } } },
+                    Modifier.fillMaxWidth(), tag = "ai_speech_model", hint = app.tiviate.data.ai.speechModelFor(settings.copy(aiSpeechModel = null)) ?: "whisper-1",
+                )
+            }
+        }
+        Heading(t("Subtitle translation"))
+        // AI subtitles: their own switch, off until turned on (owner: "give option to on off ai subtitle").
+        ToggleRow(
+            t("Translate subtitles with AI"), settings.aiSubtitles,
+            { scope.launch { graph.settings.update { it.copy(aiSubtitles = !it.aiSubtitles) } } },
+            tag = "setting_ai_subtitles",
+            caption = t("Subtitles that are on are translated as they appear. Each new line is one short question to the AI service, so a quick, cheap model is best. Subtitles sent as pictures stay as they are."),
+        )
+        if (settings.aiSubtitles) ToggleRow(
+            t("Show the original above the translation"), settings.aiSubtitlesBilingual,
+            { scope.launch { graph.settings.update { it.copy(aiSubtitlesBilingual = !it.aiSubtitlesBilingual) } } },
+            tag = "setting_ai_subtitles_bilingual",
+            caption = if (settings.aiSubtitlesBilingual) t("Each stays on one line, a little smaller when it's long.") else null,
+        )
+        // Discussion #175: the translation in its own colour, so the two lines are easy to tell apart.
+        if (settings.aiSubtitles) ValueRow(t("Translation colour"), t(settings.aiTranslationColor.english), "setting_ai_translation_color") {
+            scope.launch { graph.settings.update { it.copy(aiTranslationColor = app.tiviate.data.SubtitleColor.entries.after(it.aiTranslationColor)) } }
+        }
+        if (settings.aiSubtitles) {
+            ValueRow(
+                t("Translate into"),
+                app.tiviate.ui.I18n.LANGUAGES.firstOrNull { it.first == (settings.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current) }?.second ?: (settings.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current),
+                "setting_ai_subtitle_language",
+            ) { pickingLanguage = true }
+        }
+        if (service == app.tiviate.data.ai.AiService.OFF) Caption(t("Translation uses the AI service: choose one in Settings → AI assistant. Local recognition works without it and shows the words as recognised."))
+        }
+    }
     if (pickingLanguage) {
         app.tiviate.ui.player.ChoiceDialog(
             t("Translate into"),
@@ -1470,18 +1508,6 @@ private fun AiSection() {
                 }
             },
             tag = "ai_pack_dialog", onDismiss = { pickingPack = false },
-        )
-    }
-    if (pickingModel) {
-        app.tiviate.ui.player.ChoiceDialog(
-            t("Model"),
-            filterModels(models.orEmpty(), modelFilter).map { m ->
-                app.tiviate.ui.player.Choice(m, m == (settings.aiModel ?: service.defaultModel)) {
-                    pickingModel = false
-                    scope.launch { graph.settings.update { it.copy(aiModel = m) } }
-                }
-            },
-            empty = t("No models found"), tag = "ai_model_dialog", onDismiss = { pickingModel = false },
         )
     }
 }

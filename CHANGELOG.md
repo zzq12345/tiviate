@@ -4,6 +4,16 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 即時語音字幕和翻譯移到一級菜單（EPG 下面）
+
+設定一級菜單在 EPG 下面新增「即時語音字幕和翻譯」（電視版順序：一般／播放清單／EPG／即時語音字幕和翻譯／外觀…；手機版同名入口），進去即 sherpa 本機辨識設定（即時字幕開關、來源雲端/本機、本地語言包、模型下載/取消/刪除、雲端語音模型）與字幕翻譯設定（AI 翻譯開關、雙語、譯文顏色、譯入語言）；這些列從 AI 助手區搬出、不再重複，AI 助手只留服務/key/模型與本地 AI 服務器。翻譯仍需 AI 服務（未選時頁面明示，本機辨識無 key 顯示原文）。一級菜單寬度上限放寬容納長標籤。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：新增 Section.LIVE_TRANSLATION（一級菜單 EPG 下、ClosedCaption 圖標、手機摘要開/關、二級標籤寬度）、LiveTranslationSection（搬入即時字幕與字幕翻譯全部列及語言包/譯入語言對話框）；AiSection 移除該區塊與不再用的 picking 狀態；一級寬度上限 180→230dp。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：搬移的 8 列 section 改登記「Live voice subtitles and translation」。
+- `app/src/test/java/app/tiviate/data/ai/SettingsCatalogueTest.kt`：新區列入助手 open-only（不可代改）斷言。
+- `app/src/main/assets/i18n/zh.json`、`app/src/main/assets/i18n/zh-Hant.json`：簡繁新增一級標籤、字幕翻譯標題與無 AI 服務提示等 4 條。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 本地 sherpa-onnx 即時語音翻譯（電視版優先）＋底部菜單翻譯開關
 
 把影視（FongMi 自訂版）的本地 sherpa-onnx 即時語音翻譯移植進 Xivimate：設定→AI 助手→「根據聲音生成實時字幕」新增來源切換（雲端語音轉文字／本機辨識，預設雲端、現行為不變）與本地語言包（zh-en 預設、zh、yue 粵語 paraformer、en、fr、es、ja、de、ko），模型按需下載到 filesDir/asr/<modelId>（串流解 tar.bz2 只留 encoder/decoder/joiner/tokens、.part+rename+.complete、狀態未下載/下載中%/已就緒/失敗，失敗可重試、已就緒可刪除）。本地模式把既有 16k mono PCM 串流餵 sherpa OnlineRecognizer（endpoint 分段、partial 即時顯示、final 走既有 AI 字幕翻譯銜接；無 AI 服務/key 時顯示辨識原文，翻譯仍需 AI 服務）。sherpa 類全反射載入：無 workflow 注入 jar/so 也能編譯，缺運行庫或未下載模型時字幕行與事件日誌誠實報錯不崩、雲端路徑不受影響。電視版播放底部單行菜單在「設定」前新增「即時翻譯 開/關」按鈕（狀態可見、遙控可達、預設可見，既有存檔順序自動併入設定前，納入按鈕顯示/隱藏與排序設定；開關即時字幕會觸發播放器重建、短暫重新緩衝，同設定頁開關）。N1 MPD 路徑不動。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；模型下載大（約 57 MB–1 GB，粵語約 1 GB 且吃效能）、首次建置要編 sherpa 兩 ABI 較久（之後快取）。逐檔：

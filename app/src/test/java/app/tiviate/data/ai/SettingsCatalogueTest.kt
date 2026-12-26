@@ -47,7 +47,7 @@ class SettingsCatalogueTest {
 
     @Test
     fun thePinProfilesKeysAndTheAssistantItselfAreOpenOnly() {
-        CATALOGUE.filter { it.section in setOf("Parental control", "Profiles", "API keys", "Sync", "AI assistant") }
+        CATALOGUE.filter { it.section in setOf("Parental control", "Profiles", "API keys", "Sync", "AI assistant", "Live voice subtitles and translation") }
             .forEach { assertNull("${it.id} must not be changed by the assistant", it.change) }
         assertNull(CATALOGUE.first { it.id == "setting_ai_changes" }.change)
         assertNull("subtitles by AI are the viewer's own switch", CATALOGUE.first { it.id == "setting_ai_subtitles" }.change)
