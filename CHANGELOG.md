@@ -4,6 +4,14 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 頻道面板左欄加寬：頻道名稱約顯示 10 個漢字
+
+用戶更正：要加寬的是最左側頻道欄（名稱最多約 10 個漢字），右側預覽欄不變。電視版頻道面板深一級（分組隱藏）欄寬由頻道／節目表／預覽 25／30／45 改為 35／20／45：960dp 設計寬下頻道欄 240→336dp（與一級分組顯示時同寬、切換層級不跳動），扣 logo／間距／內邊距後名稱約有 262dp、約容 10 個漢字；節目表欄 288→192dp 讓出寬度，右側預覽欄維持 432dp 不變。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/player/ChannelPanel.kt`：TvChannelPanelLayout 深一級分割改 35／20／45，註解同步（左欄約 10 漢字、預覽寬度不變）；PlayerScreen 預覽窗同讀此分割、自動跟隨。
+- `app/src/test/java/app/tiviate/ui/player/ChannelPanelLayoutTest.kt`：新增欄寬單測（960dp 兩級分割、頻道欄同寬、預覽欄不變、三欄合計全寬）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 TCL AVS2 切台黑屏有聲不穩定修復
 
 TCL 上 AVS2 已能出畫、聲音正常，但切新頻道有概率黑屏只出聲音。查到四個切台競態缺口：原生播放器釋放時未先交還 surface（廠商顯示面異步釋放、壓到下一台）；每次切台 attach 都拆 holder 回調並無條件 setSizeFromLayout 重建 surface；surface 只在 prepare 前交一次，上一台顯示面未放完時新畫面掛不上；黑屏有聲（10 秒無 rendering-start）直接判 FORMAT、取消學習並標記頻道不可用，且出畫過的連結形式（原始組播／rtp2http 單播）沒記住、切回來重擲一次。修法：釋放前 setSurface(null)+reset；同一 holder 切台不拆不重建、尺寸真的不同才 setSizeFromLayout；prepared 後與首次拿到視頻尺寸時各重交一次 surface；出畫的連結形式按頻道記住（本輪運行）、切回優先試它、另一形式作備援（備援已試判定按形式分開，防重複嘗試）；黑屏有聲先同連結形式換一個全新系統播放器重試一次（每台一次、Try again 重置），仍無畫才判 FORMAT 取消學習。SERVER_DIED 不重試、N1 MPD 不動。已本地修改、未推送、未編譯、未實機驗證。逐檔：

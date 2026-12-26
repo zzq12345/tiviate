@@ -196,8 +196,9 @@ fun categoryLabel(c: Category) = when (c) {
  * preview window from the same numbers (including whether the groups are showing). Focus on
  * the channels (second level) or the timetable (third) hides the groups (first level), and
  * the three visible columns split the screen 20 / 35 / 45 at the first level (groups / channels /
- * preview) and 25 / 30 / 45 deeper in (channels / timetable / preview), so channel names
- * keep about six characters and the preview is a little narrower.
+ * preview) and 35 / 20 / 45 deeper in (channels / timetable / preview), so the leftmost
+ * channel column keeps room for about ten Han characters of the name (logo included) and
+ * the preview column on the right keeps its width.
  */
 internal object TvChannelPanelLayout {
     data class Widths(val groups: androidx.compose.ui.unit.Dp, val channels: androidx.compose.ui.unit.Dp, val programmes: androidx.compose.ui.unit.Dp, val right: androidx.compose.ui.unit.Dp)
@@ -209,17 +210,19 @@ internal object TvChannelPanelLayout {
             return Widths(groups, channels, 0.dp, screenWidth - groups - channels)
         }
         // Groups showing: groups / channels / preview = 20 / 35 / 45, timetable hidden.
-        // Groups hidden: channels / timetable / preview = 25 / 30 / 45, so the channel
-        // column keeps about six characters of the name and the preview is a little
-        // narrower. On a 960 dp TV: 192 / 336 / 432 and 240 / 288 / 432.
+        // Groups hidden: channels / timetable / preview = 35 / 20 / 45. The channel
+        // column keeps the same width at both levels, wide enough for about ten Han
+        // characters of the name beside its logo; the timetable gives up the width and
+        // the preview column on the right is unchanged. On a 960 dp TV the two splits
+        // are 192 / 336 / 432 and 336 / 192 / 432.
         if (groupsVisible) {
             val groups = screenWidth * 0.20f
             val channels = screenWidth * 0.35f
             // Remainder, so the three columns always add up to the full width (no rounding gap).
             return Widths(groups, channels, 0.dp, screenWidth - groups - channels)
         }
-        val channels = screenWidth * 0.25f
-        val timetable = screenWidth * 0.30f
+        val channels = screenWidth * 0.35f
+        val timetable = screenWidth * 0.20f
         return Widths(0.dp, channels, timetable, screenWidth - channels - timetable)
     }
 }
