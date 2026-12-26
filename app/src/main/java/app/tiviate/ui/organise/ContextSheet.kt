@@ -45,6 +45,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -136,7 +143,16 @@ fun ChannelSheet(
     val favorites by graph.channels.favoriteKeys(target.playlistId).collectAsState(initial = emptySet())
     var dialog by remember { mutableStateOf<SheetDialog?>(null) }
     val first = remember { FocusRequester() }
-    LaunchedEffect(dialog) { if (dialog == null) focusSoon(first) }
+    // Returning from a sub-dialog lands back on the row that opened it, not the top.
+    var lastRowTag by remember { mutableStateOf<String?>(null) }
+    val rowRequesters = remember { HashMap<String, FocusRequester>() }
+    val sheetListState = rememberLazyListState()
+    LaunchedEffect(dialog) {
+        if (dialog == null) {
+            val target = lastRowTag?.let { rowRequesters[it] }
+            if (target != null) focusSoon(target) else focusSoon(first)
+        }
+    }
     val ch = target.channel
     val cat = target.category
     // Every row's work goes through here: the sheet stayed open while it ran, so a second OK
@@ -442,7 +458,38 @@ fun ChannelSheet(
 
     val list: @Composable (Modifier) -> Unit = { listModifier ->
         // The padding is inside the list, so a focused row's ring and scale are never cut at its edges.
-        LazyColumn(listModifier.testTag("channel_sheet_list"), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp)) {
+        val rowIndices = rows.indices.filter { rows[it] is SheetItem.Row }
+        LazyColumn(
+            listModifier.testTag("channel_sheet_list")
+                .onPreviewKeyEvent { e ->
+                    if (!Tokens.IsTv || e.type != KeyEventType.KeyDown) false
+                    else {
+                        val current = rows.indexOfFirst { it is SheetItem.Row && it.tag == lastRowTag }
+                        when (e.key) {
+                            // Wrap at both ends, as every other TV menu level does.
+                            Key.DirectionDown -> if (current == rowIndices.lastOrNull() && rowIndices.size > 1) {
+                                val target = rowIndices.first()
+                                scope.launch {
+                                    sheetListState.scrollToItem(target)
+                                    focusSoon((rows[target] as SheetItem.Row).tag.let { rowRequesters.getOrPut(it) { FocusRequester() } })
+                                }
+                                true
+                            } else false
+                            Key.DirectionUp -> if (current == rowIndices.firstOrNull() && rowIndices.size > 1) {
+                                val target = rowIndices.last()
+                                scope.launch {
+                                    sheetListState.scrollToItem(target)
+                                    focusSoon((rows[target] as SheetItem.Row).tag.let { rowRequesters.getOrPut(it) { FocusRequester() } })
+                                }
+                                true
+                            } else false
+                            else -> false
+                        }
+                    }
+                },
+            state = sheetListState,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+        ) {
             // TV: the menu opens on its first row (Settings, at the top). Favourite sits far down the
             // lazy list, often not composed yet, so asking for it left nothing focused at all.
             val firstRow = rows.indexOfFirst {
@@ -455,7 +502,9 @@ fun ChannelSheet(
                     // Rows between two titles share one rounded panel, as in Settings.
                     is SheetItem.Row -> SheetRow(
                         item, first = rows.getOrNull(i - 1) !is SheetItem.Row, last = rows.getOrNull(i + 1) !is SheetItem.Row,
-                        modifier = if (i == firstRow) Modifier.focusRequester(first) else Modifier,
+                        modifier = Modifier.focusRequester(rowRequesters.getOrPut(item.tag) { FocusRequester() })
+                            .then(if (i == firstRow) Modifier.focusRequester(first) else Modifier)
+                            .onFocusChanged { if (it.isFocused) lastRowTag = item.tag },
                     )
                 }
             }
@@ -475,7 +524,7 @@ fun ChannelSheet(
         ) {
             // Trapped on TV: Left/Right at the sheet's edges used to escape to the guide/player behind it.
             list(
-                Modifier.width(440.dp).fillMaxHeight().tvFocusTrap().background(if (Tokens.IsTv) Tokens.PanelSlate else Tokens.Surface)
+                Modifier.width(440.dp).fillMaxHeight().tvFocusTrap(onLeftExit = onClose).background(if (Tokens.IsTv) Tokens.PanelSlate else Tokens.Surface)
                     .pointerInput(Unit) {
                         detectTapGestures { } // a tap on the sheet itself doesn't close it
                     },

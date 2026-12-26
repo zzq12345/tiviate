@@ -73,6 +73,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
@@ -157,8 +158,11 @@ fun OptionsPanel(
     // Player → Menu) never appear; there is no second row and no Playback sub-menu.
     val bottomOptions = remember(options) { tvBottomMenuOptions(options) }
     val shownOptions = options
+    // Requesters survive option-set changes by tag: recreating every requester
+    // when a card arrives/leaves dropped the focus off the button holding it.
+    val cardFocusByTag = remember { mutableMapOf<String, FocusRequester>() }
     val cardFocus = remember(options.map { it.tag }) {
-        options.associate { it.tag to FocusRequester() }
+        options.associate { it.tag to cardFocusByTag.getOrPut(it.tag) { FocusRequester() } }
     }
     var focusedCard by remember { mutableStateOf(-1) }
     var focusedTag by remember { mutableStateOf<String?>(null) }
@@ -191,21 +195,36 @@ fun OptionsPanel(
         val panelFocus = remember { FocusRequester() }
         var panelHasFocus by remember { mutableStateOf(false) }
         val noButtons = !showBottomMenu || bottomOptions.isEmpty()
+        // Only the latest focus request may land: a retry loop from an earlier
+        // arrow press must not steal the focus back after a later press moved it.
+        var focusGeneration by remember { mutableIntStateOf(0) }
         fun focusSeek() {
             zone = 2
+            val generation = ++focusGeneration
             if (!seekFocus.tryFocus()) wrapScope.launch {
-                repeat(30) { if (seekFocus.tryFocus()) return@launch; kotlinx.coroutines.delay(8) }
+                repeat(30) {
+                    if (generation != focusGeneration) return@launch
+                    if (seekFocus.tryFocus()) return@launch; kotlinx.coroutines.delay(8)
+                }
             }
         }
         fun focusInfo() {
             zone = 1
+            val generation = ++focusGeneration
             if (!infoFocus.tryFocus()) wrapScope.launch {
-                repeat(30) { if (infoFocus.tryFocus()) return@launch; kotlinx.coroutines.delay(8) }
+                repeat(30) {
+                    if (generation != focusGeneration) return@launch
+                    if (infoFocus.tryFocus()) return@launch; kotlinx.coroutines.delay(8)
+                }
             }
         }
         fun focusPanel() {
+            val generation = ++focusGeneration
             if (!panelFocus.tryFocus()) wrapScope.launch {
-                repeat(30) { if (panelFocus.tryFocus()) return@launch; kotlinx.coroutines.delay(8) }
+                repeat(30) {
+                    if (generation != focusGeneration) return@launch
+                    if (panelFocus.tryFocus()) return@launch; kotlinx.coroutines.delay(8)
+                }
             }
         }
         // TV rows wrap at both ends whatever "Loop lists" says: an arrow must never stop dead
@@ -214,11 +233,15 @@ fun OptionsPanel(
             if (bottomOptions.isEmpty()) return
             val target = index.mod(bottomOptions.size)
             bottomIndex = target; zone = 0
+            val generation = ++focusGeneration
             val requester = cardFocus[bottomOptions[target].tag] ?: return
             if (!requester.tryFocus()) wrapScope.launch {
                 // Not composed yet (off the row's edge): jump there without animation, then focus.
                 bottomState.scrollToItem((target - 2).coerceAtLeast(0))
-                repeat(30) { if (requester.tryFocus()) return@launch; kotlinx.coroutines.delay(8) }
+                repeat(30) {
+                    if (generation != focusGeneration) return@launch
+                    if (requester.tryFocus()) return@launch; kotlinx.coroutines.delay(8)
+                }
             }
         }
         // Up/Down walk the stops that are on screen, top to bottom (info, seek line, menu row)
@@ -432,6 +455,12 @@ fun OptionsPanel(
                         // Highlight state lives in the button itself: reading a panel-wide
                         // focusedTag here recomposed every button on each Left/Right step.
                         var focused by remember(o.tag) { mutableStateOf(false) }
+                        // Options arriving/leaving shift this button's index without a
+                        // new focus event: keep bottomIndex on the focused button, or
+                        // the next Left/Right steps from the stale index.
+                        androidx.compose.runtime.SideEffect {
+                            if (focused) { bottomIndex = i; focusedCard = i; focusedTag = o.tag }
+                        }
                         FocusSurface(
                             onClick = { onUse(o.tag); o.onClick() },
                             modifier = (if (o.tag == focusTag || (bottomOptions.none { it.tag == focusTag } && i == 0)) Modifier.focusRequester(focus) else Modifier)

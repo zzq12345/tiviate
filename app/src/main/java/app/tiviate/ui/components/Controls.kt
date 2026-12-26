@@ -463,6 +463,49 @@ class TvRowChain {
             .any { runCatching { it.requester.requestFocus() }.getOrDefault(false) }
     }
 
+    /** Focus this level's bottommost row; false when it is not laid out / not focusable yet. */
+    fun focusLast(): Boolean {
+        if (rows.isEmpty()) return false
+        return rows.sortedWith(compareBy<Entry> { it.y }.thenBy { it.x }).reversed()
+            .any { runCatching { it.requester.requestFocus() }.getOrDefault(false) }
+    }
+
+    /** True when another focusable control shares the focused row, to its right (a stepper's +). */
+    fun hasSameRowRight(): Boolean {
+        val current = rows.firstOrNull { it.isFocused } ?: return false
+        return rows.any { it !== current && kotlin.math.abs(it.y - current.y) <= 1f && it.x > current.x + 1f }
+    }
+
+    /**
+     * Like [move] but stops at the ends: false at the first/last row, so the caller can
+     * continue the chain into the parent level's next row instead of wrapping inside a
+     * submenu (Info bar → History: Down past its last row lands on Panel timeout below).
+     */
+    fun moveBounded(delta: Int): Boolean {
+        if (rows.isEmpty()) return false
+        val ordered = rows.sortedWith(compareBy<Entry> { it.y }.thenBy { it.x })
+        val current = ordered.indexOfFirst { it.isFocused }.takeIf { it >= 0 }
+            ?: ordered.indexOfFirst { it.hasFocus }.takeIf { it >= 0 }
+            ?: return false
+        var target = current + delta
+        while (target in ordered.indices) {
+            if (runCatching { ordered[target].requester.requestFocus() }.getOrDefault(false)) return true
+            target += delta
+        }
+        return false
+    }
+
+    /** True when a row sits below ([delta] > 0) or above the given layout y. */
+    fun hasAfter(y: Float, delta: Int): Boolean =
+        rows.any { if (delta > 0) it.y > y + 1f else it.y < y - 1f }
+
+    /** Focus the first row below ([delta] > 0) or above the given layout y; false when there is none. */
+    fun focusAfter(y: Float, delta: Int): Boolean {
+        val ordered = rows.sortedWith(compareBy<Entry> { it.y }.thenBy { it.x })
+        val candidates = if (delta > 0) ordered.filter { it.y > y + 1f } else ordered.filter { it.y < y - 1f }.reversed()
+        return candidates.any { runCatching { it.requester.requestFocus() }.getOrDefault(false) }
+    }
+
     /** Focus the row [delta] steps from the focused one, wrapping at both ends; false when this level holds no focus. */
     fun move(delta: Int): Boolean {
         if (rows.isEmpty()) return false

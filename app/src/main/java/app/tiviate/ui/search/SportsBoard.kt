@@ -1,5 +1,7 @@
 package app.tiviate.ui.search
 
+import androidx.compose.foundation.focusable
+
 import app.tiviate.ui.components.ListFocusRoom
 import app.tiviate.ui.components.roomForFocus
 import app.tiviate.ui.components.FocusRoom
@@ -36,6 +38,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -448,17 +452,24 @@ internal fun GameDetailsDialog(g: BoardGame, scoreHidden: Boolean, onClose: () -
             }
         }
     }
+    // Loading held the focus; when the lines arrive it must land on the first row,
+    // not vanish with the Loading text and leave the arrows on the screen behind.
+    val firstLine = remember { FocusRequester() }
+    var linesFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(lines.isNullOrEmpty()) {
+        if (!lines.isNullOrEmpty() && !linesFocused) { linesFocused = true; app.tiviate.ui.player.focusSoon(firstLine) }
+    }
     app.tiviate.ui.organise.DialogFrame(gameName(g), "game_details", width = 760, onDismiss = onClose) {
         when {
-            lines == null -> Text(t("Loading…"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
-            lines.isEmpty() -> Text(t("No details for this game yet."), modifier = Modifier.testTag("game_details_empty"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+            lines == null -> Text(t("Loading…"), modifier = Modifier.focusable(), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+            lines.isEmpty() -> Text(t("No details for this game yet."), modifier = Modifier.focusable().testTag("game_details_empty"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
             else -> {
                 if (scoreHidden) Text(t("Score hidden: the score by period, the moments, the stats and the table are left out."), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
                 androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = ListFocusRoom) {
                     items(lines.size) { i ->
                         val (heading, text) = lines[i]
                         // Rows take the focus so the remote scrolls the page.
-                        FocusSurface(onClick = onClose, modifier = Modifier.fillMaxWidth().testTag("game_details_$i"), shape = Tokens.SmallShape, scale = 1.0f) {
+                        FocusSurface(onClick = onClose, modifier = Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(firstLine) else Modifier).testTag("game_details_$i"), shape = Tokens.SmallShape, scale = 1.0f) {
                             Text(
                                 text, modifier = Modifier.padding(horizontal = 12.dp, vertical = if (heading) 10.dp else 6.dp),
                                 style = TextStyle(color = if (heading) Tokens.Cyan else Tokens.Text, fontSize = if (heading) Tokens.BodySize else Tokens.CaptionSize, fontWeight = if (heading) FontWeight.SemiBold else FontWeight.Normal),

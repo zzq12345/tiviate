@@ -12,6 +12,7 @@ import app.tiviate.ui.player.VideoSlot
 import android.text.format.DateUtils
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
+import app.tiviate.ui.components.tvFocusTrap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.rememberScrollState
@@ -264,6 +265,10 @@ private fun GuideScreenBody() {
             if (side == SideNav.GRID) focusSoon(gridFocus)
         }
     }
+
+    // Loading still holds the remote: without focus the arrows/Left/OK were dead
+    // until the first rows arrived (the grid's canFocus already limits this to GRID).
+    LaunchedEffect(side, category) { if (Tokens.IsTv && side == SideNav.GRID) focusSoon(gridFocus) }
 
     // Open on the playing channel with the programme on air focused.
     LaunchedEffect(ready, items.itemCount, category) {
@@ -529,6 +534,9 @@ private fun GuideScreenBody() {
             AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> when {
                 tabsFocused && !listView -> openList(current ?: channelAt(state.row))
                 tabsFocused && listView -> tabsFocused = false
+                // TV This channel: Right opens the selected programme's details
+                // (the preview beside the list), instead of being swallowed.
+                Tokens.IsTv && listView -> listProgrammes.getOrNull(listIndex)?.let { p -> details = FocusBlock(p.startMs, p.stopMs, p) }
             }
             AndroidKeyEvent.KEYCODE_MENU -> if (!tabsFocused) listMenu()
             AndroidKeyEvent.KEYCODE_GUIDE -> if (listView) nav.back() else openList()
@@ -1238,6 +1246,8 @@ private fun ProgrammeDetailsDialog(block: FocusBlock, onClose: () -> Unit) = Pro
 internal fun ProgrammeDetailsDialog(p: app.tiviate.data.db.ProgrammeEntity?, startMs: Long, stopMs: Long, onClose: () -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusSoon(first) }
+    // Back closes the details, not the guide behind them.
+    BackHandler { onClose() }
     Box(
         Modifier.fillMaxSize().background(Tokens.Scrim).testTag("programme_details")
             // The scrim takes the tap itself (closing, as Back does): without this it fell
@@ -1248,6 +1258,9 @@ internal fun ProgrammeDetailsDialog(p: app.tiviate.data.db.ProgrammeEntity?, sta
         Column(
             (if (Tokens.IsTv) Modifier.width(560.dp).fillMaxHeight().background(Tokens.Surface).padding(28.dp)
             else Modifier.width(620.dp).background(Tokens.Surface, Tokens.Shape).padding(28.dp))
+                // Arrows stay in the details; without the trap Left/Down from Close
+                // landed on guide cells behind the scrim.
+                .then(if (Tokens.IsTv) Modifier.tvFocusTrap() else Modifier)
                 .pointerInput(Unit) { detectTapGestures { } }, // a tap on the panel itself doesn't close it
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

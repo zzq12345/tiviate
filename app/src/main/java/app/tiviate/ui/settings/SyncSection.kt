@@ -327,8 +327,12 @@ internal fun CloudJoin(
         }
     }
     if (missing.isNotEmpty()) {
+        // The code field and Join button that held the focus are gone; land on the first
+        // playlist needing its login instead of leaving the remote nowhere.
+        val firstMissing = remember { androidx.compose.ui.focus.FocusRequester() }
+        LaunchedEffect(Unit) { app.tiviate.ui.player.focusSoon(firstMissing) }
         Caption(t("These playlists came without their logins (\"Sync playlist logins\" is off). Enter them once on this device:"))
-        missing.forEachIndexed { i, p -> NavRow(p.name, { onEdit(p) }, tag = "sync_cloud_login_$i") }
+        missing.forEachIndexed { i, p -> NavRow(p.name, { onEdit(p) }, tag = "sync_cloud_login_$i", modifier = if (i == 0) Modifier.focusRequester(firstMissing) else Modifier) }
         return
     }
     val first = remember { androidx.compose.ui.focus.FocusRequester() }

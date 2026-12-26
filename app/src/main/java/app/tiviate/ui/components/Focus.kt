@@ -128,7 +128,9 @@ internal class OkPress {
             android.view.KeyEvent.ACTION_DOWN -> when {
                 e.repeatCount == 0 -> { down = true; longFired = false; swallowClick = false; false }
                 !down -> true // a hold that began on another card
-                onLong != null && !longFired -> { longFired = true; onLong(); true }
+                // A long press never clicks on release, even with no long action:
+                // in menus it executed the focused button (Clear channels, Exit).
+                !longFired -> { longFired = true; onLong?.invoke(); true }
                 else -> true
             }
             android.view.KeyEvent.ACTION_UP -> if (!down) true else { down = false; swallowClick = longFired; false }

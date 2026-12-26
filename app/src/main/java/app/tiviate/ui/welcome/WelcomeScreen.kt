@@ -247,6 +247,12 @@ fun WelcomeScreen() {
                             SourceRow(Icons.Rounded.SettingsInputAntenna, t("Tvheadend"), t("Server address and login (password optional)"), tag = "welcome_tvheadend") { nav.push(Screen.AddPlaylist(PlaylistType.TVHEADEND)) }
                             SourceRow(Icons.Rounded.Description, t("Local file"), t("An .m3u file on this device")) { nav.push(Screen.AddPlaylist(PlaylistType.M3U_FILE)) }
                             Box(Modifier.padding(top = 12.dp)) { demo() }
+                            // Restore/Sync were phone-only: on TV the dialogs existed but
+                            // no row could reach them. Same expanded list, below demo.
+                            Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                restore()
+                                Text(caption, style = TextStyle(color = Tokens.TextSecondary, fontSize = 12.5.sp))
+                            }
                         }
                     }
                 }

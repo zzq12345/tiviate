@@ -100,9 +100,12 @@ fun FileBrowser(
     // TV: Back steps up one folder, as in every other menu level, and only leaves the
     // browser at the top. Without this Back left the browser (and, from Add playlist,
     // the whole form) from however deep the remote had browsed.
+    // Internal storage and each drive root are top level: Back there leaves, instead
+    // of walking up through /storage/emulated first.
+    val topLevel = dir == root || dir == internal || drives.any { it == dir }
     androidx.activity.compose.BackHandler(enabled = Tokens.IsTv) {
         val parent = dir.parentFile
-        if (dir != root && parent != null) dir = parent else onCancel()
+        if (!topLevel && parent != null) dir = parent else onCancel()
     }
     val entries = remember(dir, granted, allFiles) {
         dir.listFiles().orEmpty()
@@ -117,7 +120,7 @@ fun FileBrowser(
     val cancelButton = remember { FocusRequester() }
     val systemButton = remember { FocusRequester() }
     val allowButton = remember { FocusRequester() }
-    val hasEntries = (dir != root && dir.parentFile != null) || drives.any { it != dir } || entries.isNotEmpty()
+    val hasEntries = (!topLevel && dir.parentFile != null) || drives.any { it != dir } || entries.isNotEmpty()
     LaunchedEffect(dir, granted, allFiles) {
         if (Tokens.IsTv) app.tiviate.ui.player.focusSoon(if (hasEntries) firstEntry else cancelButton)
     }
@@ -175,7 +178,7 @@ fun FileBrowser(
     }
     val files: @Composable (Modifier) -> Unit = { modifier ->
         LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = ListFocusRoom) {
-            val up = dir != root && dir.parentFile != null
+            val up = !topLevel && dir.parentFile != null
             val shownDrives = drives.filter { it != dir }
             if (up) {
                 item(key = "..") { Entry("⬆  " + app.tiviate.ui.t("Up one folder"), entryModifier.focusRequester(firstEntry)) { dir.parentFile?.let { dir = it } } } // two quick presses reached the top (crash report #261)

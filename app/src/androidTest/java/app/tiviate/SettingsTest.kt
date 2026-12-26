@@ -230,6 +230,70 @@ class SettingsTest {
         }
     }
 
+    /** Right enters level by level; Back and Left step back exactly one level, focus on the row operated on. */
+    @Test
+    fun settingsLevelsStepBackOneAtATime() {
+        launchWith(xtream = false)
+        rule.downUntilFocused("Playback")
+        Remote.ok()
+        rule.waitForIdle()
+        Remote.right() // second level: Player group header
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_player_group").assertIsFocused() }.isSuccess }
+        Remote.right() // third level: Channel list header
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_player_channel_list").assertIsFocused() }.isSuccess }
+        Remote.right() // fourth level: its first toggle
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_player_list_preview").assertIsFocused() }.isSuccess }
+        Remote.back()
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_player_channel_list").assertIsFocused() }.isSuccess }
+        Remote.left()
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_player_group").assertIsFocused() }.isSuccess }
+        Remote.back()
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("section_player").assertIsFocused() }.isSuccess }
+    }
+
+    /** Info bar → History: Down past its last row continues to Panel timeout, the same-level row below. */
+    @Test
+    fun historyDownContinuesToSameLevelRowBelow() {
+        launchWith(xtream = false)
+        rule.downUntilFocused("Appearance")
+        Remote.ok()
+        rule.waitForIdle()
+        Remote.right()
+        rule.waitForIdle()
+        Remote.down(7) // Appearance, Language, Channels, Groups list, TV guide, Screens, Search → Info bar
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_appearance_info_bar_group").assertIsFocused() }.isSuccess }
+        Remote.right()
+        rule.waitForIdle()
+        Remote.down(5) // badges, source, banner, bottom menu size, button hide → History / current channel
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_player_history").assertIsFocused() }.isSuccess }
+        Remote.right()
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_player_show_recent").assertIsFocused() }.isSuccess }
+        Remote.down(3) // recent count, delay → Clear history
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_player_clear_history").assertIsFocused() }.isSuccess }
+        Remote.down()
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_player_panel_timeout").assertIsFocused() }.isSuccess }
+        // Panel timeout is History's same-level neighbour: Up returns to History,
+        // Right on the leaf Panel timeout row stays put (Right = child level only).
+        Remote.right()
+        rule.waitForIdle()
+        rule.onNodeWithTag("setting_player_panel_timeout").assertIsFocused()
+        Remote.up()
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_player_history").assertIsFocused() }.isSuccess }
+        // Right enters History again; Up past its first row continues to Button hide
+        // switches, the same-level row above; Down returns to History.
+        Remote.right()
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_player_show_recent").assertIsFocused() }.isSuccess }
+        Remote.up()
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_button_menu_hide").assertIsFocused() }.isSuccess }
+        Remote.down()
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_player_history").assertIsFocused() }.isSuccess }
+        // Left from inside History returns to its header, one level only.
+        Remote.right()
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_player_show_recent").assertIsFocused() }.isSuccess }
+        Remote.left()
+        rule.waitUntil(3_000) { runCatching { rule.onNodeWithTag("setting_player_history").assertIsFocused() }.isSuccess }
+    }
+
     private fun focusedName(): String = rule.onAllNodes(androidx.compose.ui.test.isFocused(), useUnmergedTree = true).fetchSemanticsNodes().joinToString { n ->
         val tag = n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.TestTag) { null }
         val text = n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }?.joinToString()

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.focusable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -31,7 +32,7 @@ fun WhatsNewDialog(version: String, items: List<WhatsNew.Item>, onClose: () -> U
     LaunchedEffect(Unit) { focusSoon(first) }
     BackHandler(onBack = onClose)
     DialogFrame(tf("What's new in Tiviate %s", version), "whats_new", width = 720, onDismiss = onClose) {
-        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()).focusable(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             items.forEach { item ->
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(t(item.title), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Bold))

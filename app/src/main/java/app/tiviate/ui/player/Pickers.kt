@@ -96,14 +96,31 @@ fun ChoiceDialog(
     focusSuspended: Boolean = false,
     /** TV only: a wider panel, thicker frame and larger type (the EPG chooser, read across the room). */
     large: Boolean = false,
+    /** Back closes via [onDismiss] (Settings pickers); owners with layered Back leave this off. */
+    backToDismiss: Boolean = false,
 ) {
+    if (backToDismiss && onDismiss != null) BackHandler(onBack = onDismiss)
     val big = large && Tokens.IsTv && app.tiviate.ui.LocalFormFactor.current == app.tiviate.ui.FormFactor.TV
     val first = remember { FocusRequester() }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     // TV: every row (and the toggle under them) has a handle, so the arrows can wrap round the
     // ends of this single column instead of stopping there; Left/Right step like Up/Down.
     val tvPicker = Tokens.IsTv && app.tiviate.ui.LocalFormFactor.current == app.tiviate.ui.FormFactor.TV
-    val rowFocus = remember(choices.size) { List(choices.size) { FocusRequester() } }
+    // Stable row identity (label+detail, occurrence suffix only on repeats):
+    // index keys/requesters shifted rows under the focus when choices arrived or left.
+    val choiceKeys = remember(choices) {
+        val seen = HashMap<String, Int>()
+        choices.map { c ->
+            val base = "${c.label}|${c.detail}"
+            val n = seen.getOrDefault(base, 0)
+            seen[base] = n + 1
+            if (n == 0) base else "$base#$n"
+        }
+    }
+    val rowFocusByKey = remember { mutableMapOf<String, FocusRequester>() }
+    fun rowFocus(index: Int): FocusRequester =
+        rowFocusByKey.getOrPut(choiceKeys[index]) { FocusRequester() }
+    LaunchedEffect(choiceKeys) { rowFocusByKey.keys.retainAll(choiceKeys.toSet()) }
     val toggleFocus = remember { FocusRequester() }
     var focusedRow by remember { mutableIntStateOf(-1) }
     val pickerScope = rememberCoroutineScope()
@@ -116,7 +133,7 @@ fun ChoiceDialog(
         // A row already composed takes the focus at once, in press order: queueing every press
         // behind a scroll let an earlier press land after a later one (two Downs moved one row),
         // and scrolling on every step made the list jump under the highlight.
-        val requester = if (target < choices.size) rowFocus[target] else toggleFocus
+        val requester = if (target < choices.size) rowFocus(target) else toggleFocus
         if (tvPicker) {
             focusJob?.cancel()
             if (requester.tryFocus()) return
@@ -155,24 +172,17 @@ fun ChoiceDialog(
                 Spacer(Modifier.fillMaxWidth().height(1.dp).focusRequester(first)
                     .onFocusChanged { if (it.isFocused) focusedRow = -1 }.focusable().testTag("picker_empty_focus"))
             }
-            // Stable row identity (label+detail, occurrence suffix only on repeats):
-            // index keys shifted rows under the focus when choices arrived or left.
-            val choiceKeys = remember(choices) {
-                val seen = HashMap<String, Int>()
-                choices.map { c ->
-                    val base = "${c.label}|${c.detail}"
-                    val n = seen.getOrDefault(base, 0)
-                    seen[base] = n + 1
-                    if (n == 0) base else "$base#$n"
-                }
-            }
             LazyColumn(listModifier, state = listState, verticalArrangement = Arrangement.spacedBy(if (big) 10.dp else 6.dp), contentPadding = ListFocusRoom) {
                 itemsIndexed(choices, key = { i, _ -> choiceKeys[i] }) { i, c ->
+                    var rowFocused by remember(choiceKeys[i]) { mutableStateOf(false) }
+                    // Choices arriving/leaving shift this row's index without a new
+                    // focus event: keep focusedRow on the focused row.
+                    androidx.compose.runtime.SideEffect { if (rowFocused) focusedRow = i }
                     ChoiceRow(
                         c.label, c.selected,
                         (if (i == start) Modifier.focusRequester(first) else Modifier)
-                            .focusRequester(rowFocus[i])
-                            .onFocusChanged { if (it.isFocused) focusedRow = i }
+                            .focusRequester(rowFocus(i))
+                            .onFocusChanged { rowFocused = it.isFocused; if (it.isFocused) focusedRow = i }
                             .testTag("choice_${c.label}"),
                         c.onClick, c.detail, big,
                     )
@@ -180,12 +190,14 @@ fun ChoiceDialog(
             }
             toggle?.let { t ->
                 var checked by remember(t.checked) { mutableStateOf(t.checked) }
+                var toggleFocused by remember { mutableStateOf(false) }
+                androidx.compose.runtime.SideEffect { if (toggleFocused) focusedRow = choices.size }
                 FocusSurface(
                     onClick = { val next = !checked; if (t.onToggle(next)) checked = next },
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                         .then(if (choices.isEmpty()) Modifier.focusRequester(first) else Modifier)
                         .focusRequester(toggleFocus)
-                        .onFocusChanged { if (it.isFocused) focusedRow = choices.size }
+                        .onFocusChanged { toggleFocused = it.isFocused; if (it.isFocused) focusedRow = choices.size }
                         .testTag("picker_toggle"),
                     container = Tokens.Raised,
                     scale = 1.02f,
@@ -295,6 +307,8 @@ fun SubtitleSyncDialog(
     onOffsetChange: (Int) -> Unit,
     toggle: ToggleChoice? = null,
     tag: String = "subtitle_sync_dialog",
+    /** Something modal is over it (the error card): don't take the focus back. */
+    focusSuspended: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     var localOffset by remember { mutableIntStateOf(offsetMs) }
@@ -312,7 +326,7 @@ fun SubtitleSyncDialog(
         }
     }
     val plusFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focusSoon(plusFocus) }
+    LaunchedEffect(focusSuspended) { if (!focusSuspended) focusSoon(plusFocus) }
 
     val latestOnChange by rememberUpdatedState(onOffsetChange)
     fun nudge(deltaMs: Int) {
@@ -436,10 +450,10 @@ fun SubtitleSyncDialog(
     }
 
     var holdsFocus by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(focusSuspended) {
         repeat(20) {
             delay(250)
-            if (!holdsFocus) runCatching { plusFocus.requestFocus() }
+            if (!holdsFocus && !focusSuspended) runCatching { plusFocus.requestFocus() }
         }
     }
     // Fullscreen (landscape phone, tablet, TV): float compactly at top-center with no scrim so bottom subtitles stay 100% visible.

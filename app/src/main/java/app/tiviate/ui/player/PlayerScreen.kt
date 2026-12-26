@@ -563,6 +563,8 @@ fun PlayerScreen() {
                 return true
             }
             AndroidKeyEvent.KEYCODE_MENU, AndroidKeyEvent.KEYCODE_SETTINGS -> { if (down) openOptions(infoMenu = false); return true }
+            AndroidKeyEvent.KEYCODE_CAPTIONS -> { if (down) vm.open(Overlay.Picker(PickerKind.SUBTITLES)); return true }
+            AndroidKeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> { if (down) vm.open(Overlay.Picker(PickerKind.AUDIO)); return true }
             AndroidKeyEvent.KEYCODE_INFO -> { if (down) vm.showInfo(); return true }
             AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, AndroidKeyEvent.KEYCODE_MEDIA_PLAY, AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> {
                 if (down) {
@@ -683,6 +685,21 @@ fun PlayerScreen() {
                 when {
                     screenOff -> { if (native.action == AndroidKeyEvent.ACTION_DOWN) { screenOff = false; wakeKey = native.keyCode }; true }
                     wakeKey == native.keyCode -> { if (native.action == AndroidKeyEvent.ACTION_UP) wakeKey = null; true }
+                    // Menu/dedicated keys work with a menu open too: MENU steps to the
+                    // full menu (or closes it), captions/audio open their pickers.
+                    !inFullscreen && native.action == AndroidKeyEvent.ACTION_DOWN && native.repeatCount == 0 &&
+                        native.keyCode !in settings.buttonActions &&
+                        native.keyCode in intArrayOf(
+                            AndroidKeyEvent.KEYCODE_MENU, AndroidKeyEvent.KEYCODE_SETTINGS,
+                            AndroidKeyEvent.KEYCODE_CAPTIONS, AndroidKeyEvent.KEYCODE_MEDIA_AUDIO_TRACK,
+                        ) -> {
+                        when (native.keyCode) {
+                            AndroidKeyEvent.KEYCODE_CAPTIONS -> vm.open(Overlay.Picker(PickerKind.SUBTITLES))
+                            AndroidKeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> vm.open(Overlay.Picker(PickerKind.AUDIO))
+                            else -> if (overlay == Overlay.Options && !optionsInfoMenu) vm.close() else openOptions(infoMenu = false)
+                        }
+                        true
+                    }
                     else -> false
                 }
             }
@@ -974,7 +991,7 @@ fun PlayerScreen() {
                 issue = issue,
                 detail = playback.issueDetail,
                 channel = current,
-                arrowsMoveFocus = !inFullscreen,
+                arrowsMoveFocus = !inFullscreen || sheet != null,
                 onRetry = { graph.player.retry() },
                 onNext = { vm.zap(forward = true) },
                 onExternal = { current?.let { if (!ExternalPlayer.open(context, it.streamUrl, it.name)) vm.showToast(t("No other video player is installed")) } },
@@ -1379,6 +1396,7 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                     }
                 },
                 tag = "subtitle_sync_dialog",
+                focusSuspended = Tokens.IsTv && playback.issue != null,
                 onDismiss = { done() },
             )
         }
@@ -1421,6 +1439,10 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
         PickerKind.THIS_GAME -> {
             val ch = current
             val game = produceState<ThisGame?>(null, o) { value = ch?.let { runCatching { thisGame(graph, it) }.getOrNull() } ?: ThisGame("", emptyList()) }
+            if (game.value == null) ChoiceDialog(
+                title = t("This game"), choices = emptyList(), empty = t("Loading…"),
+                tag = "this_game_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
+            )
             game.value?.let { g ->
                 ChoiceDialog(
                     title = g.title.ifEmpty { t("This game") },

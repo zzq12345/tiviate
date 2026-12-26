@@ -332,7 +332,7 @@ fun AppRoot() {
             LaunchedEffect(dialogOpen) {
                 if (wasOpen && !dialogOpen) {
                     for (i in 0 until 10) {
-                        if (runCatching { screensFocus.requestFocus() }.isSuccess) break
+                        if (runCatching { screensFocus.requestFocus() }.getOrDefault(false)) break
                         kotlinx.coroutines.delay(16)
                     }
                 }

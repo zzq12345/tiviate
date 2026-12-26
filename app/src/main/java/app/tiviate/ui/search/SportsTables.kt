@@ -1,5 +1,7 @@
 package app.tiviate.ui.search
 
+import androidx.compose.foundation.focusable
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -376,7 +378,7 @@ private fun SeasonDialog(team: FollowedTeam, season: TeamSeason, hideScores: Boo
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (games.isNotEmpty()) focusSoon(first) }
     app.tiviate.ui.organise.DialogFrame(tf("%s · Season", team.name), "my_team_season", width = 760, onDismiss = onClose) {
-        if (games.isEmpty()) Text(t("No games for this team yet."), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
+        if (games.isEmpty()) Text(t("No games for this team yet."), modifier = Modifier.focusable(), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
         LazyColumn(Modifier.heightIn(max = 460.dp), state = list, verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = ListFocusRoom) {
             itemsIndexed(games, key = { _, g -> g.id }) { i, g ->
                 GameLine(g, team.teamId, hideScores, if (i == next) Modifier.focusRequester(first) else Modifier, {}, {})

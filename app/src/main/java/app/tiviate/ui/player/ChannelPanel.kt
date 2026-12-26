@@ -452,6 +452,9 @@ fun ChannelPanel(
         } else openMenu("channels")
     }
     androidx.activity.compose.BackHandler(enabled = menuFocused) { closeMenu() }
+    // Back steps up one level: groups -> channels -> closed, as Left does. Without
+    // this the player's Back closed the whole panel from the groups column.
+    androidx.activity.compose.BackHandler(enabled = tvAccordion && categoriesFocused && !menuFocused) { onCloseRail() }
     // Focus recovery (TV): the error card or channel menu over the panel takes the focus and
     // can hand it to nothing when it goes; take it back to wherever the viewer was. Never
     // while something modal is still up ([focusSuspended]).
@@ -652,7 +655,13 @@ fun ChannelPanel(
                     // The focused row can move to another index without a focus change
                     // (the list refreshed under it): keep its index current, or the
                     // end-of-list wrap and page jumps act on where it used to be.
-                    if (tvAccordion) androidx.compose.runtime.SideEffect { if (rowFocused) focusedIndex = index }
+                    if (tvAccordion) androidx.compose.runtime.SideEffect {
+                        if (rowFocused) {
+                            focusedIndex = index
+                            // The placeholder this row was loaded into its channel.
+                            if (channel != null && focused?.id != channel.id) focused = channel
+                        }
+                    }
                     ChannelRow(
                         channel = channel,
                         isPlaying = channel != null && channel.stableKey == current?.stableKey,
@@ -673,7 +682,9 @@ fun ChannelPanel(
                                 // sideways and Up on the first wrap from the wrong row.
                                 if (it.isFocused && (tvAccordion || channel != null)) {
                                     focusedIndex = index
-                                    if (channel != null) focused = channel
+                                    // A placeholder has no channel yet: clear the previous
+                                    // one, or Right/Left acted on that channel instead.
+                                    focused = channel
                                 }
                             },
                         onClick = { channel?.let(onTune) },

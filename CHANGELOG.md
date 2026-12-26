@@ -8,6 +8,29 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ### 2026-12-26
 
+#### 所有菜單遙控導航全面檢查（→子級／↓同級下／↑同級上／←上一級）
+
+電視版導航模型統一：右鍵只進子級（分組標題、子頁面行），葉子行右鍵停留不跳同級；上下走同級鏈，子級末行再下到同級下面菜單（信息欄→歷史/當前頻道末行↓到面板超時，首行↑到按鈕隱藏開關，面板超時與歷史同級），首/末無同級時繞回同級另一端；左鍵/返回逐級退回並落回上次操作行。修歷史/當前頻道右鍵無反應：進子級先驗證行真的拿到焦點，不再第一下就落到面板容器（慢盒子行未佈局時面板顯示但無高亮、方向鍵退出父級）；播放清單/EPG 子菜單同修，子級上下越界接同級上/下項。另修全菜單審計真缺陷：長按 OK 不再鬆手誤執行、菜單內 MENU/字幕/音軌鍵、彈窗返回與焦點陷阱、焦點死路與索引失同步。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：一級右進二級、二級右/OK進三級、左/返回逐級退回落上次行（最深 entered 組才答返回）；子級上下越界接同級下/上行並繞回同級另一端；進子級驗證行焦點、面板容器上下右落首/末行；葉子行右鍵停留、子頁面 NavRow 右鍵打開（動作行不觸發）；底部菜單大小右鍵不再跳同級；播放清單/EPG 子菜單上下越界接同級項；語言/國家/刪除清單/還原/EPG 掃碼等彈窗返回與焦點修復
+- `app/src/main/java/app/tiviate/ui/components/Controls.kt`：TvRowChain 加 moveBounded/hasAfter/focusAfter/focusLast/hasSameRowRight，同級鏈越界接續與同行右側控件探測
+- `app/src/androidTest/java/app/tiviate/SettingsTest.kt`：新增逐級返回測試與歷史↓面板超時、↑按鈕隱藏、右進左回、面板超時右鍵停留測試
+- `app/src/main/java/app/tiviate/ui/player/Pickers.kt`：ChoiceDialog 可選返回關閉、字幕同步 focusSuspended 不搶錯誤卡焦點、選項增減時焦點索引與 requester 按行身份同步
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：字幕同步傳 focusSuspended、This game 載入佔位、頻道表上錯誤卡上下可移、菜單內 MENU 切全菜單/關閉、字幕/音軌專用鍵開對應選擇器
+- `app/src/main/java/app/tiviate/ui/player/OptionsPanel.kt`：底部菜單選項增減時 bottomIndex 跟隨焦點按鈕、requester 按 tag 保留、焦點重試只認最新一次
+- `app/src/main/java/app/tiviate/ui/components/Focus.kt`：長按 OK 無長按動作時鬆手也不執行焦點按鈕
+- `app/src/main/java/app/tiviate/ui/AppRoot.kt`：焦點還原看 requestFocus 布爾回傳，不再把失敗當成功
+- `app/src/main/java/app/tiviate/ui/settings/SyncSection.kt`：同步碼缺登入狀態焦點落第一行
+- `app/src/main/java/app/tiviate/ui/components/WhatsNewDialog.kt`：更新說明長文可聚焦捲動
+- `app/src/main/java/app/tiviate/ui/guide/GuideScreen.kt`：指南載入即聚焦網格、此頻道右鍵開節目詳情、詳情彈窗焦點陷阱與返回
+- `app/src/main/java/app/tiviate/ui/search/SportsBoard.kt`：比賽詳情載入/空狀態可聚焦、內容到達落第一行
+- `app/src/main/java/app/tiviate/ui/search/SportsTables.kt`：賽季彈窗空狀態可聚焦
+- `app/src/main/java/app/tiviate/ui/welcome/WelcomeScreen.kt`：電視版歡迎頁補還原最新/還原備份/同步碼/同步入口（原彈窗存在但到不了）
+- `app/src/main/java/app/tiviate/ui/player/ChannelPanel.kt`：返回逐級（分組→頻道→關閉）、佔位行不保留上一頻道焦點、載入後焦點跟隨
+- `app/src/main/java/app/tiviate/ui/welcome/FileBrowser.kt`：內部空間/磁碟根為頂層，頂層返回離開、不再走 /storage/emulated，頂層隱藏上一層
+- `app/src/main/java/app/tiviate/ui/organise/ContextSheet.kt`：子彈窗返回落回開啟行、左鍵關閉、上下繞回
+- `CHANGELOG.md`：自訂區段加本次逐檔說明
+
 #### 修 TV 單元測試編譯＋原生/組播邊界
 
 TV 單元測試（compileTvDebugUnitTestKotlin）編譯修復；原生兜底 eligibility 改按 playableUrl 實際改寫結果判定（代理起不來時 udp/rtp 不判 eligible）；本地組播代理收包後 soTimeout=0，群組靜默不中斷 HTTP；原生 setDataSource 失敗記事件日誌、尺寸變化去重；已知原生不可用頻道切回快速失敗（Try again／換解碼模式清除）。已本地修改、未推送、未編譯、未實機驗證。逐檔：
