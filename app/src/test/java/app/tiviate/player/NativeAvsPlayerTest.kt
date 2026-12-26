@@ -18,8 +18,7 @@ class NativeAvsPlayerTest {
         hasExternalSubtitle: Boolean = false,
         url: String = "http://example.test/live.ts",
         hasUdpProxy: Boolean = true,
-        mStarAvs2NativeOnly: Boolean = false,
-    ) = nativeAvsEligible(kind, tvBuild, mode, hasDrm, isDash, isArchive, hasExternalSubtitle, url, hasUdpProxy, mStarAvs2NativeOnly)
+    ) = nativeAvsEligible(kind, tvBuild, mode, hasDrm, isDash, isArchive, hasExternalSubtitle, url, hasUdpProxy)
 
     @Test
     fun avs2AndAvs3OnTvAreEligible() {
@@ -57,16 +56,12 @@ class NativeAvsPlayerTest {
     }
 
     @Test
-    fun mStarAvs2DrmAndDashGoNative() {
-        // MStar AVS2 MediaCodec crashes mediaserver even for DRM/DASH:
-        // system player takes them, failure reports unsupported format.
-        assertTrue(eligible(hasDrm = true, mStarAvs2NativeOnly = true))
-        assertTrue(eligible(isDash = true, url = "http://example.test/manifest.mpd", mStarAvs2NativeOnly = true))
-        // Archive/external subtitle and FLV still keep Media3; non-MStar unchanged.
-        assertFalse(eligible(hasDrm = true, isArchive = true, mStarAvs2NativeOnly = true))
-        assertFalse(eligible(isDash = true, hasExternalSubtitle = true, mStarAvs2NativeOnly = true))
-        assertFalse(eligible(url = "http://example.test/live.flv", mStarAvs2NativeOnly = true))
+    fun drmAndDashNeverGoNative() {
+        // No MStar exception: the system player cannot play MPD/Widevine,
+        // so DRM/DASH keep their settled Media3 route.
         assertFalse(eligible(hasDrm = true))
+        assertFalse(eligible(isDash = true, url = "http://example.test/manifest.mpd"))
+        assertFalse(eligible(url = "http://example.test/manifest.mpd"))
     }
 
     @Test

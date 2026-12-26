@@ -1408,10 +1408,9 @@ class Media3Engine(
     /**
      * The current request may take the system-player route for MStar AVS2:
      * TV build and a decoder mode that did not forbid the chip or demand
-     * another player. DRM/DASH are NOT refused here: on MStar those AVS2
-     * streams crash mediaserver through MediaCodec too, so they go to the
-     * system player and failure reports unsupported format. Archive and
-     * external subtitle still keep Media3. Multicast counts: startNative
+     * another player, and no DRM/DASH/archive/external subtitle: the
+     * system player cannot play MPD/Widevine, so those keep their settled
+     * Media3 route. Multicast counts: startNative
      * rewrites it through the local proxy and re-checks eligibility with
      * the rewritten URL. Amlogic/N1 requests are untouched by this gate --
      * it only ever refuses an MStar AVS2 component (see TvAvs).
@@ -1420,8 +1419,9 @@ class Media3Engine(
         val r = request ?: return false
         return BuildConfig.FORM_FACTOR == "tv" &&
             s.tvDecoderMode != DecoderMode.SOFTWARE && s.tvDecoderMode != DecoderMode.EXTERNAL &&
+            r.drm == null && !isDashRequest(r) &&
             archiveSpan == null && r.subtitle == null &&
-            nativeAvsUrlOk(r.url, hasUdpProxy = true, allowMpd = true)
+            nativeAvsUrlOk(r.url, hasUdpProxy = true)
     }
 
     /** Force the system player for an MStar AVS2 picture; false keeps the ordinary path. */
@@ -1875,13 +1875,11 @@ class Media3Engine(
         // rtp/udp link to the firmware player itself.
         val url = urlOverride ?: playableUrl(r.url)
         val proxied = url != r.url && url.startsWith("http", ignoreCase = true)
-        val mStar = TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))
         if (!nativeAvsEligible(
                 kind, BuildConfig.FORM_FACTOR == "tv", settings.tvDecoderMode,
                 hasDrm = r.drm != null, isDash = isDashRequest(r), isArchive = archiveSpan != null,
                 hasExternalSubtitle = r.subtitle != null, url = url,
                 hasUdpProxy = proxied || originalMulticastRetry,
-                mStarAvs2NativeOnly = mStar,
             )
         ) {
             if (proxied) multicastProxy.stop()
@@ -2013,22 +2011,6 @@ class Media3Engine(
             nativeRewrittenFromMulticast && !nativeOriginalMulticastTried && original != null &&
             startNative(kind, "rewritten multicast failed ($why); original link", force = true, urlOverride = original, originalMulticastRetry = true)
         ) return
-        // MStar AVS2 DRM/DASH was handed to the system player only because
-        // MediaCodec crashes mediaserver: any failure there is reported as
-        // unsupported format, never sent back into the HAL.
-        val mStarDrmDash = kind != null &&
-            TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind)) &&
-            (r.drm != null || isDashRequest(r))
-        if (mStarDrmDash && kind != null && failure != NativeFailure.SERVER_DIED) {
-            nativeChannels.remove(r.channelKey)
-            nativeUnavailable[r.channelKey] = kind
-            app.tiviate.data.EventLog.problem(
-                "Player",
-                "${kind.label}: $why; MStar DRM/DASH system-player route failed, unsupported format",
-            )
-            gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, kind.label)
-            return
-        }
         if (failure == NativeFailure.SERVER_DIED) {
             // mediaserver crashed under the system player too: record the
             // channel unavailable so a re-tune fails fast instead of

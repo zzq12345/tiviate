@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 回退 MStar AVS2 放寬兩項（DRM・DASH／起播前強行原生）
+
+回退上一條放寬中的兩項：MStar AVS2 不再放寬 DRM/DASH eligibility（系統播放器同樣播不了 MPD/Widevine，放寬只把明確的不支持格式變成不明錯誤），DRM/DASH 回到既定 Media3 路徑；不做起播前強行原生（切台瞬間拿不到編碼類型，強行原生會誤傷 H.264/H.265），保留 demux 識別 MStar AVS2 後攔截交系統播放器、以及已學頻道直達原生。原始 rtp/udp 重試保留。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：nativeAvsEligible 移除 mStarAvs2NativeOnly 放寬參數，DRM/DASH 一律不 eligible；nativeAvsUrlOk 移除 allowMpd，.mpd 一律拒。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：mStarAvs2NativeRoute 恢復拒 DRM/DASH/.mpd；startNative 不再傳 MStar 放寬標誌；nativeFailed 移除 MStar DRM/DASH 系統播放器失敗專屬分支。demux 識別攔截、已學頻道直達、原始 rtp/udp 重試不變。
+- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：MStar DRM/DASH eligible 用例改為 DRM/DASH/mpd 一律不 eligible。
+- `CHANGELOG.md`：本條回退逐檔說明。
+
 ### 2026-12-26 MStar AVS2 原生通道放寬（默認路徑／DRM・DASH／原始組播重試）
 
 TCL/MStar AVS2 原生通道更徹底：demux 一識別 MStar AVS2 即記住頻道並直切 TvNativePlayer（不等 unsupported-track fallback），之後每次起播在 Media3 demux 前直達原生；MStar AVS2 的 DRM/DASH 流同樣交系統播放器（MediaCodec 一樣崩 mediaserver），失敗報不支持格式、不回 HAL；rtp/udp 改寫 http 時事件日誌保留原始組播 scheme/host/port，改寫路徑失敗（SERVER_DIED 除外）再試一次原始 rtp/udp 直投固件播放器。回看/外掛字幕仍走 Media3；補丁 tiviate-mstar-avs2-native_6_rk1t.patch 核心已覆蓋，其 AVS3 一併繞過無崩潰實證、未擴大。已本地修改、未推送、未編譯、未實機驗證。逐檔：
