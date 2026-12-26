@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 AVS2 4K 樣本不能播放：AV3A 音軌加擾，原生路線剝除加擾流重試
+
+用戶上傳 AVS2 3840x2160 50fps 樣本（87MB、19 秒）說不能播放，其他 13 個 4K 正常。查樣本特殊之處：三條軌——AVS2 視頻（stream_type 0xD2、Main10 profile 0x22、3840x2160p50、明文）、AC-3 5.1（明文）、AV3A/Audio Vivid（0xD5＋av3a 註冊描述符）——但 AV3A 的全部 4495 個 TS 包 transport_scrambling_control 為 2/3（奇偶密鑰加擾），無 PES 前綴、無 AATF 同步，載荷是密文；ffprobe 只認得視頻與 AC-3。代碼此前完全沒有加擾處理：Media3 的 AV3A reader 見不到幀同步、該軌為空，但整條 TS 交給固件系統播放器時，它可能選中宣告的 Audio Vivid 軌並整體失敗，明文畫面與 AC-3 跟著不能播。修法不動已正常路線：系統播放器直接連結失敗後（SERVER_DIED 除外），每頻道一次改走本地代理剝除加擾包、並把加擾流從 PMT 移除（改 section 長度與 MPEG CRC）後重試；記住該頻道，之後原生嘗試直接走過濾版，「Try again」清除回到直連優先。本地模擬剝除後 ffprobe 只剩 AVS2 3840x2160＋AC-3 5.1。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TsScrambleFilter.kt`（新）：TsScrambleFilter 流式過濾（丟加擾包、PAT 認 PMT PID、PMT 重寫移除加擾 ES 並修 CRC、其餘逐字節透傳、任意分塊）＋TsScrambleProxy 本地代理（http/https 帶頻道 headers、file/content 本地讀、Range 跳讀）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：原生失敗後加擾剝除重試（每頻道一次、SERVER_DIED 不重試）、scrambleFilteredKeys 記住頻道使後續原生嘗試直走過濾版、換台/stop 停代理、Try again 清除標記。
+- `app/src/test/java/app/tiviate/player/TsScrambleFilterTest.kt`（新）：樣本形狀 PAT/PMT（AVS2＋AC-3＋加擾 AV3A）丟包與 PMT 移除＋CRC 校驗、明文流逐字節透傳（含分塊）、加擾位偵測。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 全面審計同類可空型別編譯錯誤：介面放寬根治＋workflow 快速編譯閘門
 
 用戶問總出現 Argument type mismatch（可空型別傳給非空參數）能否避免。審計結論：本次 build log 只報 Media3Engine 兩處，代表同一 module 其餘主源碼已通過型別檢查；靜態掃描近期改動 59 檔的可空傳參，命中皆為 smart-cast／同名 overload／遮蔽的非空局部變數等誤報，無其他真缺口。根治改介面而非逐處打補丁：TvAvs 三個常被可空 kind 呼叫的查詢改接受 Kind?（null 回 null/false），之後任何呼叫端傳可空 kind 都不再編譯失敗；Media3Engine 兩處安全呼叫簡化回直傳。另在 workflow 加快速編譯閘門：SDK 裝好後、FFmpeg/sherpa 長編譯前先跑 phone/tv Kotlin 編譯，同類錯誤幾分鐘內暴露、不再等原生編譯完。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：

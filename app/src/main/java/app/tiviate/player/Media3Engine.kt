@@ -319,6 +319,11 @@ class Media3Engine(
     /** System MediaPlayer fallback for AVS2/AVS3 the MediaCodec path cannot show (TvNativePlayer.kt). */
     private var nativePlayer: NativeAvsPlayer? = null
     private val multicastProxy = MulticastProxy(context)
+    /** Scrambled-stream stripper for the system-player retry (TsScrambleFilter.kt). */
+    private val scrambleProxy = TsScrambleProxy(context, http)
+    /** Channels whose TS carries a scrambled stream (e.g. AV3A) the system player choked on:
+     *  their native attempts go through the scramble filter from the start. */
+    private val scrambleFilteredKeys = mutableSetOf<String>()
     private var nativeKind: TvAvs.Kind? = null
     private var nativeWidth = 0
     private var nativeHeight = 0
@@ -1402,6 +1407,7 @@ class Media3Engine(
         main.removeCallbacks(nativeSilentRetry)
         stopNative()
         if (parseMulticast(url) == null) multicastProxy.stop()
+        if (channelKey !in scrambleFilteredKeys) scrambleProxy.stop()
         // A new channel: forget the last one's SEI-detected HDR kind (HDR10+/Vivid).
         TvHdr.clearDetected()
         // Reports 327, 336: viewers left channels that never started before the 20 s check, so the log never said which
@@ -1990,7 +1996,9 @@ class Media3Engine(
         // works. The http unicast stays as the one fallback if the group
         // itself fails. Every other native picture keeps http first with
         // the group as its no-picture retry.
-        val requestedUrl = urlOverride ?: playableUrl(r.url)
+        val requestedUrl = urlOverride ?: if (r.channelKey in scrambleFilteredKeys) {
+            scrambleProxy.start(r.url, r.headers, r.userAgent) ?: playableUrl(r.url)
+        } else playableUrl(r.url)
         val derived = if (urlOverride == null) originalMulticastFromRtp2Http(r.url) else null
         val multicastFirst = derived != null &&
             TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))
@@ -2204,6 +2212,30 @@ class Media3Engine(
         // not-yet-learned AVS2 channel with Media3 waiting behind the private
         // route gets a shorter verdict: one fresh player, no silent rounds,
         // then the public library -- not the better part of a minute black.
+        // A scrambled companion stream (the AV3A/Audio-Vivid track in the
+        // owner's unplayable 4K sample is ciphertext while picture and AC-3
+        // are clear) can make the firmware player fail the whole TS. Once
+        // per channel, retry with scrambled packets stripped and the stream
+        // taken out of the PMT; channels that pictured directly never come
+        // here, so their route is unchanged.
+        if (failure != NativeFailure.SERVER_DIED && kind != null &&
+            r.channelKey !in scrambleFilteredKeys
+        ) {
+            val filtered = scrambleProxy.start(r.url, r.headers, r.userAgent)
+            if (filtered != null) {
+                scrambleFilteredKeys.add(r.channelKey)
+                app.tiviate.data.EventLog.note(
+                    "Player",
+                    "${kind.label}: system player failed ($why); retrying with scrambled TS streams stripped",
+                )
+                if (startNative(
+                        kind, "scrambled streams stripped for the system player", force = true,
+                        urlOverride = filtered, httpFallbackRetry = true,
+                    )
+                ) return
+                scrambleFilteredKeys.remove(r.channelKey)
+            }
+        }
         val learnedNative = nativeChannels[r.channelKey] != null || mStarNativeChannels[r.channelKey] != null
         val media3FallbackWaiting = !learnedNative && avs2Media3FallbackAllowed(
             kind, failure, settings.avs.forceNativeAvs2,
@@ -2874,7 +2906,7 @@ class Media3Engine(
         nativeSilentRounds = 0
         pendingNativeKind = null
         main.removeCallbacks(nativeSilentRetry)
-        request?.channelKey?.let { nativeTriedKeys.remove(it); nativeUnavailable.remove(it); media3AfterNativeKeys.remove(it) }
+        request?.channelKey?.let { nativeTriedKeys.remove(it); nativeUnavailable.remove(it); media3AfterNativeKeys.remove(it); scrambleFilteredKeys.remove(it) }
         val learnedNative = request?.channelKey?.let { nativeChannels[it] ?: mStarNativeChannels[it] }
         if (learnedNative != null) {
             stopNative()
@@ -3173,6 +3205,7 @@ class Media3Engine(
         reopenAt = null
         stopNative()
         multicastProxy.stop()
+        scrambleProxy.stop()
         request = null
         pausedAtMs = null
         handingOver = false
