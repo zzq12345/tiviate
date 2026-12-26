@@ -522,7 +522,7 @@ fun Modifier.tvRowChainKeys(chain: TvRowChain, enabled: () -> Boolean = { true }
 @Composable
 fun ToggleRow(label: String, checked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, tag: String? = null, caption: String? = null, icon: ImageVector? = null) {
     val badge = if (Tokens.IsTv) null else icon ?: LocalRowIcon.current(tag)
-    FocusSurface(onClick = onToggle, modifier = modifier.tvMenuRow(tag).leftTo(LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 52.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
+    FocusSurface(onClick = onToggle, modifier = modifier.tvMenuRow(tag).focusIfTarget(tag).leftTo(LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 52.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
         Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 9.dp else 16.dp, vertical = if (Tokens.IsTv) 4.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (Tokens.IsTv) 6.dp else 14.dp)) {
             badge?.let { RowIcon(it) }
             RowText(label, caption, Modifier.weight(1f))
@@ -536,6 +536,19 @@ fun ToggleRow(label: String, checked: Boolean, onToggle: () -> Unit, modifier: M
  * (design A). Elsewhere it changes nothing.
  */
 object GroupedRow
+
+/** Settings' search and Ask Tiviate's "Open it": the tag of the row that takes the focus as soon as it shows (then null). */
+val LocalRowTarget = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.MutableState<String?>?> { null }
+
+/** Focuses this row once when it is the one [LocalRowTarget] names; the scroll brings it into view. */
+@Composable
+fun Modifier.focusIfTarget(tag: String?): Modifier {
+    val target = LocalRowTarget.current
+    if (tag == null || target == null || target.value != tag) return this
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { app.tiviate.ui.player.focusSoon(requester); target.value = null }
+    return focusRequester(requester)
+}
 
 /** The icon a row shows for its test tag (Settings gives each setting one); none elsewhere. */
 val LocalRowIcon = androidx.compose.runtime.staticCompositionLocalOf<(String?) -> ImageVector?> { { null } }

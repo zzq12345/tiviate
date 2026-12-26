@@ -154,6 +154,8 @@ fun LibraryScreen() {
     var held by remember { mutableStateOf(false) }
     LaunchedEffect(holding) { if (holding == null && held) focusSoon(rowsFocus) }
     var removing by remember { mutableStateOf<String?>(null) } // the card taken off, until it has gone
+    // Trakt and Simkl: their watchlists and what was watched elsewhere, looked at again (one small call when unchanged).
+    LaunchedEffect(Unit) { graph.appScope.launch { graph.trackers.pull() } }
 
     Box(Modifier.fillMaxSize().testTag("library_screen")) {
         // The highlighted title's picture, behind the top of the screen, fading into the background.
@@ -209,11 +211,15 @@ fun LibraryScreen() {
                     val switchContext = androidx.compose.ui.platform.LocalContext.current
                     if (pickingPlaylist) app.tiviate.ui.phone.PlaylistPicker(withTitles, pid, { p ->
                         val ctx = switchContext
-                        graph.appScope.launch {
-                            try { graph.settings.update { it.copy(activePlaylistId = p.id, lastChannelKey = null, lastGroup = null) } }
-                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                            catch (e: Exception) { android.widget.Toast.makeText(ctx, tf("Failed: %s", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show() }
+                        val use = {
+                            graph.appScope.launch {
+                                try { graph.settings.update { it.copy(activePlaylistId = p.id, lastChannelKey = null, lastGroup = null) } }
+                                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                catch (e: Exception) { android.widget.Toast.makeText(ctx, tf("Failed: %s", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show() }
+                            }
+                            Unit
                         }
+                        if (!graph.player.needsPlaylistPin(p.id, use)) use()
                     }) { pickingPlaylist = false }
                 }
                 if (search.isNotEmpty()) {
@@ -301,7 +307,7 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
             onSettings = { go(Screen.Settings) },
             onLibrary = { expanded = !expanded },
             onRecordings = { go(Screen.Recordings) },
-            onSports = if (settings.showSports && (hasGuide || settings.sportsScores)) ({ go(Screen.Sports) }) else null,
+            onSports = if (settings.showSports && (hasGuide || settings.sports.sportsScores)) ({ go(Screen.Sports) }) else null,
             onRadar = if (settings.showRadar && hasGuide) ({ go(Screen.Radar) }) else null,
             onAssistant = if (settings.assistantShown) ({ go(Screen.Assistant) }) else null,
             profileName = if (settings.profiles) profiles.firstOrNull { it.id == settings.activeProfileId }?.name ?: t("Profiles") else null,
@@ -356,6 +362,9 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
     }
 }
 
+/** A watchlist's titles looked up in the playlist: one small database question each. */
+private const val WATCHLIST_LOOKUPS = 200
+
 /** The hero and the rows of the Movies or the Series tab. */
 @Composable
 private fun HomeRows(
@@ -383,7 +392,7 @@ private fun HomeRows(
     val favorites by remember(pid, series, saved) { if (saved) flowOf(emptyList()) else if (series) vod.markedSeries(pid, LibraryRepository.FAVORITE) else vod.markedMovies(pid, LibraryRepository.FAVORITE) }.collectAsStateWithLifecycle(emptyList())
     val categories by remember(pid, series) { if (series) vod.seriesCategories(pid) else vod.movieCategories(pid) }.collectAsStateWithLifecycle(null)
     val heroSeries by remember(pid, series) { if (series) vod.heroSeries(pid, 6) else flowOf(emptyList()) }.collectAsStateWithLifecycle(emptyList())
-    val newEpisodes by remember(pid) { vod.seriesWithNewEpisodes(pid) }.collectAsStateWithLifecycle(emptyList())
+    val newEpisodes by remember(pid) { newEpisodesOf(graph, pid) }.collectAsStateWithLifecycle(emptyList())
     val resumeHere = remember(resume, series, saved) { if (saved) resume else resume.filter { (it.progress.seriesId != null) == series } }
     // With a TMDB key: today's most watched that this playlist has, and more like the title watched last (not on My list's tab).
     val services by remember { graph.meta.services }.collectAsStateWithLifecycle(emptySet())
@@ -405,6 +414,14 @@ private fun HomeRows(
         val found = try { graph.library.findInLibrary(pid, info.recommendations) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
         if (found.isNotEmpty()) value = name to found
+    }
+    // A connected Trakt or Simkl account: its watchlist's titles that this playlist has (not on My list's tab).
+    val trackerStates by remember { graph.trackers.states }.collectAsStateWithLifecycle(emptyMap())
+    val watchlists by produceState(emptyList<Pair<app.tiviate.data.Tracker, List<Any>>>(), pid, series, saved, trackerStates) {
+        value = if (saved) emptyList() else trackerStates.entries.sortedBy { it.key }.mapNotNull { (tracker, state) ->
+            val wanted = state.watchlist.filter { it.show == series }.map { app.tiviate.core.meta.TmdbTitle(it.tmdb ?: 0, kind, it.title, it.year) }
+            graph.library.findInLibrary(pid, wanted, limit = WATCHLIST_LOOKUPS).takeIf { it.isNotEmpty() }?.let { tracker to it }
+        }
     }
 
     // The hero: the highlighted title; until one is highlighted, recent titles in turn (every 8 s, not without animations).
@@ -513,10 +530,15 @@ private fun HomeRows(
                     .focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
                 if (phone && shown != null) item(key = "hero") { Hero(pid, shown, filmDetails, Modifier.fillMaxWidth(), full = true) }
-                if (resumeHere.isNotEmpty()) item(key = "resume") { Box(Modifier.homeRow("resume")) { ResumeRow(pid, resumeHere, if (phone) 200.dp else card * 2.2f, onResumeHold) } }
+                if (resumeHere.isNotEmpty()) item(key = "resume") { Box(Modifier.homeRow("resume")) { ResumeRow(pid, resumeHere, if (phone) 200.dp else card * 2.2f, newEpisodes, onResumeHold) } }
                 if (top10.isNotEmpty()) item(key = "top10") { Box(Modifier.homeRow("top10")) { TitleRow(pid, t("Top 10 today"), "top10", top10, card, newEpisodes, highlight, ranked = true, showAll = null) } }
                 because?.let { (name, titles) ->
                     item(key = "because") { Box(Modifier.homeRow("because")) { TitleRow(pid, tf("Because you watched %s", name), "because", titles, card, newEpisodes, highlight, showAll = null) } }
+                }
+                watchlists.forEach { (tracker, titles) ->
+                    val key = "watchlist_" + tracker.name.lowercase()
+                    val name = if (tracker == app.tiviate.data.Tracker.TRAKT) t("Trakt watchlist") else t("Simkl watchlist")
+                    item(key = key) { Box(Modifier.homeRow(key)) { TitleRow(pid, name, key, titles, card, newEpisodes, highlight, showAll = null) } }
                 }
                 if (recent.isNotEmpty()) item(key = "recent") {
                     Box(Modifier.homeRow("recent")) {
@@ -734,7 +756,7 @@ private fun TitleRow(
 
 /** Continue watching: wide cards with the picture, the title and how much is left, or a series' next episode. Hold OK: [onHold]. */
 @Composable
-private fun ResumeRow(pid: Long, resume: List<Resume>, cardWidth: Dp, onHold: (Resume) -> Unit) {
+private fun ResumeRow(pid: Long, resume: List<Resume>, cardWidth: Dp, newEpisodes: List<Long>, onHold: (Resume) -> Unit) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
@@ -780,7 +802,10 @@ private fun ResumeRow(pid: Long, resume: List<Resume>, cardWidth: Dp, onHold: (R
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                 ) {
                     Column {
-                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Tokens.Raised)) { RemoteImage(next?.poster ?: p.poster, Modifier.fillMaxSize()) }
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Tokens.Raised)) {
+                            RemoteImage(next?.poster ?: p.poster, Modifier.fillMaxSize())
+                            if (p.seriesId != null && p.seriesId in newEpisodes) NewEpisodesTag("library_resume_new_${p.seriesId}", Modifier.align(Alignment.TopStart))
+                        }
                         // Finished, next episode not known (provider didn't answer): the card opens the series.
                         if (next == null && !p.finished) ProgressLine((p.positionMs.toFloat() / p.durationMs.coerceAtLeast(1)).coerceIn(0f, 1f))
                         Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

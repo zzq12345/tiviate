@@ -172,10 +172,22 @@ class PlayerController(
     }
     /** A locked channel is waiting for the PIN; runs once the PIN is right. */
     val pinRequest = MutableStateFlow<(() -> Unit)?>(null)
+    /** [pinRequest] is for switching to a locked playlist (the PIN pad says so), not a channel. */
+    var pinForPlaylist = false
+        private set
 
     /** True when [channel] needs the PIN first (the request is then shown and replayed after it). */
     private fun needsPin(channel: ChannelEntity, retry: () -> Unit): Boolean {
         if (unlocked.value || !app.tiviate.data.Parental.locked(settings, channel)) return false
+        pinForPlaylist = false
+        pinRequest.value = retry
+        return true
+    }
+
+    /** True when switching to [playlistId] needs the PIN first (Lock with the PIN); [retry] runs once it is right. */
+    fun needsPlaylistPin(playlistId: Long, retry: () -> Unit): Boolean {
+        if (unlocked.value || !app.tiviate.data.Parental.playlistLocked(settings, playlistId)) return false
+        pinForPlaylist = true
         pinRequest.value = retry
         return true
     }
@@ -190,6 +202,9 @@ class PlayerController(
     val sleepDue: StateFlow<Boolean> = _sleepDue
     private var sleepJob: Job? = null
     private var rowJob: Job? = null
+
+    /** What plays now, without creating the player (background work: a worker mustn't start ExoPlayer for a look). */
+    val playingKey: String? get() = engineOrNull?.state?.value?.channelKey
 
     /**
      * Created on first use so app start doesn't pay for codec/player setup. ExoPlayer must be
@@ -335,7 +350,7 @@ class PlayerController(
         val started = engine.startCount
         val others = settings.failoverToOtherPlaylists
         scope.launch {
-            val sibling = if (others && (settings.repeatsAsSources || settings.groupQualityVariants) && settings.failoverWithinPlaylist) runCatching { channels.siblingSources(own) }.getOrDefault(emptyList())
+            val sibling = if (others && (settings.repeatsAsSources || settings.groupQualityVariants || settings.qualityCopiesAsOne) && settings.failoverWithinPlaylist) runCatching { channels.siblingSources(own) }.getOrDefault(emptyList())
                 .firstOrNull { it.channel.streamUrl !in tried && allowed(it.channel) } else null
             val next = if (!others) null else runCatching { channels.elsewhere(own) }.getOrDefault(emptyList())
                 .firstOrNull { it.channel.streamUrl !in tried && allowed(it.channel) }?.takeIf { copies < MAX_COPIES }

@@ -87,7 +87,7 @@ private fun ReminderBody(reminder: Reminder, watch: FocusRequester, onWatch: () 
                 val dismiss = remember { FocusRequester() }
                 val toDismiss = if (Tokens.IsTv) Modifier.focusProperties { up = dismiss; down = dismiss } else Modifier
                 val toWatch = if (Tokens.IsTv) Modifier.focusProperties { up = watch; down = watch } else Modifier
-                ActionButton(t("Watch"), onWatch, Modifier.focusRequester(watch).then(toDismiss), primary = true, tag = "reminder_watch")
+                ActionButton(if (reminder.game != null) t("Watch game") else t("Watch"), onWatch, Modifier.focusRequester(watch).then(toDismiss), primary = true, tag = "reminder_watch")
                 ActionButton(t("Dismiss"), onDismiss, Modifier.focusRequester(dismiss).then(toWatch), tag = "reminder_dismiss")
             }
         }

@@ -2,6 +2,7 @@ package app.tiviate.data.sync
 
 import app.tiviate.core.m3u.M3uParser
 import app.tiviate.core.match.NameEditor
+import app.tiviate.core.match.QualityFamily
 import app.tiviate.core.match.QualityVariants
 import app.tiviate.core.match.StableKeyAssigner
 import app.tiviate.core.xtream.XtreamCredentials
@@ -111,7 +112,7 @@ class PlaylistSyncer(
         val url = requireNotNull(p.url)
         val panel = app.tiviate.core.xtream.xtreamCredentialsFromM3uUrl(url)
         return try {
-            slowHttp.getOrThrow(url, p.userAgent, "Playlist").use { syncM3u(it.body.byteStream(), writer, keepOneNumber) }
+            slowHttp.getOrThrow(url, p.userAgent, "Playlist").use { syncM3u(it.body.byteStream(), writer, keepOneNumber, single = p.name to url) }
                 // An error page instead of a list (blocked get.php): the API may still answer.
                 .also { if (writer.count == 0 && panel != null) throw SyncException("Playlist download failed: no channels in the answer") }
         } catch (e: CancellationException) {
@@ -131,7 +132,8 @@ class PlaylistSyncer(
         }
     }
 
-    private fun syncM3u(input: InputStream, writer: ChannelWriter, keepOneNumber: Boolean): PlaylistSyncResult {
+    /** [single]: the playlist's name and link, for a link that turns out to be one stream (it becomes that one channel). */
+    private fun syncM3u(input: InputStream, writer: ChannelWriter, keepOneNumber: Boolean, single: Pair<String, String>? = null): PlaylistSyncResult {
         val keys = StableKeyAssigner()
         var epgUrl: String? = null
         // With the setting on, a channel listed several times (multi-source) keeps one number — its
@@ -170,6 +172,20 @@ class PlaylistSyncer(
                     syncStamp = writer.stamp,
                 ),
             )
+        }
+        // A viewer's email: a channel's own link (an HLS stream, "works in any web browser") added as an M3U link.
+        if (stats.hlsStream && single != null) {
+            val (name, link) = single
+            // shortcut: drops only unwritten rows (up to BATCH); a live segment list has a handful, a 500+ segment film list would leave some.
+            writer.restart() // a segment list's #EXTINF lines went in as "channels"
+            writer.add(
+                ChannelEntity(
+                    playlistId = writer.playlistId, stableKey = keys.keyFor(null, null, name, null), number = 1, name = name,
+                    groupName = null, logoUrl = null, streamUrl = link, tvgId = null, tvgName = null, userAgent = null, referrer = null,
+                    epgRef = null, logoFallback = null, catchupDays = null, sortIndex = 1, syncStamp = writer.stamp,
+                ),
+            )
+            return PlaylistSyncResult(1, 0, null)
         }
         return PlaylistSyncResult(stats.entries, stats.skipped, epgUrl)
     }
@@ -374,12 +390,16 @@ class PlaylistSyncer(
             private set
         private var lastProgressAt = 0L
 
-        /** Keeps the playlist's own name, shows the cleaned one, and dates new channels. */
+        /** Keeps the playlist's own name, shows the cleaned one, and dates new channels; its quality copies are told by the playlist's name (GitHub #202). */
         fun add(row: ChannelEntity) {
             if (row.groupName != null && row.groupName in skipGroups) return
-            // foldKey/foldRank (#202) from the provider's own name, before the names editor cleans it:
-            // "BBC One FHD" and "BBC One SD" (Xtream, M3U, any source) share a key, best variant first.
-            buffer += row.copy(originalName = row.name, name = cleanName(row.name), addedAt = stamp, hidden = row.hidden || (hideSeparators && NameEditor.isSeparator(row.name)), foldKey = QualityVariants.key(row.name), foldRank = QualityVariants.rank(row.name))
+            // foldKey/foldRank and qualityFamily/qualityRank (#202) from the provider's own name, before the
+            // names editor cleans it: "BBC One FHD" and "BBC One SD" (Xtream, M3U, any source) share a key.
+            buffer += row.copy(
+                originalName = row.name, name = cleanName(row.name), addedAt = stamp, hidden = row.hidden || (hideSeparators && NameEditor.isSeparator(row.name)),
+                foldKey = QualityVariants.key(row.name), foldRank = QualityVariants.rank(row.name),
+                qualityFamily = QualityFamily.of(row.name), qualityRank = QualityFamily.rank(row.name),
+            )
             count++
             if (buffer.size >= BATCH) flush()
         }

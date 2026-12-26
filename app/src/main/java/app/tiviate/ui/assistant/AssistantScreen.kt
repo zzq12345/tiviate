@@ -174,8 +174,9 @@ fun AssistantScreen() {
                         try { assistant.undo(u) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                         catch (e: Exception) { note = tf("Failed: %s", e.message ?: e.javaClass.simpleName) }
                     } },
-                    onOpen = { s -> app.tiviate.ui.settings.settingsOpenSection(s.section); nav.push(Screen.Settings) },
+                    onOpen = { s -> app.tiviate.ui.settings.settingsOpenSection(s.section, s.id); nav.push(Screen.Settings) },
                     onSettings = { app.tiviate.ui.settings.settingsOpenSection("AI assistant"); nav.push(Screen.Settings) },
+                    onPickModel = { app.tiviate.ui.settings.settingsPickModel(); nav.push(Screen.Settings) },
                     onProblemReport = { done ->
                         graph.appScope.launch {
                             var sent = false
@@ -324,6 +325,7 @@ private fun TurnView(
     onUndoOther: (Assistant.Effect.Undoable) -> Unit,
     onOpen: (Assistant.Effect.ShowSetting) -> Unit,
     onSettings: () -> Unit,
+    onPickModel: () -> Unit,
     onReport: ((Boolean) -> Unit) -> Unit,
     onProblemReport: ((Boolean) -> Unit) -> Unit,
 ) {
@@ -374,7 +376,9 @@ private fun TurnView(
                     else -> Unit
                 }
             }
-            if (error != null && (error.kind == app.tiviate.data.ai.AiException.Kind.KEY || error.kind == app.tiviate.data.ai.AiException.Kind.MODEL)) {
+            if (error?.kind == app.tiviate.data.ai.AiException.Kind.MODEL) {
+                ActionButton(t("Choose another model"), onPickModel, primary = true, tag = "assistant_pick_model")
+            } else if (error?.kind == app.tiviate.data.ai.AiException.Kind.KEY || error?.kind == app.tiviate.data.ai.AiException.Kind.CREDIT) {
                 ActionButton(t("AI assistant settings"), onSettings, tag = "assistant_fix")
             }
             // Google Play asks AI answers to be reportable; it also tells the developer what went wrong (a playback

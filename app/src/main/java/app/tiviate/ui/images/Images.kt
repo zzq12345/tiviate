@@ -41,6 +41,12 @@ private val tvImageDispatcher by lazy {
     }.asCoroutineDispatcher()
 }
 
+/** A device that gives apps 256 MB or less (most TV sticks and boxes). */
+fun lowMemory(context: Context): Boolean {
+    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+    return am.isLowRamDevice || am.memoryClass <= 256
+}
+
 fun buildImageLoader(context: Context, http: OkHttpClient): ImageLoader {
     val imageHttp = imageHttpClient(http)
     return ImageLoader.Builder(context)
@@ -50,7 +56,8 @@ fun buildImageLoader(context: Context, http: OkHttpClient): ImageLoader {
         }
         // TV (low-end boxes): logos fetch/decode two at a time at background priority, so a fast
         // scroll's worth of logo decodes never competes with focus movement; a smaller memory
-        // cache leaves RAM for the guide. Phones keep Coil's defaults.
+        // cache leaves RAM for the guide. Phones keep Coil's defaults. Report 433 (224 MB for
+        // apps, out of memory): a quarter of that in pictures left too little on small TVs.
         .apply {
             if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") {
                 fetcherCoroutineContext(tvImageDispatcher)
@@ -59,7 +66,11 @@ fun buildImageLoader(context: Context, http: OkHttpClient): ImageLoader {
         }
         .memoryCache {
             MemoryCache.Builder()
-                .maxSizePercent(context, if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") 0.15 else 0.25)
+                .maxSizePercent(context, when {
+                    lowMemory(context) -> 0.12
+                    app.tiviate.BuildConfig.FORM_FACTOR == "tv" -> 0.15
+                    else -> 0.25
+                })
                 .build()
         }
         .diskCache {

@@ -46,6 +46,9 @@ import kotlin.math.roundToInt
 fun usesBottomSheets(): Boolean =
     usesPhoneLayout(LocalFormFactor.current, LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT)
 
+/** Where a phone's upright video ends (PhoneHome): its sheets stay below it and leave it undimmed (GitHub #210, trmdi). */
+val LocalSheetTop = androidx.compose.runtime.compositionLocalOf { 0.dp }
+
 /**
  * Lighter dimming for phone sheets (#210): 60% of [Tokens.ScrimSoft]'s alpha, so the screen behind
  * stays readable. Phone sheets opt in via [BottomSheet]'s `scrim`; the global token (and every TV
@@ -55,8 +58,9 @@ val PhoneSheetScrim: Color get() = Tokens.ScrimSoft.copy(alpha = Tokens.ScrimSof
 
 /**
  * A modal bottom sheet: slides up over a dimmed screen, at most [maxHeightFraction] of its height
- * (85% unless the caller asks for a shorter sheet). With [onDismiss], Back, a tap above it or
- * dragging the handle down closes it; without, its owner decides (e.g. its own Back).
+ * (85% unless the caller asks for a shorter sheet; below the video: all the room under it). With
+ * [onDismiss], Back, a tap above it or dragging the handle down closes it; without, its owner
+ * decides (e.g. its own Back).
  */
 @Composable
 fun BottomSheet(
@@ -68,12 +72,20 @@ fun BottomSheet(
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
     var drag by remember { mutableFloatStateOf(0f) }
+    val top = LocalSheetTop.current
+    if (top > 0.dp) {
+        // Its dialog window would dim the video too.
+        val view = androidx.compose.ui.platform.LocalView.current
+        androidx.compose.runtime.SideEffect { (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.setDimAmount(0f) }
+    }
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(scrim).testTag(tag)
+        Modifier.fillMaxSize().testTag(tag)
             .pointerInput(onDismiss) { detectTapGestures { onDismiss?.invoke() } },
         contentAlignment = Alignment.BottomCenter,
     ) {
-        val maxSheet = maxHeight * maxHeightFraction
+        // The dim starts below the video (top), in the caller's scrim colour.
+        Box(Modifier.fillMaxSize().padding(top = top).background(scrim))
+        val maxSheet = if (top > 0.dp && top < maxHeight) maxHeight - top else maxHeight * maxHeightFraction
         AnimatedVisibility(shown, enter = slideInVertically { it } + fadeIn()) {
             Column(
                 Modifier.fillMaxWidth().heightIn(max = maxSheet)

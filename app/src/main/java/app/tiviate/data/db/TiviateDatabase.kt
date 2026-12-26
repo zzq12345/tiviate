@@ -14,8 +14,9 @@ import androidx.room.RoomDatabase
         VodMarkEntity::class, TitlePrefEntity::class, MetaCacheEntity::class, ProfileEntity::class, KidsGroupEntity::class,
     ],
     // v12/v13 are this build's EPG choice and quality-variant folding (already on viewers' boxes);
-    // upstream 0.9.27's own v12 (per-title subtitle sync) is v14 here.
-    version = 14,
+    // upstream 0.9.27's own v12 (per-title subtitle sync) is v14 here, and upstream 0.9.28's v13
+    // (own groups across playlists, quality family) is v15. Schema 15.json is KSP-generated.
+    version = 15,
     exportSchema = true,
 )
 abstract class TiviateDatabase : RoomDatabase() {

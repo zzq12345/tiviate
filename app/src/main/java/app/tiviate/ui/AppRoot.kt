@@ -28,19 +28,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import app.tiviate.MainActivity
 import app.tiviate.data.sync.SyncScheduler
+import app.tiviate.ui.components.PinDialog
 import app.tiviate.ui.guide.GuideScreen
 import app.tiviate.ui.player.PlayerScreen
 import app.tiviate.ui.search.SearchScreen
+import app.tiviate.ui.settings.RestoreJsonDialog
 import app.tiviate.ui.settings.SettingsScreen
 import app.tiviate.ui.theme.Tokens
 import app.tiviate.ui.welcome.AddPlaylistScreen
 import app.tiviate.ui.welcome.SyncingScreen
 import app.tiviate.ui.welcome.WelcomeScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The screens a kids profile reaches without the PIN. */
 private val KIDS_SCREENS = setOf(Screen.Loading, Screen.Player, Screen.Guide, Screen.Search, Screen.Sports)
@@ -109,7 +115,12 @@ fun AppRoot() {
         if (settings.activePlaylistId != active.id) graph.settings.update { it.copy(activePlaylistId = active.id) }
         nav.replaceAll(Screen.Player)
         // TV: start on the guide (Back goes fullscreen). Phones open on their Live screen (video and list).
-        if (!opening && !settings.startFullscreen && settings.guideScreen && !phoneLayout) nav.push(Screen.Guide)
+        // Settings → Sports → Open Tiviate in Sports Mode: Sports is the home (Back from it leaves for the usual start).
+        val sportsMode = !opening && settings.sports.sportsMode && settings.showSports
+        if (!opening && !sportsMode && !settings.startFullscreen && settings.guideScreen && !phoneLayout) nav.push(Screen.Guide)
+        app.tiviate.ui.search.SportsMode.on = sportsMode
+        // A sports notification tapped: Sports, on its game (over the usual start screen).
+        if (sportsMode || (!opening && app.tiviate.ui.search.SportsMode.pendingGame != null)) nav.push(Screen.Sports)
         // Phones and tablets: "Show the TV guide" off starts the Live screen on the channels (not the guide
         // it remembered), and "Open last channel fullscreen on start" really turns to fullscreen.
         if (!opening && phoneLayout) {
@@ -151,8 +162,12 @@ fun AppRoot() {
             graph.openTitle.value = null
             val screen = when {
                 key.startsWith("movie:") -> key.removePrefix("movie:").toLongOrNull()?.let { Screen.MovieDetails(playlistId, it) }
+                // A new-episode notification ("Notify me" on a series).
+                key.startsWith("series:") -> key.removePrefix("series:").toLongOrNull()?.let { Screen.SeriesDetails(playlistId, it) }
                 else -> graph.library.progress(playlistId, key)?.seriesId?.let { Screen.SeriesDetails(playlistId, it) }
             } ?: return@collect
+            // A locked playlist (Settings → Playlists) asks first: switching before the PIN left it open to browse.
+            if (graph.player.needsPlaylistPin(playlistId) { graph.openTitle.value = pick }) return@collect
             if (graph.settings.settings.first().activePlaylistId != playlistId) graph.settings.update { it.copy(activePlaylistId = playlistId) }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) { nav.push(screen) }
         }
@@ -165,6 +180,7 @@ fun AppRoot() {
             graph.openChannel.value = null
             val channel = graph.db.channels().byKey(playlistId, key) ?: return@collect
             val playlist = graph.playlists.get(playlistId) ?: return@collect
+            if (graph.player.needsPlaylistPin(playlistId) { graph.openChannel.value = pick }) return@collect
             if (graph.settings.settings.first().activePlaylistId != playlistId) graph.settings.update { it.copy(activePlaylistId = playlistId) }
             // The player lives on the main thread; the lookups above may have resumed elsewhere.
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
@@ -183,6 +199,22 @@ fun AppRoot() {
     }
     LaunchedEffect(Unit) {
         graph.longBack.collect { if (nav.current != Screen.Player && nav.current !is Screen.Welcome && nav.current !is Screen.AddPlaylist) nav.replaceAll(Screen.Player) }
+    }
+    LaunchedEffect(Unit) {
+        graph.openScreen.collect { screen ->
+            withContext(Dispatchers.Main.immediate) {
+                if (screen == Screen.Player) nav.replaceAll(Screen.Player) else nav.push(screen)
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        graph.enterPip.collect {
+            withContext(Dispatchers.Main.immediate) {
+                nav.replaceAll(Screen.Player)
+                delay(400)
+                (context as? MainActivity)?.enterPip()
+            }
+        }
     }
 
     val videoLayout = remember { app.tiviate.ui.player.VideoLayout() }
@@ -255,6 +287,7 @@ fun AppRoot() {
             val settingsLocked = grownUpsOnly || (nav.current == Screen.Settings && appSettings.lockSettings && appSettings.pinHash != null && !unlocked)
             val reminderDue by graph.reminderDue.collectAsState()
             val restoreUri by graph.restoreRequest.collectAsState()
+            val restoreJson by graph.restoreJsonRequest.collectAsState()
             // Profiles: "Who's watching?" once when the player first shows (with two or more), and from the side menu.
             val askProfile by graph.askProfile.collectAsState()
             var askedAtStart by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -274,7 +307,24 @@ fun AppRoot() {
                     graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.tiviate.data.Reports.send(appContext, graph.http, "crash", "") } }
                 }
             }
-            val dialogOpen = app.tiviate.ui.components.UpdatePrompt.release != null || pinRequest != null || settingsLocked || reminderDue != null || askProfile || crashOffer || restoreUri != null
+            // After an update (not a fresh install): what's new in this version, once.
+            var whatsNew by remember { mutableStateOf<List<app.tiviate.data.update.WhatsNew.Item>>(emptyList()) }
+            LaunchedEffect(Unit) {
+                val s = graph.settings.settings.first()
+                val current = app.tiviate.BuildConfig.VERSION_CODE
+                if (s.seenVersionCode >= current) return@LaunchedEffect
+                val updated = runCatching {
+                    appContext.packageManager.getPackageInfo(appContext.packageName, 0).let { it.firstInstallTime < it.lastUpdateTime }
+                }.getOrDefault(false)
+                if (app.tiviate.data.update.WhatsNew.due(s.seenVersionCode, current, updated, s.whatsNew)) {
+                    whatsNew = withContext(Dispatchers.IO) {
+                        runCatching { appContext.assets.open(app.tiviate.data.update.WhatsNew.ASSET).bufferedReader().use { it.readText() } }.getOrNull()
+                    }?.let { app.tiviate.data.update.WhatsNew.items(it, app.tiviate.BuildConfig.VERSION_NAME, newestIfMissing = app.tiviate.BuildConfig.PLAY) }.orEmpty()
+                }
+                graph.settings.update { it.copy(seenVersionCode = current) }
+            }
+            val dialogOpen = app.tiviate.ui.components.UpdatePrompt.release != null || pinRequest != null || settingsLocked || reminderDue != null || askProfile || crashOffer || restoreUri != null || restoreJson != null ||
+                whatsNew.isNotEmpty()
             // The dialog kept the focus away from the screen; when it closes, hand the focus back
             // (otherwise nothing is focused and the first key press is lost).
             val screensFocus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -312,7 +362,7 @@ fun AppRoot() {
                     ),
             ) {
             // The restore question takes Back over the screens behind it (GitHub #45): theirs give way while it is up.
-            androidx.compose.runtime.CompositionLocalProvider(LocalScreenActive provides (restoreUri == null)) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalScreenActive provides (restoreUri == null && restoreJson == null)) {
             // Movies & Series come back from a film as they were, sort and place in the grid included (Reddit, dberthia);
             // opened again later they start fresh.
             val libraryStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
@@ -330,11 +380,13 @@ fun AppRoot() {
                 Screen.Welcome -> WelcomeScreen()
                 is Screen.AddPlaylist -> AddPlaylistScreen(screen.type, screen.editId)
                 is Screen.Syncing -> SyncingScreen(screen.playlistId, screen.isEdit)
-                Screen.Player -> if (phoneLayout && portrait) app.tiviate.ui.phone.PhoneHome() else PlayerScreen()
+                Screen.Player -> if (phoneLayout && portrait && !app.tiviate.ui.phone.Rotation.uprightFullscreen.value) app.tiviate.ui.phone.PhoneHome() else PlayerScreen()
                 Screen.Guide -> if (phoneLayout) app.tiviate.ui.phone.PhoneGuide() else GuideScreen()
                 Screen.Search -> SearchScreen()
                 Screen.Sports -> SearchScreen(sports = true)
                 Screen.Radar -> SearchScreen(radar = true)
+                is Screen.Standings -> app.tiviate.ui.search.StandingsScreen(screen.league)
+                Screen.MyTeams -> app.tiviate.ui.search.MyTeamsScreen()
                 is Screen.ManageChannels -> app.tiviate.ui.organise.ManageChannelsScreen(screen.playlistId, screen.category, screen.reorder)
                 is Screen.ManageGroups -> app.tiviate.ui.organise.ManageGroupsScreen(screen.playlistId)
                 is Screen.ManageLibraryGroups -> app.tiviate.ui.organise.ManageLibraryGroupsScreen(screen.playlistId, screen.series)
@@ -373,6 +425,7 @@ fun AppRoot() {
                 val job = graph.appScope.launch {
                     while (true) {
                         runCatching { app.tiviate.data.record.SeriesRecordings.bookDue(context) }
+                        runCatching { app.tiviate.data.record.SportsRecordings.bookDue(context) }
                         kotlinx.coroutines.delay(3_600_000L)
                     }
                 }
@@ -385,7 +438,7 @@ fun AppRoot() {
                     var lines: Map<String, String>? = null
                     while (true) {
                         val s = graph.settings.latest
-                        if (s.sportsScores && s.goalAlerts && s.sportsTeams.isNotEmpty()) {
+                        if (s.sports.sportsScores && s.goalAlerts && s.sports.sportsTeams.isNotEmpty()) {
                             val mine = runCatching { graph.scores.board(null, app.tiviate.data.SportsDay.TODAY)?.mine?.map { it.game } }.getOrNull()
                             if (mine != null) {
                                 lines?.let { before -> app.tiviate.core.sports.GoalAlerts.scored(before, mine).firstOrNull()?.let { goal = tf("Goal: %s", app.tiviate.core.sports.GoalAlerts.text(it)) } }
@@ -407,7 +460,7 @@ fun AppRoot() {
             }
             when {
                 pinRequest != null -> app.tiviate.ui.components.PinDialog(
-                    t("This channel is locked. Enter the PIN"),
+                    if (graph.player.pinForPlaylist) t("This playlist is locked. Enter the PIN") else t("This channel is locked. Enter the PIN"),
                     onPin = { pin -> unlock(pin).also { ok -> if (ok) { val retry = pinRequest; graph.player.pinRequest.value = null; retry?.invoke() } } },
                     onCancel = { graph.player.pinRequest.value = null },
                 )
@@ -415,8 +468,9 @@ fun AppRoot() {
                 crashOffer -> {
                 // Back on TV is the owner's: here it is "Not now" (it went to the screen behind, the dialog stayed).
                 BackHandler { crashOffer = false; app.tiviate.data.Logs.forgetCrash(appContext.filesDir) }
+                val outOfMemory = remember { app.tiviate.data.Logs.lastCrash(appContext.filesDir)?.contains("OutOfMemoryError") == true }
                 app.tiviate.ui.player.ChoiceDialog(
-                    t("Tiviate closed unexpectedly last time"),
+                    if (outOfMemory) t("Tiviate ran out of memory last time") else t("Tiviate closed unexpectedly last time"),
                     listOfNotNull(
                         // With the relay running: straight to the developer, now or every time (owner, 4 Dec 2026).
                         if (app.tiviate.data.Reports.available) app.tiviate.ui.player.Choice(t("Send to the developer"), false) {
@@ -436,7 +490,11 @@ fun AppRoot() {
                         },
                         app.tiviate.ui.player.Choice(t("Not now"), false) { crashOffer = false; app.tiviate.data.Logs.forgetCrash(appContext.filesDir) },
                     ),
-                    message = t("A report helps fix it. Logins are taken out of it, and you choose where it goes."),
+                    message = if (outOfMemory) {
+                        tf("This device gives apps %d MB. Tiviate now keeps less in memory; fewer guide sources or a shorter guide (Settings → TV guide) help too. A report helps find what used it.", (Runtime.getRuntime().maxMemory() shr 20).toInt())
+                    } else {
+                        t("A report helps fix it. Logins are taken out of it, and you choose where it goes.")
+                    },
                     tag = "crash_offer", onDismiss = { crashOffer = false; app.tiviate.data.Logs.forgetCrash(appContext.filesDir) },
                 )
                 }
@@ -446,12 +504,23 @@ fun AppRoot() {
                 restoreUri != null && appSettings.lockSettings && appSettings.pinHash != null && !unlocked ->
                     app.tiviate.ui.components.PinDialog(t("Enter the PIN to open Settings"), onPin = ::unlock, onCancel = { graph.restoreRequest.value = null })
                 restoreUri != null -> restoreUri?.let { uri -> app.tiviate.ui.settings.RestoreBackupDialog(uri) { graph.restoreRequest.value = null } }
+                restoreJson != null && appSettings.lockSettings && appSettings.pinHash != null && !unlocked ->
+                    PinDialog(t("Enter the PIN to open Settings"), onPin = ::unlock, onCancel = { graph.restoreJsonRequest.value = null })
+                restoreJson != null -> restoreJson?.let { req -> RestoreJsonDialog(req) { graph.restoreJsonRequest.value = null } }
                 reminderDue != null -> reminderDue?.let { r ->
                     app.tiviate.ui.components.ReminderPrompt(r, onWatch = {
                         graph.reminderDue.value = null
-                        graph.openChannel.value = r.playlistId to r.stableKey // plays it fullscreen (locked channels ask for the PIN)
+                        // A game: the best channel found for it now (the viewer's pick first), else the one it was set on.
+                        graph.appScope.launch {
+                            val best = r.game?.let { runCatching { graph.scores.bestChannel(appSettings.activePlaylistId, it) }.getOrNull() }
+                            graph.openChannel.value = best?.let { it.playlistId to it.stableKey } ?: (r.playlistId to r.stableKey) // plays it fullscreen (locked channels ask for the PIN)
+                        }
                     }, onDismiss = { graph.reminderDue.value = null }, autoSwitch = appSettings.reminderAutoSwitch)
                 }
+                whatsNew.isNotEmpty() -> app.tiviate.ui.components.WhatsNewDialog(
+                    app.tiviate.BuildConfig.VERSION_NAME, whatsNew, onClose = { whatsNew = emptyList() },
+                    onTurnOff = { whatsNew = emptyList(); graph.appScope.launch { graph.settings.update { it.copy(whatsNew = false) } } },
+                )
             }
         }
     }
