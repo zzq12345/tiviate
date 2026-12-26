@@ -236,3 +236,18 @@ dependencies {
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     inputs.file(rootProject.file("docs/openapi.yaml"))
 }
+
+// Room exports the schema to one shared folder; phone and tv KSP running in
+// parallel can read 15.json while the other variant is still writing it
+// (truncated JSON, JsonDecodingException). Run the KSP tasks one at a time.
+val kspTaskNames = listOf(
+    "kspPhoneDebugKotlin", "kspTvDebugKotlin",
+    "kspPhoneReleaseKotlin", "kspTvReleaseKotlin",
+    "kspPhoneDebugAndroidTestKotlin", "kspTvDebugAndroidTestKotlin",
+    "kspPhoneReleaseAndroidTestKotlin", "kspTvReleaseAndroidTestKotlin",
+    "kspPhoneDebugUnitTestKotlin", "kspTvDebugUnitTestKotlin",
+    "kspPhoneReleaseUnitTestKotlin", "kspTvReleaseUnitTestKotlin",
+)
+kspTaskNames.zipWithNext().forEach { (before, after) ->
+    tasks.matching { it.name == after }.configureEach { mustRunAfter(before) }
+}

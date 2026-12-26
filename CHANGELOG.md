@@ -8,6 +8,14 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ### 2026-12-26
 
+#### 修 Room schema 15.json 截斷建置錯誤
+
+kspPhoneReleaseKotlin 讀到截斷的 15.json（JsonDecodingException）：DB v15 無完整 schema 檔，且 phone/tv KSP 並行共用同一 schema 資料夾會邊寫邊讀。補齊完整 15.json（v14 基礎＋channel qualityFamily/qualityRank 與索引、custom_group_member playlistId 主鍵，identityHash 取建置 log 值）並讓 KSP 任務串行。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/schemas/app.tiviate.data.db.TiviateDatabase/15.json`：新增完整 v15 Room schema
+- `app/build.gradle.kts`：phone/tv 各 variant KSP 任務 mustRunAfter 串行，避免並行寫讀 schema
+- `CHANGELOG.md`：自訂區段加本次逐檔說明
+
 #### 修 0.9.28 同步後建置錯誤（3 處）
 
 phone/tv 兩 flavor Kotlin 編譯失敗：SearchScreen ToggleChoice lambda 需回 Boolean、SettingsScreen PlaylistCard 殘留未定義 more、Folded 的 LaunchedEffect 誤入 SideEffect。已本地修改、未推送、未編譯、未實機驗證。逐檔：
