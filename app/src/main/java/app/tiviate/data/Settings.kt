@@ -646,6 +646,8 @@ data class AppSettings(
     val aiSubtitles: Boolean = false,
     /** The language they're translated into; null = the app's language. */
     val aiSubtitleLanguage: String? = null,
+    /** Translation backend: free key-less endpoints by default (Google), or the AI service. */
+    val aiTranslationBackend: app.tiviate.data.ai.TranslationBackend = app.tiviate.data.ai.TranslationBackend.GOOGLE,
     /** The original line above the translation (discussion #175); off: the translation only. */
     val aiSubtitlesBilingual: Boolean = false,
     /** Discussion #175: the translated line's colour, apart from the original's. */
@@ -655,7 +657,7 @@ data class AppSettings(
     /** Its speech-to-text model; null = the service's well-known one (OpenAI, Groq). */
     val aiSpeechModel: String? = null,
     /** Where live subtitles are recognised: the AI service (default, original behaviour) or on this device (sherpa-onnx). */
-    val aiLiveSubtitleSource: app.tiviate.data.ai.LiveSubtitleSource = app.tiviate.data.ai.LiveSubtitleSource.CLOUD,
+    val aiLiveSubtitleSource: app.tiviate.data.ai.LiveSubtitleSource = app.tiviate.data.ai.LiveSubtitleSource.LOCAL,
     /** The on-device language pack's code ([app.tiviate.data.ai.SherpaLanguagePack]); unknown codes fall back to zh-en. */
     val aiLiveSubtitlePack: String = app.tiviate.data.ai.SherpaLanguagePack.DEFAULT.code,
     /** Optional local MCP server for external AI assistants (GitHub #140, off by default; requires [phoneFixedCode]). */
@@ -1026,6 +1028,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[AI_CHANGES] = next.aiChangesSettings
             p[AI_SUBTITLES] = next.aiSubtitles
             p.setOrRemove(AI_SUBTITLE_LANGUAGE, next.aiSubtitleLanguage)
+            p[AI_TRANSLATION_BACKEND] = next.aiTranslationBackend.name
             p[AI_SUBTITLES_BILINGUAL] = next.aiSubtitlesBilingual
             p[AI_TRANSLATION_COLOR] = next.aiTranslationColor.name
             p[AI_LIVE_SUBTITLES] = next.aiLiveSubtitles
@@ -1321,11 +1324,12 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         aiChangesSettings = p[AI_CHANGES] ?: true,
         aiSubtitles = p[AI_SUBTITLES] ?: false,
         aiSubtitleLanguage = p[AI_SUBTITLE_LANGUAGE],
+        aiTranslationBackend = enumOr(p[AI_TRANSLATION_BACKEND], app.tiviate.data.ai.TranslationBackend.GOOGLE),
         aiSubtitlesBilingual = p[AI_SUBTITLES_BILINGUAL] ?: false,
         aiTranslationColor = enumOr(p[AI_TRANSLATION_COLOR], SubtitleColor.TV),
         aiLiveSubtitles = p[AI_LIVE_SUBTITLES] ?: false,
         aiSpeechModel = p[AI_SPEECH_MODEL],
-        aiLiveSubtitleSource = enumOr(p[AI_LIVE_SUBTITLE_SOURCE], app.tiviate.data.ai.LiveSubtitleSource.CLOUD),
+        aiLiveSubtitleSource = enumOr(p[AI_LIVE_SUBTITLE_SOURCE], app.tiviate.data.ai.LiveSubtitleSource.LOCAL),
         aiLiveSubtitlePack = app.tiviate.data.ai.SherpaLanguagePack.fromCode(p[AI_LIVE_SUBTITLE_PACK]).code,
         mcpEnabled = p[MCP_ENABLED] ?: false,
         skillServerEnabled = p[SKILL_SERVER_ENABLED] ?: false,
@@ -1629,6 +1633,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val AI_CHANGES = booleanPreferencesKey("ai_changes_settings")
         private val AI_SUBTITLES = booleanPreferencesKey("ai_subtitles")
         private val AI_SUBTITLE_LANGUAGE = stringPreferencesKey("ai_subtitle_language")
+        private val AI_TRANSLATION_BACKEND = stringPreferencesKey("ai_translation_backend")
         private val AI_SUBTITLES_BILINGUAL = booleanPreferencesKey("ai_subtitles_bilingual")
         private val AI_TRANSLATION_COLOR = stringPreferencesKey("ai_translation_color")
         private val AI_LIVE_SUBTITLES = booleanPreferencesKey("ai_live_subtitles")

@@ -4,6 +4,20 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 即時語音字幕二級菜單照影視截圖對齊＋免費翻譯後端
+
+二級菜單照截圖：說明文、啟用播放音訊辨識開關、辨識語種（中英雙語預設）、語言包未下載（約大小）／下載／刪除、字幕翻譯語言、翻譯後端；各行開關關閉時仍顯示，辨識來源預設改本機。翻譯後端新增免 key 免費後端 Google（預設）／有道／Bing／DeepL／騰訊／MyMemory（照影視 FreeTextTranslation 非官方介面，可能限流/失效，失敗顯示辨識原文），另保留 AI 服務選項；免費後端不需 AI key 即時字幕也可翻譯。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/FreeTranslation.kt`：新增 TranslationBackend 與六個免費後端請求/解析（Google gtx、MyMemory、有道、Bing edge token 快取、DeepL jsonrpc、騰訊 transmart）、各後端目標語言碼。
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：後端非 AI 時走 FreeTranslation，AI 時原路徑不變。
+- `app/src/main/java/app/tiviate/data/ai/LiveCaptions.kt`：免費後端時無 AI 服務也送翻譯。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：aiTranslationBackend（預設 Google）持久化；辨識來源預設改本機。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：二級菜單照截圖改名/常駐各行、翻譯語言與後端選擇對話框、免費後端說明。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：登記翻譯後端列、翻譯語言改名。
+- `app/src/main/assets/i18n/zh.json`、`app/src/main/assets/i18n/zh-Hant.json`：簡繁新增對齊文案與後端名稱。
+- `app/src/test/java/app/tiviate/data/ai/FreeTranslationTest.kt`：各後端語言碼單測。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 即時語音字幕和翻譯移到一級菜單（EPG 下面）
 
 設定一級菜單在 EPG 下面新增「即時語音字幕和翻譯」（電視版順序：一般／播放清單／EPG／即時語音字幕和翻譯／外觀…；手機版同名入口），進去即 sherpa 本機辨識設定（即時字幕開關、來源雲端/本機、本地語言包、模型下載/取消/刪除、雲端語音模型）與字幕翻譯設定（AI 翻譯開關、雙語、譯文顏色、譯入語言）；這些列從 AI 助手區搬出、不再重複，AI 助手只留服務/key/模型與本地 AI 服務器。翻譯仍需 AI 服務（未選時頁面明示，本機辨識無 key 顯示原文）。一級菜單寬度上限放寬容納長標籤。已本地修改、未推送、未編譯、未實機驗證。逐檔：

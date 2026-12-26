@@ -272,7 +272,7 @@ object LiveCaptions : TeeAudioProcessor.AudioBufferSink {
     private fun publishFinal(g: AppGraph, words: String) {
         show(words)
         val s = g.settings.latest
-        if (s.aiSubtitles && s.aiService != AiService.OFF) g.subtitleTranslator.onCues(words)
+        if (s.aiSubtitles && (s.aiTranslationBackend != TranslationBackend.AI || s.aiService != AiService.OFF)) g.subtitleTranslator.onCues(words)
         val mine = shownGeneration
         g.appScope.launch {
             delay(CLEAR_AFTER_MS)

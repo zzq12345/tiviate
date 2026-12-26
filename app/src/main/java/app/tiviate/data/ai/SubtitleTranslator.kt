@@ -65,6 +65,9 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
     private suspend fun translate(lines: String): String {
         val s = graph.settings.settings.first()
         val tag = s.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current
+        if (s.aiTranslationBackend != TranslationBackend.AI) {
+            return FreeTranslation.translate(graph.http, s.aiTranslationBackend, lines, tag)
+        }
         val chat = newChat(graph.http, s, systemFor(languageName(tag)), emptyList())
         return when (val reply = chat.ask(lines)) {
             is AiReply.Done -> reply.text.ifBlank { lines }
