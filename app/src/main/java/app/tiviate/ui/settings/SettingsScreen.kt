@@ -304,37 +304,6 @@ fun settingsPickModel() {
     SettingsMemory.pickModel = true
 }
 
-/** The section a catalogue row is in. */
-private fun sectionOf(info: app.tiviate.data.ai.SettingInfo) = Section.entries.firstOrNull { it.english == info.section }
-
-/** The search's answer as rows: each opens its section with the setting focused. */
-@Composable
-private fun SearchResults(query: String, first: FocusRequester, onPick: (Section, String) -> Unit) {
-    val results = remember(query) {
-        searchSettings(query).filter { sectionOf(it) != null && !(Tokens.IsTv && it.heading == "Help and feedback") }
-    }
-    if (results.isEmpty()) Caption(tf("No setting matches \"%s\".", query.trim()))
-    results.forEachIndexed { i, info ->
-        val section = sectionOf(info)!!
-        NavRow(
-            searchLabel(info), { onPick(section, info.id) }, tag = "settings_result_$i",
-            caption = listOfNotNull(section.label, info.heading?.let(::t)).joinToString(" › "),
-            modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
-        )
-    }
-}
-
-/** The search box at the top of Settings: on a TV OK opens the keyboard, on a phone a tap; the keyboard's Search goes to the first result. */
-@Composable
-private fun SettingsSearchField(query: String, onQuery: (String) -> Unit, results: FocusRequester) {
-    val scope = rememberCoroutineScope()
-    TvTextField(
-        "", query, onQuery, tag = "settings_search", hint = t("Search settings"), keyboardType = KeyboardType.Text,
-        pill = true, leadingIcon = Icons.Rounded.Search, clearable = true,
-        onSearch = { if (query.isNotBlank()) scope.launch { focusSoon(results) } },
-    )
-}
-
 /** Settings opens on API keys: the films' "free TMDB key" hint (sofiane, 11 Dec: TMDB was there but hard to find). */
 fun settingsOnApiKeys() {
     SettingsMemory.section = Section.API_KEYS
@@ -530,7 +499,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     // and the first hides; Left or Back returns a level and hides the deeper one.
     var expanded by remember { mutableStateOf(if (SettingsMemory.jump) SettingsMemory.section else if (Tokens.IsTv) SettingsMemory.tvExpanded else null) }
     var inSecond by remember { mutableStateOf(SettingsMemory.jump || (Tokens.IsTv && SettingsMemory.tvInSecond && SettingsMemory.tvExpanded != null)) }
-    // No settings search on TV (removed at the viewer's request); phones keep it.
+    // No settings search box on TV or phone (removed at the viewer's request).
     // Keep the place synced: leaving for a sub-screen from deep inside returns here exactly.
     androidx.compose.runtime.SideEffect {
         if (!Tokens.IsTv) return@SideEffect
@@ -764,9 +733,6 @@ private fun PhoneSettings() {
     SettingsMemory.jump = false
     androidx.compose.runtime.SideEffect { SettingsMemory.phoneOpen = open }
     androidx.activity.compose.BackHandler(enabled = open != null) { open = null }
-    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    val firstResult = remember { FocusRequester() }
-    androidx.activity.compose.BackHandler(enabled = open == null && query.isNotEmpty()) { query = "" }
     val s = open
     var barBottom by remember { mutableStateOf(0f) }
     var titleGone by remember(s) { mutableStateOf(false) }
@@ -783,10 +749,7 @@ private fun PhoneSettings() {
             // Remembered for the wide layout too, so turning the phone sideways keeps this section open.
             SectionTiles(
                 Modifier.weight(1f),
-                header = { bigTitle(t("Settings")); SettingsSearchField(query, { query = it }, firstResult) },
-                results = if (query.isBlank()) null else { {
-                    SearchResults(query, firstResult) { section, tag -> SettingsMemory.section = section; SettingsMemory.target.value = tag; query = ""; open = section }
-                } },
+                header = { bigTitle(t("Settings")) },
             ) { open = it; SettingsMemory.section = it }
         } else {
             val shown by androidx.compose.animation.core.animateFloatAsState(if (titleGone) 1f else 0f, label = "bar title")
@@ -821,7 +784,7 @@ private fun PhoneSettings() {
 
 /** The sections; the list scrolls, so on a short screen (a TV, larger text) the last ones come into view too. */
 @Composable
-private fun SectionList(selectedSection: Section?, first: FocusRequester, modifier: Modifier, spacing: androidx.compose.ui.unit.Dp, expandedSection: Section? = null, expandedContent: (@Composable (Section) -> Unit)? = null, header: (@Composable () -> Unit)? = null, onFocusSection: (Section) -> Unit = {}, onEnterSection: (Section) -> Unit = {}, onPick: (Section) -> Unit) {
+private fun SectionList(selectedSection: Section?, first: FocusRequester, modifier: Modifier, spacing: androidx.compose.ui.unit.Dp, expandedSection: Section? = null, expandedContent: (@Composable (Section) -> Unit)? = null, onFocusSection: (Section) -> Unit = {}, onEnterSection: (Section) -> Unit = {}, onPick: (Section) -> Unit) {
     // First level: Up/Down walk the sections row by row and wrap (see TvRowChain).
     val chain = remember { TvRowChain() }
     Column(
@@ -838,7 +801,6 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
         verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
         androidx.compose.runtime.CompositionLocalProvider(LocalTvRowChain provides chain) {
-        header?.invoke()
         Column(Modifier.fillMaxWidth().background(if (Tokens.IsTv) Tokens.Surface else Color(0xFF303239), RoundedCornerShape(13.dp)).padding(vertical = 4.dp)) {
             ClassicSections.forEachIndexed { i, s ->
                 val selected = s == selectedSection
@@ -882,13 +844,12 @@ private fun SectionBadge(s: Section, lit: Boolean, size: androidx.compose.ui.uni
 
 /** Phones (design B): the sections as tiles, two a row, each with its current value or what it holds. */
 @Composable
-private fun SectionTiles(modifier: Modifier, header: @Composable () -> Unit = {}, results: (@Composable () -> Unit)? = null, onPick: (Section) -> Unit) {
+private fun SectionTiles(modifier: Modifier, header: @Composable () -> Unit = {}, onPick: (Section) -> Unit) {
     val graph = LocalGraph.current
     val settings by graph.settings.settings.collectAsStateWithLifecycle(graph.settings.latest)
     Column(modifier.verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         header()
-        // Searching: the matching settings in place of the tiles (the box above keeps the keyboard).
-        if (results != null) results() else Section.entries.chunked(2).forEach { pair ->
+        Section.entries.chunked(2).forEach { pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEach { s ->
                     FocusSurface(onClick = { onPick(s) }, modifier = Modifier.weight(1f).height(104.dp).testTag(s.tag), shape = RoundedCornerShape(22.dp), scale = 1f) {

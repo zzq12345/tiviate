@@ -8,11 +8,12 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ### 2026-12-26
 
-#### 取消電視版設定搜尋圖標行
+#### 取消設定搜尋圖標行（手機＋電視版）
 
-電視版設定一級「一般」上方搜尋／貼上圖標行取消，設定搜尋電視入口一併移除，焦點直接落一級菜單；手機版搜尋保留。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+設定一級「一般」上方搜尋／貼上圖標行手機版與電視版都取消：電視版 TwoPaneSettings 無搜尋 header、焦點直接落一級菜單，手機版 PhoneSettings 移除搜尋框與結果面板，SectionList／SectionTiles 不再有搜尋入口。已本地修改、未推送、未編譯、未實機驗證。逐檔：
 
-- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：TwoPaneSettings 移除搜尋框 header、搜尋結果面板與相關焦點／返回邏輯
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：移除 SettingsSearchField／SearchResults、手機版 query 狀態與返回邏輯、SectionList header 參數與 SectionTiles results 分支
+- `app/src/androidTest/java/app/tiviate/Release0928Test.kt`：設定搜尋測試改為斷言無 settings_search 節點
 - `CHANGELOG.md`：自訂區段加本次逐檔說明
 
 #### Tvheadend 信號顯示（電視版信息欄）

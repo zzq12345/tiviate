@@ -279,17 +279,11 @@ class Release0928Test {
     // ---- Settings search ----
 
     @Test
-    fun settingsSearchFindsASettingAndChoosingItFocusesItsRow() {
+    fun settingsHasNoSearchBox() {
         launch(addM3u("Fixture"))
         openSettings()
-        rule.onNodeWithTag("settings_search").activate()
-        rule.onNodeWithTag("settings_search_input").performTextInput("buffer size")
-        rule.waitUntil(5_000) { exists("settings_result_0") }
-        shot("settings_search_results")
-        rule.onNodeWithTag("settings_result_0").activate()
-        rule.waitUntil(5_000) { focused("setting_buffer") }
-        assertFalse("the results make way for the section", exists("settings_result_0"))
-        shot("settings_search_focused")
+        assertFalse("no settings search box above the sections", exists("settings_search"))
+        shot("settings_no_search")
     }
 
     // ---- What's New ----
