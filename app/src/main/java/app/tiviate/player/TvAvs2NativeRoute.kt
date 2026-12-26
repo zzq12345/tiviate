@@ -24,6 +24,34 @@ import app.tiviate.data.DecoderMode
  * or demand another player, no DASH/DRM/archive/external subtitle, and a link shape the
  * system player can be handed. Pure, for tests.
  */
+/**
+ * Which AVS2 route a build takes first (owner, 27 Dec, three builds):
+ * phone "none" -- no AVS2 at all; TV "private" -- the firmware's private
+ * route (system player) first, Media3 fallback; box "public" -- Media3
+ * (the public library) with the chip's native hardware decoder first, the
+ * system player only when that cannot show the picture. The one exception
+ * on the box is an MStar AVS2 component, whose MediaCodec HAL crashes
+ * mediaserver: safety keeps that on the system player in every build that
+ * supports AVS2. Pure, for tests.
+ */
+internal enum class Avs2Route { NONE, PRIVATE_FIRST, PUBLIC_FIRST }
+
+internal fun avs2Route(buildValue: String): Avs2Route = when (buildValue) {
+    "private" -> Avs2Route.PRIVATE_FIRST
+    "public" -> Avs2Route.PUBLIC_FIRST
+    else -> Avs2Route.NONE
+}
+
+/** AVS2 goes to the system player before Media3 demux/decoder in this build. */
+internal fun avs2SystemPlayerFirst(route: Avs2Route, forceSwitchOn: Boolean, mStarNativeOnly: Boolean): Boolean =
+    when (route) {
+        Avs2Route.NONE -> false
+        // TV: private route first by default (switch on); switch off keeps
+        // only the MStar safety route. Box: public library first (switch
+        // off by default); turning the switch on opts into private-first.
+        Avs2Route.PRIVATE_FIRST, Avs2Route.PUBLIC_FIRST -> forceSwitchOn || mStarNativeOnly
+    }
+
 internal fun forceNativeAvs2(
     settings: AppSettings,
     kind: TvAvs.Kind?,

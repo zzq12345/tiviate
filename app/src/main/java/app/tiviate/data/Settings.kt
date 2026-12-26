@@ -290,7 +290,7 @@ data class AvsPrefs(
     /** On by default on TV (off on phone): AVS2 goes to the system MediaPlayer (the firmware's private
      *  decoder) as soon as demux identifies it; if that fails, Media3 (the public library) takes over
      *  (TvAvs2NativeRoute.kt). */
-    val forceNativeAvs2: Boolean = BuildConfig.FORM_FACTOR == "tv",
+    val forceNativeAvs2: Boolean = BuildConfig.AVS2_ROUTE == "private",
     /** Off by default: after the system player fails (format/no picture), try the named AVS2 MediaCodec component directly (Avs2CodecFallback.kt). Video only. */
     val tryNamedAvs2Decoder: Boolean = false,
     /** Channel keys whose picture only the system player could show; kept on this box across restarts. */
@@ -829,7 +829,10 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             // cannot show it. An earlier install saved the switch off with
             // every other setting, so it is turned on once here; turning it
             // off afterwards stays off. Phone untouched.
-            if (version < 5 && BuildConfig.FORM_FACTOR == "tv") {
+            // Box build (AVS2_ROUTE "public") is excluded: there Media3 with
+            // the chip decoder leads and the system player is the fallback,
+            // so the switch stays off unless the viewer turns it on.
+            if (version < 5 && BuildConfig.AVS2_ROUTE == "private") {
                 p[FORCE_NATIVE_AVS2] = true
             }
             // Owner (27 Dec): channel numbers are not shown by default on TV.
@@ -1168,7 +1171,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         tunnelingChannels = p[TUNNELING_CHANNELS] ?: emptySet(),
         avs = AvsPrefs(
             // No stored choice yet: TV defaults to the system player first for AVS2, phone stays off.
-            forceNativeAvs2 = p[FORCE_NATIVE_AVS2] ?: (BuildConfig.FORM_FACTOR == "tv"),
+            forceNativeAvs2 = p[FORCE_NATIVE_AVS2] ?: (BuildConfig.AVS2_ROUTE == "private"),
             tryNamedAvs2Decoder = p[TRY_NAMED_AVS2_DECODER] ?: false,
             nativeAvs2Channels = p[NATIVE_AVS2_CHANNELS] ?: emptySet(),
         ),

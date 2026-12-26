@@ -189,7 +189,8 @@ class SettingsTest {
      *  Media3 fallback -- also on earlier installs, once; phone untouched. */
     @Test
     fun tvAvs2SystemPlayerFirstAlsoForEarlierInstallsOnce() = runBlocking {
-        val tv = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
+        // TV build (private route) defaults on; box (public route) and phone off.
+        val tv = app.tiviate.BuildConfig.AVS2_ROUTE == "private"
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val fresh = SettingsStore.forFile(File(context.filesDir, "settings-avs2-default-${System.nanoTime()}.preferences_pb"))
         assertEquals(tv, fresh.settings.first().avs.forceNativeAvs2)
@@ -204,7 +205,7 @@ class SettingsTest {
             earlier.turnOnNewDefaults()
             assertEquals("not set twice", false, earlier.settings.first().avs.forceNativeAvs2)
         } else {
-            assertEquals("the phone is untouched", false, earlier.settings.first().avs.forceNativeAvs2)
+            assertEquals("box/phone untouched", false, earlier.settings.first().avs.forceNativeAvs2)
         }
     }
 

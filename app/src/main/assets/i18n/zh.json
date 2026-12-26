@@ -1737,5 +1737,6 @@
 "Works · %d ms · %s": "可用 · %d 毫秒 · %s",
 "Failed · %d ms · %s": "失败 · %d 毫秒 · %s",
 "Save and apply": "保存并应用",
-"Saved and applied": "已保存并应用"
+"Saved and applied": "已保存并应用",
+"Off by default on the box build. Media3 (the public library) with the chip's native hardware decoder plays AVS2 first; only when it cannot show the channel does the system player take over silently. Turn this on to hand every channel change to the system player (the firmware's private decoder) first instead. DASH/DRM and catch-up keep the Media3 route.": "机顶盒版默认关闭。先由 Media3 公共库调用芯片原生硬解播放 AVS2；它无法显示时，再静默换系统播放器接手。打开此开关则每次换台先直接交给系统播放器（固件私有解码器）。DASH/DRM 与回看保持 Media3 路线。"
 }

@@ -4,6 +4,26 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 三種建置：Xivimate手機／Xivimate電視／Xivimate機頂盒
+
+用戶要求改三種並分開命名、包名共存：手機端不需要 AVS2；電視端先調固件私有庫、用系統播放器原生解碼播 AVS2；機頂盒端先調 Media3 公共庫、用晶片原生硬解播 AVS2。新增 box flavor（界面與電視版相同，FORM_FACTOR 維持 tv，只差 AVS2 路線與預設），三種 app 名稱 Xivimate手機／Xivimate電視／Xivimate機頂盒，包名 `app.xivimate.custom.phone`／`.tv`／`.box` 可互相共存（機頂盒版是全新 app，清單/設定不自動帶過）。產出 6 個 APK：`xivimate-phone-armeabi-v7a.apk`、`xivimate-phone-arm64-v8a.apk`、`xivimate-tv-armeabi-v7a.apk`、`xivimate-tv-arm64-v8a.apk`、`xivimate-box-armeabi-v7a.apk`（N1/E900V22C）、`xivimate-box-arm64-v8a.apk`。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；workflow 需重新上傳覆蓋 `.github/workflows/build-tiviatev4.yml` 後再 Run。逐檔：
+
+- `app/build.gradle.kts`：新增 box flavor（包名後綴 `.box`、versionNameSuffix `-box`、FORM_FACTOR=tv 沿用電視界面/預設）；三 flavor 新增 BuildConfig `AVS2_ROUTE`（phone=`none`、tv=`private`、box=`public`）與 app 名稱 resValue（Xivimate手機／Xivimate電視／Xivimate機頂盒，Play 建置保留 TVphile）；KSP 串行清單補 box 各 variant 任務。
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：新增 Avs2Route（NONE/PRIVATE_FIRST/PUBLIC_FIRST）、avs2Route 解析與 avs2SystemPlayerFirst 純判定（手機永不系統播放器優先；電視開關預設開私有優先；機頂盒開關預設關公共庫優先，MStar HAL 崩潰守衛在兩種 AVS2 建置都仍先走系統播放器，機頂盒手動開開關可改私有優先）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：avs2NativeFirst 改走 avs2SystemPlayerFirst（機頂盒 demux 識別 AVS2 不再切系統播放器，先由 Media3＋晶片硬解播，不支援/失敗才走既有 nativeFallback 靜默兜底；電視維持私有優先）；渲染器安裝傳 avs2Supported（手機 false）；nativeFallback 手機 AVS2 直接回 false 不兜底。
+- `app/src/main/java/app/tiviate/player/TvAvs.kt`：installVideoRenderer/TvAvsVideoRenderer 新增 avs2Supported，手機版 AVS2 軌道 supportsFormat 直接 FORMAT_UNSUPPORTED_SUBTYPE 不宣告（AVS+/AVS3 不受影響）。
+- `app/src/main/java/app/tiviate/ui/player/MultiViewScreen.kt`：多畫面渲染器安裝同步傳 avs2Supported。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：forceNativeAvs2 預設與讀取 fallback 改只在 AVS2_ROUTE=private（電視）為開，機頂盒/手機預設關；defaults_version 5 遷移（一次性打開）只套電視版，機頂盒新裝不被打開。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：「換台優先系統播放器」說明依路線顯示（機頂盒版寫預設關、公共庫先行；電視版原文不變）。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：該開關說明同步三種建置差異。
+- `app/src/main/assets/i18n/zh.json`：新增機頂盒版開關說明簡體譯文。
+- `app/src/main/assets/i18n/zh-Hant.json`：新增機頂盒版開關說明繁體譯文。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：預設斷言改 AVS2_ROUTE=private；新增 threeBuildAvs2Routes 三種路線判定測試。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：AVS2 預設/遷移測試改以 AVS2_ROUTE=private 為準（機頂盒/手機不被遷移打開）。
+- `README.md`：下載表改三種×32/64 共 6 個 APK（名稱/包名/AVS2 路線/N1 改用 box 32 位），workflow 說明改 build-tiviatev4 三 flavor。
+- `CHANGELOG.md`：本條逐檔說明。
+- workflow（不在 repo 推送清單）：`~/workspace/user/files/build-tiviate.yml` 名稱改 phone/tv/box，Kotlin 快速閘門加 compileBoxReleaseKotlin，建置加 assembleBoxRelease，產出加 `xivimate-box-armeabi-v7a.apk`／`xivimate-box-arm64-v8a.apk`；需用戶重新上傳覆蓋 `.github/workflows/build-tiviatev4.yml` 後再 Run。
+
 ### 2026-12-27 起播優化：少轉圈、快速失敗換路徑
 
 用戶回報播放要轉很多圈才出節目。根因：每台先走原生通用探測，失敗還要繞加擾剝除重試＋全新播放器重試＋8 秒 prepare／3 秒無畫判定才換 Media3，且 Media3 已學會的台換台又重跑原生判定。已本地修改、未推送、未編譯、未實機驗證。逐檔：

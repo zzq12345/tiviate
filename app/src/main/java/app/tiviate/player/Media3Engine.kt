@@ -1065,6 +1065,7 @@ class Media3Engine(
                     allowHardwareAvs = s.tvDecoderMode != DecoderMode.SOFTWARE,
                     avoidedDecoders = { avoidedDecoders },
                     mStarAvs2NativeOnly = { mStarAvs2NativeRoute(s) },
+                    avs2Supported = BuildConfig.AVS2_ROUTE != "none",
                 )
                 // Phone and TV: FFmpeg AVS+ software (Actions-built) only; AVS2/AVS3 have
                 // no software renderer. Normally behind the MediaCodec renderer, so the
@@ -1607,7 +1608,14 @@ class Media3Engine(
             hasExternalSubtitle = request?.subtitle != null, url = request?.url.orEmpty(),
             hasUdpProxy = true,
         )
-        return forced || TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))
+        // Three builds: phone no AVS2, TV private route first, box public
+        // library (Media3 + chip decoder) first with the system player as
+        // the unsupported/failed fallback (nativeFallback callers) -- the
+        // MStar HAL-crash guard leads on both AVS2 builds.
+        return avs2SystemPlayerFirst(
+            avs2Route(BuildConfig.AVS2_ROUTE), forced,
+            TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind)),
+        )
     }
 
     /** Force the system player for an MStar AVS2 picture (or the switch's AVS2); false keeps the ordinary path. */
@@ -2047,6 +2055,9 @@ class Media3Engine(
     private fun nativeFallback(format: Format?, reason: String): Boolean {
         if (nativeActive) return true
         val kind = TvAvs.kindForFormat(format?.label, format?.sampleMimeType) ?: return false
+        // Phone build carries no AVS2 at all (owner, 27 Dec): no renderer
+        // claim above and no system-player fallback here.
+        if (kind == TvAvs.Kind.AVS2 && BuildConfig.AVS2_ROUTE == "none") return false
         return startNative(kind, reason, force = false)
     }
 

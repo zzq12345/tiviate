@@ -669,6 +669,7 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
                     out, context, mediaCodecSelector, enableDecoderFallback,
                     eventHandler, eventListener, allowedVideoJoiningTimeMs,
                     allowHardwareAvs = decoderMode != app.tiviate.data.DecoderMode.SOFTWARE,
+                    avs2Supported = BuildConfig.AVS2_ROUTE != "none",
                 )
             }
             if (tv) {

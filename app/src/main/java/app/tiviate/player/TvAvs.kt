@@ -408,6 +408,7 @@ internal object TvAvs {
         allowHardwareAvs: Boolean = true,
         avoidedDecoders: () -> Set<String> = { emptySet() },
         mStarAvs2NativeOnly: () -> Boolean = { false },
+        avs2Supported: Boolean = true,
     ) {
         tvDevice = (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)?.currentModeType ==
             Configuration.UI_MODE_TYPE_TELEVISION ||
@@ -436,6 +437,7 @@ internal object TvAvs {
             allowHardwareAvs,
             avoidedDecoders,
             mStarAvs2NativeOnly,
+            avs2Supported,
         )
     }
 
@@ -722,6 +724,8 @@ internal class TvAvsVideoRenderer(
     private val avoidedDecoders: () -> Set<String> = { emptySet() },
     /** Current request may go to the system player (engine decides: TV, mode, no DRM/DASH/archive). */
     private val mStarAvs2NativeOnly: () -> Boolean = { false },
+    /** Phone build carries no AVS2 (owner, 27 Dec): the track is never claimed. */
+    private val avs2Supported: Boolean = true,
 ) : MediaCodecVideoRenderer(builder) {
 
     /**
@@ -740,6 +744,9 @@ internal class TvAvsVideoRenderer(
     protected override fun supportsFormat(mediaCodecSelector: MediaCodecSelector, format: Format): Int {
         val kind = TvAvs.kindForFormat(format.label, format.sampleMimeType)
         val mime = format.sampleMimeType
+        if (kind == TvAvs.Kind.AVS2 && !avs2Supported) {
+            return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
+        }
         if (kind != null && mime != null && !TvAvs.isSoftwareForced(kind)) {
             if (refuseMStarAvs2(kind)) {
                 return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)

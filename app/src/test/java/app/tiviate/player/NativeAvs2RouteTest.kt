@@ -33,8 +33,8 @@ class NativeAvs2RouteTest {
     @Test
     fun onByDefaultOnTv() {
         assertFalse(forced(on = false))
-        assertEquals("a fresh install with no stored choice",
-            app.tiviate.BuildConfig.FORM_FACTOR == "tv", forceNativeAvs2(
+        assertEquals("a fresh install with no stored choice (TV private-first only)",
+            app.tiviate.BuildConfig.AVS2_ROUTE == "private", forceNativeAvs2(
                 AppSettings(), TvAvs.Kind.AVS2, true, DecoderMode.HARDWARE,
                 false, false, false, false, "http://example.test/live.ts", true,
             ))
@@ -136,5 +136,24 @@ class NativeAvs2RouteTest {
         val named = nativeAvs2Diagnosis("OMX.MS.AVS2.Decoder", "rtp://239.0.0.1:1234", false)
         assertTrue(named, "force-system-player=off" in named)
         assertTrue(named, "OMX.MS.AVS2.Decoder" in named)
+    }
+
+    /** Three builds (27 Dec): phone no AVS2, TV private first, box public first. */
+    @Test
+    fun threeBuildAvs2Routes() {
+        assertEquals(Avs2Route.NONE, avs2Route("none"))
+        assertEquals(Avs2Route.PRIVATE_FIRST, avs2Route("private"))
+        assertEquals(Avs2Route.PUBLIC_FIRST, avs2Route("public"))
+        // Phone: never system-player-first, not even for an MStar component.
+        assertFalse(avs2SystemPlayerFirst(Avs2Route.NONE, forceSwitchOn = true, mStarNativeOnly = true))
+        // TV: switch on by default -> private first; off keeps MStar safety only.
+        assertTrue(avs2SystemPlayerFirst(Avs2Route.PRIVATE_FIRST, forceSwitchOn = true, mStarNativeOnly = false))
+        assertFalse(avs2SystemPlayerFirst(Avs2Route.PRIVATE_FIRST, forceSwitchOn = false, mStarNativeOnly = false))
+        assertTrue(avs2SystemPlayerFirst(Avs2Route.PRIVATE_FIRST, forceSwitchOn = false, mStarNativeOnly = true))
+        // Box: switch off by default -> Media3 public library + chip decoder
+        // first; MStar safety and an explicit switch-on still lead private.
+        assertFalse(avs2SystemPlayerFirst(Avs2Route.PUBLIC_FIRST, forceSwitchOn = false, mStarNativeOnly = false))
+        assertTrue(avs2SystemPlayerFirst(Avs2Route.PUBLIC_FIRST, forceSwitchOn = false, mStarNativeOnly = true))
+        assertTrue(avs2SystemPlayerFirst(Avs2Route.PUBLIC_FIRST, forceSwitchOn = true, mStarNativeOnly = false))
     }
 }
