@@ -1,7 +1,9 @@
 package app.tiviate.data
 
+import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.tiviate.data.ai.McpServer
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -25,6 +27,22 @@ class SettingsTest {
         assertFalse("favourites and looks still sync", SettingsStore.syncLocal("accent"))
     }
 
+    /** Trakt and Simkl sign-ins and client IDs stay on the device that made them: out of backups, syncs and MCP snapshots. */
+    @Test
+    fun trackerSignInsStayOnTheirDevice() = runBlocking {
+        listOf("trakt_account", "trakt_client_id", "simkl_account", "simkl_client_id").forEach { assertTrue(it, SettingsStore.deviceOnly(it)) }
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = SettingsStore.forFile(File(context.filesDir, "settings-trackers-${System.nanoTime()}.preferences_pb"))
+        val account = TrackerAccount("token", "refresh", 5L, "me", "id")
+        store.update { it.copy(watchSync = WatchSync(traktAccount = account.encode(), simklClientId = "mine")) }
+        val raw = store.exportRaw()
+        assertEquals(account, TrackerAccount.decode(raw["trakt_account"] as String))
+        assertEquals("mine", raw["simkl_client_id"])
+        assertEquals(account, TrackerAccount.decode(store.settings.first().watchSync.traktAccount))
+        store.update { it.copy(watchSync = it.watchSync.copy(traktAccount = null)) }
+        assertFalse("disconnecting removes it", "trakt_account" in store.exportRaw())
+    }
+
     /** Crash report (0.8.0, an H96 box with a full disk): a setting that can't be saved is lost, not the app. */
     @Test
     fun aSettingThatCantBeSavedDoesNotCloseTiviate() = runBlocking {
@@ -35,11 +53,23 @@ class SettingsTest {
     }
 
     /** Owner (0.7.7): features most viewers never find in Settings are on, also on earlier installs, once. */
+    /**
+     * The JVM allows 255 parameter slots per method: past them AppSettings doesn't even load (ClassFormatError at start,
+     * which the compiler doesn't catch). Its default-values constructor and copy() add a few. Room is kept for a release:
+     * new groups of settings go in a nested class (as [SportsPrefs], [NasPrefs]).
+     */
+    @Test
+    fun appSettingsStaysWellUnderTheJvmParameterLimit() {
+        val slots = AppSettings::class.java.declaredConstructors.maxOf { c -> c.parameterTypes.sumOf { if (it == Long::class.javaPrimitiveType || it == Double::class.javaPrimitiveType) 2L else 1L } }
+        assertTrue("AppSettings' constructor uses $slots of 255 slots: put new settings in a nested class", slots <= 240)
+        assertEquals(AppSettings().sports.sportsScores, AppSettings().copy(goalAlerts = false).sports.sportsScores)
+    }
+
     @Test
     fun usefulFeaturesAreOnAlsoForEarlierInstallsOnce() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         fun AppSettings.allOn() = searchFavoritesFirst && showCatchupGroup && plainChannelNames && looseGuideMatch &&
-            sportsBestQuality && homeWatchNext && filmSpeed && downloads
+            sports.sportsBestQuality && homeWatchNext && filmSpeed && downloads
         val fresh = SettingsStore.forFile(File(context.filesDir, "settings-on-${System.nanoTime()}.preferences_pb"))
         assertTrue("a new install", fresh.settings.first().allOn())
 
@@ -181,6 +211,26 @@ class SettingsTest {
         assertEquals(emptySet<String>(), store.settings.first().tunnelingChannels)
     }
 
+    /** Local MCP server (GitHub #140): off by default, configurable port, and kept device-local out of backups/sync. */
+    @Test
+    fun mcpSettingsAreOffByDefaultAndDeviceOnly() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = SettingsStore.forFile(File(context.filesDir, "settings-mcp-${System.nanoTime()}.preferences_pb"))
+        val d = store.settings.first()
+        assertFalse("MCP server is off by default", d.mcpEnabled)
+        assertFalse("Skill server is off by default", d.skillServerEnabled)
+        assertEquals(McpServer.DEFAULT_PORT, d.mcpPort)
+        assertTrue(SettingsStore.deviceOnly("mcp_enabled"))
+        assertTrue(SettingsStore.deviceOnly("mcp_skill_enabled"))
+        assertTrue(SettingsStore.deviceOnly("mcp_port"))
+
+        store.update { it.copy(mcpEnabled = true, skillServerEnabled = true, mcpPort = 9090) }
+        val updated = store.settings.first()
+        assertTrue(updated.mcpEnabled)
+        assertTrue(updated.skillServerEnabled)
+        assertEquals(9090, updated.mcpPort)
+    }
+
     @Test
     fun leftRightZapIsOffAndTheGuideOnByDefault() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
@@ -311,25 +361,25 @@ class SettingsTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = SettingsStore.forFile(File(context.filesDir, "settings-sp-${System.nanoTime()}.preferences_pb"))
         val d = store.settings.first()
-        assertFalse("nothing is asked of ESPN until turned on", d.sportsScores)
+        assertFalse("nothing is asked of ESPN until turned on", d.sports.sportsScores)
         assertTrue("Sports shows until the viewer turns it off", d.showSports)
         store.update { it.copy(showSports = false) }
         assertFalse("off stays off", store.settings.first().showSports)
         store.update { it.copy(showSports = true) }
-        assertNull("the country's leagues until the viewer picks", d.sportsLeagues)
-        assertEquals(emptySet<String>(), d.sportsTeams)
+        assertNull("the country's leagues until the viewer picks", d.sports.sportsLeagues)
+        assertEquals(emptySet<String>(), d.sports.sportsTeams)
 
         val arsenal = "soccer/eng.1\u001F359\u001FArsenal"
-        store.update { it.copy(sportsScores = true, sportsLeagues = setOf("racing/f1"), sportsTeams = setOf(arsenal)) }
+        store.update { it.copy(sports = it.sports.copy(sportsScores = true, sportsLeagues = setOf("racing/f1"), sportsTeams = setOf(arsenal))) }
         val s = store.settings.first()
-        assertTrue(s.sportsScores)
-        assertEquals(setOf("racing/f1"), s.sportsLeagues)
-        assertEquals(setOf(arsenal), s.sportsTeams)
+        assertTrue(s.sports.sportsScores)
+        assertEquals(setOf("racing/f1"), s.sports.sportsLeagues)
+        assertEquals(setOf(arsenal), s.sports.sportsTeams)
 
-        store.update { it.copy(sportsLeagues = emptySet()) }
-        assertEquals("every league turned off stays off", emptySet<String>(), store.settings.first().sportsLeagues)
-        store.update { it.copy(sportsLeagues = null) }
-        assertNull("back to the country's leagues", store.settings.first().sportsLeagues)
+        store.update { it.copy(sports = it.sports.copy(sportsLeagues = emptySet())) }
+        assertEquals("every league turned off stays off", emptySet<String>(), store.settings.first().sports.sportsLeagues)
+        store.update { it.copy(sports = it.sports.copy(sportsLeagues = null)) }
+        assertNull("back to the country's leagues", store.settings.first().sports.sportsLeagues)
     }
 
     /** Discussion #184 (drnks1-rgb): the viewer's order of the leagues is kept, and Sports follows it; the rest come after. */
@@ -337,9 +387,9 @@ class SettingsTest {
     fun theLeaguesKeepTheViewersOrder() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = SettingsStore.forFile(File(context.filesDir, "settings-leagues-${System.nanoTime()}.preferences_pb"))
-        store.update { it.copy(sportsLeagues = setOf("soccer/eng.1", "basketball/nba", "hockey/nhl"), sportsLeagueOrder = listOf("hockey/nhl", "soccer/eng.1")) }
+        store.update { it.copy(sports = it.sports.copy(sportsLeagues = setOf("soccer/eng.1", "basketball/nba", "hockey/nhl"), sportsLeagueOrder = listOf("hockey/nhl", "soccer/eng.1"))) }
         val s = store.settings.first()
-        assertEquals(listOf("hockey/nhl", "soccer/eng.1"), s.sportsLeagueOrder)
+        assertEquals(listOf("hockey/nhl", "soccer/eng.1"), s.sports.sportsLeagueOrder)
         assertEquals(listOf("hockey/nhl", "soccer/eng.1", "basketball/nba"), SportsScores.orderedLeagues(s, "US").map { it.id })
     }
 
@@ -347,7 +397,9 @@ class SettingsTest {
     @Test
     fun keysFromAPhoneReplaceOnlyTheOnesGiven() {
         val before = AppSettings(tmdbKey = "old-tmdb", aiKey = "old-ai", syncDriveClientId = "old-id")
-        val after = before.withPhoneKeys(mapOf("drive_id" to " new-id ", "drive_secret" to "new-secret", "tmdb" to "", "ai" to "new-ai"))
+        val after = before.withPhoneKeys(mapOf("drive_id" to " new-id ", "drive_secret" to "new-secret", "tmdb" to "", "ai" to "new-ai", "trakt_id" to " own-trakt ", "simkl_id" to ""))
+        assertEquals("own-trakt", after.watchSync.traktClientId)
+        assertNull("an empty field leaves Tiviate's own", after.watchSync.simklClientId)
         assertEquals("new-id", after.syncDriveClientId)
         assertEquals("new-secret", after.syncDriveClientSecret)
         assertEquals("new-ai", after.aiKey)

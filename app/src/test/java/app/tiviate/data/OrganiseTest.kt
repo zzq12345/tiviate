@@ -112,17 +112,143 @@ class OrganiseTest {
     fun customGroupHoldsChosenChannelsInOrder() = runBlocking {
         val pid = seed()
         val id = repo.createCustomGroup(pid, "  Mine  ")!!
-        assertEquals("Mine", repo.customGroups(pid).first().single().name)
-        repo.addToCustomGroup(id, listOf("C", "A"))
+        assertEquals("Mine", repo.customGroups().first().single().name)
+        repo.addToCustomGroup(id, pid, listOf("C", "A"))
         val group = Category.Custom(id, "Mine")
         assertEquals(listOf("C", "A"), keys(pid, group))
         repo.reorder(pid, group, listOf("A", "C"))
         assertEquals(listOf("A", "C"), keys(pid, group))
-        repo.removeFromCustomGroup(id, listOf("A"))
-        assertEquals(setOf("C"), repo.customGroupKeys(id))
+        repo.removeFromCustomGroup(id, pid, listOf("A"))
+        assertEquals(listOf(pid to "C"), repo.customGroupMembers(id))
         repo.deleteCustomGroup(id)
-        assertTrue(repo.customGroups(pid).first().isEmpty())
-        assertTrue(repo.customGroupKeys(id).isEmpty())
+        assertTrue(repo.customGroups().first().isEmpty())
+        assertTrue(repo.customGroupMembers(id).isEmpty())
+    }
+
+    /** A user's wish: own groups shared by every playlist, holding channels of any of them. */
+    @Test
+    fun anOwnGroupHoldsChannelsOfEveryPlaylistAndShowsInEach() = runBlocking {
+        val first = seed()
+        val second = seed()
+        val id = repo.createCustomGroup(first, "Sport")!!
+        repo.addToCustomGroup(id, first, listOf("B"))
+        repo.addToCustomGroup(id, second, listOf("B", "D"))
+        val group = Category.Custom(id, "Sport")
+        // The same list whichever playlist is open, each channel with its own playlist (it plays from there).
+        val fromFirst = repo.list(first, group).map { it.playlistId to it.stableKey }
+        assertEquals(listOf(first to "B", second to "B", second to "D"), fromFirst)
+        assertEquals(fromFirst, repo.list(second, group).map { it.playlistId to it.stableKey })
+        assertEquals("zapping goes on into the other playlist", second, repo.neighbor(first, group, repo.byKey(first, "B")!!, forward = true)!!.playlistId)
+        assertEquals(1, repo.customGroups().first().size)
+
+        repo.reorderCustomGroup(id, listOf(second to "D", first to "B", second to "B"))
+        assertEquals(listOf(second to "D", first to "B", second to "B"), repo.list(first, group).map { it.playlistId to it.stableKey })
+        repo.setHidden(repo.list(first, group, includeHidden = true), true)
+        assertTrue("each hidden in its own playlist", repo.byKey(first, "B")!!.hidden && repo.byKey(second, "D")!!.hidden && !repo.byKey(first, "D")!!.hidden)
+        repo.setHidden(repo.list(first, group, includeHidden = true), false)
+
+        // A disabled playlist's channels step out; a deleted one's leave the group, which stays for the others.
+        db.playlists().setEnabled(second, false)
+        assertEquals(listOf(first to "B"), repo.list(first, group).map { it.playlistId to it.stableKey })
+        db.playlists().setEnabled(second, true)
+        db.organise().clearMembersOfPlaylist(first)
+        db.organise().clearCustomGroups(first)
+        assertEquals(listOf(second to "D", second to "B"), repo.customGroupMembers(id))
+        assertEquals("made in the deleted playlist, still holding others' channels", 1, repo.customGroups().first().size)
+        db.organise().clearMembersOfPlaylist(second)
+        db.organise().clearCustomGroups(first)
+        assertTrue("empty and its playlist gone: deleted", repo.customGroups().first().isEmpty())
+    }
+
+    /** Each playlist's own "Sports" stays in its playlist; a group that mixes playlists shows in every one. */
+    @Test
+    fun aPlaylistShowsItsOwnGroupsTheOnesWithItsChannelsAndMixedOnes() = runBlocking {
+        val first = seed()
+        val second = seed()
+        val third = seed()
+        val firstsOwn = repo.createCustomGroup(first, "Sports")!!
+        repo.addToCustomGroup(firstsOwn, first, listOf("A"))
+        val secondsOwn = repo.createCustomGroup(second, "Sports")!!
+        repo.addToCustomGroup(secondsOwn, second, listOf("B"))
+        val mixed = repo.createCustomGroup(first, "Mix")!!
+        repo.addToCustomGroup(mixed, first, listOf("C"))
+        repo.addToCustomGroup(mixed, second, listOf("D"))
+        suspend fun shown(pid: Long) = repo.customGroupsIn(pid).first().map { it.id }.toSet()
+        assertEquals(setOf(firstsOwn, mixed), shown(first))
+        assertEquals(setOf(secondsOwn, mixed), shown(second))
+        assertEquals(setOf(mixed), shown(third))
+        assertEquals("the pickers offer all of them", 3, repo.customGroups().first().size)
+        val empty = repo.createCustomGroup(third, "New")!!
+        assertEquals("an empty group shows where it was made", setOf(mixed, empty), shown(third))
+    }
+
+    /** Counts row writes per table from now on, so a reorder can be held to only-changed rows (#8). */
+    private fun countWrites(vararg tables: String): (String) -> Int {
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("CREATE TABLE write_log (what TEXT)")
+        for (table in tables) for (event in listOf("INSERT", "UPDATE")) {
+            sql.execSQL("CREATE TRIGGER count_${table}_$event AFTER $event ON $table BEGIN INSERT INTO write_log VALUES ('$table'); END")
+        }
+        return { what ->
+            db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM write_log WHERE what = '$what'")
+                .use { it.moveToFirst(); it.getInt(0) }
+        }
+    }
+
+    @Test
+    fun reorderWritesOnlyTheRowsThatChange() = runBlocking {
+        val pid = seed()
+        sort.value = ChannelSort.MANUAL
+        repo.reorder(pid, Category.All, listOf("A", "B", "C", "D")) // first reorder pins the whole list
+        listOf("A", "B", "C").forEach { repo.toggleFavorite(pid, it) }
+        repo.reorder(pid, Category.Favorites, listOf("A", "B", "C"))
+        val writes = countWrites("channel", "favorite")
+        repo.reorder(pid, Category.All, listOf("B", "A", "C", "D")) // swap neighbours
+        assertEquals("only the swapped channels are written", 2, writes("channel"))
+        assertEquals(listOf("B", "A", "C", "D"), keys(pid, Category.All))
+        repo.reorder(pid, Category.All, listOf("B", "A", "C", "D")) // same order again
+        assertEquals("repeating the same order writes nothing", 2, writes("channel"))
+        repo.reorder(pid, Category.Favorites, listOf("B", "A", "C"))
+        assertEquals("only the swapped favourites are written", 2, writes("favorite"))
+        assertEquals(listOf("B", "A", "C"), keys(pid, Category.Favorites))
+        repo.reorder(pid, Category.Favorites, listOf("B", "A", "C"))
+        assertEquals(2, writes("favorite"))
+    }
+
+    @Test
+    fun globalFavoritesReorderWritesOnlyChangedAndClearsLeftOut() = runBlocking {
+        val pid = seed()
+        listOf("A", "B", "C").forEach { repo.toggleFavorite(pid, it) }
+        repo.reorder(pid, Category.Favorites, listOf("A", "B", "C")) // their own order, for those left out below
+        repo.reorderGlobalFavorites(listOf(pid to "B", pid to "A", pid to "C"))
+        assertEquals(listOf("B", "A", "C"), keys(pid, Category.AllFavorites))
+        val writes = countWrites("favorite")
+        repo.reorderGlobalFavorites(listOf(pid to "B", pid to "A", pid to "C"))
+        assertEquals("same global order writes nothing", 0, writes("favorite"))
+        repo.reorderGlobalFavorites(listOf(pid to "C")) // A and B left out: their places are cleared
+        assertEquals(3, writes("favorite"))
+        val places = db.favorites().globalPositions().associate { it.stableKey to it.globalPosition }
+        assertEquals(mapOf("A" to null, "B" to null, "C" to 0), places)
+        assertEquals(listOf("C", "A", "B"), keys(pid, Category.AllFavorites))
+    }
+
+    @Test
+    fun hidingGroupsIsOneBatchedWriteAndKeepsTheirOtherChoices() = runBlocking {
+        val pid = seed()
+        repo.renameGroup(pid, "News", "My news")
+        repo.reorderGroups(pid, listOf("News", "Sports"))
+        val writes = countWrites("group_pref")
+        repo.setGroupsHidden(pid, listOf("News", "Sports"), hidden = true)
+        assertEquals("both groups written once", 2, writes("group_pref"))
+        repo.setGroupsHidden(pid, listOf("News", "Sports"), hidden = true)
+        assertEquals("already hidden: nothing written", 2, writes("group_pref"))
+        repo.setGroupsHidden(pid, listOf("News"), hidden = false)
+        assertEquals(3, writes("group_pref"))
+        val news = repo.allGroups(pid).first().single { it.name == "News" }
+        assertEquals("My news", news.label)
+        assertEquals(0, news.position)
+        assertTrue(!news.hidden)
+        assertTrue(repo.allGroups(pid).first().single { it.name == "Sports" }.hidden)
     }
 
     @Test
