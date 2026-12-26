@@ -547,6 +547,17 @@ class PlayerController(
     /** Nothing comes back with the app: another player took over the channel. */
     fun forgetHidden() { hiddenWhile = null }
 
+    /**
+     * GitHub #214: Tiviate is back on screen after [awayMs] with the live channel still playing
+     * (it never stopped: background playback, or covered without stopping). The engine rejoins
+     * the live edge so the stale buffer isn't stuttered through. A film or archive keeps its
+     * place; a channel [onAppHidden] stopped retunes fresh instead and is not touched here.
+     */
+    fun onForegroundReturn(awayMs: Long) {
+        if (vodActive || _catchup.value != null || _current.value == null) return
+        engineOrNull?.refreshLiveAfterForeground(awayMs)
+    }
+
     /** The live channel stopped by [pauseForScreen], with its playlist's User-Agent. */
     private var stoppedForScreen: Pair<ChannelEntity, String?>? = null
     private var lastUserAgent: String? = null

@@ -4,6 +4,20 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 上游新 issues #213/#214 修復
+
+上游 Amitk2108/tiviate 新 open issues：#213 節目列表當前節目應居中、節目結束自動跳下一節目應自動居中、節目詳情彈窗顯示異常；#214 背景一段時間回前台直播卡頓跳幀。#215（webOS IPK）為平台功能請求、非 Android 缺陷，未做。已本地修改、未推送、未編譯（本機無 JDK/Gradle daemon 連不上）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/guide/ChannelProgrammes.kt`：新增 LazyListState.centerOnItem，按實際 viewport 與行高量測捲到正中，取代猜「上方留 2 行」；換台等新 layout 落地再量測，同台換節目且下一節目已在畫面上時平滑 animateScrollBy；頭尾不足時捲到最接近中央。
+- `app/src/main/java/app/tiviate/ui/phone/PhoneHome.kt`：ThisChannel 以當前節目 id 為 key，開啟/換台立即居中，節目結束下一節目開始時平滑自動居中（now 每 30 秒 tick）；用 id 非 index，避免 EPG 重載 index 位移誤捲。
+- `app/src/main/java/app/tiviate/ui/phone/PhoneGuide.kt`：ProgrammeDetails 原被塞進影片下方 Column、被列表 weight(1f) 擠成細縫，改包進自己的 Dialog window；內容加 verticalScroll、按鈕列改 FlowRow 換行、標題/簡介不再截斷、空白簡介不佔位。
+- `app/src/main/java/app/tiviate/player/ForegroundReturn.kt`（新）：純判定 shouldRefreshLiveOnForeground 與門檻 FOREGROUND_REFRESH_AWAY_MS=15_000，離開 ≥15 秒才刷新。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：新增 refreshLiveAfterForeground，可 seek 直播窗口 seekToDefaultPosition 跳直播邊緣丟舊緩衝，不可 seek（TS/FLV、原生播放器）走 goLive 新連線；寫 EventLog 一行。DASH/DRM/回看守衛不碰。
+- `app/src/main/java/app/tiviate/player/PlayerController.kt`：新增 onForegroundReturn，VOD/回看/無當前頻道跳過，轉交引擎。
+- `app/src/main/java/app/tiviate/MainActivity.kt`：onPause 記 pausedAtMs，onResume 算離開時長觸發刷新；onStop 非背景播放（已停播會 retune）清計時、進 PiP 清除、multi-window 回焦點不刷新。
+- `app/src/test/java/app/tiviate/player/ForegroundReturnTest.kt`（新）：門檻與 DASH/DRM/回看/VOD/暫停/倒退/恢復中/軟解 fallback 排除測試。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 菜單名改「即時翻譯」
 
 用戶要求影視與 Xivimate 的即時語音與字幕翻譯菜單改名「即時翻譯」（簡體即时翻译），簡單明瞭。英文同步縮短為 Live translation。已本地修改、未推送、未編譯、未實機驗證。逐檔：

@@ -2967,6 +2967,41 @@ class Media3Engine(
         } else startCurrent()
     }
 
+    /**
+     * GitHub #214: back in the foreground after [awayMs] out of sight with live TV still playing
+     * (background playback, or covered without stopping): drop the stale buffer and rejoin the
+     * live edge instead of stuttering/skipping through it. A seekable live window (HLS, the
+     * rewind buffer) seeks to its edge, keeping the connection; anything else (a TS/FLV stream,
+     * the system player) reconnects fresh, as [goLive] does. DASH, DRM, archive and films are
+     * never touched (see [shouldRefreshLiveOnForeground]). True when it refreshed.
+     */
+    fun refreshLiveAfterForeground(awayMs: Long): Boolean {
+        val r = request ?: return false
+        val state = _state.value
+        if (!shouldRefreshLiveOnForeground(
+                awayMs = awayMs,
+                played = r.played,
+                isArchive = archiveSpan != null,
+                isVod = r.channelKey.startsWith(VOD_KEY),
+                isFilm = isFilm(),
+                hasDrm = r.drm != null,
+                isDash = isDashRequest(r),
+                isPaused = pausedAtMs != null,
+                rewound = rewound,
+                recovering = state.error != null || state.issue != null || state.retrying > 0,
+                codecFallback = codecFallbackActive,
+            )
+        ) return false
+        app.tiviate.data.EventLog.note("Player", "Back in the foreground after ${awayMs / 1000} s away: rejoining the live edge")
+        if (!nativeActive && player.isCurrentMediaItemLive && player.isCurrentMediaItemSeekable) {
+            player.seekToDefaultPosition()
+            player.play()
+        } else {
+            goLive()
+        }
+        return true
+    }
+
     override fun retryNow() {
         // "Try again" starts over from the best known link, with format guessing allowed again.
         request = request?.let { r ->

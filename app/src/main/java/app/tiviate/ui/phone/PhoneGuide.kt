@@ -4,6 +4,9 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -301,9 +304,30 @@ private val PHONE_GUIDE_MINUTES = listOf(60, 90, 120, 180)
 /** Settings: 1 h, 1½ h, 2 h, 3 h, then 1 h again. */
 internal fun nextPhoneGuideMinutes(current: Int): Int = PHONE_GUIDE_MINUTES.getOrNull(PHONE_GUIDE_MINUTES.indexOf(current) + 1) ?: PHONE_GUIDE_MINUTES.first()
 
-/** A programme's sheet with Watch, Remind me and Record (the phone guide and "This channel"). */
+/**
+ * A programme's sheet with Watch, Remind me and Record (the phone guide and "This channel").
+ *
+ * In its own window (GitHub #213): drawn where it was called, the sheet was another child of the
+ * column below the video, under a list taking all the room left, so it was squeezed to nothing
+ * (or a sliver at the bottom) instead of sliding over the screen. The sheet draws its own dimming
+ * (below the video when there is one), so the window itself dims nothing.
+ */
 @Composable
 internal fun ProgrammeDetails(ch: ChannelEntity, block: FocusBlock, now: Long, onWatch: () -> Unit, onClose: () -> Unit) {
+    androidx.compose.ui.window.Dialog(
+        onClose,
+        androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val view = androidx.compose.ui.platform.LocalView.current
+        androidx.compose.runtime.SideEffect {
+            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.setDimAmount(0f)
+        }
+        ProgrammeDetailsBody(ch, block, now, onWatch, onClose)
+    }
+}
+
+@Composable
+private fun ProgrammeDetailsBody(ch: ChannelEntity, block: FocusBlock, now: Long, onWatch: () -> Unit, onClose: () -> Unit) {
     val graph = LocalGraph.current
     val haptics = LocalHapticFeedback.current
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -402,17 +426,26 @@ private fun ProgrammeSheet(
     series: Boolean? = null,
     onSeries: () -> Unit = {},
 ) {
-    app.tiviate.ui.components.BottomSheet(onClose, "phone_programme_scrim") {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("phone_programme_sheet"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    app.tiviate.ui.components.BottomSheet(onClose, "phone_programme_scrim", scrim = app.tiviate.ui.components.PhoneSheetScrim) {
+        // Scrolls: below the video there may be less room than a long description and the buttons
+        // need, and what did not fit was simply cut off, buttons included (GitHub #213).
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                .verticalScroll(rememberScrollState())
+                .testTag("phone_programme_sheet"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             val p = block.programme
             Text(channel.name, style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
-            Text(p?.title ?: t("No programme information"), maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
+            Text(p?.title ?: t("No programme information"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${formatTime(block.startMs)} – ${formatTime(block.stopMs)}", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
                 if (p?.isNew == true) app.tiviate.ui.components.NewBadge()
             }
-            p?.description?.let { Text(it, maxLines = 6, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize)) }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            p?.description?.takeIf { it.isNotBlank() }?.let { Text(it, style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize)) }
+            // Wraps: Watch, Remind me, Record and Close in one row squeezed each other (and Close
+            // off the edge) on a narrow phone, more so in languages with longer words.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ActionButton(t("Watch"), onWatch, primary = true, tag = "phone_watch")
                 // Still to come: a reminder shortly before it starts.
                 if (p != null && p.startMs > System.currentTimeMillis() && reminded != null) {

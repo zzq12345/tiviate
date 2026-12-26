@@ -190,6 +190,9 @@ class TiviateActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         graph.player.inPip.value = isInPictureInPictureMode
+        // The picture stayed in view in picture-in-picture, playing smoothly: expanding it back
+        // to fullscreen is no return from the background and must not reload the channel (#214).
+        if (isInPictureInPictureMode) pausedAtMs = 0L
     }
 
     private companion object {
@@ -221,11 +224,20 @@ class TiviateActivity : ComponentActivity() {
     /** "Keep playing in the background" took over when Tiviate left the screen (see [onPause]). */
     private var playingInBackground = false
 
+    /**
+     * When Tiviate last left the foreground with playback possibly carrying on (elapsedRealtime;
+     * 0 = not away). Read on return for GitHub #214: live TV that played on out of sight for a
+     * while rejoins the live edge instead of stuttering through its stale buffer. Cleared when
+     * playback was stopped instead (it retunes fresh on return) and in picture-in-picture.
+     */
+    private var pausedAtMs = 0L
+
     private val onTv get() = (app.tiviate.ui.forcedFormFactor ?: app.tiviate.ui.flavorFormFactor) == app.tiviate.ui.FormFactor.TV
 
     // Started here, while still on screen: Android doesn't let a hidden app start a foreground service.
     override fun onPause() {
         super.onPause()
+        if (!isChangingConfigurations) pausedAtMs = android.os.SystemClock.elapsedRealtime()
         val player = graph.player
         if (!isChangingConfigurations && !app.tiviate.player.ExternalPlayer.handedOff &&
             app.tiviate.player.BackgroundPlayback.wanted(onTv, player.backgroundPlayback, player.engine.state.value.isPlaying, isInPictureInPictureMode)
@@ -240,6 +252,13 @@ class TiviateActivity : ComponentActivity() {
         if (playingInBackground) {
             playingInBackground = false
             app.tiviate.player.BackgroundPlayback.stop(this)
+        }
+        // GitHub #214: live TV that kept playing while Tiviate was away rejoins the live edge.
+        if (pausedAtMs != 0L) {
+            val awayMs = android.os.SystemClock.elapsedRealtime() - pausedAtMs
+            pausedAtMs = 0L
+            // In multi-window the picture stayed in view beside the other app: nothing went stale.
+            if (!isInMultiWindowMode) graph.player.onForegroundReturn(awayMs)
         }
     }
 
@@ -275,7 +294,11 @@ class TiviateActivity : ComponentActivity() {
         app.tiviate.ui.phone.Rotation.release()
         // Free the provider connection (many accounts allow only one) whenever the app leaves the screen,
         // unless "Keep playing in the background" goes on with it.
-        if (!isChangingConfigurations && !playingInBackground) graph.player.onAppHidden()
+        if (!isChangingConfigurations && !playingInBackground) {
+            // Playback stops here and retunes fresh on return: no stale buffer to drop (#214).
+            pausedAtMs = 0L
+            graph.player.onAppHidden()
+        }
         if (!isChangingConfigurations) graph.deviceSync.auto()
         // A new app icon picked in Settings: switched once Tiviate itself leaves the screen (see AppIcons). Not while a
         // file picker, an external player or the installer runs in Tiviate's task: switching closes the task with them.
