@@ -4,6 +4,22 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 所有換台先原生解碼（系統播放器/TCL 私有庫）、失敗靜默換庫不彈卡、畫面縮小再修
+
+用戶要求所有換台讀取優先原生解碼調 TCL 私有庫、失敗再公共庫，並回報遼寧台換貴州台出現無法觀看錯誤、換台先彈無法播放後出畫、畫面縮小。覆蓋檢查缺口：此前只有 AVS2（強制開關/MStar/已學頻道）先走系統播放器，未知頻道先經 Media3 demux 識別才切換；換庫後切回直達 Media3 不再先私有庫；nativeUnavailable 換台 fail-fast 直接彈卡；原生啟動不計 startCount，上一台非同步 failover 的錯誤卡可落到新台；surface 尺寸在 layout 前檢查（仍是預覽尺寸）所以縮小修復沒落地。修法：電視版直播換台（面板/指南預覽、全屏上下換台、Try again、回直播同一入口）一律先交系統 MediaPlayer 走固件私有解碼，不等 codec 識別，失敗靜默換 Media3 公共庫（本輪內不彈回，下一台/切回重新先原生）；MStar AVS2 永不換 Media3（HAL 崩 mediaserver）改靜默重試，SERVER_DIED 延遲靜默重試，兩庫都失敗靜默循環重試不彈卡；出畫即清錯誤狀態，上一台的 stale 給卡被擋。例外不變：DASH/DRM（N1 MPD 不動）、回看/VOD、外掛字幕、軟體/外部解碼模式、FLV/Stalker、直播回看緩衝開啟時保持 Media3 路線；手機版不動；多畫面仍 Media3 硬解優先。畫面縮小：layout 完成後（layout listener＋post）與 surfaceChanged 時恢復佈局尺寸。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：開關文件改所有直播換台原生優先；新增純函數 nativeLiveFirst（電視+開關+直播+非 DASH/DRM/外掛字幕+連結形狀）與 nativeMedia3FallbackAllowed（未知 codec/AVS3/AVS2 靜默換庫，MStar/SERVER_DIED/關開關/本輪已換拒絕）。
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：新增 kind 無關的 nativeLiveEligible；記住 bound SurfaceView，surfaceChanged 時尺寸與佈局不同即 setSizeFromLayout 恢復全屏（layout 後時序）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：play() 換台入口所有合格直播先 startNative（已學帶 kind、未知通用路線），換庫記憶不跨台；startNative kind 可空（通用標籤 Live、通用資格、通用學習 nativeLiveChannels、出畫清卡、啟動計 startCount 擋上一台非同步 failover 落卡）；stopNative 通用路線也還 surface 給 Media3；nativeFailed 備援連結/加擾剝除/全新播放器/靜默重試擴到通用路線，失敗靜默換 Media3，MStar/SERVER_DIED/命名解碼失敗改靜默重試；tracks 識別與 startCurrent 的 fail-fast 彈卡改靜默重試；gaveUp 兩庫都失敗靜默循環（DASH/DRM 不進此路）；showIssue 原生出畫時擋 stale 卡；Try again/回直播先原生；開關切換清通用學習。
+- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：原生路線尺寸恢復改 layout listener＋post（layout 後檢查），不再在 composition 時用預覽尺寸判斷。
+- `app/src/main/res/values/ids.xml`：新增 native_size_listener id（layout listener 一次性標記）。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：開關名稱/說明改「換台優先強制使用系統播放器」、所有直播先私有庫失敗靜默換 Media3 不彈卡、DASH/DRM/回看保持 Media3。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：同一名稱/說明同步（設定目錄/MCP）。
+- `app/src/main/assets/i18n/zh.json`：開關名稱與說明簡體譯文同步。
+- `app/src/main/assets/i18n/zh-Hant.json`：開關名稱與說明繁體譯文同步。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：新增 everyLiveZapNativeFirst 真值表與通用靜默換庫斷言（未知 codec/AVS3 可換，MStar/SERVER_DIED/關開關/本輪已換/AVS+ 拒絕）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 AVS2 4K 樣本不能播放：AV3A 音軌加擾，原生路線剝除加擾流重試
 
 用戶上傳 AVS2 3840x2160 50fps 樣本（87MB、19 秒）說不能播放，其他 13 個 4K 正常。查樣本特殊之處：三條軌——AVS2 視頻（stream_type 0xD2、Main10 profile 0x22、3840x2160p50、明文）、AC-3 5.1（明文）、AV3A/Audio Vivid（0xD5＋av3a 註冊描述符）——但 AV3A 的全部 4495 個 TS 包 transport_scrambling_control 為 2/3（奇偶密鑰加擾），無 PES 前綴、無 AATF 同步，載荷是密文；ffprobe 只認得視頻與 AC-3。代碼此前完全沒有加擾處理：Media3 的 AV3A reader 見不到幀同步、該軌為空，但整條 TS 交給固件系統播放器時，它可能選中宣告的 Audio Vivid 軌並整體失敗，明文畫面與 AC-3 跟著不能播。修法不動已正常路線：系統播放器直接連結失敗後（SERVER_DIED 除外），每頻道一次改走本地代理剝除加擾包、並把加擾流從 PMT 移除（改 section 長度與 MPEG CRC）後重試；記住該頻道，之後原生嘗試直接走過濾版，「Try again」清除回到直連優先。本地模擬剝除後 ffprobe 只剩 AVS2 3840x2160＋AC-3 5.1。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：

@@ -57,6 +57,19 @@ class NativeAvs2RouteTest {
         assertFalse("once per channel per run", allowed(already = true))
         assertFalse(allowed(kind = TvAvs.Kind.AVS3))
         assertFalse(allowed(kind = null))
+        // The generalized live route: unknown codec and AVS3 also fall back
+        // silently to Media3; MStar/SERVER_DIED/switch-off never do.
+        fun liveAllowed(kind: TvAvs.Kind? = null, failure: NativeFailure = NativeFailure.FORMAT,
+                        on: Boolean = true, mStar: Boolean = false, already: Boolean = false) =
+            nativeMedia3FallbackAllowed(kind, failure, on, mStar, already)
+        assertTrue(liveAllowed())
+        assertTrue(liveAllowed(kind = TvAvs.Kind.AVS3))
+        assertTrue(liveAllowed(failure = NativeFailure.NETWORK))
+        assertFalse(liveAllowed(failure = NativeFailure.SERVER_DIED))
+        assertFalse(liveAllowed(mStar = true))
+        assertFalse(liveAllowed(on = false))
+        assertFalse(liveAllowed(already = true))
+        assertFalse(liveAllowed(kind = TvAvs.Kind.AVS_PLUS))
         // A shorter private verdict when the public library is waiting.
         assertEquals(1, nativeNoPictureRetryLimit(media3FallbackWaiting = true))
         assertEquals(NATIVE_NO_PICTURE_RETRIES, nativeNoPictureRetryLimit(media3FallbackWaiting = false))
@@ -87,6 +100,30 @@ class NativeAvs2RouteTest {
         assertFalse(forced(url = "http://example.test/live.flv"))
         assertFalse(forced(url = "stalker://portal/channel"))
         assertFalse("raw multicast still needs a proxy", forced(url = "rtp://239.0.0.1:1234", hasUdpProxy = false))
+    }
+
+    @Test
+    fun everyLiveZapNativeFirst() {
+        fun live(on: Boolean = true, tvBuild: Boolean = true, mode: DecoderMode? = DecoderMode.HARDWARE,
+                 isLive: Boolean = true, hasDrm: Boolean = false, isDash: Boolean = false,
+                 hasExternalSubtitle: Boolean = false, url: String = "http://example.test/live.ts") =
+            nativeLiveFirst(AppSettings(avs = AvsPrefs(forceNativeAvs2 = on)), tvBuild, mode, isLive,
+                hasDrm, isDash, hasExternalSubtitle, url, hasUdpProxy = true)
+        assertTrue(live())
+        assertTrue(live(url = "https://example.test/list.m3u8"))
+        assertTrue(live(url = "rtp://239.0.0.1:1234"))
+        assertTrue(live(url = "rtsp://example.test/live"))
+        assertFalse(live(on = false))
+        assertFalse(live(tvBuild = false))
+        assertFalse(live(isLive = false))
+        assertFalse(live(mode = DecoderMode.SOFTWARE))
+        assertFalse(live(mode = DecoderMode.EXTERNAL))
+        assertFalse(live(hasDrm = true))
+        assertFalse(live(isDash = true))
+        assertFalse(live(hasExternalSubtitle = true))
+        assertFalse(live(url = "http://example.test/manifest.mpd"))
+        assertFalse(live(url = "http://example.test/live.flv"))
+        assertFalse(live(url = "stalker://portal/channel"))
     }
 
     @Test

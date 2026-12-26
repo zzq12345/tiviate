@@ -4,7 +4,12 @@ import app.tiviate.data.AppSettings
 import app.tiviate.data.DecoderMode
 
 /**
- * The "Force system player for AVS2" switch (Settings → Playback → Decoder), on by default on TV.
+ * The "Force system player first" switch (Settings → Playback → Decoder), on by default on TV:
+ * every live channel change on TV is handed to the system player (the firmware's private
+ * decoder, e.g. TCL/MStar) before Media3 reads the stream at all; only when it cannot show
+ * the channel does Media3 (the public library) take over, silently, with no error card in
+ * between. AVS2 is the case that forced this route (below); the owner asked for it on every
+ * zap, so the codec no longer has to be identified first.
  *
  * AVS2 (GB/T 33475.2, TS stream_type 0xD2) is hardware-only: the FFmpeg build in this app
  * has no AVS2 decoder and Android registers no standard video/avs2 MIME. Some TV firmware
@@ -76,3 +81,43 @@ internal fun avs2Media3FallbackAllowed(
  */
 internal fun nativeNoPictureRetryLimit(media3FallbackWaiting: Boolean): Int =
     if (media3FallbackWaiting) 1 else NATIVE_NO_PICTURE_RETRIES
+
+/**
+ * Every TV live zap native-first (owner, 27 Dec): the system player gets the
+ * link before Media3 demux, whatever the codec turns out to be. Same gates
+ * as the AVS2 route minus the codec: TV build, switch on, a decoder mode
+ * that did not forbid the chip or demand another player, live only (no
+ * archive/VOD), no DASH/DRM/external subtitle, a link shape the system
+ * player can be handed. Pure, for tests.
+ */
+internal fun nativeLiveFirst(
+    settings: AppSettings,
+    tvBuild: Boolean,
+    mode: DecoderMode?,
+    isLive: Boolean,
+    hasDrm: Boolean,
+    isDash: Boolean,
+    hasExternalSubtitle: Boolean,
+    url: String,
+    hasUdpProxy: Boolean = false,
+): Boolean = settings.avs.forceNativeAvs2 && tvBuild && isLive &&
+    nativeLiveEligible(mode, hasDrm, isDash, hasExternalSubtitle, url, hasUdpProxy)
+
+/**
+ * The system player could not show this channel: may Media3 (the public
+ * library) take over silently instead of an error card? Yes for the
+ * native-first live route (kind unknown yet, or AVS3) and the forced AVS2
+ * route, on FORMAT and NETWORK alike. Never for an MStar AVS2 component
+ * (MediaCodec opening it crashes mediaserver), never after SERVER_DIED,
+ * and only once per tune -- a re-zap tries the private route first again.
+ * Pure, for tests.
+ */
+internal fun nativeMedia3FallbackAllowed(
+    kind: TvAvs.Kind?,
+    failure: NativeFailure,
+    forceSwitchOn: Boolean,
+    mStarNativeOnly: Boolean,
+    alreadyFellBackThisTune: Boolean,
+): Boolean = failure != NativeFailure.SERVER_DIED &&
+    forceSwitchOn && !mStarNativeOnly && !alreadyFellBackThisTune &&
+    kind != TvAvs.Kind.AVS_PLUS

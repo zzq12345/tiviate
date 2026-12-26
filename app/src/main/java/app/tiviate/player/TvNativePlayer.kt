@@ -121,6 +121,19 @@ internal fun nativeAvsEligible(
         !hasDrm && !isDash && !isArchive && !hasExternalSubtitle &&
         nativeAvsUrlOk(url, hasUdpProxy)
 
+/** Live-channel shape of [nativeAvsEligible]: same gates, no codec known yet. Pure, for tests. */
+internal fun nativeLiveEligible(
+    mode: DecoderMode?,
+    hasDrm: Boolean,
+    isDash: Boolean,
+    hasExternalSubtitle: Boolean,
+    url: String,
+    hasUdpProxy: Boolean = false,
+): Boolean =
+    mode != DecoderMode.SOFTWARE && mode != DecoderMode.EXTERNAL &&
+        !hasDrm && !isDash && !hasExternalSubtitle &&
+        nativeAvsUrlOk(url, hasUdpProxy)
+
 internal enum class NativeFailure { NETWORK, FORMAT, SERVER_DIED }
 
 /** No-picture verdict after prepared+started: 4 s, not 10 -- TCL black-with-sound
@@ -190,6 +203,7 @@ internal class NativeAvsPlayer(
     private var player: MediaPlayer? = null
     private var session = 0
     private var holder: SurfaceHolder? = null
+    private var boundSurfaceView: SurfaceView? = null
     private var textureSurface: Surface? = null
     private var prepared = false
     private var rendering = false
@@ -212,9 +226,25 @@ internal class NativeAvsPlayer(
             // Guide <-> fullscreen swaps resize the surface under the system
             // player; MStar firmware can drop the picture (audio only) until
             // the surface is handed over again at its new size.
-            if (h === holder) player?.let {
-                runCatching { it.setSurface(h.surface) }
-                app.tiviate.data.EventLog.note("Player", "system native player surface changed ${width}x$height; surface re-attached")
+            if (h === holder) {
+                // Layout often lands after attach (panel preview -> fullscreen):
+                // the buffer can still carry the preview size here, leaving the
+                // picture shrunk. Restore the layout size once it really differs;
+                // the follow-up surfaceChanged then matches and stops.
+                val view = boundSurfaceView
+                if (view != null && view.width > 0 && view.height > 0 &&
+                    (width != view.width || height != view.height)
+                ) {
+                    runCatching { h.setSizeFromLayout() }
+                    app.tiviate.data.EventLog.note(
+                        "Player",
+                        "system native player surface size restored ${width}x$height -> ${view.width}x${view.height} (layout)",
+                    )
+                }
+                player?.let {
+                    runCatching { it.setSurface(h.surface) }
+                    app.tiviate.data.EventLog.note("Player", "system native player surface changed ${width}x$height; surface re-attached")
+                }
             }
         }
         override fun surfaceDestroyed(h: SurfaceHolder) {
@@ -236,6 +266,7 @@ internal class NativeAvsPlayer(
         // size -- each rebuild races the firmware display plane and is one
         // way a switch lands black with sound. Just keep the binding.
         if (surfaceView is SurfaceView && surfaceView.holder === holder && textureSurface == null) {
+            boundSurfaceView = surfaceView
             // Same holder, new place (panel preview -> fullscreen on a switch):
             // the buffer can still carry the preview size, leaving the old
             // picture shrunk in a corner. Restore the layout size when it
@@ -256,10 +287,12 @@ internal class NativeAvsPlayer(
         player?.let { runCatching { it.setSurface(null) } }
         holder?.removeCallback(holderCallback)
         holder = null
+        boundSurfaceView = null
         textureSurface?.release()
         textureSurface = null
         when (surfaceView) {
             is SurfaceView -> {
+                boundSurfaceView = surfaceView
                 holder = surfaceView.holder.also { it.addCallback(holderCallback) }
                 // Media3 pins the buffer to the stream size (3840x2160 for
                 // this AVS2); the firmware private path wants the layout
