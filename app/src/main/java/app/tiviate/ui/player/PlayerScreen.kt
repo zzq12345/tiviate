@@ -148,6 +148,17 @@ fun PlayerScreen() {
     // Menu / long OK opens the menu as before.
     var optionsInfoMenu by remember { mutableStateOf(false) }
     fun openOptions(infoMenu: Boolean) { optionsInfoMenu = infoMenu; vm.open(Overlay.Options) }
+    // TV main side menu over the playback menu, as in the channel panel: Left past the
+    // options' first level, or Right from a picker (the last level), flips here with the
+    // focus on TV; Right/Left/Back/TV returns to the level it was opened from, which stays
+    // composed underneath with its focus suspended. Fullscreen Left/Right (volume) and the
+    // seek line's Left/Right (seek) are never touched.
+    var playerMainMenu by remember { mutableStateOf(false) }
+    // The menu belongs to the options/picker under it: if that closes under it (idle
+    // timeout, Menu key), the menu goes too instead of floating over the fullscreen video.
+    LaunchedEffect(overlay) {
+        if (overlay != Overlay.Options && overlay !is Overlay.Picker) playerMainMenu = false
+    }
     val okPress = remember { LongPressDetector() }
     val presses = remember { HashMap<Int, RemotePress>() } // Remote buttons with a double-press or hold action
     val keyScope = rememberCoroutineScope()
@@ -656,6 +667,8 @@ fun PlayerScreen() {
     var lastBackAt by remember { mutableLongStateOf(0L) }
     BackHandler(enabled = LocalScreenActive.current) {
         when {
+            // Back from the main side menu returns to the playback-menu level under it.
+            playerMainMenu -> playerMainMenu = false
             sheet != null -> sheet = null
             overlay is Overlay.Picker -> vm.open(Overlay.Options)
             !inFullscreen -> vm.close()
@@ -974,7 +987,8 @@ fun PlayerScreen() {
                         )
                     },
                     hasSeekBar = optionsSeekable,
-                    focusSuspended = playback.issue != null,
+                    focusSuspended = playback.issue != null || playerMainMenu,
+                    onFlipToMainMenu = { playerMainMenu = true },
                     catchup = catchup,
                     number = bannerPlace.takeIf { ch?.id == bannerChannel?.id },
                     signal = tvheadendSignal,
@@ -988,7 +1002,50 @@ fun PlayerScreen() {
                 )
             }
             is Overlay.Picker -> {
-                PlayerPicker(o, vm) { vm.open(Overlay.Options) }
+                PlayerPicker(
+                    o, vm,
+                    mainMenuOpen = playerMainMenu,
+                    onFlipToMainMenu = { playerMainMenu = true },
+                ) { vm.open(Overlay.Options) }
+            }
+        }
+
+        // The main side menu flipped to from the playback menu (see playerMainMenu above):
+        // the guide's left menu over the options/picker, focus on TV, the viewer's order
+        // and hidden entries honoured. TV/Right/Left returns to the level underneath;
+        // the other entries leave the player as the channel panel's menu entries do.
+        if (playerMainMenu && Tokens.IsTv && formFactor == app.tiviate.ui.FormFactor.TV) {
+            Column(
+                Modifier.align(Alignment.CenterStart).width(200.dp).fillMaxHeight()
+                    .background(Tokens.PanelSlate.copy(alpha = 0.98f * (1f - app.tiviate.ui.theme.ThemeState.transparency / 100f)))
+                    .testTag("player_main_menu")
+                    // A held Left/Right that flipped here must not repeat into closing the
+                    // menu again: only a fresh press returns.
+                    .onPreviewKeyEvent { e ->
+                        val native = e.nativeKeyEvent
+                        (native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT ||
+                            native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_RIGHT) &&
+                            native.action == AndroidKeyEvent.ACTION_DOWN && native.repeatCount > 0
+                    },
+            ) {
+                app.tiviate.ui.guide.TvGuideLeftMenu(
+                    // The error card over everything takes the remote; the menu takes it
+                    // back (on TV) when the card goes.
+                    active = playback.issue == null && sheet == null,
+                    onSearch = { playerMainMenu = false; vm.close(); nav.push(Screen.Search) },
+                    onTv = { playerMainMenu = false },
+                    onRecordings = { playerMainMenu = false; vm.close(); nav.push(Screen.Recordings) },
+                    onMyList = {
+                        playerMainMenu = false
+                        if (libraryCount > 0 && !kidsOn) { vm.close(); app.tiviate.ui.guide.GuideLaunch.menuOnLibrary = true; nav.push(Screen.Library) }
+                        else { browsing = null; vm.selectCategory(Category.Favorites); panelIndex = 0; vm.open(Overlay.Panel(categoriesFocused = false)) }
+                    },
+                    onSettings = { playerMainMenu = false; vm.close(); nav.push(Screen.Settings) },
+                    onRight = { playerMainMenu = false },
+                    onLeft = { playerMainMenu = false },
+                    order = settings.menuEntries, hidden = settings.hiddenMenuEntries,
+                    focusOnTv = true,
+                )
             }
         }
 
@@ -1244,7 +1301,14 @@ internal fun Modifier.sideSwipes(sides: Boolean, onLevel: (Pair<Int, Float>) -> 
  * screen, as a sheet, without going fullscreen (GitHub #190, trmdi). [done]: the picker is closed or a choice made.
  */
 @Composable
-internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Unit) {
+internal fun PlayerPicker(
+    o: Overlay.Picker, vm: PlayerViewModel,
+    /** TV: the main side menu is flipped over this picker; its focus stays suspended. */
+    mainMenuOpen: Boolean = false,
+    /** TV, last level: Right flips to that menu (focus on TV). Null on the phone. */
+    onFlipToMainMenu: (() -> Unit)? = null,
+    done: () -> Unit,
+) {
     val graph = LocalGraph.current
     val engine = graph.player.engine
     val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(graph.settings.latest)
@@ -1285,7 +1349,7 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                     }
                 },
                 empty = t("This channel has only one audio track."),
-                tag = "track_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
+                tag = "track_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
             )
         }
         PickerKind.SUBTITLES -> {
@@ -1318,7 +1382,7 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                     true
                 },
                 empty = t("This channel sends no subtitles."),
-                tag = "track_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
+                tag = "track_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
             )
         }
         PickerKind.DISPLAY -> {
@@ -1343,13 +1407,13 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                         true
                     }
                 },
-                tag = "display_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
+                tag = "display_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
             )
         }
         PickerKind.ZOOM -> ChoiceDialog(
             title = t("Zoom (all channels)"),
             choices = ZOOM_STEPS.map { z -> Choice("$z%", z == settings.zoomPercent) { save { it.copy(zoomPercent = z) }; done() } },
-            tag = "zoom_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
+            tag = "zoom_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
         )
         PickerKind.QUALITY -> {
             val tracks = remember(o, playback.channelKey, playback.tracksVersion) { engine.videoTracks() }
@@ -1358,13 +1422,13 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                 title = t("Quality"),
                 choices = listOf(Choice(t("Automatic"), auto) { engine.selectVideo(null); done() }) +
                     tracks.map { t -> Choice(t.label, !auto && t.selected) { engine.selectVideo(t); done() } },
-                tag = "quality_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
+                tag = "quality_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
             )
         }
         PickerKind.AUDIO_SYNC -> ChoiceDialog(
             title = t("Audio sync (all channels)"),
             choices = AUDIO_SYNC_STEPS.map { ms -> Choice(audioSyncLabel(ms), ms == settings.audioOffsetMs) { save { it.copy(audioOffsetMs = ms) }; done() } },
-            tag = "audio_sync_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
+            tag = "audio_sync_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
         )
         PickerKind.SUBTITLE_SYNC -> {
             val key = current?.let { "${it.playlistId}:${it.stableKey}" }
@@ -1402,7 +1466,7 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                     }
                 },
                 tag = "subtitle_sync_dialog",
-                focusSuspended = Tokens.IsTv && playback.issue != null,
+                focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
                 onDismiss = { done() },
             )
         }
@@ -1420,7 +1484,7 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
             if (sourcesValue == null) {
                 ChoiceDialog(
                     title = t("Sources"), choices = emptyList(), empty = t("Loading…"),
-                    tag = "sources_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
+                    tag = "sources_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
                 )
             }
             sourcesValue?.let { list ->
@@ -1438,7 +1502,7 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                         ) { vm.playSource(src); done() }
                     },
                     empty = t("This channel has only one link."),
-                    tag = "sources_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
+                    tag = "sources_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
                 )
             }
         }
@@ -1447,26 +1511,27 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
             val game = produceState<ThisGame?>(null, o) { value = ch?.let { runCatching { thisGame(graph, it) }.getOrNull() } ?: ThisGame("", emptyList()) }
             if (game.value == null) ChoiceDialog(
                 title = t("This game"), choices = emptyList(), empty = t("Loading…"),
-                tag = "this_game_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
+                tag = "this_game_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
             )
             game.value?.let { g ->
                 ChoiceDialog(
                     title = g.title.ifEmpty { t("This game") },
                     choices = g.channels.map { (c, why) -> Choice(c.name, c.stableKey == ch?.stableKey, detail = why) { if (c.stableKey != ch?.stableKey) vm.tune(c); done() } },
                     empty = t("No other channel shows this game."), tag = "this_game_dialog", onDismiss = { done() },
+                    focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
                 )
             }
         }
         PickerKind.SPEED -> ChoiceDialog(
             title = t("Speed"),
             choices = app.tiviate.ui.library.SPEEDS.map { v -> Choice(app.tiviate.ui.library.speedLabel(v), v == engine.speed) { engine.setSpeed(v); done() } },
-            tag = "speed_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
+            tag = "speed_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
         )
         PickerKind.SLEEP -> ChoiceDialog(
             title = t("Sleep timer"),
             choices = listOf(Choice(t("Off"), sleepMinutes == null) { graph.player.setSleepTimer(null); done() }) +
                 SLEEP_STEPS.map { m -> Choice(tf("%d min", m), false) { graph.player.setSleepTimer(m); vm.showToast(tf("Tiviate will stop in %d min", m)); done() } },
-            tag = "sleep_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
+            tag = "sleep_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
         )
     }
 }

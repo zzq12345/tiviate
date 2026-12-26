@@ -38,6 +38,8 @@ import app.tiviate.ui.LocalGraph
 import app.tiviate.ui.LocalNavigator
 import app.tiviate.ui.Screen
 import app.tiviate.ui.components.ActionButton
+import app.tiviate.ui.components.flipToMainMenuTv
+import app.tiviate.ui.components.tvMainMenuEdges
 import app.tiviate.ui.player.clock
 import app.tiviate.ui.player.focusSoon
 import app.tiviate.ui.t
@@ -95,7 +97,13 @@ fun RecordingsScreen() {
         nav.push(Screen.VodPlayer(VodPlay(r.playlistId, "recording:${r.id}", "${r.title} · ${r.channelName}", null, Recordings.playUrl(path))))
     }
 
-    Column(Modifier.fillMaxSize().padding(Tokens.SafeMargin).testTag("recordings_screen"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    // TV: Left on a recording's first button / Right on its last flip to the main side menu,
+    // focus on TV; moving between the buttons and Back are kept.
+    Column(
+        Modifier.fillMaxSize().padding(Tokens.SafeMargin).testTag("recordings_screen")
+            .tvMainMenuEdges { flipToMainMenuTv(nav) },
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
         Text(t("Recordings"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold))
         notice?.let { Text(it, modifier = Modifier.testTag("recordings_notice"), style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.BodySize)) }
         if (recordings.isEmpty()) {

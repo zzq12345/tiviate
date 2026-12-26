@@ -63,6 +63,8 @@ import app.tiviate.ui.LocalGraph
 import app.tiviate.ui.LocalNavigator
 import app.tiviate.ui.Screen
 import app.tiviate.ui.components.ActionButton
+import app.tiviate.ui.components.flipToMainMenuTv
+import app.tiviate.ui.components.tvMainMenuEdges
 import app.tiviate.ui.components.FocusRoom
 import app.tiviate.ui.components.FocusSurface
 import app.tiviate.ui.components.ListFocusRoom
@@ -107,7 +109,12 @@ fun StandingsScreen(start: String?) {
     LaunchedEffect(Unit) { focusSoon(chip) }
     BackHandler(enabled = menu == null) { nav.back() }
 
-    Box(Modifier.fillMaxSize().background(Tokens.Background).testTag("sports_standings")) {
+    // TV: Left at the first level / Right at the last (the chips' and table rows' dead edges)
+    // flip to the main side menu, focus on TV; spatial moves and Back are kept.
+    Box(
+        Modifier.fillMaxSize().background(Tokens.Background).testTag("sports_standings")
+            .tvMainMenuEdges(enabled = menu == null) { flipToMainMenuTv(nav) },
+    ) {
         Column(Modifier.fillMaxSize().padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, top = Tokens.SafeMargin), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(t("Standings"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.ExtraBold))
             if (leagues.isEmpty()) {
@@ -244,7 +251,13 @@ fun MyTeamsScreen() {
     BackHandler(enabled = full == null && menu == null) { nav.back() }
     fun refocus() { scope.launch { focusSoon(opener[0] ?: add) } }
 
-    Column(Modifier.fillMaxSize().background(Tokens.Background).padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, top = Tokens.SafeMargin).testTag("sports_my_teams"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // TV: Left at the first level / Right at the last (the team blocks' dead edges) flip to
+    // the main side menu, focus on TV; spatial moves and Back are kept.
+    Column(
+        Modifier.fillMaxSize().background(Tokens.Background).padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, top = Tokens.SafeMargin).testTag("sports_my_teams")
+            .tvMainMenuEdges(enabled = full == null && menu == null) { flipToMainMenuTv(nav) },
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(t("My teams"), modifier = Modifier.weight(1f), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.ExtraBold))
             ActionButton(t("Add a team"), { nav.push(Screen.Standings(null)) }, Modifier.focusRequester(add), tag = "my_teams_add", icon = Icons.Rounded.Add)

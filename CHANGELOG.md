@@ -4,6 +4,24 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 電視版全部菜單一級左鍵／最末級右鍵翻主側邊菜單 TV
+
+電視版全部菜單統一：所有一級菜單左鍵、最末級菜單右鍵都翻主側邊菜單（搜尋／TV／我的片單／錄像／設定）並焦點落 TV。邊緣觸發：左右先做既有空間移動（下一欄／下一卡／列內選項），移動無處可去才翻；seek、音量、指南移時間、此頻道詳情、stepper、文字編輯等既定左右作用保留。頻道面板前兩條已落地，本條補指南／設定／播放菜單／搜尋體育片單錄像助理。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/guide/GuideScreen.kt`：groups 左鍵翻 rail 焦點強制 TV；GuideLaunch.openMenu 優先於 restore 必開 rail＋TV；rail 進 groups 清旗標，Back 回 rail 落上次操作項保留；grid/list 右鍵既定作用不動。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：一級左鍵、末級葉子右鍵（二級／三級／entered 子菜單／播放清單／EPG 子菜單）翻主側邊菜單 TV；摺疊組標題、子頁行、同列右側控件、文字編輯不翻；Back 不變。
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：播放主側邊菜單覆蓋層（focusOnTv，返回原級原焦點）；Options/Picker 底層焦點掛起與恢復；閒置關閉連帶清主菜單。
+- `app/src/main/java/app/tiviate/ui/player/OptionsPanel.kt`：底部列第一鈕左鍵、資訊區左鍵翻 TV；列內左右選項與 seek 保留，長按步進不誤觸。
+- `app/src/main/java/app/tiviate/ui/player/Pickers.kt`：播放器 ChoiceDialog 右鍵翻 TV（字幕同步先移停點、最右才翻）；其他畫面 ChoiceDialog 不變。
+- `app/src/main/java/app/tiviate/ui/components/TvMainMenu.kt`：新增 flipToMainMenuTv 與 Modifier.tvMainMenuEdges 共用邊緣處理（文字編輯守衛、長按 repeat 不 flip）。
+- `app/src/main/java/app/tiviate/ui/search/SearchScreen.kt`：搜尋／體育／雷達列與側欄死邊緣 flip，體育模式先關閉。
+- `app/src/main/java/app/tiviate/ui/search/SportsTables.kt`：積分榜／我的球隊死邊緣 flip。
+- `app/src/main/java/app/tiviate/ui/library/LibraryHome.kt`：片單右邊緣與分組抽屜右鍵 flip，左鍵開抽屜保留。
+- `app/src/main/java/app/tiviate/ui/library/LibraryScreens.kt`：片單全覽 chips／海報格死邊緣 flip。
+- `app/src/main/java/app/tiviate/ui/library/RecordingsScreen.kt`：錄像每筆首鈕左鍵、末鈕右鍵 flip。
+- `app/src/main/java/app/tiviate/ui/assistant/AssistantScreen.kt`：助理建議／按鈕死邊緣 flip，欄位編輯守衛。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 電視版最末級菜單右鍵翻主側邊菜單
 
 電視版頻道面板最末級（右側設定／搜尋／體育／退出菜單）按右鍵，改為翻到主側邊菜單（搜尋／TV／我的片單／錄像／設定）並焦點落 TV，與一級分組左鍵翻主菜單統一成環；右側菜單左鍵仍回打開它的欄目。主菜單右鍵／左鍵／返回／OK 選 TV 回到打開主菜單前的欄目（分組／頻道／節目表）原焦點。其他末級右鍵查核：指南網格右鍵是節目時間移動、此頻道右鍵是節目詳情、設定葉子行右鍵停留（開關/子頁面），均有既定作用、不翻主菜單。已本地修改、未推送、未編譯、未實機驗證。逐檔：

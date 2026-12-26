@@ -98,13 +98,20 @@ fun ChoiceDialog(
     large: Boolean = false,
     /** Back closes via [onDismiss] (Settings pickers); owners with layered Back leave this off. */
     backToDismiss: Boolean = false,
+    /** TV player pickers only (the last level): Right flips to the main side menu, focus on
+     *  TV, as Right from the channel panel's far-right menu does. Null everywhere else
+     *  (Settings, guide, library…), where Right keeps stepping down the list. Left and
+     *  Up/Down step as before either way. */
+    onFlipToMainMenu: (() -> Unit)? = null,
 ) {
     if (backToDismiss && onDismiss != null) BackHandler(onBack = onDismiss)
     val big = large && Tokens.IsTv && app.tiviate.ui.LocalFormFactor.current == app.tiviate.ui.FormFactor.TV
     val first = remember { FocusRequester() }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     // TV: every row (and the toggle under them) has a handle, so the arrows can wrap round the
-    // ends of this single column instead of stopping there; Left/Right step like Up/Down.
+    // ends of this single column instead of stopping there; Left steps like Up, and Right like
+    // Down — unless this is a player picker (the last level), where Right flips to the main
+    // side menu instead ([onFlipToMainMenu]).
     val tvPicker = Tokens.IsTv && app.tiviate.ui.LocalFormFactor.current == app.tiviate.ui.FormFactor.TV
     // Stable row identity (label+detail, occurrence suffix only on repeats):
     // index keys/requesters shifted rows under the focus when choices arrived or left.
@@ -219,6 +226,17 @@ fun ChoiceDialog(
     // A slow TV's screen behind can take the focus after the dialog asked for it, leaving nothing highlighted and the
     // remote stuck (GitHub #67, the crash question over the guide): for its first seconds the dialog takes it back.
     var holdsFocus by remember { mutableStateOf(false) }
+    // Back from over the picker (the main side menu, the error card): land on the row that
+    // had the focus at once, not up to a recovery tick later with the arrows dead meanwhile.
+    var wasSuspended by remember { mutableStateOf(false) }
+    LaunchedEffect(focusSuspended) {
+        if (focusSuspended) { wasSuspended = true; return@LaunchedEffect }
+        if (!tvPicker || !wasSuspended) return@LaunchedEffect
+        wasSuspended = false
+        if (holdsFocus) return@LaunchedEffect
+        val total = choices.size + if (toggle != null) 1 else 0
+        if (focusedRow >= 0 && total > 0) focusRow(focusedRow.coerceAtMost(total - 1)) else first.tryFocus()
+    }
     LaunchedEffect(focusSuspended, choices.size, toggle != null) {
         // TV: for as long as the picker is up — the error card over it can take the focus and
         // hand it to nothing when it goes, which used to leave the arrows dead until Back.
@@ -251,6 +269,12 @@ fun ChoiceDialog(
                 .onFocusChanged { holdsFocus = it.hasFocus }
                 .onPreviewKeyEvent { e ->
                     if (!tvPicker) return@onPreviewKeyEvent false
+                    // Last level: a fresh Right flips to the main side menu (focus on TV)
+                    // instead of stepping down; Down still steps, Left still steps up.
+                    if (e.key == Key.DirectionRight && onFlipToMainMenu != null && !focusSuspended) {
+                        if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) onFlipToMainMenu()
+                        return@onPreviewKeyEvent true
+                    }
                     val delta = when (e.key) {
                         Key.DirectionDown, Key.DirectionRight -> 1
                         Key.DirectionUp, Key.DirectionLeft -> -1
@@ -309,6 +333,10 @@ fun SubtitleSyncDialog(
     tag: String = "subtitle_sync_dialog",
     /** Something modal is over it (the error card): don't take the focus back. */
     focusSuspended: Boolean = false,
+    /** TV player picker only (the last level): Right past the rightmost stop flips to the
+     *  main side menu, focus on TV. Right from − still moves to + first, so the − / +
+     *  adjustment keeps its arrows; Left is untouched. Null elsewhere (Settings, VOD). */
+    onFlipToMainMenu: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     var localOffset by remember { mutableIntStateOf(offsetMs) }
@@ -326,7 +354,28 @@ fun SubtitleSyncDialog(
         }
     }
     val plusFocus = remember { FocusRequester() }
-    LaunchedEffect(focusSuspended) { if (!focusSuspended) focusSoon(plusFocus) }
+    val minusFocus = remember { FocusRequester() }
+    val resetFocus = remember { FocusRequester() }
+    val toggleFocus = remember { FocusRequester() }
+    // Which stop holds (or last held) the remote: Right flips only past the rightmost one,
+    // and coming back from the main side menu / error card lands here again, not always on +.
+    var focusedStop by remember { mutableStateOf("plus") }
+    fun stopFocus(stop: String): FocusRequester = when (stop) {
+        "minus" -> minusFocus
+        "reset" -> resetFocus
+        "toggle" -> toggleFocus
+        else -> plusFocus
+    }
+    var wasSuspended by remember { mutableStateOf(false) }
+    LaunchedEffect(focusSuspended) {
+        if (focusSuspended) { wasSuspended = true; return@LaunchedEffect }
+        // Opening lands on +; returning from over the dialog lands back on the stop in use
+        // (Reset may have gone with a zeroed offset: + then).
+        val target = if (wasSuspended) stopFocus(focusedStop) else plusFocus
+        wasSuspended = false
+        repeat(60) { if (target.tryFocus()) return@LaunchedEffect; delay(16) }
+        if (target !== plusFocus) focusSoon(plusFocus)
+    }
 
     val latestOnChange by rememberUpdatedState(onOffsetChange)
     fun nudge(deltaMs: Int) {
@@ -356,7 +405,9 @@ fun SubtitleSyncDialog(
             if (localOffset != 0) {
                 FocusSurface(
                     onClick = ::reset,
-                    modifier = Modifier.testTag("${tag}_reset"),
+                    modifier = Modifier.focusRequester(resetFocus)
+                        .onFocusChanged { if (it.isFocused) focusedStop = "reset" }
+                        .testTag("${tag}_reset"),
                     container = Tokens.Raised,
                     shape = Tokens.PillShape,
                     scale = 1.03f,
@@ -379,6 +430,8 @@ fun SubtitleSyncDialog(
                 contentDescription = "−100 ms",
                 tag = "${tag}_minus",
                 compact = compactLandscape,
+                modifier = Modifier.focusRequester(minusFocus)
+                    .onFocusChanged { if (it.isFocused) focusedStop = "minus" },
                 onStep = { step -> nudge(-step) },
             )
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -399,7 +452,8 @@ fun SubtitleSyncDialog(
                 contentDescription = "+100 ms",
                 tag = "${tag}_plus",
                 compact = compactLandscape,
-                modifier = Modifier.focusRequester(plusFocus),
+                modifier = Modifier.focusRequester(plusFocus)
+                    .onFocusChanged { if (it.isFocused) focusedStop = "plus" },
                 onStep = { step -> nudge(step) },
             )
         }
@@ -407,7 +461,9 @@ fun SubtitleSyncDialog(
             var checked by remember(tg.checked) { mutableStateOf(tg.checked) }
             FocusSurface(
                 onClick = { checked = !checked; tg.onToggle(checked) },
-                modifier = Modifier.fillMaxWidth().testTag("picker_toggle"),
+                modifier = Modifier.fillMaxWidth().focusRequester(toggleFocus)
+                    .onFocusChanged { if (it.isFocused) focusedStop = "toggle" }
+                    .testTag("picker_toggle"),
                 container = Tokens.Raised,
                 scale = 1.02f,
             ) {
@@ -453,9 +509,10 @@ fun SubtitleSyncDialog(
     LaunchedEffect(focusSuspended) {
         repeat(20) {
             delay(250)
-            if (!holdsFocus && !focusSuspended) runCatching { plusFocus.requestFocus() }
+            if (!holdsFocus && !focusSuspended && !stopFocus(focusedStop).tryFocus()) plusFocus.tryFocus()
         }
     }
+    val tvSync = Tokens.IsTv && app.tiviate.ui.LocalFormFactor.current == app.tiviate.ui.FormFactor.TV
     // Fullscreen (landscape phone, tablet, TV): float compactly at top-center with no scrim so bottom subtitles stay 100% visible.
     Box(
         Modifier.fillMaxSize().testTag(tag)
@@ -472,6 +529,17 @@ fun SubtitleSyncDialog(
                 .pointerInput(Unit) { detectTapGestures { } }
                 .padding(horizontal = 16.dp, vertical = if (compactLandscape) 10.dp else 16.dp)
                 .onFocusChanged { holdsFocus = it.hasFocus }
+                .onPreviewKeyEvent { e ->
+                    // Last level (TV player picker): Right past the rightmost stop flips to
+                    // the main side menu (focus on TV). From − it still moves to + — the
+                    // adjustment's own arrow — and Left is never touched here.
+                    if (e.key != Key.DirectionRight || onFlipToMainMenu == null || focusSuspended || !tvSync
+                    ) return@onPreviewKeyEvent false
+                    if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
+                        if (focusedStop == "minus") plusFocus.tryFocus() else onFlipToMainMenu()
+                    }
+                    true
+                }
                 .focusProperties {
                     onExit = {
                         if (requestedFocusDirection == androidx.compose.ui.focus.FocusDirection.Left || requestedFocusDirection == androidx.compose.ui.focus.FocusDirection.Right ||

@@ -325,6 +325,22 @@ private val LocalSectionLeftExit = androidx.compose.runtime.compositionLocalOf<(
 /** TV: a section shown behind the first level does not take focus until Right enters it. */
 private val LocalSectionAutoFocus = androidx.compose.runtime.compositionLocalOf { true }
 
+/**
+ * TV: flip out of Settings to the main side menu, focus on TV — Left at the first
+ * level, Right on a leaf row (the deepest level has no child level to enter).
+ * Back still returns to the place last operated on; only these two keys flip.
+ * The guide already under Settings is returned to, not pushed again (a second
+ * Guide on the stack would Back into Settings); opened from elsewhere, it is pushed.
+ */
+private fun flipToMainMenuTv(nav: app.tiviate.ui.Navigator) {
+    app.tiviate.ui.guide.GuideLaunch.openMenu = true
+    if (Screen.Guide in nav.entries) {
+        while (nav.current != Screen.Guide) nav.back()
+    } else {
+        nav.push(Screen.Guide)
+    }
+}
+
 /** How deep a [Folded] group sits inside another one; nested groups keep their own open state. */
 private val LocalFoldedDepth = androidx.compose.runtime.compositionLocalOf { 0 }
 
@@ -646,10 +662,11 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                                 ?: SettingsMemory.section.takeIf { it in ClassicSections }
                             if (target != null) { app.tiviate.ui.components.TvMenuFocus.lastTag = null; expanded = target; section = target; SettingsMemory.section = target; pendingPreview.value = null; inSecond = true; true } else false
                         }
-                        // Left does exactly what Back does at this level: leave Settings.
+                        // TV first level: Left flips to the main side menu, focus on TV
+                        // (Back still leaves Settings to the item last operated on).
                         // The preview beside the first level is not an entered level, so
                         // hiding it first was an extra dead press before anything moved.
-                        Key.DirectionLeft -> if (Tokens.IsTv) { nav.back(); true }
+                        Key.DirectionLeft -> if (Tokens.IsTv) { flipToMainMenuTv(nav); true }
                             else if (expanded != null || pendingPreview.value != null) { pendingPreview.value = null; expanded = null; true } else false
                         else -> false
                     }
@@ -1604,6 +1621,7 @@ private fun Modifier.tvCycleFocus(onLeftExit: (() -> Unit)? = null, onRightNext:
  */
 @Composable
 internal fun SectionColumn(content: @Composable () -> Unit) {
+    val nav = LocalNavigator.current
     val geometry = remember { PanelGeometry() }
     // TV: opening a section used to leave nothing focused (the section list that had the focus is
     // replaced by this content), so the first arrows did nothing visible. Focus the first row, and
@@ -1669,13 +1687,16 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
             // While a group is entered (or a field edited) the guard is up and this level
             // stands aside: the submenu panel's own chain walks its rows.
             .tvRowChainKeys(chain) { leftGuard.value == 0 }
-            // Right means "into the child level" only: a group header / child-page row
+            // Right means "into the child level": a group header / child-page row
             // consumes it in its own preview handler; an unhandled Right on a leaf row
-            // stays put instead of focus-searching to another same-level row. A control
-            // sharing the row on the right (a stepper's +) still receives it.
+            // (no child level) flips to the main side menu, focus on TV, instead of
+            // focus-searching to another same-level row. A control sharing the row on
+            // the right (a stepper's +) still receives it, as does a field being
+            // edited (the guard is up then).
             .onKeyEvent { e ->
-                Tokens.IsTv && leftGuard.value == 0 && e.type == KeyEventType.KeyDown &&
+                if (Tokens.IsTv && leftGuard.value == 0 && e.type == KeyEventType.KeyDown &&
                     e.key == Key.DirectionRight && !chain.hasSameRowRight()
+                ) { flipToMainMenuTv(nav); true } else false
             }
             .focusRequester(firstRow).tvCycleFocus(leftExit) { leftGuard.value == 0 && chain.move(1) }
             .verticalScroll(rememberScrollState()).padding(top = if (Tokens.IsTv) 2.dp else 4.dp, bottom = if (Tokens.IsTv) 12.dp else 36.dp).drawBehind {
@@ -1760,6 +1781,7 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
  */
 @Composable
 private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.runtime.MutableState<Int>) {
+    val nav = LocalNavigator.current
     val stack = slot.stack
     Box(Modifier.fillMaxSize()) {
         stack.forEachIndexed { index, entry ->
@@ -1842,13 +1864,16 @@ private fun TvSubmenuPanels(slot: TvSubmenuSlot, leftGuard: androidx.compose.run
                                 else -> false
                             }
                         }
-                        // Unhandled Right on a leaf row stays put (Right = child level
-                        // only); a nested header / child-page row consumes it first in
-                        // its preview handler, a same-row control on the right keeps it.
+                        // Unhandled Right on a leaf row (the deepest level, no child
+                        // level to enter) flips to the main side menu, focus on TV;
+                        // a nested header / child-page row consumes it first in its
+                        // preview handler, a same-row control on the right keeps it,
+                        // and a field being edited raises the guard past this level.
                         .onKeyEvent { e ->
-                            deepestEntered && leftGuard.value == entry.depth + 1 &&
+                            if (deepestEntered && leftGuard.value == entry.depth + 1 &&
                                 e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight &&
                                 chain.hasFocus() && !chain.hasSameRowRight()
+                            ) { flipToMainMenuTv(nav); true } else false
                         }
                         .focusRequester(panelFocus)
                         .tvCycleFocus({ if (deepestEntered) entry.onExit() }) {
@@ -2736,10 +2761,14 @@ private fun TvPlaylistsSection(
                                 else -> false
                             }
                         }
+                        // Leaf row in the deepest level: Right flips to the main side
+                        // menu, focus on TV (a child-page row / same-row control /
+                        // field being edited keeps Right, as in SectionColumn).
                         .onKeyEvent { e ->
-                            entered && leftGuard.value == 0 && e.type == KeyEventType.KeyDown &&
+                            if (entered && leftGuard.value == 0 && e.type == KeyEventType.KeyDown &&
                                 e.key == Key.DirectionRight && submenuChain.hasFocus() &&
                                 !submenuChain.hasSameRowRight()
+                            ) { flipToMainMenuTv(nav); true } else false
                         }
                         .tvCycleFocus({ backToList() }) { entered && leftGuard.value == 0 && submenuChain.move(1) }
                         .then(if (entered) Modifier else Modifier.focusProperties { canFocus = false })
@@ -3387,6 +3416,7 @@ private fun TvGuideSection(
     onUnguided: (List<app.tiviate.data.db.ChannelEntity>?) -> Unit,
     onAssign: (app.tiviate.data.db.ChannelEntity) -> Unit,
 ) {
+    val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
     val inSecond = LocalSectionAutoFocus.current
     val leftExit = LocalSectionLeftExit.current
@@ -3603,10 +3633,14 @@ private fun TvGuideSection(
                                 else -> false
                             }
                         }
+                        // Leaf row in the deepest level: Right flips to the main side
+                        // menu, focus on TV (a child-page row / same-row control /
+                        // field being edited keeps Right, as in SectionColumn).
                         .onKeyEvent { e ->
-                            entered && leftGuard.value == 0 && e.type == KeyEventType.KeyDown &&
+                            if (entered && leftGuard.value == 0 && e.type == KeyEventType.KeyDown &&
                                 e.key == Key.DirectionRight && submenuChain.hasFocus() &&
                                 !submenuChain.hasSameRowRight()
+                            ) { flipToMainMenuTv(nav); true } else false
                         }
                         .tvCycleFocus({ backToList() }) { entered && leftGuard.value == 0 && submenuChain.move(1) }
                         .then(if (entered) Modifier else Modifier.focusProperties { canFocus = false })

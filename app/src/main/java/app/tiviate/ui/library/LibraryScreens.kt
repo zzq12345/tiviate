@@ -60,6 +60,8 @@ import app.tiviate.ui.LocalGraph
 import app.tiviate.ui.LocalNavigator
 import app.tiviate.ui.Screen
 import app.tiviate.ui.components.FocusSurface
+import app.tiviate.ui.components.flipToMainMenuTv
+import app.tiviate.ui.components.tvMainMenuEdges
 import app.tiviate.ui.components.RemoteImage
 import app.tiviate.ui.components.TvTextField
 import app.tiviate.ui.phone.PhoneBottomBar
@@ -99,7 +101,13 @@ fun LibraryAllScreen(series: Boolean, category: String?, all: Boolean, newestFir
     val sortNames = listOf(t("As listed"), t("Newest"), t("A–Z"), t("Rating"))
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusSoon(first) }
-    Column(Modifier.fillMaxSize().testTag("library_all_screen")) {
+    // TV: Left at the first level (the chips'/grid's left edge) and Right at the last (the
+    // grid's right edge, beside the details panel) flip to the main side menu, focus on TV;
+    // spatial moves and Back are kept.
+    Column(
+        Modifier.fillMaxSize().testTag("library_all_screen")
+            .tvMainMenuEdges { flipToMainMenuTv(nav) },
+    ) {
         Column(Modifier.weight(1f).padding(horizontal = Tokens.SafeMargin).padding(top = Tokens.SafeMargin), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (!phone) Box(Modifier.size(46.dp).background(Tokens.Cyan.copy(alpha = 0.16f), androidx.compose.foundation.shape.RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
@@ -144,6 +152,8 @@ fun LibraryAllScreen(series: Boolean, category: String?, all: Boolean, newestFir
 internal fun LibraryGrid(
     pid: Long, series: Boolean, all: Boolean, category: String?, search: String, sort: Int, genre: String? = null, modifier: Modifier = Modifier,
     onSearching: (Boolean) -> Unit = {},
+    /** Left past the grid's first column (TV Movies & Series search: opens the groups drawer, as the rows' Left does). */
+    onLeftEdge: (() -> Unit)? = null,
 ) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
@@ -165,7 +175,10 @@ internal fun LibraryGrid(
         catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { /* no facts beside the grid */ }
     }
     fun focusOn(item: Any?) = { focused: Boolean -> if (focused) highlighted = item else if (highlighted == item) highlighted = null }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier.then(if (onLeftEdge != null) Modifier.tvMainMenuEdges(left = true, right = false, onFlip = onLeftEdge) else Modifier),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         val count = if (series) shows.itemCount else movies.itemCount
         // A new search, nothing found yet: still looking, not yet "no titles" (the field shows its spinner). Only with
         // nothing shown: the database's writes (a sync) reload the list too, and the results stay meanwhile.

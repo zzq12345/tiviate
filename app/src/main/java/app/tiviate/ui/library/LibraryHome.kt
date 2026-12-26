@@ -88,6 +88,8 @@ import app.tiviate.ui.LocalNavigator
 import app.tiviate.ui.Screen
 import app.tiviate.ui.components.ActionButton
 import app.tiviate.ui.components.FocusSurface
+import app.tiviate.ui.components.flipToMainMenuTv
+import app.tiviate.ui.components.tvMainMenuEdges
 import app.tiviate.ui.components.ProgressLine
 import app.tiviate.ui.components.RemoteImage
 import app.tiviate.ui.phone.PhoneBottomBar
@@ -119,6 +121,7 @@ object LibraryTab {
 @Composable
 fun LibraryScreen() {
     val graph = LocalGraph.current
+    val nav = LocalNavigator.current
     val tv = LocalFormFactor.current == FormFactor.TV
     val phone = !tv && LocalFormFactor.current == FormFactor.PHONE
     val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(AppSettings())
@@ -147,7 +150,9 @@ fun LibraryScreen() {
     var drawerUsed by remember { mutableStateOf(false) }
     var drawerFromTabs by remember { mutableStateOf(false) }
     val rowsFocus = remember { FocusRequester() }
-    LaunchedEffect(drawer) { if (!drawer && drawerUsed) focusSoon(if (drawerFromTabs) first else rowsFocus) }
+    // Only when closing back onto this screen: closing to flip to the main side menu (or to
+    // open another screen from the drawer) must not yank the focus back to the rows behind it.
+    LaunchedEffect(drawer) { if (!drawer && drawerUsed && nav.current == Screen.Library) focusSoon(if (drawerFromTabs) first else rowsFocus) }
     fun openDrawer(fromTabs: Boolean) { drawer = true; drawerUsed = true; drawerFromTabs = fromTabs }
     // Hold OK on a Continue watching card: its menu; closing it goes back to the rows.
     var holding by remember { mutableStateOf<Resume?>(null) }
@@ -157,7 +162,16 @@ fun LibraryScreen() {
     // Trakt and Simkl: their watchlists and what was watched elsewhere, looked at again (one small call when unchanged).
     LaunchedEffect(Unit) { graph.appScope.launch { graph.trackers.pull() } }
 
-    Box(Modifier.fillMaxSize().testTag("library_screen")) {
+    // The guard lets the search field being edited keep Right for its cursor (see tvMainMenuEdges).
+    androidx.compose.runtime.CompositionLocalProvider(app.tiviate.ui.components.LocalSettingsLeftGuard provides remember { mutableStateOf(0) }) {
+    Box(
+        Modifier.fillMaxSize().testTag("library_screen")
+            // TV: Right at the last level (a row's, the tabs' or the field's right edge) flips
+            // to the main side menu, focus on TV. Left keeps its established action here: it
+            // opens the groups drawer (tabs, rows, hero and the search grid below). While the
+            // drawer or a card menu is open this stands aside; the drawer's own Right flips.
+            .tvMainMenuEdges(enabled = !drawer && holding == null, left = false, right = true) { flipToMainMenuTv(nav) },
+    ) {
         // The highlighted title's picture, behind the top of the screen, fading into the background.
         if (!phone && search.isEmpty()) {
             Crossfade(heroImage, animationSpec = if (ThemeState.animations && !Tokens.IsTv) tween(450) else snap(), label = "hero") { image ->
@@ -223,7 +237,13 @@ fun LibraryScreen() {
                     }) { pickingPlaylist = false }
                 }
                 if (search.isNotEmpty()) {
-                    LibraryGrid(pid, seriesTab, all = true, category = null, search = search, sort = VodSort.PROVIDER, modifier = Modifier.weight(1f), onSearching = { searchBusy = it })
+                    LibraryGrid(
+                        pid, seriesTab, all = true, category = null, search = search, sort = VodSort.PROVIDER, modifier = Modifier.weight(1f),
+                        onSearching = { searchBusy = it },
+                        // Left past the first column opens the groups drawer, as the rows' Left does
+                        // (it was a dead key in the search grid).
+                        onLeftEdge = if (tv) ({ openDrawer(fromTabs = false) }) else null,
+                    )
                 } else {
                     HomeRows(
                         pid, seriesTab, saved = savedTab, onHeroImage = { heroImage = it }, modifier = Modifier.weight(1f), rowsFocus = rowsFocus,
@@ -237,6 +257,7 @@ fun LibraryScreen() {
         }
         if (drawer) LibraryDrawer(pid, seriesTab) { drawer = false }
         holding?.let { ResumeMenu(it, onRemove = { removing = it.progress.itemKey }, onClose = { holding = null }, onRemoveFailed = { removing = null }) }
+    }
     }
 }
 
@@ -315,6 +336,10 @@ private fun LibraryDrawer(pid: Long, series: Boolean, onClose: () -> Unit) {
             onProfile = { onClose(); graph.askProfile.value = true },
             here = app.tiviate.ui.guide.RailItem.LIBRARY, focusFirst = app.tiviate.ui.guide.RailItem.LIBRARY,
             onLeft = onClose,
+            // Right is this drawer's last level (its entries, and the expanded groups under
+            // Movies & Series): it flips to the main side menu, focus on TV, instead of dying
+            // at the far right. Left still closes/collapses as before.
+            onRight = { onClose(); flipToMainMenuTv(nav) },
             order = settings.menuEntries, hidden = settings.hiddenMenuEntries,
             libraryFocusRequester = libraryFocus,
             expandedTag = if (expanded) "rail_library" else null,
@@ -481,7 +506,7 @@ private fun HomeRows(
         val rowHeight = card * 1.5f + 88.dp
         val heroHeight = if (phone) 0.dp else (maxHeight - rowHeight - 12.dp).coerceIn(0.dp, 300.dp)
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (!phone && shown != null && heroHeight >= 110.dp) Hero(pid, shown, filmDetails, Modifier.height(heroHeight), full = heroHeight >= 190.dp)
+            if (!phone && shown != null && heroHeight >= 110.dp) Hero(pid, shown, filmDetails, Modifier.height(heroHeight), full = heroHeight >= 190.dp, onLeft = onLeft)
             // Two focus groups: this outer one handles leaving the rows (its exit rules would be replaced by the
             // focusRestorer's if both sat on the list); the list inside remembers the poster for coming back.
             val leftOpens = onLeft != null && categories?.isNotEmpty() == true
@@ -608,7 +633,11 @@ private fun EmptyLibrary(pid: Long, series: Boolean) {
 
 /** One title large: its name, facts, rating, description (when there is room) and Watch now / More info. */
 @Composable
-private fun Hero(pid: Long, shown: Any, filmDetails: Map<Long, XtreamDetails>, modifier: Modifier, full: Boolean) {
+private fun Hero(
+    pid: Long, shown: Any, filmDetails: Map<Long, XtreamDetails>, modifier: Modifier, full: Boolean,
+    /** Left on Watch now (TV: opens the groups drawer, as the rows' Left does; it was a dead key). */
+    onLeft: (() -> Unit)? = null,
+) {
     val graph = LocalGraph.current
     val nav = LocalNavigator.current
     val scope = rememberCoroutineScope()
@@ -701,7 +730,15 @@ private fun Hero(pid: Long, shown: Any, filmDetails: Map<Long, XtreamDetails>, m
             is SeriesEntity -> TitleInfo(shown.name, seriesParts(shown), shown.rating, if (full) shown.plot else null, 2, big = true)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ActionButton(if (opening) t("Loading…") else t("Watch now"), ::watch, primary = true, tag = "hero_play", icon = Icons.Rounded.PlayArrow)
+            ActionButton(
+                if (opening) t("Loading…") else t("Watch now"), ::watch,
+                modifier = onLeft?.let { left ->
+                    Modifier.onPreviewKeyEvent { e ->
+                        (e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft).also { if (it) left() }
+                    }
+                } ?: Modifier,
+                primary = true, tag = "hero_play", icon = Icons.Rounded.PlayArrow,
+            )
             ActionButton(t("More info"), ::details, tag = "hero_info", icon = Icons.Rounded.Info)
         }
     }

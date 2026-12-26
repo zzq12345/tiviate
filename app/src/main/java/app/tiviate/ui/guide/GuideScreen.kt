@@ -126,12 +126,20 @@ private fun GuideScreenBody() {
     val backToVideo = remember { GuideLaunch.fromVideo }
     LaunchedEffect(Unit) { GuideLaunch.fromVideo = false }
     // Back from Movies & Series (opened from the menu) comes back to the menu, on Movies & Series (a viewer's email).
+    // Flipping to the main side menu (Settings' first-level Left / leaf Right, the player's
+    // menu key) lands on TV: openMenu outranks the remembered place, or backing out of
+    // Settings restored the grid/groups and the flip never showed the menu at all.
+    val openMenuOnTv = remember { GuideLaunch.openMenu }
     var side by remember { mutableStateOf(when {
+        openMenuOnTv -> SideNav.RAIL
         Tokens.IsTv && GuideMemory.restore -> GuideMemory.side
-        GuideLaunch.openMenu -> SideNav.RAIL
         GuideLaunch.menuOnLibrary && !Tokens.IsTv -> SideNav.RAIL
         else -> SideNav.GRID
     }) }
+    // The rail takes the focus on TV when it is flipped to (openMenu, or Left from the
+    // groups); entering the groups clears it, so Back from there still returns to the
+    // menu item last operated on.
+    var railFocusTv by remember { mutableStateOf(openMenuOnTv) }
     var railStart by remember { mutableStateOf(if (GuideLaunch.menuOnLibrary) RailItem.LIBRARY else RailItem.TV) }
     LaunchedEffect(Unit) { GuideLaunch.menuOnLibrary = false; GuideLaunch.openMenu = false }
     LaunchedEffect(side) { if (side == SideNav.GRID) railStart = RailItem.TV }
@@ -716,10 +724,11 @@ private fun GuideScreenBody() {
                 else { side = SideNav.GRID; browsing = null; vm.selectCategory(app.tiviate.data.Category.Favorites); state.focusRow(0, emptyList()); scope.launch { listState.scrollToItem(0) }; tick++ }
             },
             onSettings = { nav.push(Screen.Settings) },
-            onRight = { side = SideNav.GROUPS },
-            onLeft = { side = SideNav.GROUPS },
+            onRight = { railFocusTv = false; side = SideNav.GROUPS },
+            onLeft = { railFocusTv = false; side = SideNav.GROUPS },
             order = settings.menuEntries, hidden = settings.hiddenMenuEntries,
             initialIndex = GuideMemory.railIndex,
+            focusOnTv = railFocusTv,
             onFocusedIndex = { GuideMemory.railIndex = it },
         )
       }
@@ -754,7 +763,9 @@ private fun GuideScreenBody() {
             },
             onSwitch = { p -> browsing = null; side = SideNav.GRID; vm.switchPlaylist(p.id) },
             onLeft = { commitBrowse(); side = SideNav.GRID },
-            onRight = { side = SideNav.RAIL },
+            // Physical Left from the groups flips to the main side menu, focus on TV
+            // (GroupsColumn's leftSide swap calls this onRight; see GuideSideNav).
+            onRight = { railFocusTv = true; side = SideNav.RAIL },
             onBrowse = { browsing = it },
             onHold = { c -> playlist?.id?.let { sheet = SheetTarget(it, null, c) } },
             active = side == SideNav.GROUPS,
@@ -830,7 +841,7 @@ private fun GuideScreenBody() {
                                         when {
                                             listView -> { listView = false; tabsFocused = false; side = SideNav.GROUPS }
                                             side == SideNav.GRID -> side = SideNav.GROUPS
-                                            side == SideNav.GROUPS -> { commitBrowse(); side = SideNav.RAIL }
+                                            side == SideNav.GROUPS -> { commitBrowse(); railFocusTv = true; side = SideNav.RAIL }
                                             else -> Unit
                                         }
                                         tick++
@@ -1314,6 +1325,10 @@ object GuideLaunch {
     /** Movies & Series was opened from the side menu: coming back opens the menu on it. */
     var menuOnLibrary = false
 
-    /** Left past the channel list's groups (GitHub #198): the guide opens with its side menu open, on TV. */
+    /**
+     * Flip to the main side menu, focus on TV: Left past the channel list's groups
+     * (GitHub #198), Settings' first-level Left and leaf Right. Outranks the guide's
+     * remembered place, so the menu really shows with TV focused.
+     */
     var openMenu = false
 }

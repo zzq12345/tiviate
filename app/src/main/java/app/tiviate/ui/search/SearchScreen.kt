@@ -82,6 +82,8 @@ import app.tiviate.ui.LocalNavigator
 import app.tiviate.ui.components.ChannelLogo
 import app.tiviate.ui.components.FocusSurface
 import app.tiviate.ui.components.TvTextField
+import app.tiviate.ui.components.flipToMainMenuTv
+import app.tiviate.ui.components.tvMainMenuEdges
 import app.tiviate.ui.components.formatTime
 import app.tiviate.ui.player.focusSoon
 import app.tiviate.ui.theme.Tokens
@@ -572,9 +574,18 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     }
 
     Box(Modifier.fillMaxSize()) {
+    // The guard lets a field being edited keep Left/Right for its cursor (see tvMainMenuEdges).
+    androidx.compose.runtime.CompositionLocalProvider(app.tiviate.ui.components.LocalSettingsLeftGuard provides remember { mutableStateOf(0) }) {
     Column(
         Modifier.fillMaxSize().backgroundWithHole(Tokens.Background, { videoRect.takeIf { current != null } }).imePadding().testTag(if (sports) "sports_screen" else if (radar) "radar_screen" else "search_screen")
             .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) moved = true; false }
+            // TV: Left at the first level (the rows'/timeline's left edge) and Right at the last
+            // (the Sports/Radar side column, a row's right edge) flip to the main side menu, focus
+            // on TV; every spatial move in between is kept. Dialogs sit outside this column.
+            .tvMainMenuEdges(enabled = choosing == null && choosingGame == null && menu == null && upcoming == null && detailsFor == null) {
+                if (sportsMode) SportsMode.on = false
+                flipToMainMenuTv(nav)
+            }
             // While a dialog is open, the cards behind it can't take the focus.
             .focusProperties { onEnter = { if (choosing != null || choosingGame != null || menu != null || upcoming != null || detailsFor != null) cancelFocusChange() } }.focusGroup(),
     ) {
@@ -916,6 +927,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     // Phones: the tabs stay at the foot of Search (owner, 15 Dec), out of the way while typing.
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     if (phone && !sports && !radar && !androidx.compose.foundation.layout.WindowInsets.isImeVisible) app.tiviate.ui.phone.PhoneBottomBar(app.tiviate.ui.phone.PhoneTab.SEARCH)
+    }
     }
     // Over the screen, so it shows however far down the rows go.
     toast?.let {

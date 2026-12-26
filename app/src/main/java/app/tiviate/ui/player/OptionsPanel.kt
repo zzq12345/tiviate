@@ -150,6 +150,11 @@ fun OptionsPanel(
     hasSeekBar: Boolean = false,
     /** Something modal is over the panel (the error card): don't take the focus back until it goes. */
     focusSuspended: Boolean = false,
+    /** TV, first level: Left past the bottom row's first button (or in the info area) flips
+     *  to the main side menu, focus on TV, as Left from the channel panel's groups does.
+     *  Null (phone, other callers) keeps the row wrapping at its left end. The seek line's
+     *  Left/Right always seek and never flip. */
+    onFlipToMainMenu: (() -> Unit)? = null,
 ) {
     val now = rememberNow()
     val focus = remember { FocusRequester() }
@@ -227,8 +232,10 @@ fun OptionsPanel(
                 }
             }
         }
-        // TV rows wrap at both ends whatever "Loop lists" says: an arrow must never stop dead
-        // at the side of a menu (the phone row below keeps the setting).
+        // TV rows wrap at the right end whatever "Loop lists" says: an arrow must never stop
+        // dead at the side of a menu (the phone row below keeps the setting). At the left end
+        // a fresh Left flips to the main side menu instead ([onFlipToMainMenu]); wrapping
+        // there stays only when no flip is wired.
         fun focusBottom(index: Int) {
             if (bottomOptions.isEmpty()) return
             val target = index.mod(bottomOptions.size)
@@ -317,9 +324,15 @@ fun OptionsPanel(
         // snapshotFlow, not effect keys: keying on `zone` read it in composition, so every
         // Left/Right step recomposed the whole panel (info bar and every button).
         LaunchedEffect(hasSeekBar, showBottomMenu) {
+            var wasSuspended = false
             androidx.compose.runtime.snapshotFlow { listOf(panelHasFocus, focusSuspended, zone) }.collectLatest {
-                if (panelHasFocus || focusSuspended) return@collectLatest
-                kotlinx.coroutines.delay(400)
+                if (focusSuspended) { wasSuspended = true; return@collectLatest }
+                if (panelHasFocus) { wasSuspended = false; return@collectLatest }
+                // Coming back from over the panel (the main side menu, the error card): the
+                // owner has said the modal is gone, so land at once instead of leaving the
+                // arrows dead for the settle delay below.
+                if (!wasSuspended) kotlinx.coroutines.delay(400)
+                wasSuspended = false
                 when {
                     zone == 1 && channel != null -> focusInfo()
                     noButtons && hasSeekBar -> focusSeek()
@@ -355,7 +368,19 @@ fun OptionsPanel(
                     // arrow is answered here, so focus search never escapes to the root behind.
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent zone != 2 || key == Key.DirectionUp || key == Key.DirectionDown
                     when {
-                        // Left/Right select in the one bottom row, wrapping at both ends.
+                        // First level, Left past its left edge flips to the main side menu
+                        // (focus on TV): a fresh press on the bottom row's first button, or
+                        // in the info area / on the buttonless panel, where Left has no
+                        // selecting to do. A held Left stepping onto the first button does
+                        // not flip — release and press again. The seek line (zone 2) is
+                        // never here: its Left/Right keep seeking, below.
+                        key == Key.DirectionLeft && onFlipToMainMenu != null && !focusSuspended &&
+                            e.nativeKeyEvent.repeatCount == 0 &&
+                            ((zone == 0 && !noButtons && bottomIndex == 0) || zone == 1 || (noButtons && zone != 2)) -> {
+                            onFlipToMainMenu(); true
+                        }
+                        // Left/Right select in the one bottom row, wrapping at the right end
+                        // (and at the left too when no main-menu flip is wired).
                         (key == Key.DirectionLeft || key == Key.DirectionRight) && zone == 0 && !noButtons -> {
                             focusBottom(bottomIndex + if (key == Key.DirectionRight) 1 else -1); true
                         }
@@ -365,7 +390,7 @@ fun OptionsPanel(
                         (key == Key.DirectionLeft || key == Key.DirectionRight) && zone == 2 && hasSeekBar -> false
                         key == Key.DirectionLeft || key == Key.DirectionRight -> {
                             if (zone == 2) moveZone(1) // stale seek stop: back to a live one
-                            true // info area: Left/Right stay there
+                            true // info area: Right (and Left with no flip wired) stay there
                         }
                         key == Key.DirectionUp -> { moveZone(-1); true }
                         else -> { moveZone(1); true } // DirectionDown

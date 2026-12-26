@@ -55,6 +55,8 @@ import app.tiviate.ui.Screen
 import app.tiviate.ui.components.ActionButton
 import app.tiviate.ui.components.FocusSurface
 import app.tiviate.ui.components.TvTextField
+import app.tiviate.ui.components.flipToMainMenuTv
+import app.tiviate.ui.components.tvMainMenuEdges
 import app.tiviate.ui.player.focusSoon
 import app.tiviate.ui.t
 import app.tiviate.ui.tf
@@ -130,8 +132,13 @@ fun AssistantScreen() {
         r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { send(it) }
     }
 
+    // The guard lets the field being edited keep Left/Right for its cursor (see tvMainMenuEdges).
+    androidx.compose.runtime.CompositionLocalProvider(app.tiviate.ui.components.LocalSettingsLeftGuard provides remember { mutableStateOf(0) }) {
     Column(
-        Modifier.fillMaxSize().background(Tokens.Background).padding(horizontal = if (tv) Tokens.SafeMargin * 2 else 16.dp).testTag("assistant_screen"),
+        Modifier.fillMaxSize().background(Tokens.Background).padding(horizontal = if (tv) Tokens.SafeMargin * 2 else 16.dp).testTag("assistant_screen")
+            // TV: Left at the first level / Right at the last (the suggestions' and buttons'
+            // dead edges) flip to the main side menu, focus on TV; spatial moves and Back are kept.
+            .tvMainMenuEdges { flipToMainMenuTv(nav) },
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(top = if (tv) 28.dp else 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -264,6 +271,7 @@ fun AssistantScreen() {
             }
             ActionButton(if (asking != null) t("Thinking…") else t("Ask"), { send(text) }, primary = true, tag = "assistant_send")
         }
+    }
     }
 }
 
