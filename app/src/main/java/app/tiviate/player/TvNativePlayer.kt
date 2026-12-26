@@ -32,9 +32,10 @@ import app.tiviate.data.DecoderMode
  * settled and MediaPlayer has no Widevine session handling of ours).
  */
 
-/** Whether [url] is a shape the system player can be handed at all. */
-internal fun nativeAvsUrlOk(url: String): Boolean {
+/** Whether [url] is a shape the system player can be handed at all. Multicast only via a configured udpxy rewrite. */
+internal fun nativeAvsUrlOk(url: String, hasUdpProxy: Boolean = false): Boolean {
     val scheme = url.substringBefore("://", "").lowercase()
+    if ((scheme == "udp" || scheme == "rtp") && !hasUdpProxy) return false
     if (scheme !in setOf("http", "https", "rtp", "udp", "rtsp", "file", "content")) return false
     val path = url.substringBefore('?').lowercase()
     // DASH is excluded by the caller as well; FLV the system player does not read.
@@ -56,12 +57,27 @@ internal fun nativeAvsEligible(
     isArchive: Boolean,
     hasExternalSubtitle: Boolean,
     url: String,
+    hasUdpProxy: Boolean = false,
 ): Boolean =
     tvBuild &&
         (kind == TvAvs.Kind.AVS2 || kind == TvAvs.Kind.AVS3) &&
         mode != DecoderMode.SOFTWARE && mode != DecoderMode.EXTERNAL &&
         !hasDrm && !isDash && !isArchive && !hasExternalSubtitle &&
-        nativeAvsUrlOk(url)
+        nativeAvsUrlOk(url, hasUdpProxy)
+
+internal enum class NativeFailure { NETWORK, FORMAT }
+
+/** MediaPlayer error codes: IO/timeout/server-died are source/network, malformed/unsupported are format. */
+internal fun nativeFailureKind(what: Int, extra: Int): NativeFailure = when {
+    extra == MediaPlayer.MEDIA_ERROR_IO || extra == MediaPlayer.MEDIA_ERROR_TIMED_OUT ||
+        what == MediaPlayer.MEDIA_ERROR_SERVER_DIED -> NativeFailure.NETWORK
+    else -> NativeFailure.FORMAT
+}
+
+/** Playlist headers win; never send two User-Agent keys differing only by case. */
+internal fun nativeHeaders(headers: Map<String, String>, userAgent: String): Map<String, String> =
+    if (headers.keys.any { it.equals("User-Agent", ignoreCase = true) }) headers
+    else headers + ("User-Agent" to userAgent)
 
 /**
  * One [MediaPlayer] playing into the bound [PlayerView]'s surface. All calls
@@ -74,7 +90,7 @@ internal class NativeAvsPlayer(
     private val onPrepared: (width: Int, height: Int, durationMs: Long) -> Unit,
     private val onBuffering: (Boolean) -> Unit,
     private val onRenderingStart: () -> Unit,
-    private val onError: (String) -> Unit,
+    private val onError: (NativeFailure, String) -> Unit,
     private val onCompletion: () -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -83,6 +99,7 @@ internal class NativeAvsPlayer(
     private var holder: SurfaceHolder? = null
     private var textureSurface: Surface? = null
     private var prepared = false
+    private var rendering = false
 
     val active: Boolean get() = player != null
     val isPlaying: Boolean get() = runCatching { player?.isPlaying == true }.getOrDefault(false)
@@ -137,6 +154,7 @@ internal class NativeAvsPlayer(
         stop()
         val mine = ++session
         prepared = false
+        rendering = false
         val mp = runCatching { MediaPlayer() }.getOrNull() ?: return false
         player = mp
         return try {
@@ -157,11 +175,19 @@ internal class NativeAvsPlayer(
                 val width = runCatching { it.videoWidth }.getOrDefault(0)
                 val height = runCatching { it.videoHeight }.getOrDefault(0)
                 if (width <= 0 || height <= 0) {
-                    fail(mine, "system player prepared without a picture (${width}x$height)")
+                    fail(mine, NativeFailure.FORMAT, "system player prepared without a picture (${width}x$height)")
                     return@setOnPreparedListener
                 }
                 if (startAtMs > 0) runCatching { it.seekTo(startAtMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) }
-                if (playWhenReady) runCatching { it.start() }
+                if (playWhenReady) {
+                    runCatching { it.start() }
+                    // Prepared is not a picture: TCL firmware can prepare, play
+                    // sound and stay black. Only rendering-start proves video.
+                    main.postAtTime(
+                        { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player prepared but showed no picture in ${RENDER_TIMEOUT_MS / 1000} s") },
+                        mine, android.os.SystemClock.uptimeMillis() + RENDER_TIMEOUT_MS,
+                    )
+                }
                 onPrepared(width, height, durationMs)
             }
             mp.setOnVideoSizeChangedListener { _, width, height ->
@@ -174,13 +200,17 @@ internal class NativeAvsPlayer(
                     when (what) {
                         MediaPlayer.MEDIA_INFO_BUFFERING_START -> onBuffering(true)
                         MediaPlayer.MEDIA_INFO_BUFFERING_END -> onBuffering(false)
-                        MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> onRenderingStart()
+                        MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> {
+                            rendering = true
+                            main.removeCallbacksAndMessages(mine)
+                            onRenderingStart()
+                        }
                     }
                 }
                 true
             }
             mp.setOnErrorListener { _, what, extra ->
-                if (mine == session) fail(mine, "system player error $what/$extra")
+                if (mine == session) fail(mine, nativeFailureKind(what, extra), "system player error $what/$extra")
                 true
             }
             mp.setOnCompletionListener {
@@ -191,7 +221,7 @@ internal class NativeAvsPlayer(
             }
             val scheme = url.substringBefore("://", "").lowercase()
             if (scheme in setOf("http", "https", "file", "content")) {
-                val all = headers + ("User-Agent" to userAgent)
+                val all = nativeHeaders(headers, userAgent)
                 mp.setDataSource(context, Uri.parse(url), all)
             } else {
                 // rtp/udp/rtsp multicast: the vendor extractor's own territory;
@@ -201,7 +231,7 @@ internal class NativeAvsPlayer(
             mp.prepareAsync()
             // A native player that neither prepares nor errors must not spin
             // forever holding the account's one connection.
-            main.postAtTime({ if (mine == session && !prepared) fail(mine, "system player did not prepare in ${PREPARE_TIMEOUT_MS / 1000} s") }, mine, android.os.SystemClock.uptimeMillis() + PREPARE_TIMEOUT_MS)
+            main.postAtTime({ if (mine == session && !prepared) fail(mine, NativeFailure.NETWORK, "system player did not prepare in ${PREPARE_TIMEOUT_MS / 1000} s") }, mine, android.os.SystemClock.uptimeMillis() + PREPARE_TIMEOUT_MS)
             true
         } catch (e: Exception) {
             stop()
@@ -209,10 +239,10 @@ internal class NativeAvsPlayer(
         }
     }
 
-    private fun fail(mine: Int, why: String) {
+    private fun fail(mine: Int, kind: NativeFailure, why: String) {
         if (mine != session) return
         stop()
-        onError(why)
+        onError(kind, why)
     }
 
     fun pause() {
@@ -220,7 +250,15 @@ internal class NativeAvsPlayer(
     }
 
     fun resume() {
-        if (prepared) runCatching { player?.start() }
+        if (!prepared) return
+        runCatching { player?.start() }
+        if (!rendering) {
+            val mine = session
+            main.postAtTime(
+                { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player showed no picture in ${RENDER_TIMEOUT_MS / 1000} s") },
+                mine, android.os.SystemClock.uptimeMillis() + RENDER_TIMEOUT_MS,
+            )
+        }
     }
 
     fun seekTo(positionMs: Long) {
@@ -246,9 +284,11 @@ internal class NativeAvsPlayer(
         }
         player = null
         prepared = false
+        rendering = false
     }
 
     private companion object {
         const val PREPARE_TIMEOUT_MS = 20_000L
+        const val RENDER_TIMEOUT_MS = 10_000L
     }
 }

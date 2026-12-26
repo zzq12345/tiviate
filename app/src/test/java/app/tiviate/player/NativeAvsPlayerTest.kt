@@ -2,6 +2,7 @@ package app.tiviate.player
 
 import app.tiviate.data.DecoderMode
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -16,7 +17,8 @@ class NativeAvsPlayerTest {
         isArchive: Boolean = false,
         hasExternalSubtitle: Boolean = false,
         url: String = "http://example.test/live.ts",
-    ) = nativeAvsEligible(kind, tvBuild, mode, hasDrm, isDash, isArchive, hasExternalSubtitle, url)
+        hasUdpProxy: Boolean = true,
+    ) = nativeAvsEligible(kind, tvBuild, mode, hasDrm, isDash, isArchive, hasExternalSubtitle, url, hasUdpProxy)
 
     @Test
     fun avs2AndAvs3OnTvAreEligible() {
@@ -47,5 +49,29 @@ class NativeAvsPlayerTest {
         // Link shapes the system player cannot be handed.
         assertFalse(eligible(url = "stalker://portal/channel"))
         assertFalse(eligible(url = "http://example.test/live.flv"))
+        // Raw multicast only through a proxy (built-in local one counts).
+        assertFalse(eligible(url = "rtp://239.0.0.1:1234", hasUdpProxy = false))
+        assertFalse(eligible(url = "udp://239.0.0.1:1234", hasUdpProxy = false))
+        assertTrue(eligible(url = "udp://@239.0.0.1:1234"))
+    }
+
+    @Test
+    fun nativeFailureAndHeaders() {
+        assertEquals(NativeFailure.NETWORK, nativeFailureKind(1, -1004)) // MEDIA_ERROR_IO
+        assertEquals(NativeFailure.NETWORK, nativeFailureKind(100, 0)) // SERVER_DIED
+        assertEquals(NativeFailure.FORMAT, nativeFailureKind(1, -1010)) // UNSUPPORTED
+        val kept = nativeHeaders(mapOf("user-agent" to "Playlist"), "Default")
+        assertEquals(mapOf("user-agent" to "Playlist"), kept)
+        assertEquals("Default", nativeHeaders(emptyMap(), "Default")["User-Agent"])
+    }
+
+    @Test
+    fun multicastParseAndRtpStrip() {
+        assertEquals(MulticastTarget("rtp", "239.0.0.1", 1234, null), parseMulticast("rtp://@239.0.0.1:1234"))
+        assertEquals(MulticastTarget("udp", "239.0.0.2", 5000, "10.0.0.1"), parseMulticast("udp://10.0.0.1@239.0.0.2:5000"))
+        assertEquals(null, parseMulticast("http://example.test/live.ts"))
+        val packet = ByteArray(12 + 188) { if (it == 0) 0x80.toByte() else if (it == 12) 0x47 else 0 }
+        assertEquals(12 until 200, rtpPayload(packet, packet.size))
+        assertEquals(null, rtpPayload(ByteArray(8), 8))
     }
 }

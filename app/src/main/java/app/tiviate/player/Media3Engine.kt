@@ -308,6 +308,7 @@ class Media3Engine(
 
     /** System MediaPlayer fallback for AVS2/AVS3 the MediaCodec path cannot show (TvNativePlayer.kt). */
     private var nativePlayer: NativeAvsPlayer? = null
+    private val multicastProxy = MulticastProxy(context)
     private var nativeKind: TvAvs.Kind? = null
     private var nativeWidth = 0
     private var nativeHeight = 0
@@ -317,6 +318,7 @@ class Media3Engine(
     /** Channels the system player actually showed a picture for: straight there next tune, this run. */
     private val nativeChannels = HashMap<String, TvAvs.Kind>()
     private val nativeActive: Boolean get() = nativePlayer?.active == true
+    internal val nativeSurfaceActive: Boolean get() = nativeActive
 
     private val retryRunnable = Runnable { startCurrent(keepPlace = true) }
     private val reconnector: Reconnector = Reconnector(
@@ -1227,6 +1229,7 @@ class Media3Engine(
     ) {
         main.removeCallbacks(retryRunnable)
         stopNative()
+        if (parseMulticast(url) == null) multicastProxy.stop()
         // A new channel: forget the last one's SEI-detected HDR kind (HDR10+/Vivid).
         TvHdr.clearDetected()
         // Reports 327, 336: viewers left channels that never started before the 20 s check, so the log never said which
@@ -1345,7 +1348,7 @@ class Media3Engine(
         // network folder (smb://) from there.
         // Stalker portal channels are stored as stalker:// links: each connect (and reconnect) asks the portal for a fresh one.
         val dataSource = androidx.media3.datasource.ResolvingDataSource.Factory(androidx.media3.datasource.DefaultDataSource.Factory(context) { SmbOrOther(network.createDataSource()) { app.tiviate.data.record.NasConfig.from(settings) } }) { spec ->
-            val proxied = UdpProxy.rewrite(spec.uri.toString(), settings.udpProxy)
+            val proxied = playableUrl(spec.uri.toString())
             if (proxied != spec.uri.toString()) spec.withUri(android.net.Uri.parse(proxied))
             else if (spec.uri.scheme != app.tiviate.data.stalker.StalkerLinks.SCHEME) {
                 val own = withOwnPlutoSession(spec.uri.toString(), plutoSid)
@@ -1701,6 +1704,13 @@ class Media3Engine(
      * run, never for DASH/DRM/archives. False when not eligible or already
      * tried, so the ordinary error path still decides.
      */
+    /** Configured udpxy wins; otherwise rtp/udp go through the built-in local multicast proxy. */
+    private fun playableUrl(url: String): String {
+        val external = UdpProxy.rewrite(url, settings.udpProxy)
+        if (external != url) return external
+        return multicastProxy.start(url) ?: url
+    }
+
     private fun nativeFallback(format: Format?, reason: String): Boolean {
         if (nativeActive) return true
         val kind = TvAvs.kindForFormat(format?.label, format?.sampleMimeType) ?: return false
@@ -1713,7 +1723,7 @@ class Media3Engine(
         if (!nativeAvsEligible(
                 kind, BuildConfig.FORM_FACTOR == "tv", settings.tvDecoderMode,
                 hasDrm = r.drm != null, isDash = isDashRequest(r), isArchive = archiveSpan != null,
-                hasExternalSubtitle = r.subtitle != null, url = r.url,
+                hasExternalSubtitle = r.subtitle != null, url = r.url, hasUdpProxy = true // built-in local multicast proxy,
             )
         ) return false
         if (!force && !nativeTriedKeys.add(r.channelKey)) return false
@@ -1749,7 +1759,7 @@ class Media3Engine(
                     }
                 }
             },
-            onError = { why -> nativeFailed(why) },
+            onError = { kind, why -> nativeFailed(kind, why) },
             onCompletion = {
                 val req = request
                 when {
@@ -1759,7 +1769,7 @@ class Media3Engine(
                         _state.update { it.copy(isPlaying = false, isBuffering = false, isPaused = true) }
                         onEnded?.invoke()
                     }
-                    else -> nativeFailed("system player ended the stream")
+                    else -> nativeFailed(NativeFailure.NETWORK, "system player ended the stream")
                 }
             },
         ).also { nativePlayer = it }
@@ -1770,7 +1780,7 @@ class Media3Engine(
             "${kind.label}: $reason (${videoDecoderName ?: "no MediaCodec decoder"}); " +
                 "system native player (MediaPlayer) for this channel",
         )
-        val url = UdpProxy.rewrite(r.url, settings.udpProxy)
+        val url = playableUrl(r.url)
         if (!native.start(url, r.headers, r.userAgent, place, playWhenReady = pausedAtMs == null)) {
             // Could not even be fed the link: hand the surface back and let the
             // caller's ordinary path decide, as if this route did not exist.
@@ -1785,7 +1795,7 @@ class Media3Engine(
         val kind = nativeKind ?: return
         nativeWidth = width
         nativeHeight = height
-        nativeChannels[r.channelKey] = kind
+        // Not learned yet: prepared can still be black; rendering-start records success.
         val scheme = r.url.substringBefore("://", "").lowercase()
         val film = durationMs > 0 && (scheme == "file" || scheme == "content" || r.startAtMs > 0)
         request = r.copy(played = true, film = film)
@@ -1800,19 +1810,28 @@ class Media3Engine(
         }
     }
 
-    private fun nativeFailed(why: String) {
+    private fun nativeFailed(failure: NativeFailure, why: String) {
         val r = request ?: return
         val kind = nativeKind
         stopNative()
-        nativeChannels.remove(r.channelKey)
-        app.tiviate.data.EventLog.problem("Player", "${kind?.label ?: "AVS"}: $why; no route left for this picture")
-        gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, kind?.label)
+        if (failure == NativeFailure.FORMAT) {
+            nativeChannels.remove(r.channelKey)
+            app.tiviate.data.EventLog.problem("Player", "${kind?.label ?: "AVS"}: $why; no route left for this picture")
+            gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, kind?.label)
+        } else {
+            // Network/source failure says nothing about the firmware decoder:
+            // keep any learned native channel and allow another native try.
+            nativeTriedKeys.remove(r.channelKey)
+            app.tiviate.data.EventLog.problem("Player", "${kind?.label ?: "AVS"}: $why; source/network failure, not a format verdict")
+            gaveUp(PlaybackIssue.NO_CONNECTION, kind?.label)
+        }
     }
 
     /** Stop the system player and give the surface back to Media3. */
     private fun stopNative() {
         if (nativePlayer?.active != true && nativeKind == null) return
         nativePlayer?.stop()
+        multicastProxy.stop()
         nativeKind = null
         nativeWidth = 0
         nativeHeight = 0
@@ -2587,6 +2606,7 @@ class Media3Engine(
         main.removeCallbacks(reopenRunnable)
         reopenAt = null
         stopNative()
+        multicastProxy.stop()
         request = null
         pausedAtMs = null
         handingOver = false
@@ -2610,6 +2630,7 @@ class Media3Engine(
     override fun release() {
         main.removeCallbacksAndMessages(null)
         nativePlayer?.stop()
+        multicastProxy.stop()
         nativeKind = null
         liveBuffer?.clear()
         player.removeListener(listener)

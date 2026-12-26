@@ -8,6 +8,18 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ### 2026-12-26
 
+#### 原生兜底審計修復＋本地組播代理（rtp/udp）
+
+電視版 AVS2/AVS3 系統原生兜底：prepared 不再算成功，10 秒無 rendering-start 判格式失敗且不記成功頻道，成功只在真正出畫時記錄；原生失敗分網絡（NO_CONNECTION、可再試、保留已學頻道）與格式（UNSUPPORTED_FORMAT）。新增真正本地組播代理：rtp://／udp:// 加入 multicast、剝 RTP 頭、轉 localhost HTTP TS，Media3 與原生都可用，未配 udpxy 也能播（配了 udpxy 仍優先外部）。原生模式跳過 VideoSurface setFixedSize；headers User-Agent 去重。DRM 階段持久化維持取消、不做。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：渲染超時、NativeFailure 分類、nativeHeaders 去重、組播 eligibility 需代理
+- `app/src/main/java/app/tiviate/player/MulticastProxy.kt`：新增本地組播轉 localhost HTTP TS 代理（加入群組、RTP 剝頭、WiFi multicast lock）
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：prepared 不記成功、失敗分流、playableUrl 接本地代理、停播/釋放關代理、暴露 nativeSurfaceActive
+- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：原生模式跳過 setFixedSize
+- `app/src/main/AndroidManifest.xml`：加 ACCESS_WIFI_STATE／CHANGE_WIFI_MULTICAST_STATE 權限
+- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：組播 eligibility、失敗分類、UA 去重、multicast 解析與 RTP 剝頭測試
+- `CHANGELOG.md`：自訂區段加本次逐檔說明
+
 #### 電視版取消幫助與反饋、關於改二次開發署名
 
 Xivimate 電視版（tv APK）設定→關於不再顯示「幫助與反饋」菜單，設定搜尋也不再給出該菜單的入口；關於右側改為「基於 https://github.com/Amitk2108/tiviate 二次開發／開發者：無名」，移除 Amit Kumar 與個人 GitHub 鏈接展示，保留上游項目鏈接。手機版不變。已本地修改、未推送、未編譯、未實機驗證。逐檔：

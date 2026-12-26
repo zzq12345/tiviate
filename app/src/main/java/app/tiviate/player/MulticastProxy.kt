@@ -1,0 +1,166 @@
+package app.tiviate.player
+
+import android.content.Context
+import android.net.wifi.WifiManager
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.DatagramPacket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.MulticastSocket
+import java.net.ServerSocket
+import java.net.Socket
+
+/**
+ * Built-in multicast-to-HTTP proxy: rtp:// / udp:// channels join the group
+ * here and are re-served as localhost MPEG-TS, so Media3 and the system
+ * MediaPlayer can both play them without a configured udpxy. RTP headers
+ * are stripped; raw UDP datagrams pass through. One channel at a time.
+ */
+internal data class MulticastTarget(val scheme: String, val group: String, val port: Int, val source: String?)
+
+internal fun parseMulticast(url: String): MulticastTarget? {
+    val m = Regex("""(?i)^(rtp|udp)://(?:([^@/]+)@|@)?(\[[0-9a-fA-F:]+\]|[^/:?#]+):(\d{1,5})(?:[/?#].*)?$""")
+        .matchEntire(url.trim()) ?: return null
+    val port = m.groupValues[4].toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+    return MulticastTarget(
+        scheme = m.groupValues[1].lowercase(),
+        group = m.groupValues[3].removeSurrounding("[", "]"),
+        port = port,
+        source = m.groupValues[2].ifEmpty { null },
+    )
+}
+
+/** Payload offset/length inside an RTP packet, or null when malformed. Pure, for tests. */
+internal fun rtpPayload(data: ByteArray, length: Int): IntRange? {
+    if (length < 12) return null
+    val b0 = data[0].toInt() and 0xFF
+    if (b0 ushr 6 != 2) return null
+    var offset = 12 + (b0 and 0x0F) * 4
+    if (offset > length) return null
+    if (b0 and 0x10 != 0) { // extension header
+        if (offset + 4 > length) return null
+        val words = ((data[offset + 2].toInt() and 0xFF) shl 8) or (data[offset + 3].toInt() and 0xFF)
+        offset += 4 + words * 4
+        if (offset > length) return null
+    }
+    var end = length
+    if (b0 and 0x20 != 0) { // padding: last byte counts padding bytes
+        val pad = data[length - 1].toInt() and 0xFF
+        if (pad == 0 || pad > length - offset) return null
+        end -= pad
+    }
+    return if (end > offset) offset until end else null
+}
+
+internal class MulticastProxy(context: Context) {
+    private val appContext = context.applicationContext
+    @Volatile private var server: ServerSocket? = null
+    @Volatile private var target: MulticastTarget? = null
+    @Volatile private var client: Socket? = null
+    @Volatile private var groupSocket: MulticastSocket? = null
+    private var lock: WifiManager.MulticastLock? = null
+
+    @Synchronized
+    fun start(url: String): String? {
+        val wanted = parseMulticast(url) ?: return null
+        server?.takeIf { !it.isClosed && target == wanted }?.let {
+            return "http://127.0.0.1:${it.localPort}/multicast.ts"
+        }
+        stopLocked()
+        return try {
+            val srv = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+            server = srv
+            target = wanted
+            acquireLock()
+            Thread({ acceptLoop(srv, wanted) }, "multicast-proxy").apply { isDaemon = true; start() }
+            app.tiviate.data.EventLog.note("Player", "${wanted.scheme.uppercase()} multicast ${wanted.group}:${wanted.port} via local proxy")
+            "http://127.0.0.1:${srv.localPort}/multicast.ts"
+        } catch (e: Exception) {
+            app.tiviate.data.EventLog.problem("Player", "Local multicast proxy failed: ${e.message}")
+            stopLocked()
+            null
+        }
+    }
+
+    private fun acquireLock() {
+        runCatching {
+            val wifi = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            lock = wifi?.createMulticastLock("xivimate-multicast")?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }
+    }
+
+    private fun acceptLoop(srv: ServerSocket, wanted: MulticastTarget) {
+        while (!srv.isClosed) {
+            val socket = try { srv.accept() } catch (e: Exception) { return }
+            client?.let { runCatching { it.close() } }
+            client = socket
+            Thread({ serve(socket, wanted) }, "multicast-client").apply { isDaemon = true; start() }
+        }
+    }
+
+    private fun serve(socket: Socket, wanted: MulticastTarget) {
+        var joined: MulticastSocket? = null
+        try {
+            socket.soTimeout = 10_000
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+            reader.readLine() ?: return
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isEmpty()) break
+            }
+            val group = InetAddress.getByName(wanted.group)
+            joined = MulticastSocket(null).apply {
+                reuseAddress = true
+                receiveBufferSize = 2 * 1024 * 1024
+                bind(InetSocketAddress(wanted.port))
+                soTimeout = 10_000
+                joinGroup(InetSocketAddress(group, wanted.port), null)
+            }
+            groupSocket = joined
+            val out = socket.getOutputStream()
+            out.write(
+                ("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n" +
+                    "Cache-Control: no-cache\r\nConnection: close\r\n\r\n").toByteArray(),
+            )
+            out.flush()
+            val buffer = ByteArray(65_536)
+            while (!socket.isClosed) {
+                val packet = DatagramPacket(buffer, buffer.size)
+                joined.receive(packet)
+                if (wanted.source != null && packet.address.hostAddress != wanted.source) continue
+                if (wanted.scheme == "rtp") {
+                    val payload = rtpPayload(packet.data, packet.length) ?: continue
+                    out.write(packet.data, payload.first, payload.last - payload.first + 1)
+                } else {
+                    out.write(packet.data, 0, packet.length)
+                }
+            }
+        } catch (e: Exception) {
+            // Client left, group silent or socket closed on channel change:
+            // ending the HTTP body lets the player's own recovery decide.
+        } finally {
+            joined?.let { ms ->
+                runCatching { ms.leaveGroup(InetSocketAddress(InetAddress.getByName(wanted.group), wanted.port), null) }
+                runCatching { ms.close() }
+            }
+            if (groupSocket === joined) groupSocket = null
+            runCatching { socket.close() }
+        }
+    }
+
+    @Synchronized
+    fun stop() = stopLocked()
+
+    private fun stopLocked() {
+        runCatching { client?.close() }; client = null
+        runCatching { groupSocket?.close() }; groupSocket = null
+        runCatching { server?.close() }; server = null
+        target = null
+        runCatching { if (lock?.isHeld == true) lock?.release() }
+        lock = null
+    }
+}

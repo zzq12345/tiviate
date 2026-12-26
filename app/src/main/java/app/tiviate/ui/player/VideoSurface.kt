@@ -95,7 +95,9 @@ private fun PlayerSurface(engine: PlaybackEngine, modifier: Modifier, blackOnSwi
             // hardware, without the decoder having to follow every step. Only when the size really changed:
             // setFixedSize rebuilds the surface buffer, and a rebuilt buffer is a visible hitch when switching channels.
             val holder = (it.videoSurfaceView as? android.view.SurfaceView)?.holder
-            if (holder != null && videoWidth > 0 && videoHeight > 0) {
+            // Native MediaPlayer owns its surface sizing; fixed size can rebuild it on guide/fullscreen swaps.
+            val nativeSurface = (engine as? app.tiviate.player.Media3Engine)?.nativeSurfaceActive == true
+            if (!nativeSurface && holder != null && videoWidth > 0 && videoHeight > 0) {
                 val frame = holder.surfaceFrame
                 if (frame.width() != videoWidth || frame.height() != videoHeight) holder.setFixedSize(videoWidth, videoHeight)
             }
