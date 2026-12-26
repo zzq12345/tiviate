@@ -317,6 +317,8 @@ class Media3Engine(
     private val nativeTriedKeys = mutableSetOf<String>()
     /** Channels the system player actually showed a picture for: straight there next tune, this run. */
     private val nativeChannels = HashMap<String, TvAvs.Kind>()
+    /** Channels the system player proved it cannot show this run: fail fast on re-tune. */
+    private val nativeUnavailable = HashMap<String, TvAvs.Kind>()
     private val nativeActive: Boolean get() = nativePlayer?.active == true
     internal val nativeSurfaceActive: Boolean get() = nativeActive
 
@@ -1190,6 +1192,7 @@ class Media3Engine(
             TvAvs.clearSoftwareForced()
             nativeChannels.clear()
             nativeTriedKeys.clear()
+            nativeUnavailable.clear()
         }
         audioOffsetUs = newSettings.audioOffsetMs * 1_000L
         if (newSettings.subtitleOffsetMs != settings.subtitleOffsetMs) subtitleOffsetUs = newSettings.subtitleOffsetMs * 1_000L
@@ -1299,8 +1302,14 @@ class Media3Engine(
         // A channel only the system player could show goes straight there,
         // without the black-screen wait that proved it last time.
         val learned = nativeChannels[channelKey]
-        if (learned == null || !startNative(learned, "this channel only played through the system player", force = true)) {
-            startCurrent()
+        val unavailable = nativeUnavailable[channelKey]
+        when {
+            learned != null && startNative(learned, "this channel only played through the system player", force = true) -> Unit
+            learned == null && unavailable != null -> {
+                app.tiviate.data.EventLog.problem("Player", "${unavailable.label}: system native player already proved it cannot show this channel")
+                gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, unavailable.label)
+            }
+            else -> startCurrent()
         }
     }
 
@@ -1720,12 +1729,21 @@ class Media3Engine(
     private fun startNative(kind: TvAvs.Kind, reason: String, force: Boolean): Boolean {
         val r = request ?: return false
         if (nativeActive) return true
+        // Rewrite first: eligibility follows the URL actually handed over.
+        // A multicast link only counts as proxied when the rewrite really
+        // produced an http:// URL (udpxy or the built-in local proxy);
+        // if the proxy could not start, udp/rtp stays ineligible.
+        val url = playableUrl(r.url)
+        val proxied = url != r.url && url.startsWith("http", ignoreCase = true)
         if (!nativeAvsEligible(
                 kind, BuildConfig.FORM_FACTOR == "tv", settings.tvDecoderMode,
                 hasDrm = r.drm != null, isDash = isDashRequest(r), isArchive = archiveSpan != null,
-                hasExternalSubtitle = r.subtitle != null, url = r.url, hasUdpProxy = true // built-in local multicast proxy,
+                hasExternalSubtitle = r.subtitle != null, url = url, hasUdpProxy = proxied,
             )
-        ) return false
+        ) {
+            if (proxied) multicastProxy.stop()
+            return false
+        }
         if (!force && !nativeTriedKeys.add(r.channelKey)) return false
         nativeTriedKeys.add(r.channelKey)
         val place = when {
@@ -1753,6 +1771,7 @@ class Media3Engine(
                 val k = nativeKind
                 if (req != null && k != null) {
                     nativeChannels[req.channelKey] = k
+                    nativeUnavailable.remove(req.channelKey)
                     if (!nativeRenderingNoted) {
                         nativeRenderingNoted = true
                         app.tiviate.data.EventLog.note("Player", "${k.label}: system native player is showing the picture")
@@ -1780,7 +1799,6 @@ class Media3Engine(
             "${kind.label}: $reason (${videoDecoderName ?: "no MediaCodec decoder"}); " +
                 "system native player (MediaPlayer) for this channel",
         )
-        val url = playableUrl(r.url)
         if (!native.start(url, r.headers, r.userAgent, place, playWhenReady = pausedAtMs == null)) {
             // Could not even be fed the link: hand the surface back and let the
             // caller's ordinary path decide, as if this route did not exist.
@@ -1816,6 +1834,7 @@ class Media3Engine(
         stopNative()
         if (failure == NativeFailure.FORMAT) {
             nativeChannels.remove(r.channelKey)
+            kind?.let { nativeUnavailable[r.channelKey] = it }
             app.tiviate.data.EventLog.problem("Player", "${kind?.label ?: "AVS"}: $why; no route left for this picture")
             gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, kind?.label)
         } else {
@@ -2309,7 +2328,7 @@ class Media3Engine(
         _state.update { it.copy(error = null, issue = null, issueDetail = null, isBuffering = true) }
         // "Try again" may hand the picture to the system player again; a channel
         // learned to need it goes straight there.
-        request?.channelKey?.let { nativeTriedKeys.remove(it) }
+        request?.channelKey?.let { nativeTriedKeys.remove(it); nativeUnavailable.remove(it) }
         val learnedNative = request?.channelKey?.let { nativeChannels[it] }
         if (learnedNative != null) {
             stopNative()

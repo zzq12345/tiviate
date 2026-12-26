@@ -8,6 +8,20 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ### 2026-12-26
 
+#### 修 TV 單元測試編譯＋原生/組播邊界
+
+TV 單元測試（compileTvDebugUnitTestKotlin）編譯修復；原生兜底 eligibility 改按 playableUrl 實際改寫結果判定（代理起不來時 udp/rtp 不判 eligible）；本地組播代理收包後 soTimeout=0，群組靜默不中斷 HTTP；原生 setDataSource 失敗記事件日誌、尺寸變化去重；已知原生不可用頻道切回快速失敗（Try again／換解碼模式清除）。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：移除重複 @Test
+- `app/src/test/java/app/tiviate/player/TvAv3aTest.kt`：TrackIdGenerator(1, 1)
+- `app/src/test/java/app/tiviate/player/TvDraTest.kt`：TrackIdGenerator(1, 1)
+- `app/src/test/java/app/tiviate/player/TvAvsTest.kt`：9 處 TrackIdGenerator(1, 1)；sequenceHeader 改 internal（保留 filler/sequence 用例）
+- `app/src/test/java/app/tiviate/player/TvDashManifestTest.kt`：$Number$ 美元符轉義
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：先算 playableUrl 再判 eligibility、hasUdpProxy 取實際改寫；nativeUnavailable 快速失敗
+- `app/src/main/java/app/tiviate/player/MulticastProxy.kt`：進入收包循環前 soTimeout=0
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：失敗記 EventLog.problem；onVideoSizeChanged 按尺寸去重
+- `CHANGELOG.md`：自訂區段加本次逐檔說明
+
 #### 取消設定搜尋圖標行（手機＋電視版）
 
 設定一級「一般」上方搜尋／貼上圖標行手機版與電視版都取消：電視版 TwoPaneSettings 無搜尋 header、焦點直接落一級菜單，手機版 PhoneSettings 移除搜尋框與結果面板，SectionList／SectionTiles 不再有搜尋入口。已本地修改、未推送、未編譯、未實機驗證。逐檔：

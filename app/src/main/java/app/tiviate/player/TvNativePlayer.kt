@@ -100,6 +100,8 @@ internal class NativeAvsPlayer(
     private var textureSurface: Surface? = null
     private var prepared = false
     private var rendering = false
+    private var preparedWidth = 0
+    private var preparedHeight = 0
 
     val active: Boolean get() = player != null
     val isPlaying: Boolean get() = runCatching { player?.isPlaying == true }.getOrDefault(false)
@@ -155,6 +157,8 @@ internal class NativeAvsPlayer(
         val mine = ++session
         prepared = false
         rendering = false
+        preparedWidth = 0
+        preparedHeight = 0
         val mp = runCatching { MediaPlayer() }.getOrNull() ?: return false
         player = mp
         return try {
@@ -188,10 +192,16 @@ internal class NativeAvsPlayer(
                         mine, android.os.SystemClock.uptimeMillis() + RENDER_TIMEOUT_MS,
                     )
                 }
+                preparedWidth = width
+                preparedHeight = height
                 onPrepared(width, height, durationMs)
             }
             mp.setOnVideoSizeChangedListener { _, width, height ->
-                if (mine == session && prepared && width > 0 && height > 0) {
+                if (mine == session && prepared && width > 0 && height > 0 &&
+                    (width != preparedWidth || height != preparedHeight)
+                ) {
+                    preparedWidth = width
+                    preparedHeight = height
                     onPrepared(width, height, durationMs)
                 }
             }
@@ -234,6 +244,10 @@ internal class NativeAvsPlayer(
             main.postAtTime({ if (mine == session && !prepared) fail(mine, NativeFailure.NETWORK, "system player did not prepare in ${PREPARE_TIMEOUT_MS / 1000} s") }, mine, android.os.SystemClock.uptimeMillis() + PREPARE_TIMEOUT_MS)
             true
         } catch (e: Exception) {
+            app.tiviate.data.EventLog.problem(
+                "Player",
+                "system native player could not take the link: ${e.javaClass.simpleName}: ${e.message}",
+            )
             stop()
             false
         }

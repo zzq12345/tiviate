@@ -417,7 +417,6 @@ class FormatFallbackTest {
     }
 
     @Test
-    @Test
     fun httpsLinkToPlainHttpPortRetriesOverHttp() {
         assertEquals("http://h:8484/live/1.flv?token=x", StreamFallback.plainHttp("https://h:8484/live/1.flv?token=x"))
         assertNull(StreamFallback.plainHttp("http://h/live/1.flv"))

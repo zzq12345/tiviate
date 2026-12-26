@@ -127,6 +127,9 @@ internal class MulticastProxy(context: Context) {
                     "Cache-Control: no-cache\r\nConnection: close\r\n\r\n").toByteArray(),
             )
             out.flush()
+            // Silence is not end-of-stream: only stop() closing the socket ends
+            // the receive loop, so a quiet group does not drop the HTTP body.
+            joined.soTimeout = 0
             val buffer = ByteArray(65_536)
             while (!socket.isClosed) {
                 val packet = DatagramPacket(buffer, buffer.size)
