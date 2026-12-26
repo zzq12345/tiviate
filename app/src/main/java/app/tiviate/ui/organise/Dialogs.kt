@@ -100,6 +100,8 @@ fun TextInputDialog(
     clearable: Boolean = false,
     /** Why the last Save was refused (the dialog stays open); null: nothing to say. */
     error: String? = null,
+    /** Dots instead of what is typed. */
+    password: Boolean = false,
 ) {
     var value by remember { mutableStateOf(initial) }
     // A second OK in quick succession saved twice (two new groups); a retry after reading
@@ -110,7 +112,7 @@ fun TextInputDialog(
     // Back cancels (on a TV it went to the screen behind and left it, the dialog still open).
     androidx.activity.compose.BackHandler(onBack = onCancel)
     DialogFrame(title, tag, onDismiss = onCancel) {
-        TvTextField(label, value, { value = it }, Modifier.focusRequester(first), tag = "${tag}_field", keyboardType = keyboardType)
+        TvTextField(label, value, { value = it }, Modifier.focusRequester(first), tag = "${tag}_field", keyboardType = keyboardType, password = password)
         error?.let { Text(it, style = TextStyle(color = Tokens.Danger, fontSize = Tokens.BodySize), modifier = Modifier.testTag("${tag}_error")) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ActionButton(t("Save"), {
@@ -198,7 +200,7 @@ fun AssignGuideDialog(channel: ChannelEntity, onDismiss: (() -> Unit)? = null, o
 fun AddToGroupDialog(playlistId: Long, keys: List<String>, onDismiss: (() -> Unit)? = null, onDone: (String?) -> Unit) {
     val graph = LocalGraph.current
     val scope = rememberCoroutineScope()
-    val groups by graph.channels.customGroups(playlistId).collectAsState(initial = emptyList<CustomGroupEntity>())
+    val groups by graph.channels.customGroups().collectAsState(initial = emptyList<CustomGroupEntity>())
     var creating by remember { mutableStateOf(false) }
     var nameError by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -223,7 +225,7 @@ fun AddToGroupDialog(playlistId: Long, keys: List<String>, onDismiss: (() -> Uni
                 try {
                     val id = graph.channels.createCustomGroup(playlistId, name)
                     if (id == null) { nameError = t("Enter a group name."); busy = false; return@launch }
-                    graph.channels.addToCustomGroup(id, keys)
+                    graph.channels.addToCustomGroup(id, playlistId, keys)
                     onDone(name.trim())
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { nameError = tf("Failed: %s", e.message ?: e.javaClass.simpleName); busy = false }
@@ -240,7 +242,7 @@ fun AddToGroupDialog(playlistId: Long, keys: List<String>, onDismiss: (() -> Uni
                     if (!busy) {
                         busy = true
                         scope.launch {
-                            try { graph.channels.addToCustomGroup(g.id, keys); onDone(g.name) }
+                            try { graph.channels.addToCustomGroup(g.id, playlistId, keys); onDone(g.name) }
                             catch (e: kotlinx.coroutines.CancellationException) { throw e }
                             catch (e: Exception) { nameError = tf("Failed: %s", e.message ?: e.javaClass.simpleName); busy = false }
                         }

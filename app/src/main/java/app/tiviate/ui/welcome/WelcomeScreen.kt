@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Settings
@@ -117,6 +118,16 @@ fun WelcomeScreen() {
     if (joining) app.tiviate.ui.settings.SyncCodeDialog { joining = false }
     if (browsing) BackupBrowserDialog({ browsing = false; graph.restoreRequest.value = it }, { browsing = false }) { browsing = false; openPicker() }
     val caption = note ?: t("New device or a reinstall? Your playlists and settings come back.")
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // A new viewer or a store reviewer sees Tiviate working before they have a playlist of their own.
+    val demo: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ActionButton(t("Try free demo channels"), {
+                scope.launch { nav.push(Screen.Syncing(graph.playlists.addDemo(t("Demo: free open movies")))) }
+            }, tag = "welcome_demo", icon = Icons.Rounded.PlayCircle)
+            Text(t("Open movies from the Blender Foundation (CC BY). Delete the Demo playlist like any other."), Modifier.padding(start = 4.dp), style = TextStyle(color = Tokens.TextSecondary, fontSize = 12.5.sp, lineHeight = 18.sp))
+        }
+    }
     val sources: @Composable (Dp, Boolean) -> Unit = { height, phone ->
         val gap = if (phone) 12.dp else 16.dp
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
@@ -146,6 +157,7 @@ fun WelcomeScreen() {
                     Text(t("Add the playlist from your TV provider to start watching. Tiviate is a player only and includes no channels."), Modifier.padding(top = 14.dp), style = TextStyle(color = Tokens.TextSecondary, fontSize = 14.5.sp, lineHeight = 21.sp))
                     Text(t("Add your playlist"), Modifier.padding(top = 28.dp, bottom = 10.dp), style = TextStyle(color = Tokens.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium))
                     sources(136.dp, true)
+                    Box(Modifier.padding(top = 16.dp)) { demo() }
                 }
                 Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     restore()
@@ -234,9 +246,11 @@ fun WelcomeScreen() {
                             SourceRow(Icons.Rounded.Router, t("Stalker portal"), t("Portal address and MAC"), tag = "welcome_stalker") { nav.push(Screen.AddPlaylist(PlaylistType.STALKER)) }
                             SourceRow(Icons.Rounded.SettingsInputAntenna, t("Tvheadend"), t("Server address and login (password optional)"), tag = "welcome_tvheadend") { nav.push(Screen.AddPlaylist(PlaylistType.TVHEADEND)) }
                             SourceRow(Icons.Rounded.Description, t("Local file"), t("An .m3u file on this device")) { nav.push(Screen.AddPlaylist(PlaylistType.M3U_FILE)) }
+                            Box(Modifier.padding(top = 12.dp)) { demo() }
                         }
                     }
                 }
+
             }
         }
     }

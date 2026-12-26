@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import app.tiviate.data.SyncProgress
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.SettingsInputAntenna
 import androidx.compose.material.icons.rounded.Key
@@ -81,6 +82,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import app.tiviate.data.withPhoneKeys
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -104,6 +106,7 @@ import app.tiviate.ui.components.rememberTvRowChainEntry
 import app.tiviate.ui.components.tvMenuRow
 import app.tiviate.ui.components.tvRowChainKeys
 import androidx.compose.ui.focus.FocusDirection
+import app.tiviate.ui.components.focusIfTarget
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.focusProperties
@@ -142,6 +145,7 @@ import app.tiviate.data.DisplayMode
 import app.tiviate.data.OpenOn
 import app.tiviate.data.REAR_PERCENT_RANGE
 import app.tiviate.data.StereoUpmixMode
+import app.tiviate.data.Tracker
 import app.tiviate.data.GuideHighlight
 import app.tiviate.AutoStart
 import app.tiviate.data.UpDownMode
@@ -167,8 +171,20 @@ import java.util.Date
 import kotlinx.coroutines.launch
 import app.tiviate.ui.t
 import app.tiviate.ui.tf
+import android.app.Activity
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import app.tiviate.data.Parental
+import app.tiviate.data.PhoneLink
+import app.tiviate.data.ai.PendingJsonRestore
 import app.tiviate.ui.components.PinDialog
+import app.tiviate.ui.components.QrImage
+import app.tiviate.ui.organise.DialogFrame
+import app.tiviate.ui.organise.TextInputDialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private enum class Section(val tag: String, val english: String, val icon: ImageVector) {
     GENERAL("section_general", "General", Icons.Rounded.Tune),
@@ -222,6 +238,9 @@ fun SettingsScreen(playInSettings: Boolean) {
     val isTv = app.tiviate.ui.flavorFormFactor == app.tiviate.ui.FormFactor.TV
     // TV: settings is only the rightmost panel over the picture, never a fullscreen card page.
     val withVideo = (isTv || playInSettings) && hasCurrent
+    // A row the search named that this device doesn't show: forgotten, so it can't take the focus later on.
+    val target = SettingsMemory.target.value
+    if (target != null) LaunchedEffect(target) { kotlinx.coroutines.delay(2_000); if (SettingsMemory.target.value == target) SettingsMemory.target.value = null }
     androidx.compose.foundation.layout.BoxWithConstraints(
         // With the channel playing, Settings paints its own background around the picture (AppRoot leaves it see-through).
         Modifier.fillMaxSize().then(if (!isTv && playInSettings) Modifier.backgroundWithHole(Tokens.Background, { videoRect.takeIf { withVideo } }) else Modifier),
@@ -261,17 +280,57 @@ private object SettingsMemory {
     var tvPlaylistEntered = false
     var tvGuideKey: String? = null
     var tvGuideEntered = false
+    /** The AI assistant section opens its model list at once (Ask Tiviate's "Choose another model"). */
+    var pickModel = false
+    /** The row to focus when it shows (Settings' search, Ask Tiviate's "Open it"); see [app.tiviate.ui.components.focusIfTarget]. */
+    val target = mutableStateOf<String?>(null)
 }
 
-/** Settings opens on the section named [english] (as the section list says it): the assistant's "Open it". */
-fun settingsOpenSection(english: String) {
+/** Settings opens on the section named [english] (as the section list says it), with the row [tag] focused: the assistant's "Open it". */
+fun settingsOpenSection(english: String, tag: String? = null) {
     Section.entries.firstOrNull { it.english == english }?.let {
         SettingsMemory.section = it
         SettingsMemory.jump = true
         // A fresh jump is not a return from a sub-screen: a stale last row would block
         // the section's autofocus and leave nothing focused.
         app.tiviate.ui.components.TvMenuFocus.lastTag = null
+        SettingsMemory.target.value = tag
     }
+}
+
+/** Settings opens on the AI assistant with its model list open: the assistant's model can't be used. */
+fun settingsPickModel() {
+    settingsOpenSection("AI assistant")
+    SettingsMemory.pickModel = true
+}
+
+/** The section a catalogue row is in. */
+private fun sectionOf(info: app.tiviate.data.ai.SettingInfo) = Section.entries.firstOrNull { it.english == info.section }
+
+/** The search's answer as rows: each opens its section with the setting focused. */
+@Composable
+private fun SearchResults(query: String, first: FocusRequester, onPick: (Section, String) -> Unit) {
+    val results = remember(query) { searchSettings(query).filter { sectionOf(it) != null } }
+    if (results.isEmpty()) Caption(tf("No setting matches \"%s\".", query.trim()))
+    results.forEachIndexed { i, info ->
+        val section = sectionOf(info)!!
+        NavRow(
+            searchLabel(info), { onPick(section, info.id) }, tag = "settings_result_$i",
+            caption = listOfNotNull(section.label, info.heading?.let(::t)).joinToString(" › "),
+            modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
+        )
+    }
+}
+
+/** The search box at the top of Settings: on a TV OK opens the keyboard, on a phone a tap; the keyboard's Search goes to the first result. */
+@Composable
+private fun SettingsSearchField(query: String, onQuery: (String) -> Unit, results: FocusRequester) {
+    val scope = rememberCoroutineScope()
+    TvTextField(
+        "", query, onQuery, tag = "settings_search", hint = t("Search settings"), keyboardType = KeyboardType.Text,
+        pill = true, leadingIcon = Icons.Rounded.Search, clearable = true,
+        onSearch = { if (query.isNotBlank()) scope.launch { focusSoon(results) } },
+    )
 }
 
 /** Settings opens on API keys: the films' "free TMDB key" hint (sofiane, 11 Dec: TMDB was there but hard to find). */
@@ -469,6 +528,12 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     // and the first hides; Left or Back returns a level and hides the deeper one.
     var expanded by remember { mutableStateOf(if (SettingsMemory.jump) SettingsMemory.section else if (Tokens.IsTv) SettingsMemory.tvExpanded else null) }
     var inSecond by remember { mutableStateOf(SettingsMemory.jump || (Tokens.IsTv && SettingsMemory.tvInSecond && SettingsMemory.tvExpanded != null)) }
+    // Settings search (upstream): the box sits at the top of the first level, its results in the
+    // second-level panel beside it; picking one enters that section with the row focused.
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val searching = query.isNotBlank()
+    val firstResult = remember { FocusRequester() }
+    var searchFocused by remember { mutableStateOf(false) }
     // Keep the place synced: leaving for a sub-screen from deep inside returns here exactly.
     androidx.compose.runtime.SideEffect {
         if (!Tokens.IsTv) return@SideEffect
@@ -535,6 +600,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     }
     androidx.activity.compose.BackHandler(enabled = expanded != null || !inSecond) {
         when {
+            query.isNotEmpty() -> query = ""
             inSecond -> returnFromSecond()
             expanded != null || pendingPreview.value != null -> { pendingPreview.value = null; expanded = null }
             else -> nav.back()
@@ -594,7 +660,8 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                 firstWidth,
                 titleSize = 17.sp,
                 modifier = Modifier.onPreviewKeyEvent { e ->
-                    if (e.type != KeyEventType.KeyDown) false
+                    if (searchFocused) false
+                    else if (e.type != KeyEventType.KeyDown) false
                     else when (e.key) {
                         // After Left/Back hid the preview, expanded and pending are both null
                         // and no new focus event fires on the row the remote still sits on, so
@@ -620,6 +687,11 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                     first = first,
                     modifier = Modifier.weight(1f),
                     spacing = 0.dp,
+                    header = {
+                        Box(Modifier.padding(bottom = 6.dp).onFocusChanged { searchFocused = it.hasFocus }) {
+                            SettingsSearchField(query, { query = it }, firstResult)
+                        }
+                    },
                     onFocusSection = { picked ->
                         // The remote landing on a first-level item shows its second level beside it
                         // (after the short rest above, so passing over a section composes nothing).
@@ -651,7 +723,31 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                 }
             }
         }
-        expanded?.let { open ->
+        if (searching && !inSecond) {
+            Panel(t("Search results"), 480.dp - firstWidth, titleSize = 16.5.sp, showTitle = false) {
+                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 2.dp)) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        app.tiviate.ui.components.LocalSettingsMenuLevel provides 2,
+                        LocalSectionsFocus provides null,
+                        LocalSectionLeftExit provides { query = "" },
+                        LocalSectionAutoFocus provides true,
+                    ) {
+                        SectionColumn {
+                            SearchResults(query, firstResult) { picked, tag ->
+                                app.tiviate.ui.components.TvMenuFocus.lastTag = null
+                                section = picked
+                                SettingsMemory.section = picked
+                                SettingsMemory.target.value = tag
+                                query = ""
+                                pendingPreview.value = null
+                                expanded = picked
+                                inSecond = true
+                            }
+                        }
+                    }
+                }
+            }
+        } else expanded?.let { open ->
             Panel(open.label, secondWidth, titleSize = 16.5.sp, showTitle = false) {
                 Box(
                     Modifier.weight(1f).fillMaxWidth().padding(horizontal = 2.dp)
@@ -702,6 +798,9 @@ private fun PhoneSettings() {
     SettingsMemory.jump = false
     androidx.compose.runtime.SideEffect { SettingsMemory.phoneOpen = open }
     androidx.activity.compose.BackHandler(enabled = open != null) { open = null }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val firstResult = remember { FocusRequester() }
+    androidx.activity.compose.BackHandler(enabled = open == null && query.isNotEmpty()) { query = "" }
     val s = open
     var barBottom by remember { mutableStateOf(0f) }
     var titleGone by remember(s) { mutableStateOf(false) }
@@ -716,7 +815,13 @@ private fun PhoneSettings() {
     Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
         if (s == null) {
             // Remembered for the wide layout too, so turning the phone sideways keeps this section open.
-            SectionTiles(Modifier.weight(1f), header = { bigTitle(t("Settings")) }) { open = it; SettingsMemory.section = it }
+            SectionTiles(
+                Modifier.weight(1f),
+                header = { bigTitle(t("Settings")); SettingsSearchField(query, { query = it }, firstResult) },
+                results = if (query.isBlank()) null else { {
+                    SearchResults(query, firstResult) { section, tag -> SettingsMemory.section = section; SettingsMemory.target.value = tag; query = ""; open = section }
+                } },
+            ) { open = it; SettingsMemory.section = it }
         } else {
             val shown by androidx.compose.animation.core.animateFloatAsState(if (titleGone) 1f else 0f, label = "bar title")
             Row(
@@ -750,7 +855,7 @@ private fun PhoneSettings() {
 
 /** The sections; the list scrolls, so on a short screen (a TV, larger text) the last ones come into view too. */
 @Composable
-private fun SectionList(selectedSection: Section?, first: FocusRequester, modifier: Modifier, spacing: androidx.compose.ui.unit.Dp, expandedSection: Section? = null, expandedContent: (@Composable (Section) -> Unit)? = null, onFocusSection: (Section) -> Unit = {}, onEnterSection: (Section) -> Unit = {}, onPick: (Section) -> Unit) {
+private fun SectionList(selectedSection: Section?, first: FocusRequester, modifier: Modifier, spacing: androidx.compose.ui.unit.Dp, expandedSection: Section? = null, expandedContent: (@Composable (Section) -> Unit)? = null, header: (@Composable () -> Unit)? = null, onFocusSection: (Section) -> Unit = {}, onEnterSection: (Section) -> Unit = {}, onPick: (Section) -> Unit) {
     // First level: Up/Down walk the sections row by row and wrap (see TvRowChain).
     val chain = remember { TvRowChain() }
     Column(
@@ -767,6 +872,7 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
         verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
         androidx.compose.runtime.CompositionLocalProvider(LocalTvRowChain provides chain) {
+        header?.invoke()
         Column(Modifier.fillMaxWidth().background(if (Tokens.IsTv) Tokens.Surface else Color(0xFF303239), RoundedCornerShape(13.dp)).padding(vertical = 4.dp)) {
             ClassicSections.forEachIndexed { i, s ->
                 val selected = s == selectedSection
@@ -810,12 +916,13 @@ private fun SectionBadge(s: Section, lit: Boolean, size: androidx.compose.ui.uni
 
 /** Phones (design B): the sections as tiles, two a row, each with its current value or what it holds. */
 @Composable
-private fun SectionTiles(modifier: Modifier, header: @Composable () -> Unit = {}, onPick: (Section) -> Unit) {
+private fun SectionTiles(modifier: Modifier, header: @Composable () -> Unit = {}, results: (@Composable () -> Unit)? = null, onPick: (Section) -> Unit) {
     val graph = LocalGraph.current
     val settings by graph.settings.settings.collectAsStateWithLifecycle(graph.settings.latest)
     Column(modifier.verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         header()
-        Section.entries.chunked(2).forEach { pair ->
+        // Searching: the matching settings in place of the tiles (the box above keeps the keyboard).
+        if (results != null) results() else Section.entries.chunked(2).forEach { pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEach { s ->
                     FocusSurface(onClick = { onPick(s) }, modifier = Modifier.weight(1f).height(104.dp).testTag(s.tag), shape = RoundedCornerShape(22.dp), scale = 1f) {
@@ -1069,6 +1176,10 @@ private fun AiSection() {
     var pickingLanguage by remember { mutableStateOf(false) }
     var status by remember(service) { mutableStateOf<Pair<String, Boolean>?>(null) }
     var checking by remember { mutableStateOf(false) }
+    var pendingServerCodeFor by remember { mutableStateOf<String?>(null) } // "mcp" or "skill"
+    val mcpState by graph.mcp.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    LaunchedEffect(settings.mcpEnabled, settings.skillServerEnabled, settings.phoneFixedCode) { graph.mcp.sync(settings) }
     androidx.activity.compose.BackHandler(enabled = pickingService || pickingModel || pickingLanguage) { pickingService = false; pickingModel = false; pickingLanguage = false }
 
     suspend fun save() = graph.settings.update { s ->
@@ -1101,6 +1212,11 @@ private fun AiSection() {
             // A failure while saving left "Checking…" up for good and the button dead.
             checking = false
         }
+    }
+    LaunchedEffect(Unit) {
+        if (!SettingsMemory.pickModel) return@LaunchedEffect
+        SettingsMemory.pickModel = false
+        check()?.let { models = it; pickingModel = true }
     }
 
     SectionColumn {
@@ -1192,7 +1308,116 @@ private fun AiSection() {
             }
             Caption(t("What goes to the AI service: your questions, and the names of the channels, programmes, films and settings Tiviate looks up to answer them. Never your logins, playlist links or PIN. The key stays on this device and isn't in backups."))
         }
+        // Optional local MCP & Skill (REST API) server (GitHub #140): works without an in-app AI key; both require a fixed code (6+ digits).
+        Heading(t("Local AI server"))
+        ToggleRow(
+            t("MCP server"), settings.mcpEnabled,
+            {
+                if (!settings.mcpEnabled) {
+                    val code = settings.phoneFixedCode
+                    if (code.isNullOrBlank() || code.length < PhoneLink.MIN_FIXED_CODE) {
+                        Toast.makeText(context, t("Set a fixed code first (at least 6 digits)."), Toast.LENGTH_LONG).show()
+                        pendingServerCodeFor = "mcp"
+                    } else {
+                        scope.launch { graph.settings.update { it.copy(mcpEnabled = true) } }
+                    }
+                } else {
+                    scope.launch { graph.settings.update { it.copy(mcpEnabled = false) } }
+                }
+            },
+            tag = "setting_mcp_enabled",
+            caption = t("Lets an external AI assistant on your Wi-Fi configure and control Tiviate using your fixed code. Off by default; turn off when not needed."),
+        )
+        if (settings.mcpEnabled) {
+            val urlText = mcpState.address?.let { tf("MCP URL: %s", it) }
+                ?: mcpState.error
+                ?: t("Waiting for Wi-Fi…")
+            Column(
+                Modifier.fillMaxWidth().background(Tokens.Surface, RoundedCornerShape(24.dp)).padding(18.dp).testTag("setting_mcp_url"),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(urlText, style = TextStyle(color = if (mcpState.address != null) Tokens.Cyan else Tokens.TextSecondary, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
+                Text(
+                    t("Send your fixed code as Authorization: Bearer <code>."),
+                    style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize),
+                )
+            }
         }
+        ToggleRow(
+            t("Skill server (REST API)"), settings.skillServerEnabled,
+            {
+                if (!settings.skillServerEnabled) {
+                    val code = settings.phoneFixedCode
+                    if (code.isNullOrBlank() || code.length < PhoneLink.MIN_FIXED_CODE) {
+                        Toast.makeText(context, t("Set a fixed code first (at least 6 digits)."), Toast.LENGTH_LONG).show()
+                        pendingServerCodeFor = "skill"
+                    } else {
+                        scope.launch { graph.settings.update { it.copy(skillServerEnabled = true) } }
+                    }
+                } else {
+                    scope.launch { graph.settings.update { it.copy(skillServerEnabled = false) } }
+                }
+            },
+            tag = "setting_skill_enabled",
+            caption = t("Exposes all tools over REST (/api/tools) and serves SKILL.md for AI agents that use skills instead of MCP. Requires a fixed code."),
+        )
+        if (settings.skillServerEnabled) {
+            val skillUrl = mcpState.skillAddress
+            val restUrl = mcpState.restAddress
+            Column(
+                Modifier.fillMaxWidth().background(Tokens.Surface, RoundedCornerShape(24.dp)).padding(18.dp).testTag("setting_skill_panel"),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (skillUrl != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        QrImage(
+                            skillUrl, 108.dp,
+                            Modifier.clip(RoundedCornerShape(14.dp)).testTag("setting_skill_qr"),
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(t("Skill file"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                            Text(skillUrl, modifier = Modifier.testTag("setting_skill_url"), style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
+                            restUrl?.let {
+                                Text(tf("REST API: %s", it), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                            }
+                        }
+                    }
+                    Text(
+                        t("Scan the QR code or open this link to get SKILL.md for your AI agent (also in docs/SKILL.md on GitHub). Send your fixed code as Authorization: Bearer <code>."),
+                        style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize, lineHeight = 19.sp),
+                    )
+                } else {
+                    Text(mcpState.error ?: t("Waiting for Wi-Fi…"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                }
+            }
+        }
+        }
+    }
+    if (pendingServerCodeFor != null) {
+        val target = pendingServerCodeFor
+        TextInputDialog(
+            t("Fixed code"), t("Set a fixed code (6+ digits) to turn on the local AI server"), settings.phoneFixedCode.orEmpty(),
+            onSave = { typed ->
+                val code = typed.filter(Char::isDigit).take(PhoneLink.MAX_CODE)
+                if (code.length >= PhoneLink.MIN_FIXED_CODE) {
+                    pendingServerCodeFor = null
+                    scope.launch {
+                        graph.settings.update {
+                            it.copy(
+                                phoneFixedCode = code,
+                                mcpEnabled = if (target == "mcp") true else it.mcpEnabled,
+                                skillServerEnabled = if (target == "skill") true else it.skillServerEnabled,
+                            )
+                        }
+                    }
+                } else {
+                    Toast.makeText(context, t("The code needs at least 6 digits."), Toast.LENGTH_LONG).show()
+                }
+            },
+            onCancel = { pendingServerCodeFor = null }, tag = "mcp_fixed_code_dialog",
+            keyboardType = KeyboardType.Number,
+            clearable = true,
+        )
     }
     if (pickingService) {
         app.tiviate.ui.player.ChoiceDialog(
@@ -1243,13 +1468,19 @@ internal fun filterModels(models: List<String>, filter: String): List<String> {
 internal fun aiProblem(e: app.tiviate.data.ai.AiException): String = when (e.kind) {
     app.tiviate.data.ai.AiException.Kind.KEY -> t("The AI service didn't accept the key. Check it in Settings → AI assistant.")
     // Report 320: OpenRouter's paid models need credits on the account; its ":free" ones don't.
-    app.tiviate.data.ai.AiException.Kind.CREDIT -> if ("openrouter" in e.detail.lowercase() && "credit" in e.detail.lowercase()) {
-        t("OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → AI assistant → Model.")
-    } else {
-        t("The AI service says there's no credit left or too many questions at once. Try again later, or check your account there.")
+    app.tiviate.data.ai.AiException.Kind.CREDIT -> {
+        val d = e.detail.lowercase()
+        when {
+            "openrouter" in d && "credit" in d ->
+                t("OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → AI assistant → Model.")
+            // Reports 407, 412: "Insufficient Balance", "You have no credits remaining".
+            listOf("credit", "balance", "billing", "payment", "insufficient", "exceeded your current quota").any { it in d } ->
+                t("Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → AI assistant.")
+            else -> t("Too many questions at once for this AI service. Wait a minute and ask again.")
+        }
     }
     app.tiviate.data.ai.AiException.Kind.BUSY -> t("The AI service is busy. Try again in a moment.")
-    app.tiviate.data.ai.AiException.Kind.MODEL -> t("That model isn't available. Choose another in Settings → AI assistant.")
+    app.tiviate.data.ai.AiException.Kind.MODEL -> t("This AI model can't be used any more, and no other model of this service worked. Choose another model.")
     app.tiviate.data.ai.AiException.Kind.NETWORK -> t("Couldn't reach the AI service. Check the internet connection and the service address.")
     app.tiviate.data.ai.AiException.Kind.REFUSED -> t("The AI declined to answer that one.")
     app.tiviate.data.ai.AiException.Kind.OTHER -> tf("Something went wrong: %s", e.detail.take(160))
@@ -1266,6 +1497,8 @@ private fun ApiKeysSection() {
     var results by remember { mutableStateOf<Map<app.tiviate.data.MetaRepository.Service, app.tiviate.data.MetaRepository.KeyCheck>>(emptyMap()) }
     var checking by remember { mutableStateOf(false) }
     var guide by remember { mutableStateOf(false) }
+    var connecting by remember { mutableStateOf<Tracker?>(null) }
+    var ownId by remember { mutableStateOf<Tracker?>(null) }
     SectionColumn {
         SettingsGroup(t("API keys"), "setting_apikeys_group", phoneHeading = false) {
         Caption(t("Optional. With your own free keys, Movies & Series add IMDb and Rotten Tomatoes ratings, cast, Top 10 today, Because you watched and subtitles from the internet. Without keys, Tiviate shows what your provider sends."))
@@ -1318,8 +1551,37 @@ private fun ApiKeysSection() {
             }
         }, primary = true, tag = "apikeys_check")
         Caption(t("This product uses the TMDB API but is not endorsed or certified by TMDB."))
+        TrackerRows(settings, onConnect = { connecting = it }, onOwnId = { ownId = it })
         }
     }
+    connecting?.let { TrackerConnectDialog(it) { connecting = null } }
+    ownId?.let { tracker ->
+        val current = tracker.ownClientId(settings)
+        TextInputDialog(tf("Your own %s client ID", tracker.label), t("Client ID (empty: Tiviate's own)"), current.orEmpty(), onSave = { typed ->
+            ownId = null
+            val id = typed.trim().ifEmpty { null }
+            // A sign-in belongs to the client ID that made it: another ID means connecting again.
+            if (id != current) graph.appScope.launch { graph.trackers.disconnect(tracker); graph.settings.update { tracker.withClientId(it, id) } }
+        }, onCancel = { ownId = null }, tag = "tracker_client_id_dialog", keyboardType = KeyboardType.Text, clearable = true)
+    }
+}
+
+/** Trakt and Simkl, under their own heading: connect with a code, the account connected, disconnect, and a client ID of the viewer's own. */
+@Composable
+private fun TrackerRows(settings: AppSettings, onConnect: (Tracker) -> Unit, onOwnId: (Tracker) -> Unit) {
+    val graph = LocalGraph.current
+    fun who(tracker: Tracker) = tracker.account(settings)?.user?.let { tf("Connected as %s", it) } ?: t("Connected")
+    fun disconnect(tracker: Tracker) { graph.appScope.launch { graph.trackers.disconnect(tracker) } }
+    fun own(id: String?) = id?.let { tf("Your own: %s", it.take(10) + "…") } ?: t("Off: Tiviate's own is used")
+    Heading(t("Trakt and Simkl"))
+    Caption(t("Connect an account: the films and episodes you play here are marked watched there, its watchlist shows in Movies & Series, and what you watched elsewhere shows as watched. Nothing is sent before you connect."))
+    if (Tracker.TRAKT.account(settings) == null) NavRow(t("Connect Trakt"), { onConnect(Tracker.TRAKT) }, tag = "setting_trakt", caption = t("Not connected"))
+    else NavRow(t("Disconnect Trakt"), { disconnect(Tracker.TRAKT) }, tag = "setting_trakt_disconnect", caption = who(Tracker.TRAKT))
+    NavRow(t("Use my own Trakt client ID"), { onOwnId(Tracker.TRAKT) }, tag = "setting_trakt_client_id", caption = own(Tracker.TRAKT.ownClientId(settings)))
+    if (Tracker.SIMKL.account(settings) == null) NavRow(t("Connect Simkl"), { onConnect(Tracker.SIMKL) }, tag = "setting_simkl", caption = t("Not connected"))
+    else NavRow(t("Disconnect Simkl"), { disconnect(Tracker.SIMKL) }, tag = "setting_simkl_disconnect", caption = who(Tracker.SIMKL))
+    NavRow(t("Use my own Simkl client ID"), { onOwnId(Tracker.SIMKL) }, tag = "setting_simkl_client_id", caption = own(Tracker.SIMKL.ownClientId(settings)))
+    Caption(t("Tiviate uses Trakt but is not endorsed or certified by Trakt."))
 }
 
 /** How to get each key, step by step (also in docs/API_KEYS.md). */
@@ -1450,6 +1712,7 @@ internal fun SectionColumn(content: @Composable () -> Unit) {
         app.tiviate.ui.components.LocalRowLeft provides LocalSectionsFocus.current,
         app.tiviate.ui.components.LocalSettingsLeftGuard provides leftGuard,
         LocalTvSubmenuSlot provides if (Tokens.IsTv) slot else null,
+        app.tiviate.ui.components.LocalRowTarget provides SettingsMemory.target,
     ) {
     @Composable
     fun column(modifier: Modifier) { Layout(
@@ -1653,7 +1916,7 @@ internal fun Caption(text: String) {
 @Composable
 internal fun ValueRow(label: String, value: String, tag: String, caption: String? = null, swatch: androidx.compose.ui.graphics.Color? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val badge = if (Tokens.IsTv) null else app.tiviate.ui.components.LocalRowIcon.current(tag)
-    FocusSurface(onClick = onClick, modifier = modifier.tvMenuRow(tag).leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 52.dp else 56.dp).layoutId(GroupedRow).testTag(tag), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
+    FocusSurface(onClick = onClick, modifier = modifier.tvMenuRow(tag).focusIfTarget(tag).leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 52.dp else 56.dp).layoutId(GroupedRow).testTag(tag), shape = Tokens.RowShape, scale = if (Tokens.IsTv) 1f else 1.01f, container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface, focusedContainer = if (Tokens.IsTv) Tokens.PanelFocus else Tokens.Focused, focusedBorderColor = if (Tokens.IsTv) Color.Transparent else Tokens.Cyan) {
         Row(Modifier.fillMaxWidth().padding(horizontal = if (Tokens.IsTv) 10.dp else 16.dp, vertical = if (Tokens.IsTv) 6.dp else 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (Tokens.IsTv) 8.dp else 14.dp)) {
             badge?.let { app.tiviate.ui.components.RowIcon(it) }
             if (Tokens.IsTv) app.tiviate.ui.components.RowText(label, caption ?: value, Modifier.weight(1f)) else SideOrUnder(Modifier.weight(1f), { app.tiviate.ui.components.RowText(label, caption) }) {
@@ -1700,7 +1963,7 @@ private fun SideOrUnder(modifier: Modifier, text: @Composable () -> Unit, minTex
 internal fun NavRow(label: String, onClick: () -> Unit, tag: String? = null, caption: String? = null, danger: Boolean = false, icon: ImageVector? = null, modifier: Modifier = Modifier) {
     FocusSurface(
         onClick = onClick,
-        modifier = modifier.tvMenuRow(tag).leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 52.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        modifier = modifier.tvMenuRow(tag).focusIfTarget(tag).leftTo(app.tiviate.ui.components.LocalRowLeft.current).fillMaxWidth().heightIn(min = if (Tokens.IsTv) 52.dp else 56.dp).layoutId(GroupedRow).then(if (tag != null) Modifier.testTag(tag) else Modifier),
         shape = Tokens.RowShape,
         scale = if (Tokens.IsTv) 1f else 1.01f,
         container = if (Tokens.IsTv) Color.Transparent else Tokens.Surface,
@@ -1964,7 +2227,7 @@ private fun RemoteSection() {
             onSave = { typed ->
                 val code = typed.filter(Char::isDigit).take(app.tiviate.data.PhoneLink.MAX_CODE)
                 when {
-                    code.isEmpty() -> { editingFixed = false; scope.launch { graph.settings.update { it.copy(phoneFixedCode = null) } } }
+                    code.isEmpty() -> { editingFixed = false; scope.launch { graph.settings.update { it.copy(phoneFixedCode = null, mcpEnabled = false, skillServerEnabled = false) } } }
                     code.length >= app.tiviate.data.PhoneLink.MIN_FIXED_CODE -> { editingFixed = false; scope.launch { graph.settings.update { it.copy(phoneFixedCode = code) } } }
                     else -> android.widget.Toast.makeText(context, t("The code needs at least 6 digits."), android.widget.Toast.LENGTH_LONG).show()
                 }
@@ -2006,6 +2269,9 @@ private fun RecordingSection() {
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
     val folders = remember(drives) { app.tiviate.data.record.Recordings.folders(context) }
+    var nasField by remember { mutableStateOf<NasField?>(null) }
+    var nasResult by remember { mutableStateOf<String?>(null) }
+    var nasTesting by remember { mutableStateOf(false) }
     val current = app.tiviate.data.record.Recordings.folder(context, settings.recordingFolder)
     val index = folders.indexOfFirst { it.path == current.path }.coerceAtLeast(0)
     SectionColumn {
@@ -2035,9 +2301,58 @@ private fun RecordingSection() {
         SettingsGroup(t("Downloads"), "setting_downloads_group", phoneHeading = false) {
         ToggleRow(t("Download films and episodes"), settings.downloads, { scope.launch { graph.settings.update { it.copy(downloads = !it.downloads) } } }, tag = "setting_downloads", caption = t("A Download button on films, and hold OK on an episode. Downloads are kept, played and deleted with the recordings; while one downloads it uses one of your provider's connections."))
         NavRow(t("Open recordings"), { nav.push(Screen.Recordings) }, tag = "setting_open_recordings")
+        Heading(t("Network folder"))
+        ToggleRow(t("Save recordings to a network folder"), settings.nas.nasEnabled, { scope.launch { graph.settings.update { it.copy(nas = it.nas.copy(nasEnabled = !it.nas.nasEnabled)) } } }, tag = "setting_nas", caption = t("Recordings are made on this device; when one ends, it is copied to a shared folder on your network (SMB: a NAS, a router's drive or a computer) over Wi-Fi or Ethernet, and leaves the device once the copy is checked. It plays from there. Downloads stay on the device."))
+        if (settings.nas.nasEnabled) {
+            ValueRow(t("Server"), settings.nas.nasHost ?: t("Not set"), "setting_nas_host") { nasField = NasField.HOST }
+            ValueRow(t("Shared folder"), settings.nas.nasShare ?: t("Not set"), "setting_nas_share") { nasField = NasField.SHARE }
+            ValueRow(t("Folder in it"), settings.nas.nasFolder ?: t("None"), "setting_nas_folder") { nasField = NasField.FOLDER }
+            ValueRow(t("User name"), settings.nas.nasUser ?: t("Guest"), "setting_nas_user") { nasField = NasField.USER }
+            ValueRow(t("Password"), if (settings.nas.nasPass.isNullOrEmpty()) t("None") else "••••••", "setting_nas_password") { nasField = NasField.PASSWORD }
+            ActionButton(if (nasTesting) t("Testing…") else t("Test"), {
+                val c = app.tiviate.data.record.NasConfig.from(settings)
+                if (c == null) { nasResult = t("Set the server and the shared folder first."); return@ActionButton }
+                if (nasTesting) return@ActionButton
+                nasTesting = true
+                nasResult = null
+                scope.launch {
+                    nasResult = app.tiviate.data.record.NetworkFolder.test(c)?.let { tf("Couldn't use the folder: %s", it) } ?: t("Works: Tiviate can write to the folder.")
+                    nasTesting = false
+                }
+            }, tag = "setting_nas_test")
+            nasResult?.let { Caption(it) }
         }
     }
+    nasField?.let { field ->
+        val (title, hint, initial) = when (field) {
+            NasField.HOST -> Triple(t("Server"), t("Name or address, like nas.local or 192.168.1.20"), settings.nas.nasHost)
+            NasField.SHARE -> Triple(t("Shared folder"), t("Its name on the server, like Recordings"), settings.nas.nasShare)
+            NasField.FOLDER -> Triple(t("Folder in it"), t("Like TV/Tiviate (empty: the shared folder itself)"), settings.nas.nasFolder)
+            NasField.USER -> Triple(t("User name"), t("Empty for guest access"), settings.nas.nasUser)
+            NasField.PASSWORD -> Triple(t("Password"), t("Password"), settings.nas.nasPass)
+        }
+        app.tiviate.ui.organise.TextInputDialog(title, hint, initial.orEmpty(), onSave = { v ->
+            nasField = null
+            val value = (if (field == NasField.PASSWORD) v else v.trim()).ifEmpty { null }
+            nasResult = null
+            scope.launch {
+                graph.settings.update {
+                    when (field) {
+                        NasField.HOST -> it.copy(nas = it.nas.copy(nasHost = value))
+                        NasField.SHARE -> it.copy(nas = it.nas.copy(nasShare = value))
+                        NasField.FOLDER -> it.copy(nas = it.nas.copy(nasFolder = value))
+                        NasField.USER -> it.copy(nas = it.nas.copy(nasUser = value))
+                        NasField.PASSWORD -> it.copy(nas = it.nas.copy(nasPass = value))
+                    }
+                }
+            }
+        }, onCancel = { nasField = null }, tag = "setting_nas_dialog", clearable = true, password = field == NasField.PASSWORD,
+            keyboardType = if (field == NasField.PASSWORD) androidx.compose.ui.text.input.KeyboardType.Password else androidx.compose.ui.text.input.KeyboardType.Uri)
+    }
+    }
 }
+
+private enum class NasField { HOST, SHARE, FOLDER, USER, PASSWORD }
 
 private enum class PinStep { NEW, CONFIRM, CHECK_THEN_NEW, CHECK_THEN_OFF }
 
@@ -2122,7 +2437,7 @@ private fun ParentalSection() {
                 if (step == PinStep.CHECK_THEN_NEW) {
                     step = PinStep.NEW
                 } else {
-                    scope.launch { graph.settings.update { it.copy(pinHash = null, pinRecoveryHash = null, lockedChannels = emptySet(), lockedGroups = emptySet(), lockSettings = false) } }
+                    scope.launch { graph.settings.update { it.copy(pinHash = null, pinRecoveryHash = null, lockedChannels = emptySet(), lockedGroups = emptySet(), lockedPlaylists = emptySet(), lockSettings = false) } }
                     note = t("Parental control is off")
                     step = null
                 }
@@ -2736,6 +3051,32 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
             syncProgress = null
         }
     }
+    // Lock with the PIN: what changes this playlist asks for the PIN first ([pinThen] runs once it is right).
+    val settings by graph.settings.settings.collectAsStateWithLifecycle(graph.settings.latest)
+    val unlocked by graph.player.unlocked.collectAsStateWithLifecycle()
+    val locked = Parental.playlistLocked(settings, p.id)
+    var pinThen by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun guarded(then: () -> Unit) { if (locked && !unlocked) pinThen = then else then() }
+    // No PIN yet: one is chosen (typed twice) and the playlist locked with it. null = not choosing, "" = the first time.
+    var newPin by remember { mutableStateOf<String?>(null) }
+    var lockNote by remember { mutableStateOf<String?>(null) }
+    pinThen?.let { then ->
+        PinWindow(t("This playlist is locked. Enter the PIN"), { pin -> Parental.matches(settings, pin).also { if (it) { graph.player.unlock(); pinThen = null; then() } } }) { pinThen = null }
+    }
+    newPin?.let { firstPin ->
+        if (firstPin.isEmpty()) PinWindow(t("Choose a 4-digit PIN"), { pin -> newPin = pin; true }) { newPin = null }
+        else PinWindow(t("Enter the same PIN again"), { pin ->
+            if (pin == firstPin) {
+                graph.appScope.launch { graph.settings.update { it.copy(pinHash = Parental.hash(pin), lockedPlaylists = it.lockedPlaylists + p.id.toString()) } }
+                graph.player.unlock()
+                lockNote = t("PIN saved")
+            } else {
+                lockNote = t("The PINs didn't match. Try again.")
+            }
+            newPin = null
+            true
+        }) { newPin = null }
+    }
     var prefixes by remember(p.id, p.namePrefixes) { mutableStateOf(p.namePrefixes.orEmpty()) }
     var suffixes by remember(p.id, p.nameSuffixes) { mutableStateOf(p.nameSuffixes.orEmpty()) }
     LaunchedEffect(p.id, p.lastSyncAt) {
@@ -2835,7 +3176,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
             }
         }
     }, tag = "playlist_refresh_$index", icon = Icons.Rounded.Refresh, modifier = if (!active && p.enabled) Modifier else firstAction, caption = syncResult)
-    NavRow(t("Edit"), { nav.push(Screen.AddPlaylist(p.type, editId = p.id)) }, tag = "playlist_edit_$index", icon = Icons.Rounded.Edit)
+    NavRow(t("Edit"), { guarded { nav.push(Screen.AddPlaylist(p.type, editId = p.id)) } }, tag = "playlist_edit_$index", icon = Icons.Rounded.Edit)
     // This playlist's EPG: automatic, none, or any one of the listed sources (shared
     // links are downloaded once, however many playlists pick them).
     val epgSources by graph.playlists.epgSources.collectAsStateWithLifecycle(emptyList())
@@ -2893,7 +3234,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
         )
         }
     }
-    NavRow(t("Names editor"), { namesEditor = true }, tag = "playlist_names_$index", icon = Icons.Rounded.TextFields, modifier = Modifier.focusRequester(namesRow))
+    NavRow(t("Names editor"), { guarded { namesEditor = true } }, tag = "playlist_names_$index", icon = Icons.Rounded.TextFields, modifier = Modifier.focusRequester(namesRow))
     // Reddit (ariadri): in the scrolling list the remote couldn't get from the fields to Apply. Its own window, as
     // "Choose countries": the fields and the buttons together, Back cancels.
     if (namesEditor) androidx.compose.ui.window.Dialog(
@@ -2919,9 +3260,9 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
             }
         }
     }
-    if (hasLibrary) {
+    if (more && hasLibrary) {
         NavRow(
-            t("What to load"), { loadChoices = !loadChoices }, tag = "playlist_load_$index", icon = Icons.Rounded.Tune,
+            t("What to load"), { guarded { loadChoices = !loadChoices } }, tag = "playlist_load_$index", icon = Icons.Rounded.Tune,
             caption = if (loadChoices) t("Turn off what you don't watch from this account: it loads faster and uses less storage. The playlist updates now.") else null,
         )
         if (loadChoices) {
@@ -2930,15 +3271,35 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
             ToggleRow(t("Series"), p.loadSeries, { setLoad(series = !p.loadSeries) }, tag = "playlist_load_series_$index")
         }
     }
-    if (countries.size > 1) NavRow(t("Choose countries"), { choosingCountries = true }, tag = "playlist_countries_$index", icon = Icons.Rounded.Public, modifier = Modifier.focusRequester(countriesRow))
-    if (!active) NavRow(if (p.enabled) t("Turn off") else t("Turn on"), { scope.launch { graph.playlists.setEnabled(p.id, !p.enabled) } }, tag = "playlist_enabled_$index", icon = Icons.Rounded.PowerSettingsNew)
+    if (countries.size > 1) NavRow(t("Choose countries"), { guarded { choosingCountries = true } }, tag = "playlist_countries_$index", icon = Icons.Rounded.Public, modifier = Modifier.focusRequester(countriesRow))
+    ToggleRow(t("Lock with the PIN"), locked, {
+        lockNote = null
+        when {
+            settings.pinHash == null -> newPin = ""
+            locked -> guarded { graph.appScope.launch { graph.settings.update { it.copy(lockedPlaylists = it.lockedPlaylists - p.id.toString()) } } }
+            else -> graph.appScope.launch { graph.settings.update { it.copy(lockedPlaylists = it.lockedPlaylists + p.id.toString()) } }
+        }
+    }, tag = "playlist_lock_$index", icon = Icons.Rounded.Lock, caption = lockNote ?: if (settings.pinHash == null) {
+        t("You choose a PIN first. Then switching to this playlist, playing its channels and changing it here ask for the PIN.")
+    } else {
+        t("Switching to this playlist, playing its channels and changing it here ask for the PIN.")
+    })
+    if (!active) NavRow(if (p.enabled) t("Turn off") else t("Turn on"), { guarded { scope.launch { graph.playlists.setEnabled(p.id, !p.enabled) } } }, tag = "playlist_enabled_$index", icon = Icons.Rounded.PowerSettingsNew)
     if (movable) {
         // Always shown (a no-op at the ends) so the focused row never vanishes on TV.
         NavRow(t("Move up"), { scope.launch { graph.playlists.move(p.id, up = true) } }, tag = "playlist_up_$index", icon = Icons.Rounded.ArrowUpward)
         NavRow(t("Move down"), { scope.launch { graph.playlists.move(p.id, up = false) } }, tag = "playlist_down_$index", icon = Icons.Rounded.ArrowDownward)
     }
-    NavRow(t("Delete"), onDelete, tag = "playlist_delete_$index", icon = Icons.Rounded.Delete, danger = true)
+    NavRow(t("Delete"), { guarded(onDelete) }, tag = "playlist_delete_$index", icon = Icons.Rounded.Delete, danger = true)
     Box(Modifier) // ends this playlist's panel: the next playlist gets its own
+}
+
+/** The PIN pad in its own window over Settings: inside the scrolling list of settings it would be cut to the list. */
+@Composable
+private fun PinWindow(title: String, onPin: (String) -> Boolean, onCancel: () -> Unit) = androidx.compose.ui.window.Dialog(
+    onCancel, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+) {
+    androidx.compose.runtime.CompositionLocalProvider(app.tiviate.ui.components.LocalRowLeft provides null) { PinDialog(title, onPin, onCancel) }
 }
 
 @Composable
@@ -3506,14 +3867,62 @@ private fun SportsSection() {
         SettingsGroup(t("Sports"), "setting_sports_group", phoneHeading = false) {
         ToggleRow(t("Show Sports"), settings.showSports, { update { it.copy(showSports = !it.showSports) } }, tag = "setting_show_sports", caption = t("Off takes Sports out of the menus and the games out of an empty Search. Turn it back on here."))
         if (settings.showSports) {
-        ToggleRow(t("Scores and fixtures from the internet"), settings.sportsScores, { update { it.copy(sportsScores = !it.sportsScores) } }, tag = "setting_sports_scores", caption = t("Downloads public scores and schedules from ESPN for the leagues below, only while Sports is open. ESPN sees your IP address, the app and Android versions, and which leagues and days are asked for. Nothing about your channels or playlists is sent.") + " " + t("On phones, Sports is at the top of Search, so scores load there too."))
-        if (settings.sportsScores) {
-            ToggleRow(t("Best quality first"), settings.sportsBestQuality, { update { it.copy(sportsBestQuality = !it.sportsBestQuality) } }, tag = "setting_sports_best_quality", caption = t("A game's channels list 4K first, then FHD, HD and SD, as their names say."))
-            ValueRow(t("Hide scores"), settings.sportsHideScores.label, "setting_sports_hide_scores", caption = t("Spoiler-free: scores stay hidden until you ask. OK on a finished game, or hold OK on any game, shows its score.")) {
-                update { it.copy(sportsHideScores = app.tiviate.data.ScoreSpoilers.entries.after(it.sportsHideScores)) }
+        ToggleRow(t("Scores and fixtures from the internet"), settings.sports.sportsScores, { update { it.copy(sports = it.sports.copy(sportsScores = !it.sports.sportsScores)) } }, tag = "setting_sports_scores", caption = t("Downloads public scores, schedules and tables from ESPN for the leagues below: while Sports is open, and for This game, Live now, game reminders and the team options you turn on below. ESPN sees your IP address, the app and Android versions, and which leagues and days are asked for. Nothing about your channels or playlists is sent.") + " " + t("On phones, Sports is at the top of Search, so scores load there too."))
+        if (settings.sports.sportsScores) {
+            ToggleRow(t("Best quality first"), settings.sports.sportsBestQuality, { update { it.copy(sports = it.sports.copy(sportsBestQuality = !it.sports.sportsBestQuality)) } }, tag = "setting_sports_best_quality", caption = t("A game's channels list 4K first, then FHD, HD and SD, as their names say."))
+            ValueRow(t("Hide scores"), settings.sports.sportsHideScores.label, "setting_sports_hide_scores", caption = t("Spoiler-free: scores stay hidden until you ask. OK on a finished game, or hold OK on any game, shows its score.")) {
+                update { it.copy(sports = it.sports.copy(sportsHideScores = app.tiviate.data.ScoreSpoilers.entries.after(it.sports.sportsHideScores))) }
             }
             ToggleRow(t("Goal alerts for my teams"), settings.goalAlerts, { update { it.copy(goalAlerts = !it.goalAlerts) } }, tag = "setting_goal_alerts", caption = t("While Tiviate is open, a goal of a team you follow (football, hockey) shows for a few seconds over any screen."))
-            ToggleRow(t("Preview a game while choosing"), settings.sportsPreview, { update { it.copy(sportsPreview = !it.sportsPreview) } }, tag = "setting_sports_preview", caption = t("Resting on a live game for a moment plays its channel beside the scores."))
+            ToggleRow(t("Preview a game while choosing"), settings.sports.sportsPreview, { update { it.copy(sports = it.sports.copy(sportsPreview = !it.sports.sportsPreview)) } }, tag = "setting_sports_preview", caption = t("Resting on a live game for a moment plays its channel beside the scores."))
+            ToggleRow(t("Open Tiviate in Sports Mode"), settings.sports.sportsMode, { update { it.copy(sports = it.sports.copy(sportsMode = !it.sports.sportsMode)) } }, tag = "setting_sports_mode", caption = t("Tiviate starts on Sports: your leagues and teams on the left, the day's games, and the game you pick playing beside them. Live TV is one step away."))
+            // Notifications as reminders post them (a Fire TV shows them too). The look starts and stops with this, the scores
+            // and the teams followed (TiviateActivity); Android 13 and later ask for notifications first.
+            val alertContext = androidx.compose.ui.platform.LocalContext.current
+            val askAlerts = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+            ToggleRow(t("Sports alerts when Tiviate is closed"), settings.sports.sportsAlertsClosed, {
+                val on = !settings.sports.sportsAlertsClosed
+                update { it.copy(sports = it.sports.copy(sportsAlertsClosed = on)) }
+                if (on && android.os.Build.VERSION.SDK_INT >= 33 &&
+                    alertContext.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) askAlerts.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }, tag = "setting_sports_alerts_closed", caption = t("Kick-offs, goals and final scores of the teams you follow, as notifications. Android lets Tiviate look only every 15 minutes, so an alert can come up to 15 minutes late; each look uses a little battery and data."))
+            if (settings.recordingAllowed) ToggleRow(t("Record my teams' games"), settings.sports.sportsRecordTeams, { update { it.copy(sports = it.sports.copy(sportsRecordTeams = !it.sports.sportsRecordTeams)) } }, tag = "setting_sports_record_teams", caption = t("A game of a team you follow is recorded from kick-off when one of your channels shows it."))
+            SettingsGroup(t("Channels for games"), "setting_sports_channels_group") {
+            var countriesOpen by remember { mutableStateOf(false) }
+            ValueRow(
+                t("Countries first"), settings.sports.sportsCountries.sorted().joinToString(", ").ifEmpty { t("None") }, "setting_sports_countries",
+                caption = t("A game's channels from these countries come first, as their names or groups say (US |, UK:, CA)."),
+            ) { countriesOpen = true }
+            val playlists by graph.playlists.playlists.collectAsStateWithLifecycle(emptyList())
+            val enabled = playlists.filter { it.enabled }
+            if (enabled.size > 1) {
+                val chosen = enabled.firstOrNull { it.id == settings.sports.sportsPlaylistId }
+                ValueRow(t("Look for games in"), chosen?.name ?: t("The playlist in use"), "setting_sports_playlist") {
+                    update { s -> s.copy(sports = s.sports.copy(sportsPlaylistId = (listOf<Long?>(null) + enabled.map { it.id }).after(enabled.firstOrNull { it.id == s.sports.sportsPlaylistId }?.id))) }
+                }
+            }
+            if (countriesOpen) {
+                // The countries the playlists' groups are tagged with.
+                val found by androidx.compose.runtime.produceState<List<String>?>(null) {
+                    value = enabled.flatMap { graph.channels.groups(it.id).first() }.mapNotNull { app.tiviate.core.match.ChannelCountry.of("", it.name) }.distinct().sorted()
+                }
+                found?.let { codes ->
+                    app.tiviate.ui.player.ChoiceDialog(
+                        t("Countries first"),
+                        (codes + settings.sports.sportsCountries).distinct().map { code ->
+                            val name = java.util.Locale("", code).displayCountry.takeIf { it.isNotBlank() && it != code }
+                            app.tiviate.ui.player.Choice(listOfNotNull(code, name).joinToString(" · "), code in settings.sports.sportsCountries) {
+                                update { s -> s.copy(sports = s.sports.copy(sportsCountries = if (code in s.sports.sportsCountries) s.sports.sportsCountries - code else s.sports.sportsCountries + code)) }
+                            }
+                        },
+                        empty = t("Your playlists' groups name no countries."), tag = "sports_countries_dialog",
+                        message = t("OK adds or removes a country. Back when done."), onDismiss = { countriesOpen = false },
+                    )
+                    androidx.activity.compose.BackHandler { countriesOpen = false }
+                }
+            }
+            }
             SettingsGroup(t("Leagues"), "setting_sports_leagues_group") {
             val nav = LocalNavigator.current
             NavRow(t("Order of the leagues"), { nav.push(Screen.LeagueOrder) }, tag = "setting_league_order", caption = t("Leagues with a game on now still come first."))
@@ -3522,7 +3931,7 @@ private fun SportsSection() {
                 Caption(t(group))
                 leagues.forEach { l ->
                     ToggleRow(t(l.name), l.id in picked, {
-                        update { s -> app.tiviate.data.SportsScores.leagues(s, country).let { now -> s.copy(sportsLeagues = if (l.id in now) now - l.id else now + l.id) } }
+                        update { s -> app.tiviate.data.SportsScores.leagues(s, country).let { now -> s.copy(sports = s.sports.copy(sportsLeagues = if (l.id in now) now - l.id else now + l.id)) } }
                     }, tag = "setting_league_${l.id}")
                 }
             }
@@ -3538,7 +3947,7 @@ private fun SportsSection() {
             shownTeams.forEach { team ->
                 val league = app.tiviate.core.sports.Leagues.byId(team.league)?.name?.let(::t) ?: team.league
                 ToggleRow("${team.name} · $league", team in follows, {
-                    update { s -> s.copy(sportsTeams = if (team.stored in s.sportsTeams) s.sportsTeams - team.stored else s.sportsTeams + team.stored) }
+                    update { s -> s.copy(sports = s.sports.copy(sportsTeams = if (team.stored in s.sports.sportsTeams) s.sports.sportsTeams - team.stored else s.sports.sportsTeams + team.stored)) }
                 }, tag = "setting_team_${team.league}:${team.teamId}")
             }
             }
@@ -3714,14 +4123,22 @@ private fun PlayerSection() {
         ToggleRow(t("Play from another playlist when a channel can't play"), settings.failoverToOtherPlaylists, { update { it.copy(failoverToOtherPlaylists = !it.failoverToOtherPlaylists) } }, tag = "setting_failover")
         ToggleRow(t("Play a channel's repeats as its sources"), settings.repeatsAsSources, { update { it.copy(repeatsAsSources = !it.repeatsAsSources) } }, tag = "setting_repeats_as_sources", caption = t("Multi-source lists (one channel listed with several links) show one row; the player's Sources option picks a link."))
         if (Tokens.IsTv) ToggleRow(t("Group quality variants of a channel"), settings.groupQualityVariants, { update { it.copy(groupQualityVariants = !it.groupQualityVariants) } }, tag = "setting_group_quality_variants", caption = t("A channel listed once per quality (SD, HD, FHD, 4K) shows once, as its best variant; the other qualities are its sources in the player."))
-        // Only with repeats or quality variants as sources: the player looks up a channel's other links then.
-        if (settings.repeatsAsSources || settings.groupQualityVariants) {
+        // GitHub #202 (Romerski): "DAZN F1 4K", "DAZN F1 FHD" and "DAZN F1 HD" are separate rows with their own stream ids.
+        ToggleRow(t("Show a channel's quality copies as one"), settings.qualityCopiesAsOne, { update { it.copy(qualityCopiesAsOne = !it.qualityCopiesAsOne) } }, tag = "setting_quality_copies", caption = t("Channels listed in several qualities (4K, FHD, HD, SD) show one row; the others play as its sources. Favourites and your own groups keep every row."))
+        if (settings.qualityCopiesAsOne) {
+            ValueRow(t("Quality to play first"), settings.preferredQuality.label, "setting_preferred_quality") {
+                update { it.copy(preferredQuality = app.tiviate.data.PreferredQuality.entries.after(it.preferredQuality)) }
+            }
+        }
+        // Only with repeats or quality variants or copies as sources: the player looks up a channel's other links then.
+        if (settings.repeatsAsSources || settings.groupQualityVariants || settings.qualityCopiesAsOne) {
             ToggleRow(t("Try the channel's other sources in the same list"), settings.failoverWithinPlaylist, { update { it.copy(failoverWithinPlaylist = !it.failoverWithinPlaylist) } }, tag = "setting_failover_siblings", caption = t("Multi-source lists (one channel listed with several links) play the next link when one fails."))
         }
         }
         SettingsGroup(t("Films and series"), "setting_films_series_group") {
         ToggleRow(t("Speed button for films and episodes"), settings.filmSpeed, { update { it.copy(filmSpeed = !it.filmSpeed) } }, tag = "setting_film_speed", caption = t("Play films and episodes from 0.5× to 2×. Live channels always play at normal speed."))
         ToggleRow(t("Play the next episode automatically"), settings.autoNextEpisode, { update { it.copy(autoNextEpisode = !it.autoNextEpisode) } }, tag = "setting_auto_next")
+        ToggleRow(t("Skip intro times from IntroDB"), settings.introDb, { update { it.copy(introDb = !it.introDb) } }, tag = "setting_intro_db", caption = t("Episodes offer Skip intro, Skip recap and, at the credits, Next episode, from times viewers share on introdb.app. To find the series, IntroDB gets its IMDb id (looked up with your TMDB key), season and episode. Your own \"Intro ends here\" comes first."))
         }
         SettingsGroup(t("More"), "setting_playback_more_group") {
         // Reddit (dberthia): more Multi-view layouts; four equal, one big and three small, or two side by side.
@@ -3745,6 +4162,7 @@ private fun PlayerSection() {
             ToggleRow(t("Brightness and volume gestures"), settings.touchSideGestures, { update { it.copy(touchSideGestures = !it.touchSideGestures) } }, tag = "setting_touch_gestures", caption = t("Phones and tablets: swipe up/down in the left quarter of the screen to change brightness and in the right quarter for volume; the middle of the screen still changes channels."))
             // Discussion #69 (AlexYangYH): turning the phone works also with its rotation lock on.
             ToggleRow(t("Turn with the device, even with auto-rotate off"), settings.followTilt, { update { it.copy(followTilt = !it.followTilt) } }, tag = "setting_follow_tilt", caption = t("Sideways goes fullscreen and upright brings back the list and the TV guide, whatever the rotation lock says."))
+            ToggleRow(t("Fullscreen stays upright"), settings.fullscreenUpright, { update { it.copy(fullscreenUpright = !it.fullscreenUpright) } }, tag = "setting_fullscreen_upright", caption = t("The fullscreen button fills the upright screen instead of turning it sideways. Back returns to the list."))
             // GitHub #73: the clock and battery stay in view; fullscreen video still hides them.
             ToggleRow(t("Show the status bar when the phone is upright"), settings.statusBarUpright, { update { it.copy(statusBarUpright = !it.statusBarUpright) } }, tag = "setting_status_bar")
         }
@@ -3872,6 +4290,20 @@ private fun Folded(title: String, tag: String, content: @Composable () -> Unit) 
     androidx.compose.runtime.SideEffect {
         if (Tokens.IsTv) {
             if (entered) SettingsMemory.tvEnteredGroups += tag else SettingsMemory.tvEnteredGroups -= tag
+    // A searched setting that didn't show in a moment is folded away, maybe in here: phones open
+    // every group (upstream); on TV only the group the catalogue names enters, so the hidden
+    // submenu stack is not buried under every group at once.
+    val searchTarget = SettingsMemory.target.value
+    if (searchTarget != null) LaunchedEffect(searchTarget) {
+        kotlinx.coroutines.delay(300)
+        if (SettingsMemory.target.value == searchTarget) {
+            if (!Tokens.IsTv) savedOpen.value = true
+            else {
+                val heading = app.tiviate.data.ai.CATALOGUE.firstOrNull { it.id == searchTarget }?.heading
+                if (heading != null && t(heading) == title) { entered = true; suppressed = false }
+            }
+        }
+    }
         }
     }
     val open = if (Tokens.IsTv) entered || (preview && !suppressed) else savedOpen.value
@@ -4524,6 +4956,7 @@ private fun UpdateRows() {
             }
         }, tag = "about_check_updates", caption = result)
     ToggleRow(t("Check for updates automatically"), settings.checkUpdates, { scope.launch { graph.settings.update { it.copy(checkUpdates = !it.checkUpdates) } } }, tag = "setting_check_updates")
+    ToggleRow(t("Show what's new after an update"), settings.whatsNew, { scope.launch { graph.settings.update { it.copy(whatsNew = !it.whatsNew) } } }, tag = "setting_whats_new", caption = t("A few lines about the new version, once, the first time it opens."))
     ToggleRow(t("Test builds"), settings.testBuilds, { scope.launch { graph.settings.update { it.copy(testBuilds = !it.testBuilds) } } }, tag = "setting_test_builds", caption = t("Early versions with the newest fixes, before the release. They can have new bugs; the next release replaces them."))
 }
 
@@ -4582,6 +5015,59 @@ internal fun RestoreBackupDialog(uri: android.net.Uri, onClose: () -> Unit) {
                     restoreBackup(graph, a, uri) { ok -> busy = false; if (ok) onClose() else failed = true }
                 }, Modifier.focusRequester(first), primary = true, tag = "restore_backup_confirm")
                 ActionButton(t("Cancel"), onClose, tag = "restore_backup_cancel")
+            }
+        }
+    }
+}
+
+/** A backup or sync payload sent over MCP: asks for explicit viewer confirmation on screen before replacing the setup. */
+@Composable
+internal fun RestoreJsonDialog(request: PendingJsonRestore, onClose: () -> Unit) {
+    val graph = LocalGraph.current
+    val activity = LocalContext.current as? Activity
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusSoon(first) }
+    BackHandler { onClose() }
+    val title = when (request) {
+        is PendingJsonRestore.Backup -> t("Restore this backup?")
+        is PendingJsonRestore.Sync -> t("Apply synced setup?")
+    }
+    DialogFrame(title, "restore_json_dialog", onDismiss = { onClose() }) {
+        Caption(
+            when {
+                failed -> t("Couldn't read this backup")
+                busy -> t("Restoring… loading your channels")
+                else -> t("Sent from a device on your network. It replaces the playlists, favourites and settings on this TV.")
+            },
+        )
+        if (!busy) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ActionButton(t("Cancel"), onClose, Modifier.focusRequester(first), primary = true, tag = "restore_json_cancel")
+                ActionButton(t("Restore"), {
+                    val a = activity ?: return@ActionButton
+                    busy = true
+                    graph.appScope.launch {
+                        val ok = runCatching {
+                            val mine = runCatching { org.json.JSONObject(graph.deviceSync.side.snapshot()) }.getOrNull()
+                            val json = app.tiviate.data.ai.McpTools.withOwnSecrets(request.json, mine)
+                            when (request) {
+                                is PendingJsonRestore.Backup -> restoreJson(graph, json)
+                                is PendingJsonRestore.Sync -> graph.deviceSync.side.apply(json)
+                            }
+                        }.isSuccess
+                        withContext(Dispatchers.Main) {
+                            busy = false
+                            if (ok) {
+                                onClose()
+                                a.recreate()
+                            } else {
+                                failed = true
+                            }
+                        }
+                    }
+                }, tag = "restore_json_confirm")
             }
         }
     }

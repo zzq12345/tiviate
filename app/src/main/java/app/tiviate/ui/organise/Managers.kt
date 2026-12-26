@@ -145,16 +145,16 @@ private fun ChannelVisibility(playlistId: Long, category: Category) {
         "manage_visibility",
         actions = {
             ActionButton(t("Show all"), {
-                act { graph.channels.setHidden(playlistId, graph.channels.list(playlistId, category, includeHidden = true).map { it.stableKey }, false) }
+                act { graph.channels.setHidden(graph.channels.list(playlistId, category, includeHidden = true), false) }
             }, tag = "visibility_show_all")
             ActionButton(t("Hide all"), {
-                act { graph.channels.setHidden(playlistId, graph.channels.list(playlistId, category, includeHidden = true).map { it.stableKey }, true) }
+                act { graph.channels.setHidden(graph.channels.list(playlistId, category, includeHidden = true), true) }
             }, tag = "visibility_hide_all")
             ActionButton(t("Invert"), {
                 act {
                     val (hidden, shown) = graph.channels.list(playlistId, category, includeHidden = true).partition { it.hidden }
-                    graph.channels.setHidden(playlistId, hidden.map { it.stableKey }, false)
-                    graph.channels.setHidden(playlistId, shown.map { it.stableKey }, true)
+                    graph.channels.setHidden(hidden, false)
+                    graph.channels.setHidden(shown, true)
                 }
             }, tag = "visibility_invert")
         },
@@ -170,7 +170,7 @@ private fun ChannelVisibility(playlistId: Long, category: Category) {
                 // A paging placeholder took the focus and OK did nothing on it.
                 if (ch == null) { Box(Modifier.fillMaxWidth().height(44.dp)); return@items }
                 FocusSurface(
-                    onClick = { ch?.let { c -> act { graph.channels.setHidden(playlistId, listOf(c.stableKey), !c.hidden) } } },
+                    onClick = { ch?.let { c -> act { graph.channels.setHidden(c.playlistId, listOf(c.stableKey), !c.hidden) } } },
                     modifier = (if (i == 0) Modifier.focusRequester(first) else Modifier).fillMaxWidth().testTag("visibility_$i"),
                     container = Color.Transparent,
                     scale = 1.01f,
@@ -197,8 +197,9 @@ private fun ReorderChannels(playlistId: Long, category: Category) {
     LaunchedEffect(playlistId, category, loads) {
         list.clear()
         try {
-            // Global favorites gather several playlists: the key names the playlist too (Juan Carlos).
-            list.addAll(graph.channels.list(playlistId, category).map { (if (category == Category.AllFavorites) "${it.playlistId}|${it.stableKey}" else it.stableKey) to "${it.number}  ${it.name}" })
+            // Global favorites and own groups gather several playlists: the key names the playlist too (Juan Carlos).
+            val across = category == Category.AllFavorites || category is Category.Custom
+            list.addAll(graph.channels.list(playlistId, category).map { (if (across) "${it.playlistId}|${it.stableKey}" else it.stableKey) to "${it.number}  ${it.name}" })
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) {
             android.widget.Toast.makeText(context, tf("Failed: %s", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show()
@@ -223,8 +224,12 @@ private fun ReorderChannels(playlistId: Long, category: Category) {
         } else {
             ReorderList(list, onDrop = { ordered ->
                 act {
+                    // Only these two lists key their rows "playlistId|stableKey"; the others' keys aren't numbers before a '|'.
+                    fun pairs() = ordered.map { (key, _) -> key.substringBefore('|').toLong() to key.substringAfter('|') }
                     if (category == Category.AllFavorites) {
-                        graph.channels.reorderGlobalFavorites(ordered.map { (key, _) -> key.substringBefore('|').toLong() to key.substringAfter('|') })
+                        graph.channels.reorderGlobalFavorites(pairs())
+                    } else if (category is Category.Custom) {
+                        graph.channels.reorderCustomGroup(category.id, pairs())
                     } else {
                         graph.channels.reorder(playlistId, category, ordered.map { it.first })
                         if (category == Category.All || category is Category.Group) graph.settings.update { it.copy(channelSort = ChannelSort.MANUAL) }
@@ -541,7 +546,7 @@ val OPTION_CARD_TITLES = mapOf(
     "option_quality" to if (Tokens.IsTv) "Video track" else "Quality", "option_audio_sync" to if (Tokens.IsTv) "Audio offset" else "Audio sync", "option_stats" to "Stats", "option_sleep" to "Sleep timer", "option_screen_off" to "Screen off",
     "option_record" to "Record", "option_multiview" to if (Tokens.IsTv) "Multi-screen" else "Multi-view", "option_favorite" to "Favorite", "option_channel" to "Channel options", "option_pip" to "Picture-in-picture",
     "option_external" to "Other player", "option_live" to "Back to live", "option_sources" to "Sources", "option_search" to "Search", "option_settings" to "Settings", "option_reload" to "Reload",
-    "option_assistant" to "Ask Tiviate", "option_subtitle_sync" to "Subtitle sync",
+    "option_assistant" to "Ask Tiviate", "option_subtitle_sync" to "Subtitle sync", "option_this_game" to "This game",
 )
 
 /** Visible first, then hidden, each group keeping the viewer's saved order. */
@@ -583,7 +588,7 @@ fun LeagueOrderScreen() {
         list.addAll(app.tiviate.data.SportsScores.orderedLeagues(graph.settings.latest, country).map { it.id to t(it.name) })
     }
     ManagerFrame(t("Order of the leagues"), t("OK picks a league; Up/Down move it; Left/Right send it to the start or end; OK again puts it down."), "league_order") {
-        ReorderList(list, onDrop = { ordered -> act { graph.settings.update { it.copy(sportsLeagueOrder = ordered.map { p -> p.first }) } } })
+        ReorderList(list, onDrop = { ordered -> act { graph.settings.update { it.copy(sports = it.sports.copy(sportsLeagueOrder = ordered.map { p -> p.first })) } } })
     }
 }
 

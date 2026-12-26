@@ -239,6 +239,10 @@ fun PlayerScreen() {
     val earlier = if (loadedEarlier.first == earlierKey) loadedEarlier.second else emptyList()
 
     val libraryCount by remember(playlist?.id) { graph.library.shownCount(playlist?.id) }.collectAsStateWithLifecycle(0)
+    // A game on the playing channel: the options show "This game" with its other channels (looked up while they're open).
+    val game by produceState<ThisGame?>(null, current?.stableKey, overlay == Overlay.Options) {
+        if (overlay == Overlay.Options) value = current?.let { c -> runCatching { thisGame(graph, c) }.getOrNull() }
+    }
     val hasRecordings by remember { graph.db.recordings().observeAll() }.collectAsStateWithLifecycle(emptyList())
     val kidsOn by graph.profiles.kidsOn.collectAsStateWithLifecycle(false)
 
@@ -365,7 +369,8 @@ fun PlayerScreen() {
                 "option_quality", t(if (Tokens.IsTv) "Video track" else "Quality"),
                 if (playback.videoHeight > 0) "${playback.videoWidth} × ${playback.videoHeight}" else t("Automatic"),
             ) { pick("option_quality", PickerKind.QUALITY) },
-            if (ch != null && catchup == null && (settings.repeatsAsSources || settings.groupQualityVariants || playlists.count { it.enabled } > 1)) OptionItem("option_sources", t("Sources"), sourceCount.takeIf { it > 1 }?.let { tf("Link %d / %d", vm.currentLine(), it) } ?: tf("Link %d", vm.currentLine())) {
+            game?.takeIf { catchup == null }?.let { g -> OptionItem("option_this_game", t("This game"), g.title) { pick("option_this_game", PickerKind.THIS_GAME) } },
+            if (ch != null && catchup == null && (settings.repeatsAsSources || settings.groupQualityVariants || settings.qualityCopiesAsOne || playlists.count { it.enabled } > 1)) OptionItem("option_sources", t("Sources"), sourceCount.takeIf { it > 1 }?.let { tf("Link %d / %d", vm.currentLine(), it) } ?: tf("Link %d", vm.currentLine())) {
                 pick("option_sources", PickerKind.SOURCES)
             } else null,
             OptionItem("option_stats", t("Stats"), if (showStats) t("On") else t("Off")) { vm.lastOptionTag = "option_stats"; vm.toggleStats() },
@@ -654,6 +659,8 @@ fun PlayerScreen() {
             !inFullscreen -> vm.close()
             overlay == Overlay.Banner -> vm.close()
             phoneFullscreen -> leaveFullscreen()
+            // Sports Mode: Sports is the home Back returns to.
+            app.tiviate.ui.search.SportsMode.on -> nav.push(Screen.Sports)
             settings.guideScreen -> nav.push(Screen.Guide)
             !settings.confirmExit || SystemClock.uptimeMillis() - lastBackAt < 2_000 -> (context as? Activity)?.finish()
             else -> {
@@ -787,10 +794,10 @@ fun PlayerScreen() {
                     category = category,
                     current = current,
                     categoriesFocused = o.categoriesFocused,
-                    railEntries = remember(groups, playlists, playlist?.id, customGroups, settings.showAllChannels, settings.showFavoritesGroup, settings.showRecentGroup, hasGuide, settings.sportsScores, settings.showSports, settings.favoritesOnly, showCatchup, settings.playlistSections, settings.allPlaylistsChannels) {
+                    railEntries = remember(groups, playlists, playlist?.id, customGroups, settings.showAllChannels, settings.showFavoritesGroup, settings.showRecentGroup, hasGuide, settings.sports.sportsScores, settings.showSports, settings.favoritesOnly, showCatchup, settings.playlistSections, settings.allPlaylistsChannels) {
                         railEntries(
                             groups, playlists, playlist?.id, customGroups,
-                            settings.showAllChannels, settings.showFavoritesGroup, settings.showRecentGroup, sports = settings.showSports && (hasGuide || settings.sportsScores), favoritesOnly = settings.favoritesOnly, showCatchup = showCatchup,
+                            settings.showAllChannels, settings.showFavoritesGroup, settings.showRecentGroup, sports = settings.showSports && (hasGuide || settings.sports.sportsScores), favoritesOnly = settings.favoritesOnly, showCatchup = showCatchup,
                             allPlaylistsChannels = settings.allPlaylistsChannels,
                         ).let { if (settings.playlistSections) railTree(it, playlists, playlist?.id) else it }
                     },
@@ -1128,6 +1135,8 @@ internal fun optionOrder(order: List<String>, tag: String, exitLast: Boolean = f
         else -> mapOf("option_live" to "option_playpause", "option_exit_fullscreen" to "option_guide")[tag]
     }
     val i = order.indexOf(after ?: tag)
+    // A card newer than the viewer's saved order goes before its neighbour, not last.
+    if (i < 0) app.tiviate.data.NEWER_CARDS[tag]?.let { order.indexOf(it) }?.takeIf { it >= 0 }?.let { return it - 0.5 }
     return if (i < 0) Double.MAX_VALUE else i + if (after != null) 0.5 + (recent ?: 0) / 10.0 else 0.0
 }
 
@@ -1207,6 +1216,17 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
         PickerKind.AUDIO -> {
             val tracks = remember(o, playback.channelKey, playback.tracksVersion) { engine.audioTracks() }
             val forAll = settings.preferredAudioLanguage != null
+            // Reports 421, 422: the Russian track was in the stream, but the usual HLS player shows only the first one and
+            // the setting that finds the others was never found: offered right here.
+            val channel = vm.current.collectAsStateWithLifecycle().value
+            val hls = channel?.let { ".m3u8" in it.streamUrl.lowercase() || it.manifestType?.contains("hls", ignoreCase = true) == true } == true
+            val lookForMore = if (hls && tracks.size <= 1 && !settings.hlsAllAudio) listOf(
+                Choice(t("Look for more sound tracks"), false) {
+                    save { it.copy(hlsAllAudio = true) }
+                    vm.showToast(t("Looking for more sound tracks: Settings → Playback → Every sound track on HLS channels is now on."))
+                    done()
+                },
+            ) else emptyList()
             ChoiceDialog(
                 title = t("Audio"),
                 choices = tracks.map { t ->
@@ -1215,7 +1235,7 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                         if (forAll && t.language != null) save { it.copy(preferredAudioLanguage = t.language) }
                         done()
                     }
-                },
+                } + lookForMore,
                 toggle = ToggleChoice(t("Use this language for all channels"), forAll) { on ->
                     val lang = tracks.firstOrNull { it.selected }?.language
                     when {
@@ -1373,11 +1393,22 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
                             src.channel.name.ifBlank { tf("Link %d", i + 1) },
                             // A bare key is the channel's own playlist playing: another playlist's same channel has the same key (Reddit).
                             (src.channel.playlistId == current?.playlistId && playback.channelKey == src.channel.stableKey) || playback.channelKey == "${src.channel.playlistId}:${src.channel.stableKey}",
-                            detail = listOfNotNull(tf("Link %d", i + 1), src.playlist.name, height?.let(::resolutionLabel)).joinToString("  ·  "),
+                            detail = listOfNotNull(tf("Link %d", i + 1), src.playlist.name, height?.let(::resolutionLabel) ?: qualityLabel(src.channel.qualityRank)).joinToString("  ·  "),
                         ) { vm.playSource(src); done() }
                     },
                     empty = t("This channel has only one link."),
                     tag = "sources_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
+                )
+            }
+        }
+        PickerKind.THIS_GAME -> {
+            val ch = current
+            val game = produceState<ThisGame?>(null, o) { value = ch?.let { runCatching { thisGame(graph, it) }.getOrNull() } ?: ThisGame("", emptyList()) }
+            game.value?.let { g ->
+                ChoiceDialog(
+                    title = g.title.ifEmpty { t("This game") },
+                    choices = g.channels.map { (c, why) -> Choice(c.name, c.stableKey == ch?.stableKey, detail = why) { if (c.stableKey != ch?.stableKey) vm.tune(c); done() } },
+                    empty = t("No other channel shows this game."), tag = "this_game_dialog", onDismiss = { done() },
                 )
             }
         }
@@ -1393,4 +1424,14 @@ internal fun PlayerPicker(o: Overlay.Picker, vm: PlayerViewModel, done: () -> Un
             tag = "sleep_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && playback.issue != null,
         )
     }
+}
+
+/** The quality a source's name gives ([app.tiviate.core.match.QualityFamily.rank]), until it has played: names may be tidied of it (GitHub #202). */
+private fun qualityLabel(rank: Int): String? = when (rank) {
+    6 -> "8K"
+    5 -> "4K"
+    4 -> "FHD"
+    3 -> "HD"
+    1 -> "SD"
+    else -> null
 }

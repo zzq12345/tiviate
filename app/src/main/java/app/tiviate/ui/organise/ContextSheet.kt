@@ -275,7 +275,7 @@ fun ChannelSheet(
                 act {
                     val id = graph.channels.createCustomGroup(target.playlistId, name)
                     if (id == null) { nameError = t("Enter a group name."); return@act }
-                    ch?.let { graph.channels.addToCustomGroup(id, listOf(it.stableKey)) }
+                    ch?.let { graph.channels.addToCustomGroup(id, it.playlistId, listOf(it.stableKey)) }
                     onMessage(t("Group created"))
                     onClose()
                 }
@@ -392,7 +392,7 @@ fun ChannelSheet(
             add(SheetItem.Row("sheet_add_to_group", t("Add to group")) { dialog = SheetDialog.AddToGroup })
             if (cat is Category.Custom) {
                 add(SheetItem.Row("sheet_remove_from_group", tf("Remove from %s", cat.name)) {
-                    act { graph.channels.removeFromCustomGroup(cat.id, listOf(ch.stableKey)); onMessage(tf("Removed from %s", cat.name)); onClose() }
+                    act { graph.channels.removeFromCustomGroup(cat.id, ch.playlistId, listOf(ch.stableKey)); onMessage(tf("Removed from %s", cat.name)); onClose() }
                 })
             }
             if (cat == Category.Recent || cat == Category.AllRecent) {
@@ -442,7 +442,7 @@ fun ChannelSheet(
 
     val list: @Composable (Modifier) -> Unit = { listModifier ->
         // The padding is inside the list, so a focused row's ring and scale are never cut at its edges.
-        LazyColumn(listModifier, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp)) {
+        LazyColumn(listModifier.testTag("channel_sheet_list"), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp)) {
             // TV: the menu opens on its first row (Settings, at the top). Favourite sits far down the
             // lazy list, often not composed yet, so asking for it left nothing focused at all.
             val firstRow = rows.indexOfFirst {
