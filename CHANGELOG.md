@@ -4,6 +4,14 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 即時語音翻譯預設關閉（舊安裝一次性遷移關）
+
+用戶要求影視與 Xivimate 都預設即時語音翻譯關閉。Xivimate 新裝本來就預設關（aiLiveSubtitles=false）；舊安裝若存下開啟，遷移 defaults_version 7→8 一次性改關（手機版與電視版都套用），之後用戶再打開不再被關閉。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：turnOnNewDefaults 遷移版號 7→8，一次性把 ai_live_subtitles 設為 false；新裝預設本來就是關、未改。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：新增遷移單測（新裝預設關、defaults_version 7 存開啟一次性改關且不重複）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 原生換台優化：播放器複用、surface 保持、鄰台預熱、快速取消舊嘗試
 
 用戶回報江西 AVS2 能播了，但換台不穩定、做不到 DIYP 那樣幾乎絲滑換台出畫面。根因形狀：此前每次換台都 release 系統 MediaPlayer 再新建、surface 先交回 Media3 再被原生路線搶回，兩次顯示面交接都是廠商固件上的競態與延遲；鄰台預熱只有 DNS 且等 3 秒；黑屏靜默重試要等 2–5 秒才再試。修法：系統播放器實例跨換台複用（reset 不 release，reset 失敗才新建；失敗路徑仍 release，黑屏重試仍是全新播放器）、換台 park 保留實例與 surface/holder 不交回 Media3（新台走 Media3 路線時才釋放並交回）、舊嘗試 session 遞增即刻取消（回調失效、reset 斷連）、鄰台預熱加裸 TCP 預連（不發 HTTP 請求、不開串流會話，單連接供應商不受影響；組播不預加入）且提前到出畫後 1.5 秒、連按換台跟隨延遲 250→120ms、無畫判定 4→3 秒、prepare 超時 20→8 秒、靜默重試等待 2–5 秒縮到 0.6–1.5 秒（SERVER_DIED 仍 10 秒不重入崩潰的 mediaserver）。DASH/DRM（N1 MPD）不動，手機版不動。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；絲滑與否以 TCL 實機連續換台手感為準。逐檔：

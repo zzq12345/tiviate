@@ -252,6 +252,23 @@ class SettingsTest {
         }
     }
 
+    /** Owner (27 Dec): live voice translation is off by default -- also on earlier installs, once. */
+    @Test
+    fun liveVoiceTranslationOffAlsoForEarlierInstallsOnce() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val fresh = SettingsStore.forFile(File(context.filesDir, "settings-live-translation-${System.nanoTime()}.preferences_pb"))
+        assertFalse(fresh.settings.first().aiLiveSubtitles)
+
+        // An earlier install saved recognition on.
+        val earlier = SettingsStore.forFile(File(context.filesDir, "settings-live-translation-old-${System.nanoTime()}.preferences_pb"))
+        earlier.importRaw(mapOf("ai_live_subtitles" to true, "defaults_version" to 7))
+        earlier.turnOnNewDefaults()
+        assertFalse(earlier.settings.first().aiLiveSubtitles)
+        earlier.update { it.copy(aiLiveSubtitles = true) } // the viewer turns it on again
+        earlier.turnOnNewDefaults()
+        assertTrue("not set twice", earlier.settings.first().aiLiveSubtitles)
+    }
+
     /**
      * Reddit (Cool_Preference4053, 7 Dec 2026): Settings drew its switches from the defaults first and the saved values a
      * moment later. The store remembers what it read last, for a screen's first frame.

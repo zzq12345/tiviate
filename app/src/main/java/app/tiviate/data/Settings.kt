@@ -791,7 +791,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
     suspend fun turnOnNewDefaults() {
         store.edit { p ->
             val version = p[DEFAULTS_VERSION] ?: 0
-            if (version >= 7) return@edit
+            if (version >= 8) return@edit
             if (version < 1) {
                 for (key in listOf(SEARCH_FAVORITES_FIRST, SHOW_CATCHUP, PLAIN_NAMES, LOOSE_GUIDE, SPORTS_BEST_QUALITY, HOME_WATCH_NEXT, FILM_SPEED, DOWNLOADS)) p[key] = true
             }
@@ -847,7 +847,14 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             if (version < 7 && BuildConfig.FORM_FACTOR == "tv") {
                 p[FONT_SIZE] = FontSize.MEDIUM.name
             }
-            p[DEFAULTS_VERSION] = 7
+            // Owner (27 Dec): live voice translation is off by default
+            // (phone and TV). A new install already defaults off; an
+            // earlier install that saved recognition on is turned off
+            // once here, and turning it on afterwards stays on.
+            if (version < 8) {
+                p[AI_LIVE_SUBTITLES] = false
+            }
+            p[DEFAULTS_VERSION] = 8
         }
     }
 
