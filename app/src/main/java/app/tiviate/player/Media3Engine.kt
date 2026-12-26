@@ -306,6 +306,18 @@ class Media3Engine(
     private var pausedAtMs: Long? = null
     private var boundView: PlayerView? = null
 
+    /** System MediaPlayer fallback for AVS2/AVS3 the MediaCodec path cannot show (TvNativePlayer.kt). */
+    private var nativePlayer: NativeAvsPlayer? = null
+    private var nativeKind: TvAvs.Kind? = null
+    private var nativeWidth = 0
+    private var nativeHeight = 0
+    private var nativeRenderingNoted = false
+    /** Channels already handed to the system player this run: once each, no loop back into it. */
+    private val nativeTriedKeys = mutableSetOf<String>()
+    /** Channels the system player actually showed a picture for: straight there next tune, this run. */
+    private val nativeChannels = HashMap<String, TvAvs.Kind>()
+    private val nativeActive: Boolean get() = nativePlayer?.active == true
+
     private val retryRunnable = Runnable { startCurrent(keepPlace = true) }
     private val reconnector: Reconnector = Reconnector(
         watchdog,
@@ -337,6 +349,12 @@ class Media3Engine(
     private val tick = object : Runnable {
         override fun run() {
             val p = player
+            // The system player owns the picture now: the Media3 watches below
+            // would read a stopped ExoPlayer and "recover" over it.
+            if (nativeActive) {
+                main.postDelayed(this, 1_000)
+                return
+            }
             if (request != null && pausedAtMs == null) {
                 val buffering = p.playbackState == Player.STATE_BUFFERING
                 // Logged: these restarts were silent, and a loop of them (report #234) left nothing to go on.
@@ -369,7 +387,7 @@ class Media3Engine(
                     val format = p.videoFormat
                     val kind = TvAvs.kindForFormat(format?.label, format?.sampleMimeType)
                     val shown = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount }
-                    val stuck = buffering && kind == TvAvs.Kind.AVS_PLUS &&
+                    val stuck = buffering && kind != null &&
                         (shown == null || shown <= 1) && p.totalBufferedDuration >= 3_000
                     if (!stuck) {
                         avsStuckSinceMs = 0L
@@ -378,7 +396,12 @@ class Media3Engine(
                         if (avsStuckSinceMs == 0L) avsStuckSinceMs = now
                         if (now - avsStuckSinceMs >= 6_000) {
                             avsStuckSinceMs = 0L
-                            if (!avsSoftwareFallback(format, "no picture out while buffering with data")) {
+                            val routed = if (kind == TvAvs.Kind.AVS_PLUS) {
+                                avsSoftwareFallback(format, "no picture out while buffering with data")
+                            } else {
+                                nativeFallback(format, "no picture out while buffering with data")
+                            }
+                            if (!routed) {
                                 val key = request?.channelKey
                                 if (key != null && key != avsStuckNotedKey) {
                                     avsStuckNotedKey = key
@@ -433,6 +456,10 @@ class Media3Engine(
                                 request?.channelKey?.let(softwareVideoChannels::add)
                                 app.tiviate.data.EventLog.note("Player", "The picture stopped while the sound played (${video.sampleMimeType} ${video.width}×${video.height}): software video decoder for this channel")
                                 rebuildAndResume()
+                            } else {
+                                // AVS2/AVS3 frozen even tunnelled, no software decoder:
+                                // the system player's own route to the chip is last.
+                                nativeFallback(video, "hardware decoder produced no picture")
                             }
                         }
                     }
@@ -618,6 +645,22 @@ class Media3Engine(
             }
             val video = tracks.selectedFormat(C.TRACK_TYPE_VIDEO)
             val audio = tracks.selectedFormat(C.TRACK_TYPE_AUDIO)
+            // An AVS2/AVS3 picture no MediaCodec component claims (firmware never
+            // registered it for third-party apps): sound plays, picture never
+            // will through Media3. The system player may still reach the chip.
+            if (video == null && !nativeActive) {
+                val unsupportedAvs = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+                    .flatMap { g -> (0 until g.length).filter { !g.isTrackSupported(it, true) }.map { g.getTrackFormat(it) } }
+                    .firstOrNull { TvAvs.kindForFormat(it.label, it.sampleMimeType).let { k -> k == TvAvs.Kind.AVS2 || k == TvAvs.Kind.AVS3 } }
+                val r = request
+                if (unsupportedAvs != null && r != null) {
+                    main.post {
+                        if (request?.channelKey == r.channelKey && request?.url == r.url) {
+                            nativeFallback(unsupportedAvs, "no MediaCodec decoder registered for this picture")
+                        }
+                    }
+                }
+            }
             // TV HDR (incl. HDR Vivid): the metadata only works if the box/display pipeline does;
             // log what Android says the display can do (it has no HDR Vivid type of its own).
             if (TvHdr.hdrLabel(video) != null) noteDisplayHdr()
@@ -1143,6 +1186,8 @@ class Media3Engine(
             // or the restore above would bring them back at the next start.
             persistLearned()
             TvAvs.clearSoftwareForced()
+            nativeChannels.clear()
+            nativeTriedKeys.clear()
         }
         audioOffsetUs = newSettings.audioOffsetMs * 1_000L
         if (newSettings.subtitleOffsetMs != settings.subtitleOffsetMs) subtitleOffsetUs = newSettings.subtitleOffsetMs * 1_000L
@@ -1154,6 +1199,13 @@ class Media3Engine(
             // Keeps this channel's own picks: a subtitle chosen "for all channels" reset its sound track to the first (GitHub #137).
             if (prefsChanged) applyPreferences(newSettings, keepOverrides = true, textDefaultChanged = subtitlesForAllChanged)
             return
+        }
+        if (nativeActive) {
+            // Settings that rebuild Media3 do not disturb a picture the system
+            // player is showing, unless the new decoder choice forbids it.
+            if (newSettings.tvDecoderMode == DecoderMode.SOFTWARE || newSettings.tvDecoderMode == DecoderMode.EXTERNAL) {
+                stopNative()
+            } else return
         }
         player.removeListener(listener)
         player.release()
@@ -1174,6 +1226,7 @@ class Media3Engine(
         alternatives: List<String>, subtitle: ExternalSubtitle?, quick: Boolean,
     ) {
         main.removeCallbacks(retryRunnable)
+        stopNative()
         // A new channel: forget the last one's SEI-detected HDR kind (HDR10+/Vivid).
         TvHdr.clearDetected()
         // Reports 327, 336: viewers left channels that never started before the 20 s check, so the log never said which
@@ -1240,7 +1293,12 @@ class Media3Engine(
         interlacedTriedKey = null
         // avs4kTriedKeys deliberately survives a channel change (A->B->A).
         _state.value = PlaybackState(channelKey = channelKey, isBuffering = true)
-        startCurrent()
+        // A channel only the system player could show goes straight there,
+        // without the black-screen wait that proved it last time.
+        val learned = nativeChannels[channelKey]
+        if (learned == null || !startNative(learned, "this channel only played through the system player", force = true)) {
+            startCurrent()
+        }
     }
 
     /** A film keeps its place when reconnecting or resuming after a long pause. */
@@ -1252,6 +1310,7 @@ class Media3Engine(
 
     private fun startCurrent(keepPlace: Boolean = false) {
         val r = request ?: return
+        stopNative()
         allAudioPath = false // set again below, once the source is built
         if (rebuildBeforeStart) {
             rebuildBeforeStart = false
@@ -1578,6 +1637,7 @@ class Media3Engine(
         // Chip first again: tunneling before a software video decoder (1080i slideshow).
         if (pictureStuck && !softwareVideo && !settings.preferSoftwareVideo && !tunnelingForced &&
             forceTunneling("stuck with the stream downloaded and no pictures out")) return true
+        if (pictureStuck && nativeFallback(p.videoFormat, "hardware decoder stuck with no pictures out")) return true
         when {
             ownSound -> {
                 softwareAudio = true
@@ -1630,6 +1690,132 @@ class Media3Engine(
         )
         rebuildAndResume()
         return true
+    }
+
+    /**
+     * Hand an AVS2/AVS3 picture Media3 cannot show to the system player
+     * (TvNativePlayer.kt): the firmware's own route to the chip, as a native
+     * player's "native" choice takes. Last resort only -- callers reach here
+     * after hardware, tunneling and other decoders -- once per channel per
+     * run, never for DASH/DRM/archives. False when not eligible or already
+     * tried, so the ordinary error path still decides.
+     */
+    private fun nativeFallback(format: Format?, reason: String): Boolean {
+        if (nativeActive) return true
+        val kind = TvAvs.kindForFormat(format?.label, format?.sampleMimeType) ?: return false
+        return startNative(kind, reason, force = false)
+    }
+
+    private fun startNative(kind: TvAvs.Kind, reason: String, force: Boolean): Boolean {
+        val r = request ?: return false
+        if (nativeActive) return true
+        if (!nativeAvsEligible(
+                kind, BuildConfig.FORM_FACTOR == "tv", settings.tvDecoderMode,
+                hasDrm = r.drm != null, isDash = isDashRequest(r), isArchive = archiveSpan != null,
+                hasExternalSubtitle = r.subtitle != null, url = r.url,
+            )
+        ) return false
+        if (!force && !nativeTriedKeys.add(r.channelKey)) return false
+        nativeTriedKeys.add(r.channelKey)
+        val place = when {
+            r.played && player.currentPosition > 0 -> player.currentPosition
+            r.startAtMs > 0 -> r.startAtMs
+            else -> 0L
+        }
+        main.removeCallbacks(retryRunnable)
+        reconnector.reset()
+        dropBuffer()
+        player.stop()
+        boundView?.player = null
+        nativeKind = kind
+        nativeWidth = 0
+        nativeHeight = 0
+        nativeRenderingNoted = false
+        val native = nativePlayer ?: NativeAvsPlayer(
+            context,
+            onPrepared = { width, height, duration -> nativePrepared(width, height, duration) },
+            onBuffering = { buffering ->
+                if (nativeActive) _state.update { it.copy(isBuffering = buffering) }
+            },
+            onRenderingStart = {
+                val req = request
+                val k = nativeKind
+                if (req != null && k != null) {
+                    nativeChannels[req.channelKey] = k
+                    if (!nativeRenderingNoted) {
+                        nativeRenderingNoted = true
+                        app.tiviate.data.EventLog.note("Player", "${k.label}: system native player is showing the picture")
+                    }
+                }
+            },
+            onError = { why -> nativeFailed(why) },
+            onCompletion = {
+                val req = request
+                when {
+                    req == null -> Unit
+                    req.film -> {
+                        stopNative()
+                        _state.update { it.copy(isPlaying = false, isBuffering = false, isPaused = true) }
+                        onEnded?.invoke()
+                    }
+                    else -> nativeFailed("system player ended the stream")
+                }
+            },
+        ).also { nativePlayer = it }
+        native.attach(boundView)
+        _state.update { it.copy(isBuffering = true, isPlaying = false, issue = null, issueDetail = null, error = null, retrying = 0, notice = null) }
+        app.tiviate.data.EventLog.note(
+            "Player",
+            "${kind.label}: $reason (${videoDecoderName ?: "no MediaCodec decoder"}); " +
+                "system native player (MediaPlayer) for this channel",
+        )
+        val url = UdpProxy.rewrite(r.url, settings.udpProxy)
+        if (!native.start(url, r.headers, r.userAgent, place, playWhenReady = pausedAtMs == null)) {
+            // Could not even be fed the link: hand the surface back and let the
+            // caller's ordinary path decide, as if this route did not exist.
+            stopNative()
+            return false
+        }
+        return true
+    }
+
+    private fun nativePrepared(width: Int, height: Int, durationMs: Long) {
+        val r = request ?: return
+        val kind = nativeKind ?: return
+        nativeWidth = width
+        nativeHeight = height
+        nativeChannels[r.channelKey] = kind
+        val scheme = r.url.substringBefore("://", "").lowercase()
+        val film = durationMs > 0 && (scheme == "file" || scheme == "content" || r.startAtMs > 0)
+        request = r.copy(played = true, film = film)
+        reconnector.onPlaying()
+        if (tuneMs == null && requestedAtMs > 0) tuneMs = SystemClock.elapsedRealtime() - requestedAtMs
+        app.tiviate.data.EventLog.note("Player", "${kind.label}: system native player prepared ${width}x$height")
+        _state.update {
+            it.copy(
+                isPlaying = pausedAtMs == null, isBuffering = false, isPaused = pausedAtMs != null,
+                videoWidth = width, videoHeight = height, issue = null, issueDetail = null, error = null, retrying = 0,
+            )
+        }
+    }
+
+    private fun nativeFailed(why: String) {
+        val r = request ?: return
+        val kind = nativeKind
+        stopNative()
+        nativeChannels.remove(r.channelKey)
+        app.tiviate.data.EventLog.problem("Player", "${kind?.label ?: "AVS"}: $why; no route left for this picture")
+        gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, kind?.label)
+    }
+
+    /** Stop the system player and give the surface back to Media3. */
+    private fun stopNative() {
+        if (nativePlayer?.active != true && nativeKind == null) return
+        nativePlayer?.stop()
+        nativeKind = null
+        nativeWidth = 0
+        nativeHeight = 0
+        boundView?.player = player
     }
 
     /**
@@ -1695,6 +1881,9 @@ class Media3Engine(
                 rebuildAndResume()
                 return true
             }
+            // AVS2/AVS3 with no other decoder and no software route: the
+            // system player's own path to the chip, before the error card.
+            if (nativeFallback(format, "hardware decoder failed (${error.errorCodeName})")) return true
             return false
         }
         if (failed != null && avoidedDecoders.add(failed)) persistLearned()
@@ -1711,6 +1900,7 @@ class Media3Engine(
 
     /** A new player with the decoders chosen now, carrying on where the stream was. */
     private fun rebuildAndResume() {
+        if (nativeActive) return
         silentAudioWatch.reset()
         player.removeListener(listener)
         player.release()
@@ -1834,6 +2024,9 @@ class Media3Engine(
     }
 
     private fun handleError(error: PlaybackException) {
+        // A stale Media3 error after the system player took the picture must
+        // not recover over it.
+        if (nativeActive) return
         val r = request ?: return
         if (leaveAllAudioPath(r, generateSequence<Throwable>(error) { it.cause }.last().let { it.message ?: it.javaClass.simpleName })) return
         // A portal's link refused before it played (report 305: create_link's answered 404 every time): the channel's own
@@ -2027,7 +2220,7 @@ class Media3Engine(
         if (request == null) return
         val paused = pausedAtMs
         if (paused == null) {
-            player.pause()
+            if (nativeActive) nativePlayer?.pause() else player.pause()
             pausedAtMs = SystemClock.elapsedRealtime()
             rewound = true // live TV picks up from here, behind the live picture
             _state.update { it.copy(isPaused = true) }
@@ -2035,9 +2228,18 @@ class Media3Engine(
             pausedAtMs = null
             _state.update { it.copy(isPaused = false) }
             when {
-                isFilm() -> player.play() // a paused film carries on from the same place
+                nativeActive && isFilm() -> nativePlayer?.resume()
                 // Long pauses on live streams: rejoin the live edge with a fresh connection.
-                SystemClock.elapsedRealtime() - paused > LIVE_REJOIN_MS -> { rewound = false; startCurrent() }
+                SystemClock.elapsedRealtime() - paused > LIVE_REJOIN_MS -> {
+                    rewound = false
+                    val kind = nativeKind
+                    if (nativeActive && kind != null) {
+                        stopNative()
+                        if (!startNative(kind, "rejoining the live edge", force = true)) startCurrent()
+                    } else startCurrent()
+                }
+                nativeActive -> nativePlayer?.resume()
+                isFilm() -> player.play() // a paused film carries on from the same place
                 else -> player.play()
             }
         }
@@ -2058,7 +2260,11 @@ class Media3Engine(
         pausedAtMs = null
         rewound = false
         _state.update { it.copy(isPaused = false) }
-        startCurrent()
+        val kind = nativeKind
+        if (nativeActive && kind != null) {
+            stopNative()
+            if (!startNative(kind, "back to live", force = true)) startCurrent()
+        } else startCurrent()
     }
 
     override fun retryNow() {
@@ -2081,6 +2287,14 @@ class Media3Engine(
         }
         reconnector.reset()
         _state.update { it.copy(error = null, issue = null, issueDetail = null, isBuffering = true) }
+        // "Try again" may hand the picture to the system player again; a channel
+        // learned to need it goes straight there.
+        request?.channelKey?.let { nativeTriedKeys.remove(it) }
+        val learnedNative = request?.channelKey?.let { nativeChannels[it] }
+        if (learnedNative != null) {
+            stopNative()
+            if (startNative(learnedNative, "try again through the system player", force = true)) return
+        }
         // "Try again" gives the hardware decoder another chance before any software escape:
         // the player was built software-first, so it is rebuilt, not just restarted.
         if (decoderInitSoftwareEscape) { decoderInitSoftwareEscape = false; rebuildAndResume() } else startCurrent(keepPlace = true)
@@ -2266,6 +2480,13 @@ class Media3Engine(
     }
 
     override fun seekInfo(): SeekInfo? {
+        if (nativeActive) {
+            val duration = nativePlayer?.durationMs ?: -1L
+            if (request == null || duration <= 0) return null
+            val live = request?.film != true
+            if (live && duration < MIN_REWIND_MS) return null
+            return SeekInfo((nativePlayer?.positionMs ?: 0L).coerceIn(0, duration), duration, live, rewound = live && rewound)
+        }
         val p = player
         // An archive knows its own span before the player has parsed anything: the bar is there from the
         // first moment of the stretch, so it does not blink away between one stretch and the next.
@@ -2289,6 +2510,10 @@ class Media3Engine(
 
     override fun seekTo(positionMs: Long) {
         val info = seekInfo() ?: return
+        if (nativeActive) {
+            nativePlayer?.seekTo(positionMs.coerceIn(0, info.durationMs))
+            return
+        }
         // Discussion #184: in the programme on air, no nearer "now" than the archive may hold.
         val limit = archiveSpan?.takeIf { archiveToNow }?.let { onAirSeekLimit(it.first, System.currentTimeMillis()) } ?: info.durationMs
         val target = positionMs.coerceIn(0, minOf(info.durationMs, limit))
@@ -2329,6 +2554,10 @@ class Media3Engine(
     private var rebuildBeforeStart = false
 
     override fun setSpeed(speed: Float) {
+        if (nativeActive) {
+            nativePlayer?.setSpeed(speed)
+            return
+        }
         if (speed != 1f && !speedChanged && (settings.audioPassthrough || settings.tunneling)) {
             speedChanged = true
             app.tiviate.data.EventLog.note("Player", "Speed ${speed}×: sound decoded, no tunnelling, until the next channel")
@@ -2356,6 +2585,7 @@ class Media3Engine(
         main.removeCallbacks(retryRunnable)
         main.removeCallbacks(reopenRunnable)
         reopenAt = null
+        stopNative()
         request = null
         pausedAtMs = null
         handingOver = false
@@ -2378,14 +2608,18 @@ class Media3Engine(
 
     override fun release() {
         main.removeCallbacksAndMessages(null)
+        nativePlayer?.stop()
+        nativeKind = null
         liveBuffer?.clear()
         player.removeListener(listener)
         player.release()
     }
 
-    override fun audioTracks(): List<TrackOption> = options(C.TRACK_TYPE_AUDIO)
-    override fun textTracks(): List<TrackOption> = options(C.TRACK_TYPE_TEXT)
-    override fun videoTracks(): List<TrackOption> = options(C.TRACK_TYPE_VIDEO)
+    // The system player chooses its own tracks; listing Media3's stale ones
+    // would offer picks that do nothing.
+    override fun audioTracks(): List<TrackOption> = if (nativeActive) emptyList() else options(C.TRACK_TYPE_AUDIO)
+    override fun textTracks(): List<TrackOption> = if (nativeActive) emptyList() else options(C.TRACK_TYPE_TEXT)
+    override fun videoTracks(): List<TrackOption> = if (nativeActive) emptyList() else options(C.TRACK_TYPE_VIDEO)
 
     override fun selectVideo(option: TrackOption?) {
         val builder = player.trackSelectionParameters.buildUpon()
@@ -2405,6 +2639,16 @@ class Media3Engine(
     fun isAutoQuality(): Boolean = player.trackSelectionParameters.overrides.values.none { it.type == C.TRACK_TYPE_VIDEO }
 
     override fun stats(): PlaybackStats {
+        if (nativeActive) {
+            return PlaybackStats(
+                videoCodec = nativeKind?.label,
+                width = nativeWidth,
+                height = nativeHeight,
+                videoDecoder = "Android MediaPlayer (system native)",
+                streamKind = request?.url?.let { streamKindOf(it) },
+                tuneMs = tuneMs,
+            )
+        }
         val v = player.videoFormat
         val a = player.audioFormat
         return PlaybackStats(
@@ -2579,7 +2823,12 @@ class Media3Engine(
 
     override fun bindView(view: PlayerView) {
         boundView = view
-        view.player = player
+        if (nativeActive) {
+            view.player = null
+            nativePlayer?.attach(view)
+        } else {
+            view.player = player
+        }
     }
 
     private fun options(type: Int): List<TrackOption> {

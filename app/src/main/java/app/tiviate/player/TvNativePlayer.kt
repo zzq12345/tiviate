@@ -1,0 +1,254 @@
+package app.tiviate.player
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.TextureView
+import androidx.media3.ui.PlayerView
+import app.tiviate.data.DecoderMode
+
+/**
+ * The system player's route to the chip, for AVS2/AVS3 pictures Media3's
+ * MediaCodec path cannot show.
+ *
+ * Some TV firmware (TCL/MStar is the reported case) decodes AVS2 in its own
+ * native player -- the path DIYP's "native" choice takes -- while exposing
+ * no AVS2 component to third-party apps through MediaCodecList, or exposing
+ * one that opens and shows nothing. Android's public [MediaPlayer] is the
+ * same system framework that native player sits on (Stagefright/NuPlayer
+ * inside mediaserver, vendor extractor + VPU + display plane), so handing
+ * the stream to it can reach a decoder Media3 cannot name. It is a fallback
+ * only: Media3 hardware first, tunneling and other decoders next, this last,
+ * because MediaPlayer gives up track choice, subtitles, stats and the
+ * reconnect machinery. AVS+ keeps its FFmpeg software fallback and never
+ * comes here; DASH/DRM never come here either (their recovery order is
+ * settled and MediaPlayer has no Widevine session handling of ours).
+ */
+
+/** Whether [url] is a shape the system player can be handed at all. */
+internal fun nativeAvsUrlOk(url: String): Boolean {
+    val scheme = url.substringBefore("://", "").lowercase()
+    if (scheme !in setOf("http", "https", "rtp", "udp", "rtsp", "file", "content")) return false
+    val path = url.substringBefore('?').lowercase()
+    // DASH is excluded by the caller as well; FLV the system player does not read.
+    return !path.endsWith(".mpd") && !path.endsWith(".flv")
+}
+
+/**
+ * Whether the native fallback may take this picture: television build,
+ * AVS2/AVS3 (no software decoder exists for them), a decoder mode that did
+ * not forbid the chip or demand another player, no DRM/DASH/archive/external
+ * subtitle, and a link shape [nativeAvsUrlOk] accepts. Pure, for tests.
+ */
+internal fun nativeAvsEligible(
+    kind: TvAvs.Kind?,
+    tvBuild: Boolean,
+    mode: DecoderMode?,
+    hasDrm: Boolean,
+    isDash: Boolean,
+    isArchive: Boolean,
+    hasExternalSubtitle: Boolean,
+    url: String,
+): Boolean =
+    tvBuild &&
+        (kind == TvAvs.Kind.AVS2 || kind == TvAvs.Kind.AVS3) &&
+        mode != DecoderMode.SOFTWARE && mode != DecoderMode.EXTERNAL &&
+        !hasDrm && !isDash && !isArchive && !hasExternalSubtitle &&
+        nativeAvsUrlOk(url)
+
+/**
+ * One [MediaPlayer] playing into the bound [PlayerView]'s surface. All calls
+ * on the main thread. A session counter makes callbacks from a stopped or
+ * replaced player inert, so a slow error from the last channel cannot kill
+ * the next one.
+ */
+internal class NativeAvsPlayer(
+    private val context: Context,
+    private val onPrepared: (width: Int, height: Int, durationMs: Long) -> Unit,
+    private val onBuffering: (Boolean) -> Unit,
+    private val onRenderingStart: () -> Unit,
+    private val onError: (String) -> Unit,
+    private val onCompletion: () -> Unit,
+) {
+    private val main = Handler(Looper.getMainLooper())
+    private var player: MediaPlayer? = null
+    private var session = 0
+    private var holder: SurfaceHolder? = null
+    private var textureSurface: Surface? = null
+    private var prepared = false
+
+    val active: Boolean get() = player != null
+    val isPlaying: Boolean get() = runCatching { player?.isPlaying == true }.getOrDefault(false)
+    val positionMs: Long get() = runCatching { player?.currentPosition?.toLong() ?: 0L }.getOrDefault(0L)
+    val durationMs: Long get() = runCatching { player?.duration?.toLong() ?: -1L }.getOrDefault(-1L)
+
+    private val holderCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(h: SurfaceHolder) {
+            if (h === holder) player?.let { runCatching { it.setSurface(h.surface) } }
+        }
+        override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+        override fun surfaceDestroyed(h: SurfaceHolder) {
+            if (h === holder) player?.let { runCatching { it.setSurface(null) } }
+        }
+    }
+
+    /** Point the player at [view]'s surface (guide ⇄ fullscreen hand-over), or detach with null. */
+    fun attach(view: PlayerView?) {
+        player?.let { runCatching { it.setSurface(null) } }
+        holder?.removeCallback(holderCallback)
+        holder = null
+        textureSurface?.release()
+        textureSurface = null
+        val surfaceView = view?.videoSurfaceView
+        when (surfaceView) {
+            is SurfaceView -> {
+                holder = surfaceView.holder.also { it.addCallback(holderCallback) }
+                if (holder?.surface?.isValid == true) {
+                    player?.let { runCatching { it.setSurface(holder?.surface) } }
+                }
+            }
+            is TextureView -> {
+                // No listener of our own: PlayerView/Media3 own the TextureView's.
+                // If its texture dies the player errors and the fallback ends,
+                // which is the honest outcome for the system-view choice.
+                val texture = surfaceView.surfaceTexture
+                if (texture != null) {
+                    textureSurface = Surface(texture)
+                    player?.let { runCatching { it.setSurface(textureSurface) } }
+                }
+            }
+            else -> player?.let { runCatching { it.setSurface(null) } }
+        }
+    }
+
+    /**
+     * Start [url] (headers and user agent passed where the system player
+     * accepts them), seeking to [startAtMs] once prepared. False when the
+     * player could not even be created or fed the link.
+     */
+    fun start(url: String, headers: Map<String, String>, userAgent: String, startAtMs: Long, playWhenReady: Boolean): Boolean {
+        stop()
+        val mine = ++session
+        prepared = false
+        val mp = runCatching { MediaPlayer() }.getOrNull() ?: return false
+        player = mp
+        return try {
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build(),
+            )
+            runCatching { mp.setScreenOnWhilePlaying(true) }
+            // Re-attach whatever surface is bound now, before preparing.
+            holder?.takeIf { it.surface?.isValid == true }?.let { mp.setSurface(it.surface) }
+                ?: textureSurface?.let { mp.setSurface(it) }
+            mp.setOnPreparedListener {
+                if (mine != session) return@setOnPreparedListener
+                prepared = true
+                main.removeCallbacksAndMessages(mine)
+                val width = runCatching { it.videoWidth }.getOrDefault(0)
+                val height = runCatching { it.videoHeight }.getOrDefault(0)
+                if (width <= 0 || height <= 0) {
+                    fail(mine, "system player prepared without a picture (${width}x$height)")
+                    return@setOnPreparedListener
+                }
+                if (startAtMs > 0) runCatching { it.seekTo(startAtMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) }
+                if (playWhenReady) runCatching { it.start() }
+                onPrepared(width, height, durationMs)
+            }
+            mp.setOnVideoSizeChangedListener { _, width, height ->
+                if (mine == session && prepared && width > 0 && height > 0) {
+                    onPrepared(width, height, durationMs)
+                }
+            }
+            mp.setOnInfoListener { _, what, _ ->
+                if (mine == session) {
+                    when (what) {
+                        MediaPlayer.MEDIA_INFO_BUFFERING_START -> onBuffering(true)
+                        MediaPlayer.MEDIA_INFO_BUFFERING_END -> onBuffering(false)
+                        MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> onRenderingStart()
+                    }
+                }
+                true
+            }
+            mp.setOnErrorListener { _, what, extra ->
+                if (mine == session) fail(mine, "system player error $what/$extra")
+                true
+            }
+            mp.setOnCompletionListener {
+                if (mine == session) {
+                    stop()
+                    onCompletion()
+                }
+            }
+            val scheme = url.substringBefore("://", "").lowercase()
+            if (scheme in setOf("http", "https", "file", "content")) {
+                val all = headers + ("User-Agent" to userAgent)
+                mp.setDataSource(context, Uri.parse(url), all)
+            } else {
+                // rtp/udp/rtsp multicast: the vendor extractor's own territory;
+                // headers do not apply to a multicast join.
+                mp.setDataSource(url)
+            }
+            mp.prepareAsync()
+            // A native player that neither prepares nor errors must not spin
+            // forever holding the account's one connection.
+            main.postAtTime({ if (mine == session && !prepared) fail(mine, "system player did not prepare in ${PREPARE_TIMEOUT_MS / 1000} s") }, mine, android.os.SystemClock.uptimeMillis() + PREPARE_TIMEOUT_MS)
+            true
+        } catch (e: Exception) {
+            stop()
+            false
+        }
+    }
+
+    private fun fail(mine: Int, why: String) {
+        if (mine != session) return
+        stop()
+        onError(why)
+    }
+
+    fun pause() {
+        if (prepared) runCatching { player?.pause() }
+    }
+
+    fun resume() {
+        if (prepared) runCatching { player?.start() }
+    }
+
+    fun seekTo(positionMs: Long) {
+        if (prepared) runCatching { player?.seekTo(positionMs.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()) }
+    }
+
+    fun setSpeed(speed: Float) {
+        if (Build.VERSION.SDK_INT >= 23 && prepared) {
+            runCatching { player?.playbackParams = player!!.playbackParams.setSpeed(speed) }
+        }
+    }
+
+    fun stop() {
+        session++
+        main.removeCallbacksAndMessages(null)
+        player?.let { mp ->
+            runCatching { mp.setOnPreparedListener(null) }
+            runCatching { mp.setOnErrorListener(null) }
+            runCatching { mp.setOnCompletionListener(null) }
+            runCatching { mp.setOnInfoListener(null) }
+            runCatching { mp.stop() }
+            runCatching { mp.release() }
+        }
+        player = null
+        prepared = false
+    }
+
+    private companion object {
+        const val PREPARE_TIMEOUT_MS = 20_000L
+    }
+}
