@@ -608,7 +608,7 @@ class Media3Engine(
                         if (request?.channelKey?.let(tunnelingChannels::remove) == true) persistLearned()
                         app.tiviate.data.EventLog.note(
                             "Player",
-                            "${label}: decoder ${TvAvs.selectedDecoderName(kind)} declares no " +
+                            "${kind.label}: decoder ${TvAvs.selectedDecoderName(kind)} declares no " +
                                 "tunneled AVS playback, tunneling unlearned for this channel (plain surface path)",
                         )
                         rebuildAndResume()
@@ -2007,7 +2007,7 @@ class Media3Engine(
         if (videoDecoderName?.let { avoidedDecoders.add(it) } == true) persistLearned()
         app.tiviate.data.EventLog.note(
             "Player",
-            "${label}: $reason (${videoDecoderName ?: "box decoder"}); FFmpeg software decoder from now on",
+            "${kind.label}: $reason (${videoDecoderName ?: "box decoder"}); FFmpeg software decoder from now on",
         )
         rebuildAndResume()
         return true

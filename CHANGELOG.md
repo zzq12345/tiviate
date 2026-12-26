@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 修建置錯誤：Media3Engine Unresolved reference 'label'（611、2010）
+
+Compile Kotlin first 閘門報 Media3Engine.kt:611、2010 Unresolved reference 'label'：兩處事件日誌用了不存在的 label 變數（label 只定義在 startNative 內）。兩處 kind 都已確定非空（611 在 kind != null 判斷內、2010 在 kind ?: return false 之後），改用 kind.label，行為不變。逐檔：
+
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：611、2010 兩處日誌 `${label}` 改 `${kind.label}`。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 所有換台先原生解碼（系統播放器/TCL 私有庫）、失敗靜默換庫不彈卡、畫面縮小再修
 
 用戶要求所有換台讀取優先原生解碼調 TCL 私有庫、失敗再公共庫，並回報遼寧台換貴州台出現無法觀看錯誤、換台先彈無法播放後出畫、畫面縮小。覆蓋檢查缺口：此前只有 AVS2（強制開關/MStar/已學頻道）先走系統播放器，未知頻道先經 Media3 demux 識別才切換；換庫後切回直達 Media3 不再先私有庫；nativeUnavailable 換台 fail-fast 直接彈卡；原生啟動不計 startCount，上一台非同步 failover 的錯誤卡可落到新台；surface 尺寸在 layout 前檢查（仍是預覽尺寸）所以縮小修復沒落地。修法：電視版直播換台（面板/指南預覽、全屏上下換台、Try again、回直播同一入口）一律先交系統 MediaPlayer 走固件私有解碼，不等 codec 識別，失敗靜默換 Media3 公共庫（本輪內不彈回，下一台/切回重新先原生）；MStar AVS2 永不換 Media3（HAL 崩 mediaserver）改靜默重試，SERVER_DIED 延遲靜默重試，兩庫都失敗靜默循環重試不彈卡；出畫即清錯誤狀態，上一台的 stale 給卡被擋。例外不變：DASH/DRM（N1 MPD 不動）、回看/VOD、外掛字幕、軟體/外部解碼模式、FLV/Stalker、直播回看緩衝開啟時保持 Media3 路線；手機版不動；多畫面仍 Media3 硬解優先。畫面縮小：layout 完成後（layout listener＋post）與 surfaceChanged 時恢復佈局尺寸。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
