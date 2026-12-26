@@ -4,6 +4,17 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 菜單名改「即時翻譯」
+
+用戶要求影視與 Xivimate 的即時語音與字幕翻譯菜單改名「即時翻譯」（簡體即时翻译），簡單明瞭。英文同步縮短為 Live translation。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：一級菜單/分組標題鍵改 Live translation。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：各設定所屬分組名改 Live translation。
+- `app/src/main/assets/i18n/zh.json`：Live translation 譯「即时翻译」，移除重複鍵。
+- `app/src/main/assets/i18n/zh-Hant.json`：Live translation 譯「即時翻譯」，移除重複鍵。
+- `app/src/test/java/app/tiviate/data/ai/SettingsCatalogueTest.kt`：分組名斷言同步。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 即時語音翻譯預設關閉（舊安裝一次性遷移關）
 
 用戶要求影視與 Xivimate 都預設即時語音翻譯關閉。Xivimate 新裝本來就預設關（aiLiveSubtitles=false）；舊安裝若存下開啟，遷移 defaults_version 7→8 一次性改關（手機版與電視版都套用），之後用戶再打開不再被關閉。已本地修改、未推送、未編譯、未實機驗證。逐檔：

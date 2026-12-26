@@ -194,7 +194,7 @@ private enum class Section(val tag: String, val english: String, val icon: Image
     AI("section_ai", "AI assistant", Icons.Rounded.AutoAwesome),
     PLAYLISTS("section_playlists", "Playlists", Icons.Rounded.PlaylistPlay),
     GUIDE("section_guide", "TV guide", Icons.Rounded.CalendarMonth),
-    LIVE_TRANSLATION("section_live_translation", "Live voice subtitles and translation", Icons.Rounded.ClosedCaption),
+    LIVE_TRANSLATION("section_live_translation", "Live translation", Icons.Rounded.ClosedCaption),
     SPORTS("section_sports", "Sports", Icons.Rounded.SportsSoccer),
     APPEARANCE("section_appearance", "Appearance", Icons.Rounded.Palette),
     PLAYER("section_player", "Playback", Icons.Rounded.PlayCircle),
@@ -490,7 +490,7 @@ private fun sectionMenuLabels(section: Section): List<String> = when (section) {
     Section.GENERAL -> listOf(t("When Tiviate starts"), t("Connection"), t("Backup"))
     Section.PLAYLISTS -> listOf(t("Add another playlist"), t("Update all playlists"), t("Options"))
     Section.GUIDE -> listOf(t("Add a guide link"), t("Update guide now"), t("Options"))
-    Section.LIVE_TRANSLATION -> listOf(t("Live voice subtitles and translation"))
+    Section.LIVE_TRANSLATION -> listOf(t("Live translation"))
     Section.APPEARANCE -> listOf(
         t("Appearance"), t("Language"), t("Channels"), t("Groups list"), t("TV guide"), t("Screens"),
         t("Search"), t("Info bar"), t("Bottom menu size"), t("Button hide switches"),
@@ -623,7 +623,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     val firstWidth = menuWidthFor(
         firstLabels,
         fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-        // Longest first-level label ("即時語音翻譯與字幕") must show in full, never ellipsised.
+        // Longest first-level label ("即時翻譯") must show in full, never ellipsised.
         extra = 56.dp, min = 140.dp, max = 320.dp,
     )
     val openSection = expanded
@@ -1371,7 +1371,7 @@ private fun AiSection() {
 
 
 /**
- * Live voice subtitles and translation (owner, 26 Dec 2026): its own first-level section under
+ * Live translation (owner, 26 Dec 2026): its own first-level section under
  * EPG. Sherpa-onnx on this device (or cloud speech-to-text) turns the sound into subtitles;
  * translation of the recognised words and of subtitle tracks uses the AI service.
  */
@@ -1391,7 +1391,7 @@ private fun LiveTranslationSection() {
     var savedNote by remember { mutableStateOf<String?>(null) }
     androidx.activity.compose.BackHandler(enabled = pickingLanguage || pickingPack || pickingBackend || pickingDisplay) { pickingLanguage = false; pickingPack = false; pickingBackend = false; pickingDisplay = false }
     SectionColumn {
-        SettingsGroup(t("Live voice subtitles and translation"), "setting_live_translation_group", phoneHeading = false) {
+        SettingsGroup(t("Live translation"), "setting_live_translation_group", phoneHeading = false) {
         // Live subtitles from the sound: cloud speech-to-text (the original, default) or on this
         // device with sherpa-onnx. Outside the AI-service block, because the local source needs
         // no service or key; translation of the recognised words still uses the AI service.
