@@ -359,20 +359,17 @@ class TvAvsTest {
             "video/avs2" to "OMX.vendor.avs2.decoder",
             TvAvs.chooseDecoder(TvAvs.Kind.AVS2, exact),
         )
-        assertTrue(TvAvs.avsTunnelingSupported(3840, 2160))
-        assertTrue(TvAvs.avsTunnelingSupported(4096, 2160))
-        assertEquals(false, TvAvs.avsTunnelingSupported(1920, 1080))
-        assertEquals(false, TvAvs.avsTunnelingSupported(1280, 720))
-        // One dimension alone must not claim tunneling: portrait / oversized.
-        assertEquals(false, TvAvs.avsTunnelingSupported(2160, 3840))
-        assertEquals(false, TvAvs.avsTunnelingSupported(3840, 720))
-        assertEquals(false, TvAvs.avsTunnelingSupported(10307, 0))
-        // MStar AVS decoder (TCL OMX.MS.AVS2.Decoder, allocate-on-ports quirks):
-        // never tunnelled, even at 4K; other vendors keep the 4K claim.
-        assertEquals(false, TvAvs.avsTunnelingSupported(3840, 2160, "OMX.MS.AVS2.Decoder"))
-        assertEquals(false, TvAvs.avsTunnelingSupported(3840, 2160, "OMX.MS.AVS.Decoder"))
-        assertEquals(false, TvAvs.avsTunnelingSupported(3840, 2160, "c2.ms.avs2.decoder"))
-        assertTrue(TvAvs.avsTunnelingSupported(3840, 2160, "OMX.amlogic.avs2.decoder"))
+        // Tunneling by real declared capability, not picture size: only a
+        // component in the firmware's tunneled list may tunnel.
+        val tunneled = setOf("OMX.amlogic.avs2.decoder.tunnel", "OMX.MS.AVS2.Decoder")
+        assertTrue(TvAvs.avsTunnelingSupported("OMX.amlogic.avs2.decoder.tunnel", tunneled))
+        // Plain registered decoder (TCL OMX.MS.AVS2.Decoder video/avs2, no
+        // tunneled variant): never tunnelled, even if listed; plain route.
+        assertEquals(false, TvAvs.avsTunnelingSupported("OMX.MS.AVS2.Decoder", tunneled))
+        assertEquals(false, TvAvs.avsTunnelingSupported("c2.ms.avs2.decoder", tunneled + "c2.ms.avs2.decoder"))
+        // No tunneled component declared at all: nobody tunnels, any size.
+        assertEquals(false, TvAvs.avsTunnelingSupported("OMX.amlogic.avs2.decoder", emptySet()))
+        assertEquals(false, TvAvs.avsTunnelingSupported(null, tunneled))
         assertTrue(TvAvs.isMStarDecoder("OMX.MS.AVS2.Decoder"))
         assertEquals(false, TvAvs.isMStarDecoder("OMX.amlogic.avs2.decoder"))
         assertEquals(false, TvAvs.isMStarDecoder(null))

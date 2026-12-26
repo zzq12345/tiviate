@@ -492,39 +492,42 @@ class Media3Engine(
                     interlacedTriedKey = request?.channelKey
                     forceTunneling("1080-line field-rate broadcast, chip deinterlace from the start")
                 }
-                // A channel learned tunnelled before the MStar gate existed: unlearn it
-                // once the AVS picture and its MStar decoder are known, or every start
-                // re-enters the tunnelled path that may crash mediaserver on TCL.
+                // A channel learned tunnelled before the capability gate existed:
+                // unlearn it once the AVS picture is known and its selected
+                // component declares no tunneled AVS playback (TCL/MStar plain
+                // video/avs2 included), or every start re-enters a tunnelled
+                // path the firmware never declared.
                 if (video != null && tunnelingForced) {
                     val kind = TvAvs.kindForFormat(video.label, video.sampleMimeType)
-                    if (kind != null && TvAvs.isMStarDecoder(TvAvs.selectedDecoderName(kind))) {
+                    if (kind != null && !TvAvs.avsTunnelingSupportedFor(kind)) {
                         tunnelingForced = false
                         if (request?.channelKey?.let(tunnelingChannels::remove) == true) persistLearned()
                         app.tiviate.data.EventLog.note(
                             "Player",
-                            "${kind.label}: decoder ${TvAvs.selectedDecoderName(kind)} is MStar, " +
-                                "tunneling unlearned for this channel (plain surface path)",
+                            "${kind.label}: decoder ${TvAvs.selectedDecoderName(kind)} declares no " +
+                                "tunneled AVS playback, tunneling unlearned for this channel (plain surface path)",
                         )
                         rebuildAndResume()
                     }
                 }
-                // 4K AVS2/AVS3 on a television (TCL 75V2): the set's native
-                // player decodes it through the tunnelled display-plane path,
-                // while the plain surface path shows nothing. Route a
-                // 3840x2160 AVS picture to tunneling from the start, once per
-                // channel; a frozen tunnelled picture unlearns it above.
-                // Below 4K AVS is never tunnelled (E900V22C 1080 stays as
-                // verified), and a local 4K file takes the same route.
+                // 4K AVS on a television whose selected component really
+                // declares tunneled AVS playback: route it to tunneling from
+                // the start, once per channel; a frozen tunnelled picture
+                // unlearns it above. Capability decides, not size alone --
+                // firmware with only a plain video/avs2 decoder (TCL 75V2,
+                // OMX.MS.AVS2.Decoder) never enters here and the plain
+                // decoder takes the picture.
                 if (video != null && BuildConfig.FORM_FACTOR == "tv" && p.isPlaying &&
                     !(settings.useTunneling && !TvAvs.anySoftwareForced()) && !settings.preferSoftwareVideo &&
                     settings.tunnelingAllowed &&
+                    video.width in 3840..8192 && video.height in 1920..4320 &&
                     TvAvs.kindForFormat(video.label, video.sampleMimeType)?.let { kind ->
-                        TvAvs.avsTunnelingSupportedFor(kind, video.width, video.height)
+                        TvAvs.avsTunnelingSupportedFor(kind)
                     } == true &&
                     (request?.channelKey ?: request?.url)?.let { it !in avs4kTriedKeys } == true
                 ) {
                     (request?.channelKey ?: request?.url)?.let { avs4kTriedKeys.add(it) }
-                    forceTunneling("4K AVS picture, chip display-plane path like the TV native player")
+                    forceTunneling("4K AVS picture on a decoder declaring tunneled AVS playback")
                 }
                 // Shown far slower than the stream rate with data buffered (half-rate
                 // deinterlace counts no drops): same hardware route.
@@ -1045,22 +1048,17 @@ class Media3Engine(
             }
             // AVS: the box vendor's decoder is the hardware decoder, whatever
             // Media3's hardwareAccelerated flag says on Android 9 firmware
-            // (E900V22C), and it is never tunnelled -- that firmware does not
-            // declare tunneled AVS playback, so a tunneling query came back
-            // empty and the 1080 picture was dropped. Software mode keeps
-            // only software; every other mode offers the chip decoder first.
+            // (E900V22C). Software mode keeps only software; every other mode
+            // offers the chip decoder first.
             if (TvAvs.isAvsMime(mimeType)) {
-                // MStar AVS decoders (OMX.MS.AVS2.Decoder) declare allocate-on-ports /
-                // loaded-to-idle quirks and no tunneled playback: a tunneling query must
-                // not hand them back as tunnelled decoders (suspected mediaserver crash
-                // on TCL). Answer a tunneling query for them from the plain list.
-                val pool = if (tunneling) {
-                    val plain = runCatching { MediaCodecUtil.getDecoderInfos(mimeType, secure, false) }
-                        .getOrDefault(emptyList())
-                    if (all.any { TvAvs.isMStarDecoder(it.name) } ||
-                        plain.any { TvAvs.isMStarDecoder(it.name) }
-                    ) plain.ifEmpty { all } else all.ifEmpty { plain }
-                } else all
+                // A tunneling query answers with the firmware's real tunneled
+                // list only (`all` is already tunneling-filtered): never hand
+                // a plain decoder back as tunnelled. Firmware with no tunneled
+                // AVS variant (TCL 75V2: plain OMX.MS.AVS2.Decoder only)
+                // answers empty here, the renderer claims no tunneling, and
+                // the plain query below offers the plain video/avs2 decoder.
+                // MStar components are filtered out even if listed.
+                val pool = if (tunneling) all.filterNot { TvAvs.isMStarDecoder(it.name) } else all
                 val chip = pool.filter { it.hardwareAccelerated || TvAvs.isVendorDecoder(it.name) }
                 val inMode = when {
                     tvMode == DecoderMode.SOFTWARE -> pool.filterNot { it in chip }
@@ -1560,18 +1558,15 @@ class Media3Engine(
         // recovery, and never learned. (The viewer's own tunneling switch is untouched.)
         if (isDashRequest()) return false
         if (!settings.tunnelingAllowed) return false
-        // AVS below 4K is never tunnelled: vendor firmware (E900V22C) does
-        // not declare tunneled AVS playback, and the 1080-line rule
-        // tunnelling an AVS+ 1080i / AVS2 1080 picture left it black with
-        // sound; the chip decoder deinterlaces on the normal surface path
-        // instead. A 3840x2160 AVS2/AVS3 picture is the opposite case on TV
-        // firmware (TCL): only the tunnelled display-plane path the native
-        // player uses reaches the chip, so 4K AVS may tunnel.
+        // AVS tunnels only when the selected component really declares
+        // tunneled AVS playback (capability query, not picture size):
+        // firmware without a tunneled AVS variant (E900V22C, TCL/MStar plain
+        // video/avs2) must not be forced into tunneling by the 1080-line or
+        // stutter rules -- the chip decoder deinterlaces on the plain
+        // surface path instead.
         val avsVideo = player.videoFormat
         val avsKind = TvAvs.kindForFormat(avsVideo?.label, avsVideo?.sampleMimeType)
-        if (avsKind != null &&
-            !TvAvs.avsTunnelingSupportedFor(avsKind, avsVideo?.width ?: 0, avsVideo?.height ?: 0)
-        ) return false
+        if (avsKind != null && !TvAvs.avsTunnelingSupportedFor(avsKind)) return false
         val mime = player.videoFormat?.sampleMimeType
         if (TvAvs.anySoftwareForced() && TvAvs.kindForFormat(player.videoFormat?.label, mime) == null) {
             TvAvs.clearSoftwareForced()

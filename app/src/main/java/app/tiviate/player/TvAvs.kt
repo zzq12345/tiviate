@@ -562,25 +562,46 @@ internal object TvAvs {
         return probedDecoder[kind]
     }
 
+    /** Tunneled AVS components per kind, queried once (the registry does not
+     * change at runtime). Only AVS MIME types are queried: an alias type
+     * (AVC/HEVC) would answer with that codec's tunneled decoders, which say
+     * nothing about tunneled AVS playback. */
+    private val tunneledAvsCache = mutableMapOf<Kind, Set<String>>()
+
+    /** Component names the firmware itself declares for tunneled playback of
+     * [kind] (`MediaCodecUtil.getDecoderInfos(mime, secure=false, tunneling=true)`
+     * filters by the component's tunneled-playback capability). Empty on
+     * firmware with no tunneled AVS variant -- e.g. TCL 75V2 registers
+     * OMX.MS.AVS2.Decoder for plain `video/avs2` only (media_codecs.xml), so
+     * the plain decoder is the route, never a forced tunnel. */
+    internal fun tunneledDecoderNames(kind: Kind): Set<String> =
+        synchronized(tunneledAvsCache) { tunneledAvsCache[kind] } ?: run {
+            mimeFor(kind)
+            val mimes = (kind.candidates + listOfNotNull(probed[kind]?.takeIf { isAvsMime(it) })).distinct()
+            val names = mimes.flatMap { mime ->
+                runCatching { MediaCodecUtil.getDecoderInfos(mime, false, true) }
+                    .getOrDefault(emptyList())
+            }.map { it.name }.filterNot { isMStarDecoder(it) }.toSet()
+            synchronized(tunneledAvsCache) { tunneledAvsCache[kind] = names }
+            names
+        }
+
     /**
-     * Whether an AVS picture of this size may be tunnelled on [decoderName].
-     * Below 4K never: E900V22C firmware does not declare tunneled AVS playback
-     * and a tunnelled 1080 AVS picture stayed black there. At 3840x2160 some
-     * TV firmware reaches the chip through the tunnelled/display-plane path,
-     * so 4K AVS2/AVS3 claim tunneling support and the engine forces it for
-     * the channel (Media3Engine) -- except on an MStar decoder (see
-     * [isMStarDecoder]), which never tunnels at any size.
+     * Whether an AVS picture may be tunnelled on [decoderName], by the
+     * component's real declared capability -- not by picture size. The old
+     * rule guessed tunneling from 3840x2160, which forced firmware with only
+     * a plain `video/avs2` decoder (TCL/MStar) into a tunnelled path it never
+     * declared. Now [decoderName] must be in [tunneledDecoders] (the
+     * firmware's own tunneled list for the kind); with no tunneled component
+     * the plain decoder takes the picture. An MStar decoder never tunnels
+     * (see [isMStarDecoder]), even if a future firmware listed it.
      */
-    internal fun avsTunnelingSupported(width: Int, height: Int, decoderName: String? = null): Boolean =
-        !isMStarDecoder(decoderName) &&
-            // Common UHD sizes only: an oversized or portrait picture must not
-            // claim the tunnelled display-plane path by one dimension alone.
-            ((width in 3840..4096 && height in 1920..2160) ||
-                (width in 7680..8192 && height in 3840..4320))
+    internal fun avsTunnelingSupported(decoderName: String?, tunneledDecoders: Set<String>): Boolean =
+        decoderName != null && !isMStarDecoder(decoderName) && decoderName in tunneledDecoders
 
     /** [avsTunnelingSupported] for the decoder actually selected for [kind]. */
-    internal fun avsTunnelingSupportedFor(kind: Kind, width: Int, height: Int): Boolean =
-        avsTunnelingSupported(width, height, selectedDecoderName(kind))
+    internal fun avsTunnelingSupportedFor(kind: Kind): Boolean =
+        avsTunnelingSupported(selectedDecoderName(kind), tunneledDecoderNames(kind))
 
     /** TV SoC vendors whose native player decodes AVS through a unified VPU component. */
     private val TV_VENDOR_TOKENS = listOf(
@@ -673,11 +694,12 @@ internal object TvAvs {
  * on firmware that registers no AVS MIME type (TCL/MStar) the probed
  * component is forced for the AVS-labelled track even though the track
  * carries its AVC/HEVC alias type, and no other AVC/HEVC decoder may take
- * it. Tunneling is claimed only for 4K AVS (3840x2160) on a non-MStar decoder, where TV firmware
- * reaches the chip through the tunnelled display-plane path its native
- * player uses; below 4K it is never claimed (E900V22C firmware does not
- * declare tunneled AVS playback, and a tunnelled 1080 picture stays black),
- * so the 1080-line tunneling rule cannot take that picture away either.
+ * it. Tunneling is claimed only when the selected component is in the
+ * firmware's own tunneled list for the kind (see
+ * [TvAvs.tunneledDecoderNames]) -- never guessed from picture size, and
+ * never on an MStar decoder -- so firmware with only a plain `video/avs2`
+ * decoder (TCL 75V2) keeps the plain surface path, and the 1080-line
+ * tunneling rule cannot take an untunnelable AVS picture away either.
  * Non-AVS formats keep the stock judgement exactly.
  */
 @OptIn(UnstableApi::class)
@@ -692,9 +714,9 @@ internal class TvAvsVideoRenderer(
         val mime = format.sampleMimeType
         if (kind != null && mime != null && !TvAvs.isSoftwareForced(kind)) {
             val chosen = if (allowHardwareAvs) TvAvs.decoderInfoFor(kind, false) else null
-            // 4K AVS only: tunnelled (display-plane) output, the path the
-            // TV's native player uses; 1080 AVS stays non-tunnelled (E900V22C).
-            val tunneling = if (TvAvs.avsTunnelingSupported(format.width, format.height, chosen?.name)) {
+            // Tunneled only if the chosen component itself declares tunneled
+            // AVS playback; no tunneled component -> plain decoder.
+            val tunneling = if (TvAvs.avsTunnelingSupported(chosen?.name, TvAvs.tunneledDecoderNames(kind))) {
                 RendererCapabilities.TUNNELING_SUPPORTED
             } else {
                 RendererCapabilities.TUNNELING_NOT_SUPPORTED
@@ -720,12 +742,14 @@ internal class TvAvsVideoRenderer(
                 mediaCodecSelector.getDecoderInfos(mime, false, false)
             }.getOrDefault(emptyList())
             if (decoders.any { it.hardwareAccelerated || TvAvs.isVendorDecoder(it.name) }) {
-                // No probed component: gate on the vendor decoder that would take it
-                // (an MStar AVS decoder in the list must not claim tunneling either).
-                val fallbackTunneling = if (TvAvs.avsTunnelingSupported(
-                        format.width, format.height,
-                        decoders.firstOrNull { it.hardwareAccelerated || TvAvs.isVendorDecoder(it.name) }?.name,
-                    )
+                // No probed component: claim tunneling only if a decoder that
+                // would take it is in the firmware's tunneled list for the kind
+                // (an MStar AVS decoder in the list must not claim it either).
+                val tunneled = TvAvs.tunneledDecoderNames(kind)
+                val fallbackTunneling = if (decoders.any {
+                        (it.hardwareAccelerated || TvAvs.isVendorDecoder(it.name)) &&
+                            TvAvs.avsTunnelingSupported(it.name, tunneled)
+                    }
                 ) RendererCapabilities.TUNNELING_SUPPORTED else RendererCapabilities.TUNNELING_NOT_SUPPORTED
                 return RendererCapabilities.create(
                     C.FORMAT_HANDLED,
