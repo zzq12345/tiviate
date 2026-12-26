@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 修建置錯誤（ChannelPanel 圖標 import）
+
+建置 log `build-log_10_f2z7.zip`：`compilePhoneReleaseKotlin`／`compileTvReleaseKotlin` 失敗，`ChannelPanel.kt:1559-1560` Unresolved reference `Bookmark`／`FiberManualRecord`（RailEntry.MyList／Recordings 圖標缺 import）。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/player/ChannelPanel.kt`：補 `androidx.compose.material.icons.rounded.Bookmark` 與 `FiberManualRecord` import。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 電視版全部菜單一級左鍵／最末級右鍵翻主側邊菜單 TV
 
 電視版全部菜單統一：所有一級菜單左鍵、最末級菜單右鍵都翻主側邊菜單（搜尋／TV／我的片單／錄像／設定）並焦點落 TV。邊緣觸發：左右先做既有空間移動（下一欄／下一卡／列內選項），移動無處可去才翻；seek、音量、指南移時間、此頻道詳情、stepper、文字編輯等既定左右作用保留。頻道面板前兩條已落地，本條補指南／設定／播放菜單／搜尋體育片單錄像助理。已本地修改、未推送、未編譯、未實機驗證。逐檔：

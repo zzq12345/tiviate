@@ -1,5 +1,7 @@
 package app.tiviate.ui.player
 
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Settings
