@@ -232,11 +232,17 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
         val pid = channel.playlistId
         val category = _category.value
         warmJob = viewModelScope.launch {
-            delay(1_500)
-            // Still on this channel and actually playing: warming under a stall or a zap is waste.
-            if (controller.current.value?.id != channel.id) return@launch
-            val state = controller.engine.state.value
-            if (!state.isPlaying || state.isBuffering) return@launch
+            // Wait for the picture (up to ~6 s), then warm at once: checking
+            // once at a fixed delay usually found the tune still buffering
+            // and gave up, so neighbours were never warmed before a zap.
+            var waitedMs = 0
+            while (true) {
+                delay(300); waitedMs += 300
+                if (controller.current.value?.id != channel.id) return@launch
+                val state = controller.engine.state.value
+                if (state.isPlaying && !state.isBuffering) break
+                if (waitedMs >= 6_000) return@launch
+            }
             val neighbours = listOfNotNull(
                 runCatching { repo.neighbor(pid, category, channel, forward = true) }.getOrNull(),
                 runCatching { repo.neighbor(pid, category, channel, forward = false) }.getOrNull(),

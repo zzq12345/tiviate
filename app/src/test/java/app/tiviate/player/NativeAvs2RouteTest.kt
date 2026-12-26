@@ -73,6 +73,7 @@ class NativeAvs2RouteTest {
         // A shorter private verdict when the public library is waiting.
         assertEquals(1, nativeNoPictureRetryLimit(media3FallbackWaiting = true))
         assertEquals(NATIVE_NO_PICTURE_RETRIES, nativeNoPictureRetryLimit(media3FallbackWaiting = false))
+        assertEquals(0, nativeNoPictureRetryLimit(media3FallbackWaiting = true, generic = true))
     }
 
     @Test

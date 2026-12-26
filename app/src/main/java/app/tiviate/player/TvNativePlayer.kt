@@ -334,7 +334,7 @@ internal class NativeAvsPlayer(
      * accepts them), seeking to [startAtMs] once prepared. False when the
      * player could not even be created or fed the link.
      */
-    fun start(url: String, headers: Map<String, String>, userAgent: String, startAtMs: Long, playWhenReady: Boolean): Boolean {
+    fun start(url: String, headers: Map<String, String>, userAgent: String, startAtMs: Long, playWhenReady: Boolean, fastFail: Boolean = false): Boolean {
         // Reuse the one MediaPlayer across zaps (reset, never release+recreate):
         // recreating it -- and handing the surface back to Media3 and grabbing
         // it again -- is the slow, racy part of a channel switch on vendor
@@ -385,9 +385,10 @@ internal class NativeAvsPlayer(
                     reattachSurface(it)
                     // Prepared is not a picture: TCL firmware can prepare, play
                     // sound and stay black. Only rendering-start proves video.
+                    val renderTimeoutMs = if (fastFail) FAST_RENDER_TIMEOUT_MS else NATIVE_RENDER_TIMEOUT_MS
                     main.postAtTime(
-                        { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player prepared but showed no picture in ${NATIVE_RENDER_TIMEOUT_MS / 1000} s") },
-                        mine, android.os.SystemClock.uptimeMillis() + NATIVE_RENDER_TIMEOUT_MS,
+                        { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player prepared but showed no picture in ${renderTimeoutMs / 1000} s") },
+                        mine, android.os.SystemClock.uptimeMillis() + renderTimeoutMs,
                     )
                 }
                 preparedWidth = width
@@ -442,7 +443,8 @@ internal class NativeAvsPlayer(
             mp.prepareAsync()
             // A native player that neither prepares nor errors must not spin
             // forever holding the account's one connection.
-            main.postAtTime({ if (mine == session && !prepared) fail(mine, NativeFailure.NETWORK, "system player did not prepare in ${PREPARE_TIMEOUT_MS / 1000} s") }, mine, android.os.SystemClock.uptimeMillis() + PREPARE_TIMEOUT_MS)
+            val prepareTimeoutMs = if (fastFail) FAST_PREPARE_TIMEOUT_MS else PREPARE_TIMEOUT_MS
+            main.postAtTime({ if (mine == session && !prepared) fail(mine, NativeFailure.NETWORK, "system player did not prepare in ${prepareTimeoutMs / 1000} s") }, mine, android.os.SystemClock.uptimeMillis() + prepareTimeoutMs)
             true
         } catch (e: Exception) {
             app.tiviate.data.EventLog.problem(
@@ -536,5 +538,10 @@ internal class NativeAvsPlayer(
         // a second or two; waiting longer only delays the silent retry /
         // Media3 fallback that actually pictures.
         const val PREPARE_TIMEOUT_MS = 8_000L
+        // Generic probe verdicts (Media3 waiting): half the learned-route
+        // patience, so a channel the firmware player cannot take reaches
+        // the public library in ~2-4 s instead of ~11 s of spinner.
+        const val FAST_PREPARE_TIMEOUT_MS = 4_000L
+        const val FAST_RENDER_TIMEOUT_MS = 2_000L
     }
 }

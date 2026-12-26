@@ -1535,9 +1535,12 @@ class Media3Engine(
         // link before Media3 demux, whatever the codec; failure falls back
         // to Media3 silently (nativeFailed), never through an error card.
         // A channel learned AVS2/AVS3 keeps its kind; an unknown live
-        // channel goes generic. The within-tune fallback memory
-        // (media3AfterNativeKeys) does not carry across a zap: the private
-        // route leads again on every channel change. DASH/DRM/archive/VOD/
+        // channel goes generic. A channel the system player already
+        // failed on this run and Media3 pictured (media3AfterNativeKeys)
+        // goes straight to Media3 on a re-zap: re-running the private
+        // verdict every switch was seconds of spinner per zap ("轉很多圈").
+        // "Try again" clears the memory, so the private route can lead
+        // again on demand. DASH/DRM/archive/VOD/
         // external-subtitle/software/external modes keep their settled
         // Media3 route (the system player cannot take them), as does a
         // live-rewind buffer the viewer switched on.
@@ -1545,6 +1548,7 @@ class Media3Engine(
         val liveZap = archiveSpan == null && !channelKey.startsWith(VOD_KEY) && startAtMs <= 0
         when {
             learned != null && startNative(learned, "this channel only played through the system player", force = true) -> Unit
+            learned == null && channelKey in media3AfterNativeKeys -> startCurrent()
             learned == null && liveZap && !settings.liveRewind && nativeLiveFirst(
                 settings, BuildConfig.FORM_FACTOR == "tv", settings.tvDecoderMode,
                 isLive = true, hasDrm = drm != null, isDash = isDashRequest(request),
@@ -2226,7 +2230,11 @@ class Media3Engine(
                 nativeAvs2Diagnosis(TvAvs.selectedDecoderName(kind), url, settings.avs.forceNativeAvs2),
             )
         }
-        if (!native.start(url, r.headers, r.userAgent, place, playWhenReady = pausedAtMs == null)) {
+        // Generic unknown-codec tune (not learned native, not AVS2): the
+        // system player is a probe with Media3 waiting, so its verdict
+        // comes fast instead of holding the spinner for the full timeouts.
+        val fastFail = kind == null && r.channelKey !in nativeLiveChannels
+        if (!native.start(url, r.headers, r.userAgent, place, playWhenReady = pausedAtMs == null, fastFail = fastFail)) {
             stopNative()
             // MStar AVS2 original multicast could not even be fed: fall
             // back to the rtp2http http unicast it was derived from.
@@ -2309,7 +2317,11 @@ class Media3Engine(
         // per channel, retry with scrambled packets stripped and the stream
         // taken out of the PMT; channels that pictured directly never come
         // here, so their route is unchanged.
-        if (failure != NativeFailure.SERVER_DIED &&
+        // Scramble-stripping is the AVS2 sample's fix (clear picture, ciphered
+        // AV3A companion). On a generic unknown-codec tune it only added a
+        // whole extra native attempt (prepare + no-picture verdict) before
+        // Media3 -- skip it there and fail over fast.
+        if (failure != NativeFailure.SERVER_DIED && kind == TvAvs.Kind.AVS2 &&
             r.channelKey !in scrambleFilteredKeys
         ) {
             val filtered = scrambleProxy.start(r.url, r.headers, r.userAgent)
@@ -2334,7 +2346,7 @@ class Media3Engine(
             TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind)),
             r.channelKey in media3AfterNativeKeys,
         )
-        val retryLimit = nativeNoPictureRetryLimit(media3FallbackWaiting)
+        val retryLimit = nativeNoPictureRetryLimit(media3FallbackWaiting, generic = kind == null)
         val lastUrl = nativeLastUrl
         if (failure == NativeFailure.FORMAT && lastUrl != null && nativeNoPictureRetries < retryLimit) {
             nativeNoPictureRetries++

@@ -79,8 +79,13 @@ internal fun avs2Media3FallbackAllowed(
  * public library ever got the channel. Where no fallback exists (MStar),
  * the settled three stay. Pure, for tests.
  */
-internal fun nativeNoPictureRetryLimit(media3FallbackWaiting: Boolean): Int =
-    if (media3FallbackWaiting) 1 else NATIVE_NO_PICTURE_RETRIES
+internal fun nativeNoPictureRetryLimit(media3FallbackWaiting: Boolean, generic: Boolean = false): Int = when {
+    // Generic unknown-codec probe: no fresh-player retry at all -- Media3
+    // is waiting and a second identical probe only spins longer.
+    generic && media3FallbackWaiting -> 0
+    media3FallbackWaiting -> 1
+    else -> NATIVE_NO_PICTURE_RETRIES
+}
 
 /**
  * Every TV live zap native-first (owner, 27 Dec): the system player gets the

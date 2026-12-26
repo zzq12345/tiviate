@@ -4,6 +4,18 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 起播優化：少轉圈、快速失敗換路徑
+
+用戶回報播放要轉很多圈才出節目。根因：每台先走原生通用探測，失敗還要繞加擾剝除重試＋全新播放器重試＋8 秒 prepare／3 秒無畫判定才換 Media3，且 Media3 已學會的台換台又重跑原生判定。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：已學 Media3 的台（media3AfterNativeKeys）換台直達 Media3 不再重跑原生探測（Try again 清記憶仍可原生領先）；加擾剝除重試只給 AVS2（通用台跳過，少一整輪原生嘗試）；通用探測傳 fastFail 給原生播放器。
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：start 新增 fastFail，通用探測 prepare 判定 8→4 秒、無畫判定 3→2 秒（已學原生/AVS2 維持原耐心）。
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：nativeNoPictureRetryLimit 通用探測＋Media3 等待時回 0，不做全新播放器重試直接換庫。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：緩衝預設起播/重啟門檻降低（Small 750/2000→500/1000ms、Medium 1500/3000→800/1500ms），min/max 不變。
+- `app/src/main/java/app/tiviate/ui/player/PlayerViewModel.kt`：鄰台預熱改等出畫（最多約 6 秒輪詢）後立即 DNS＋裸 TCP 預連，原固定 1.5 秒檢查多半還在緩衝就放棄、從未預熱。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：通用探測重試上限 0 斷言。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 上游新 issues #213/#214 修復
 
 上游 Amitk2108/tiviate 新 open issues：#213 節目列表當前節目應居中、節目結束自動跳下一節目應自動居中、節目詳情彈窗顯示異常；#214 背景一段時間回前台直播卡頓跳幀。#215（webOS IPK）為平台功能請求、非 Android 缺陷，未做。已本地修改、未推送、未編譯（本機無 JDK/Gradle daemon 連不上）、未實機驗證。逐檔：

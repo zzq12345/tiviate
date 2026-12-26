@@ -52,8 +52,8 @@ enum class SubtitleDisplayMode(override val english: String) : Labelled {
 
 /** Buffer size: minimum/maximum buffer and how much must be buffered to start / restart after a stall. */
 enum class BufferPreset(override val english: String, val minMs: Int, val maxMs: Int, val startMs: Int, val restartMs: Int) : Labelled {
-    SMALL("Small (fastest start)", 5_000, 20_000, 750, 2_000),
-    MEDIUM("Medium", 15_000, 40_000, 1_500, 3_000),
+    SMALL("Small (fastest start)", 5_000, 20_000, 500, 1_000),
+    MEDIUM("Medium", 15_000, 40_000, 800, 1_500),
     LARGE("Large", 30_000, 90_000, 2_500, 5_000),
     VERY_LARGE("Very large (weak connections)", 60_000, 180_000, 4_000, 8_000),
     ;
