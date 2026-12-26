@@ -139,6 +139,61 @@ class TvAvsTest {
     }
 
     @Test
+    fun avs2VideoDescriptorNamesPrivateAvs2() {
+        // The owner's 3840x2160p50 sample PMT descriptor, verbatim:
+        // tag 0x40, length 5, Main10 profile 0x22, level 0x66, frame-rate
+        // code 6 (50 fps), 4:2:0, 10-bit. On a private stream_type it names
+        // AVS2; on a known video stream_type tag 0x40 stays DVB's
+        // network_name_descriptor and names nothing.
+        val descriptor = byteArrayOf(0x40, 5, 0x22, 0x66, 0x00, 0x31, 0x5F)
+        assertEquals(TvAvs.Kind.AVS2, TvAvs.kindForPmt(0x06, descriptor))
+        assertEquals(TvAvs.Kind.AVS2, TvAvs.kindForPmt(0x86, descriptor))
+        assertEquals(null, TvAvs.kindForPmt(0x1B, descriptor))
+        // A five-character network name does not validate as AVS2.
+        val networkName = byteArrayOf(0x40, 5) + "CCTV1".toByteArray(Charsets.US_ASCII)
+        assertEquals(null, TvAvs.kindForPmt(0x06, networkName))
+        // Truncated descriptor names nothing.
+        assertEquals(null, TvAvs.kindForPmt(0x06, descriptor.copyOf(5)))
+    }
+
+    @Test
+    fun cbrFillerExtensionNeverReachesTheDecoder() {
+        // Broadcast AVS2 CBR padding: reserved extension filled with
+        // 0xFF/0x01 (232 of 396 pictures in the owner's sample, up to
+        // 84 KB each). It is stripped from the AU and from csd-0; a real
+        // extension beside it is kept.
+        val filler = byteArrayOf(0, 0, 1, 0xB5.toByte()) +
+            ByteArray(4) { 0xFF.toByte() } + ByteArray(4096) { 1 }
+        val display = byteArrayOf(0, 0, 1, 0xB5.toByte(), 0x22, 0x84.toByte(), 0x87.toByte())
+        val seq = sequenceHeader(3840, 2160, 6, kind = TvAvs.Kind.AVS2)
+        val csd = AvsStartCodes.csdBytes(seq + filler + display + picture(intra = true))
+        assertTrue(csd!!.contentEquals(seq + display))
+        assertTrue(
+            AvsStartCodes.stripFillerExtensions(picture(intra = false) + filler)
+                .contentEquals(picture(intra = false)),
+        )
+        // No filler: the same array comes back, no copy on the hot path.
+        val plain = picture(intra = false) + display
+        assertTrue(AvsStartCodes.stripFillerExtensions(plain) === plain)
+
+        val output = Output()
+        val reader = AvsElementaryReader(TvAvs.Kind.AVS2, "video/avs2")
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator())
+        fun packet(timeUs: Long, data: ByteArray) {
+            reader.packetStarted(timeUs, 0)
+            reader.consume(ParsableByteArray(data))
+            reader.packetFinished()
+        }
+        packet(0, seq + display + picture(intra = true))
+        packet(20_000, picture(intra = false) + filler)
+        reader.endOfInputReached()
+        assertEquals(2, output.samples.size)
+        assertTrue(output.sampleBytes[1].contentEquals(picture(intra = false)))
+        // csd-0 is the sequence header plus the display extension only.
+        assertTrue(output.formats.single().initializationData.single().contentEquals(seq + display))
+    }
+
+    @Test
     fun truncatedRegistrationDescriptorIsNotTrusted() {
         // Declared length runs past the descriptor block: the "AVS2" bytes
         // after it are not a descriptor and must not relabel the track.

@@ -41,7 +41,7 @@
 
 ### 解碼（所有設備硬解優先）
 - 先原生系統硬解（掃描已註冊解碼器、不寫死廠商名），再 Media3 ExoPlayer（1.11.2）調硬件；設定 → 播放解碼 6 種單選，預設原生硬解；解碼器按名選（硬解排前）。
-- **AVS+／AVS2／AVS3**：TS 識別 stream_type（0x42／0xD2／0xD4）＋ PMT registration 描述符（AVSV／CAVS／AVS2／AVS3）輸出正確 MIME，硬解優先；TCL／MStar 等電視韌體未註冊 AVS MIME 時，改以解碼器組件名或電視廠商通用視頻解碼器的已註冊類型路由到同一晶片解碼器（HTTP 轉換的 TS 與原生 RTP 同走硬解；3840×2160 AVS2／AVS3 在電視上走 tunneling 顯示平面路徑，與電視原生播放器一致，1080 AVS 不 tunneling）；AVS+ 另有 FFmpeg 社區補丁軟解兜底，AVS2／AVS3 只走盒子硬解（無硬解時事件日誌明示 hardware-only）。硬解 open 失敗或黑屏自動切軟解（花屏／綠屏有幀不觸發）。
+- **AVS+／AVS2／AVS3**：TS 識別 stream_type（0x42／0xD2／0xD4）＋ PMT registration 描述符（AVSV／CAVS／AVS2／AVS3）與 AVS2 video 描述符（tag 0x40，私有 stream_type 時）輸出正確 MIME，CBR 填充 extension 不餵解碼器，硬解優先；TCL／MStar 等電視韌體未註冊 AVS MIME 時，改以解碼器組件名或電視廠商通用視頻解碼器的已註冊類型路由到同一晶片解碼器（HTTP 轉換的 TS 與原生 RTP 同走硬解；3840×2160 AVS2／AVS3 在電視上走 tunneling 顯示平面路徑，與電視原生播放器一致，1080 AVS 不 tunneling）；AVS+ 另有 FFmpeg 社區補丁軟解兜底，AVS2／AVS3 只走盒子硬解（無硬解時事件日誌明示 hardware-only）。硬解 open 失敗或黑屏自動切軟解（花屏／綠屏有幀不觸發）。
 - **DRA 音軌**（DRA1 描述符、`audio/vnd.dra`，硬解優先、libdra 軟解兜底）、**AV3A**（TS 0xD5 識別＋硬解優先，無軟解本體、無硬解不出聲）、**HDR Vivid** 透傳、Dolby Vision profile 策略／HDR10+ SEI／Atmos 等標籤（透傳，不做 DV→HDR10+ 轉換與 P7 FEL）。
 - **FLV**：鳳凰秀 FLV 已實測可播（UA 去 ExoPlayerLib 標記重試、首幀時間歸零、`.php` 誤判 HLS 改 FLV 重試、https→http 跟隨）。
 - **DASH／MPD**：清單容錯修復（裸 `&` 等）、恢復以前的建構方式；DASH 永不 tunneling；多音軌守衛（選中 4 聲道／AC-4／未知聲道時切支援的立體聲軌，Android 7 多音軌直接軟解音訊）——Now 新聞 4 音軌已實測正常；DRM 錯誤三級重試（全新 player → 單一 session → Widevine 強制 L3），N1 播 MPD 不再直接彈 DRM 卡。

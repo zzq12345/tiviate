@@ -584,11 +584,14 @@ internal class TvFlvExtractor(
                         emitVideoFormat(state)
                     }
                 }
+                // CBR filler extensions carry no picture; the TS reader
+                // strips them too (see AvsStartCodes.isFillerExtension).
+                val stripped = AvsStartCodes.stripFillerExtensions(data, codes)
                 val head = state.prefix
                 if (head != null && !AvsStartCodes.has(data, AvsStartCodes.SEQUENCE_HEADER)) {
                     state.prefix = null
-                    head + data
-                } else data
+                    head + stripped
+                } else stripped
             }
             else -> data
         }

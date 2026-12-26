@@ -82,6 +82,51 @@ internal object TvAvs {
      */
     fun kindForPmt(streamType: Int, descriptors: ByteArray?): Kind? =
         kindForStreamType(streamType) ?: kindForDescriptors(descriptors)
+            ?: if (streamType == 0x06 || streamType in 0x80..0xFF) {
+                avs2VideoDescriptor(descriptors)
+            } else {
+                null
+            }
+
+    /**
+     * AVS2 from its PMT video descriptor (GY/T 420 AVS2_video_descriptor,
+     * tag 0x40, length 5: profile, level, extension layer, frame-rate code,
+     * chroma, sample precision) when a muxer carried the picture as private
+     * data instead of stream_type 0xD2. Tag 0x40 is also DVB's
+     * network_name_descriptor, so this is only trusted on a private
+     * stream_type and only when every field validates as AVS2 (the owner's
+     * 3840x2160p50 sample carries `40 05 22 66 00 31 5F`: Main10 profile
+     * 0x22, level 0x66, frame-rate code 6 = 50 fps, 4:2:0, 10-bit); a
+     * five-character network name does not pass those checks.
+     */
+    internal fun avs2VideoDescriptor(descriptors: ByteArray?): Kind? {
+        if (descriptors == null) return null
+        var i = 0
+        while (i + 2 <= descriptors.size) {
+            val tag = descriptors[i].toInt() and 0xFF
+            val length = descriptors[i + 1].toInt() and 0xFF
+            if (i + 2 + length > descriptors.size) break
+            if (tag == 0x40 && length == 5) {
+                val profile = descriptors[i + 2].toInt() and 0xFF
+                val extensionLayer = descriptors[i + 4].toInt() and 0xFF
+                val frameRateCode = (descriptors[i + 5].toInt() shr 3) and 0x0F
+                val chroma = descriptors[i + 5].toInt() and 0x03
+                val samplePrecision = (descriptors[i + 6].toInt() shr 5) and 0x07
+                val reserved = descriptors[i + 6].toInt() and 0x1F
+                if (profile in AVS2_PROFILES && extensionLayer == 0 &&
+                    frameRateCode in 1..13 && chroma in 1..2 &&
+                    samplePrecision in 1..2 && reserved == 0x1F
+                ) {
+                    return Kind.AVS2
+                }
+            }
+            i += 2 + length
+        }
+        return null
+    }
+
+    /** AVS2 profile_id values (Main Picture / Main / Main10 / Main 4:2:2 / Main10 4:2:2). */
+    private val AVS2_PROFILES = setOf(0x12, 0x20, 0x22, 0x30, 0x32)
 
     /** The AVS kind a registration descriptor (tag 0x05) names, or null. */
     internal fun kindForDescriptors(descriptors: ByteArray?): Kind? {
@@ -751,25 +796,78 @@ internal object AvsStartCodes {
     }
 
     /**
+     * Whether the extension unit at [offset]..[end] is CBR filler: reserved
+     * extension_id 0xF filled with 0xFF/0x01 bytes. Broadcast AVS2 encoders
+     * pad most pictures this way to hold a constant rate -- in the owner's
+     * 3840x2160p50 sample 232 of 396 pictures carry one, 13 MB of the
+     * 34 MB video stream, up to 84 KB in a single picture. It carries no
+     * picture information; feeding it to the box decoder (under an HEVC
+     * alias type on TCL firmware, where the component is not even being
+     * addressed as AVS) only makes every input buffer bigger and slower,
+     * and a filler unit after a sequence header would bloat csd-0 the same
+     * way. Only the exact filler shape is recognised, so a real extension
+     * (display, HDR Vivid) is never dropped.
+     */
+    fun isFillerExtension(data: ByteArray, offset: Int, end: Int): Boolean {
+        if (end - offset < 8) return false
+        for (i in offset + 4 until offset + 8) {
+            if (data[i].toInt() and 0xFF != 0xFF) return false
+        }
+        for (i in offset + 8 until end) {
+            if (data[i].toInt() != 1) return false
+        }
+        return true
+    }
+
+    /** [data] with filler extension units removed; unchanged (same array) when there are none. */
+    fun stripFillerExtensions(data: ByteArray, codes: List<Pair<Int, Int>> = scan(data)): ByteArray {
+        var out: ByteArrayOutputStream? = null
+        var copied = 0
+        for ((index, unit) in codes.withIndex()) {
+            val (offset, code) = unit
+            val end = codes.getOrNull(index + 1)?.first ?: data.size
+            if (code == EXTENSION && isFillerExtension(data, offset, end)) {
+                val stream = out ?: ByteArrayOutputStream(data.size).also { out = it }
+                stream.write(data, copied, offset - copied)
+                copied = end
+            }
+        }
+        val stream = out ?: return data
+        stream.write(data, copied, data.size - copied)
+        return stream.toByteArray()
+    }
+
+    /**
      * Codec-specific data for csd-0: the sequence header plus the extension
      * units (0xB5: sequence/display extension, HDR Vivid metadata) that
      * immediately follow it, up to the first picture or user-data unit.
      * Several vendor decoders initialise from csd-0 alone and never see the
      * in-band extension units, so a header-only csd left them with the wrong
      * profile/colour setup. (0xB5 is an extension, never a keyframe; 0xB6 is
-     * an inter picture, P or B, and is not flagged keyframe either.)
+     * an inter picture, P or B, and is not flagged keyframe either.) Filler
+     * extensions are skipped, not copied into csd-0.
      */
     fun csdBytes(data: ByteArray, codes: List<Pair<Int, Int>> = scan(data)): ByteArray? {
         val index = codes.indexOfFirst { it.second == SEQUENCE_HEADER }
         if (index < 0) return null
+        var out: ByteArrayOutputStream? = null
+        var copied = codes[index].first
         var end = data.size
         for (i in index + 1 until codes.size) {
             if (codes[i].second != EXTENSION) {
                 end = codes[i].first
                 break
             }
+            val unitEnd = codes.getOrNull(i + 1)?.first ?: data.size
+            if (isFillerExtension(data, codes[i].first, unitEnd)) {
+                val stream = out ?: ByteArrayOutputStream().also { out = it }
+                stream.write(data, copied, codes[i].first - copied)
+                copied = unitEnd
+            }
         }
-        return data.copyOfRange(codes[index].first, end)
+        val stream = out ?: return data.copyOfRange(codes[index].first, end)
+        stream.write(data, copied, end - copied)
+        return stream.toByteArray()
     }
 
     /**
@@ -1020,6 +1118,14 @@ internal class AvsElementaryReader(
                     firstPictureInPacket = false
                 }
                 else -> {
+                    // CBR filler extension: no picture information, and in
+                    // the owner's AVS2 sample it is 38% of the video bytes.
+                    // It never reaches the decoder or the next picture.
+                    if (code == AvsStartCodes.EXTENSION &&
+                        AvsStartCodes.isFillerExtension(data, offset, end)
+                    ) {
+                        continue
+                    }
                     val current = pending
                     if (current != null) current.write(bytes)
                     else prefix = (prefix ?: ByteArray(0)) + bytes
