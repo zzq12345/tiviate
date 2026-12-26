@@ -11,7 +11,7 @@ class LeaguesTest {
 
     @Test
     fun everyLeagueHasAUniqueIdAndAGroup() {
-        val groups = setOf("Football", "US sports", "Cricket", "Motorsport", "Fighting", "Tennis", "Rugby", "Golf")
+        val groups = setOf("Football", "US sports", "Basketball", "Cricket", "Motorsport", "Fighting", "Tennis", "Rugby", "Golf")
         assertEquals(Leagues.ALL.size, Leagues.ALL.map { it.id }.toSet().size)
         for (league in Leagues.ALL) {
             assertTrue(league.id, league.group in groups)
@@ -25,6 +25,14 @@ class LeaguesTest {
         assertEquals(300, Leagues.byId("mma/ufc")!!.lateMin)
         assertEquals("&groups=80", Leagues.byId("football/college-football")!!.query)
         assertEquals(Leagues.CRICKET_INTL, Leagues.byId(Leagues.CRICKET_INTL)?.id)
+        // GitHub #205: EuroLeague from its own feed, home side first, EuroCup ruled out.
+        val euro = Leagues.byId(Leagues.EUROLEAGUE)!!
+        assertEquals("EuroLeague", euro.name)
+        assertEquals("Basketball", euro.group)
+        assertTrue(euro.homeFirst)
+        assertTrue("eurocup" in euro.notWords)
+        assertTrue(Leagues.EUROLEAGUE in Leagues.defaults("ES"))
+        assertFalse(Leagues.EUROLEAGUE in Leagues.defaults("GB"))
     }
 
     @Test
@@ -71,5 +79,14 @@ class LeaguesTest {
         assertEquals(Leagues.family("soccer/eng.1"), Leagues.family("soccer/uefa.champions"))
         assertEquals("football/nfl", Leagues.family("football/nfl"))
         assertNotEquals(Leagues.family("basketball/nba"), Leagues.family("basketball/mens-college-basketball"))
+    }
+
+    /** More leagues where ESPN has a scoreboard, on nowhere until picked. */
+    @Test
+    fun wnbaCflAndPwhlAreOnNowhereUntilPicked() {
+        val added = listOf("basketball/wnba", "football/cfl", "hockey/pwhl").map { Leagues.byId(it)!! }
+        for (country in listOf("", "US", "CA", "GB")) assertTrue(country, added.none { it.id in Leagues.defaults(country) })
+        assertTrue(Leagues.byId("basketball/wnba")!!.women)
+        assertFalse(Leagues.byId("basketball/nba")!!.women)
     }
 }
