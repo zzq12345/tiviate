@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 修建置錯誤：Media3Engine TvAvs.Kind? 型別
+
+建置 log 兩處 Argument type mismatch（Media3Engine.kt:2210、2300，phone/tv 都失敗）：kind 為 TvAvs.Kind?，直接傳給要求非空 Kind 的 TvAvs.selectedDecoderName。改 kind?.let { TvAvs.selectedDecoderName(it) }，kind 為空時解碼器名為 null，mStarAvs2NativeOnly 本就接受可空、回 false，行為不變。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：2210、2300 兩處 selectedDecoderName 改安全呼叫。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 字體大小預設中（電視版，舊安裝再套用一次）
 
 用戶要求字體大小預設中。檢查結果：電視版（手機版同）新裝預設本來就是中（FontSize.MEDIUM），且 defaults_version 2 遷移已在舊安裝一次性設過中；但已跑完該遷移、之後存下其他字體的現有安裝不會再被套用。補遷移 defaults_version 6→7：電視版舊安裝存下的字體大小一次性改回中，之後用戶再改不再被覆蓋；手機版不動（預設本來就是中）。節目指南獨立字體（guideFontSize，未設時跟隨主字體）未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
