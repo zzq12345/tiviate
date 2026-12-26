@@ -8,6 +8,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ### 2026-12-26
 
+#### 取消電視版設定搜尋圖標行
+
+電視版設定一級「一般」上方搜尋／貼上圖標行取消，設定搜尋電視入口一併移除，焦點直接落一級菜單；手機版搜尋保留。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：TwoPaneSettings 移除搜尋框 header、搜尋結果面板與相關焦點／返回邏輯
+- `CHANGELOG.md`：自訂區段加本次逐檔說明
+
 #### Tvheadend 信號顯示（電視版信息欄）
 
 播放 Tvheadend 頻道時信息欄顯示頻率／信號強度／SNR（如 602MHz、信號 100%、SNR 27.9 dB），每 2 秒輪詢 `/api/status/subscriptions`＋`/api/status/inputs` 按頻道名配對 mux；非 Tvheadend、手機版不輪詢不顯示。status 接口需 Tvheadend 管理員權限，登入無權限或無讀數時自動隱藏。已本地修改、未推送、未編譯、未實機驗證。逐檔：

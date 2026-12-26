@@ -530,12 +530,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     // and the first hides; Left or Back returns a level and hides the deeper one.
     var expanded by remember { mutableStateOf(if (SettingsMemory.jump) SettingsMemory.section else if (Tokens.IsTv) SettingsMemory.tvExpanded else null) }
     var inSecond by remember { mutableStateOf(SettingsMemory.jump || (Tokens.IsTv && SettingsMemory.tvInSecond && SettingsMemory.tvExpanded != null)) }
-    // Settings search (upstream): the box sits at the top of the first level, its results in the
-    // second-level panel beside it; picking one enters that section with the row focused.
-    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    val searching = query.isNotBlank()
-    val firstResult = remember { FocusRequester() }
-    var searchFocused by remember { mutableStateOf(false) }
+    // No settings search on TV (removed at the viewer's request); phones keep it.
     // Keep the place synced: leaving for a sub-screen from deep inside returns here exactly.
     androidx.compose.runtime.SideEffect {
         if (!Tokens.IsTv) return@SideEffect
@@ -602,7 +597,6 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
     }
     androidx.activity.compose.BackHandler(enabled = expanded != null || !inSecond) {
         when {
-            query.isNotEmpty() -> query = ""
             inSecond -> returnFromSecond()
             expanded != null || pendingPreview.value != null -> { pendingPreview.value = null; expanded = null }
             else -> nav.back()
@@ -662,8 +656,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                 firstWidth,
                 titleSize = 17.sp,
                 modifier = Modifier.onPreviewKeyEvent { e ->
-                    if (searchFocused) false
-                    else if (e.type != KeyEventType.KeyDown) false
+                    if (e.type != KeyEventType.KeyDown) false
                     else when (e.key) {
                         // After Left/Back hid the preview, expanded and pending are both null
                         // and no new focus event fires on the row the remote still sits on, so
@@ -689,11 +682,6 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                     first = first,
                     modifier = Modifier.weight(1f),
                     spacing = 0.dp,
-                    header = {
-                        Box(Modifier.padding(bottom = 6.dp).onFocusChanged { searchFocused = it.hasFocus }) {
-                            SettingsSearchField(query, { query = it }, firstResult)
-                        }
-                    },
                     onFocusSection = { picked ->
                         // The remote landing on a first-level item shows its second level beside it
                         // (after the short rest above, so passing over a section composes nothing).
@@ -725,31 +713,7 @@ private fun TwoPaneSettings(video: (@Composable (Modifier) -> Unit)? = null) {
                 }
             }
         }
-        if (searching && !inSecond) {
-            Panel(t("Search results"), 480.dp - firstWidth, titleSize = 16.5.sp, showTitle = false) {
-                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 2.dp)) {
-                    androidx.compose.runtime.CompositionLocalProvider(
-                        app.tiviate.ui.components.LocalSettingsMenuLevel provides 2,
-                        LocalSectionsFocus provides null,
-                        LocalSectionLeftExit provides { query = "" },
-                        LocalSectionAutoFocus provides true,
-                    ) {
-                        SectionColumn {
-                            SearchResults(query, firstResult) { picked, tag ->
-                                app.tiviate.ui.components.TvMenuFocus.lastTag = null
-                                section = picked
-                                SettingsMemory.section = picked
-                                SettingsMemory.target.value = tag
-                                query = ""
-                                pendingPreview.value = null
-                                expanded = picked
-                                inSecond = true
-                            }
-                        }
-                    }
-                }
-            }
-        } else expanded?.let { open ->
+        expanded?.let { open ->
             Panel(open.label, secondWidth, titleSize = 16.5.sp, showTitle = false) {
                 Box(
                     Modifier.weight(1f).fillMaxWidth().padding(horizontal = 2.dp)
