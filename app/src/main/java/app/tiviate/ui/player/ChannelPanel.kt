@@ -226,6 +226,15 @@ internal object TvChannelPanelLayout {
         val timetable = screenWidth * 0.30f
         return Widths(0.dp, channels, timetable, screenWidth - channels - timetable)
     }
+
+    /**
+     * Height reserved at the top of the right column for the preview picture: about 60% of
+     * the column's height (the 16:9 design canvas is screenWidth * 9/16 tall, so 324 dp of
+     * 540 dp on a 960 dp TV), leaving the lower 40% for the channel name and EPG details.
+     * PlayerScreen sizes the video window from this same number.
+     */
+    fun previewHeight(screenWidth: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp =
+        screenWidth * 9f / 16f * 0.60f
 }
 
 /**
@@ -742,7 +751,9 @@ fun ChannelPanel(
         // Settings at the top of the right-hand menu; Exit Tiviate is added at the very bottom below.
         val menuEntries = listOf(RailEntry.Settings, RailEntry.Search, RailEntry.Sports).filter { it in railEntries }
         val layout = TvChannelPanelLayout.widths(screenWidth, programmes, groupsVisible = categoriesFocused)
-        val previewHeight = 8.dp + (layout.right - 16.dp) * 9f / 16f + 8.dp
+        // The picture takes about 60% of the right column's height; the channel name and
+        // EPG details fill the lower 40% under it.
+        val previewHeight = TvChannelPanelLayout.previewHeight(screenWidth)
         Box(
             Modifier.fillMaxSize().testTag("channel_panel_tv")
                 .onFocusChanged { panelHasFocus = it.hasFocus },
@@ -1284,7 +1295,9 @@ private fun ProgrammeDetailsUnderPreview(
                 Text(t("No programme information"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
                 return@Column
             }
-            Text(p.title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            // Two lines at most: the details now hold the lower 40% under the picture,
+            // and the description below needs its room.
+            Text(p.title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
             listOfNotNull(p.subtitle, p.episode, p.category).filter { it.isNotBlank() }.distinct().takeIf { it.isNotEmpty() }?.let {
                 Text(it.joinToString("  ·  "), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
             }

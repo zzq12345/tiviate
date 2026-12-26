@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 頻道面板右欄：視頻窗占高度約 60%、下方台名與 EPG 詳情
+
+用戶提出右側視頻口加大、占右欄約 60%，下面放電視台名稱與 EPG。電視版頻道面板右欄改為上下 60／40：960×540dp 設計畫布下視頻窗預留高 324dp（原 16:9 約 223dp），下方 216dp 放電視台名稱、節目名、時間、進度與簡介（標題改最多兩行、簡介照剩餘空間省略）。欄寬不變（30／30／40、左欄約 8 漢字）；視頻窗比 16:9 高，面板預覽改填滿窗口（ZOOM 裁左右兩邊、不拉伸變形），全屏仍用頻道自己的顯示模式。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/player/ChannelPanel.kt`：TvChannelPanelLayout 新增 previewHeight（設計高 60%），面板右欄預留改用它（原按右欄寬 16:9 推高）；ProgrammeDetailsUnderPreview 標題改最多兩行適應下方 40%。
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：電視版面板視頻窗改同讀 previewHeight 定高（原寬度加 16:9 比例），預覽顯示模式改 ZOOM 填滿較高窗口、縮放固定 100%，全屏不變。
+- `app/src/test/java/app/tiviate/ui/player/ChannelPanelLayoutTest.kt`：新增 previewHeight 單測（960dp 寬時 324dp、下方剩 216dp）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 頻道面板欄寬再調：左欄約 8 個漢字、預覽收窄、節目表加寬
 
 用戶試過左欄約 10 個漢字後回報不行、右邊太寬，改試約 8 個漢字。電視版頻道面板兩級欄寬統一改為 30／30／40：一級分組／頻道／預覽、深一級頻道／節目表／預覽。960dp 設計寬下三欄為 288／288／384dp：頻道欄 336→288dp（扣 logo／間距／內邊距後名稱約 214dp、約容 8 個漢字，兩級同寬不跳動），節目表欄 192→288dp 加寬，右側預覽欄 432→384dp 收窄（預覽窗同讀此分割、自動跟隨，16:9 高度隨之縮小）。無節目表時同為分組／頻道／預覽 30／30／40，分組隱藏時頻道／預覽 60／40。已本地修改、未推送、未編譯、未實機驗證。逐檔：

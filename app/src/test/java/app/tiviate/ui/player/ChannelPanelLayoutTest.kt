@@ -25,4 +25,13 @@ class ChannelPanelLayoutTest {
         assertEquals(first.right.value, deeper.right.value, 0.01f)
         assertEquals(960f, deeper.channels.value + deeper.programmes.value + deeper.right.value, 0.01f)
     }
+
+    @Test
+    fun previewTakesSixtyPercentOfRightColumnHeight() {
+        // 960 dp design width is 540 dp tall: the picture reserves 60% (324 dp),
+        // the channel name and EPG details under it get the lower 40% (216 dp).
+        val preview = TvChannelPanelLayout.previewHeight(960.dp)
+        assertEquals(324f, preview.value, 0.01f)
+        assertEquals(216f, 540f - preview.value, 0.01f)
+    }
 }

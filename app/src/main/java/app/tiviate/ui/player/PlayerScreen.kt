@@ -782,15 +782,25 @@ fun PlayerScreen() {
             // ChannelPanel reserved for it (it widens when the groups hide).
             val groupsVisible = (overlay as? Overlay.Panel)?.categoriesFocused ?: true
             val right = TvChannelPanelLayout.widths(screenWidth, settings.programmesBesideList, groupsVisible).right
+            // The window is about 60% of the right column's height (ChannelPanel reserves
+            // the same height, details under it); taller than 16:9 at this column width,
+            // so the picture fills it (ZOOM below) instead of letterboxing.
             Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)
-                .width((right - 16.dp).coerceAtLeast(208.dp)).aspectRatio(16f / 9f)
+                .width((right - 16.dp).coerceAtLeast(208.dp))
+                .height((TvChannelPanelLayout.previewHeight(screenWidth) - 16.dp).coerceAtLeast(117.dp))
         } else if (preview) {
             Modifier.align(Alignment.TopEnd).padding(Tokens.SafeMargin)
                 .width(PreviewLayout.videoWidth(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp)).aspectRatio(16f / 9f)
         } else {
             Modifier.fillMaxSize()
         }
-        VideoSlot(settings.displayModeFor(channelKey), settings.zoomPercent, videoModifier, blackOnSwitch = settings.blackOnSwitch, onBounds = { videoRect = it })
+        // TV panel preview: fill the taller window (crop the sides) so the picture really
+        // is bigger; fullscreen keeps the channel's own display mode.
+        VideoSlot(
+            if (preview && Tokens.IsTv) DisplayMode.ZOOM else settings.displayModeFor(channelKey),
+            if (preview && Tokens.IsTv) 100 else settings.zoomPercent,
+            videoModifier, blackOnSwitch = settings.blackOnSwitch, onBounds = { videoRect = it },
+        )
         if (showStats) StatsOverlay(engine)
         sideLevel?.let { (zone, level) -> SideLevelIndicator(zone, level, Modifier.align(if (zone < 0) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 48.dp)) }
 
