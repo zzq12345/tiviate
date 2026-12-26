@@ -115,4 +115,13 @@ class OptionCardsTest {
         assertEquals(merged.indexOf("option_clear_recent") + 1, merged.indexOf("option_programme_guide"))
         assertEquals(false, "option_programme_guide" in migratedHiddenOptionCards(existing, setOf("option_guide")))
     }
+
+    /** "This game" came after viewers saved their own order: there it goes before Sources, not last. */
+    @Test
+    fun aNewerCardGoesBeforeItsNeighbourInASavedOrder() {
+        val saved = listOf("option_channels", "option_sources", "option_settings")
+        val thisGame = app.tiviate.ui.player.optionOrder(saved, "option_this_game")
+        org.junit.Assert.assertTrue(thisGame > app.tiviate.ui.player.optionOrder(saved, "option_channels"))
+        org.junit.Assert.assertTrue(thisGame < app.tiviate.ui.player.optionOrder(saved, "option_sources"))
+    }
 }

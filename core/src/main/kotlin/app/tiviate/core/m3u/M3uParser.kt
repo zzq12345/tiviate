@@ -25,6 +25,8 @@ object M3uParser {
         val vlcBefore = ArrayList<String>() // #EXTVLCOPT lines before the next #EXTINF, as #KODIPROP is read
         var entries = 0
         var skipped = 0
+        var variants = false
+        var segments = false
         var firstLine = true
         var header = emptyMap<String, String>()
 
@@ -65,6 +67,9 @@ object M3uParser {
                     val p = pending; if (p != null) p.extGroup = group else groupBefore = group
                 }
                 upper.startsWith("#EXTVLCOPT:") -> pending?.let { applyVlcOpt(it, body("#EXTVLCOPT:")) } ?: vlcBefore.add(body("#EXTVLCOPT:"))
+                upper.startsWith("#EXT-X-STREAM-INF") -> variants = true
+                // Only a stream's own segment list has it: its #EXTINF lines are segments, never channels.
+                upper.startsWith("#EXT-X-TARGETDURATION") -> segments = true
                 line.startsWith("#") -> Unit // Other directives are not used.
                 // A line without #EXTINF counts only if it is a link: an HTML error page or other text served
                 // instead of the playlist must not turn into "channels".
@@ -84,7 +89,7 @@ object M3uParser {
             }
         }
         if (pending != null) skipped++
-        return M3uStats(entries = entries, skipped = skipped)
+        return M3uStats(entries = entries, skipped = skipped, hlsStream = segments || (variants && entries == 0))
     }
 
     private fun parseHeader(rest: String): M3uHeader {
