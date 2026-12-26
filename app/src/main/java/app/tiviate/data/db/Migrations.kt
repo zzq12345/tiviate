@@ -189,5 +189,29 @@ object Migrations {
         }
     }
 
-    val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
+    /**
+     * v15 (upstream 0.9.28's v13, renumbered over this build's v12–v14): own groups hold channels of every
+     * playlist, so each member keeps its playlist (until now the group's own); and a channel's quality
+     * family and rank (GitHub #202), empty until the code that fills them.
+     */
+    val MIGRATION_14_15 = object : Migration(14, 15) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `custom_group_member_new` (`groupId` INTEGER NOT NULL, `playlistId` INTEGER NOT NULL, " +
+                    "`stableKey` TEXT NOT NULL, `position` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`groupId`, `playlistId`, `stableKey`))",
+            )
+            // Members of a group that is gone were never shown: they stay behind.
+            db.execSQL(
+                "INSERT INTO `custom_group_member_new` (`groupId`, `playlistId`, `stableKey`, `position`) " +
+                    "SELECT m.`groupId`, g.`playlistId`, m.`stableKey`, m.`position` FROM `custom_group_member` m JOIN `custom_group` g ON g.`id` = m.`groupId`",
+            )
+            db.execSQL("DROP TABLE `custom_group_member`")
+            db.execSQL("ALTER TABLE `custom_group_member_new` RENAME TO `custom_group_member`")
+            db.execSQL("ALTER TABLE `channel` ADD COLUMN `qualityFamily` TEXT")
+            db.execSQL("ALTER TABLE `channel` ADD COLUMN `qualityRank` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_channel_playlistId_qualityFamily` ON `channel` (`playlistId`, `qualityFamily`)")
+        }
+    }
+
+    val ALL = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
 }

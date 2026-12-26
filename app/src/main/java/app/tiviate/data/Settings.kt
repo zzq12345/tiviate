@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
+import app.tiviate.data.ai.McpServer
 import java.io.File
 import app.tiviate.BuildConfig
 import kotlinx.coroutines.flow.Flow
@@ -93,6 +94,11 @@ enum class DolbyVisionPolicy(override val english: String) : Labelled {
     ASSUME_UNSUPPORTED("Dolby Vision: display has none (HDR10/base layer)"),
 }
 
+/** GitHub #202: which of a channel's quality copies a list shows and plays first ([rank] as [app.tiviate.core.match.QualityFamily.rank] gives it). */
+enum class PreferredQuality(override val english: String, val rank: Int) : Labelled {
+    BEST("Best", 6), FULL_HD("Full HD", 4), HD("HD", 3), SD("SD", 1),
+}
+
 const val DEFAULT_REAR_PERCENT = 85
 
 /** Volume boost steps in dB (Settings → Playback); Just Player boosts up to about 20 dB, Kodi further. */
@@ -151,7 +157,7 @@ val DEFAULT_OPTION_CARDS = if (BuildConfig.FORM_FACTOR == "tv") listOf(
     "option_channels", "option_guide", "option_exit", "option_library", "option_recordings", "option_archive", "option_start_over", "option_playpause", "option_reload", "option_previous", "option_audio", "option_speed", "option_subtitles", "option_display", "option_zoom",
     "option_quality", "option_audio_sync", "option_subtitle_sync", "option_stats", "option_sleep", "option_screen_off", "option_record", "option_multiview", "option_favorite", "option_channel", "option_pip",
     // GitHub #206 (zlxyc): Sources could be neither hidden nor moved; last, where it always showed.
-    "option_external", "option_search", "option_assistant", "option_settings", "option_sources",
+    "option_external", "option_search", "option_assistant", "option_settings", "option_this_game", "option_sources",
 )
 
 /** The TV default order before the bottom row followed the viewer's order; an untouched saved copy migrates. */
@@ -177,6 +183,10 @@ internal val PREVIOUS_TV_OPTION_CARDS = listOf(
 
 /** TV bottom menu scale choices (Settings → Appearance); 100% is twice the old compact size. */
 val BOTTOM_MENU_SCALE_STEPS = listOf(100, 90, 80, 70, 60, 50)
+
+/** Option cards added after viewers saved their own order, and the card each goes before then. */
+val NEWER_CARDS = mapOf("option_this_game" to "option_sources")
+
 /** The TV side menu's entries that can be hidden or moved, in their default order (GitHub #198). The playlist, the
  *  profile and Settings stay where they are. */
 val DEFAULT_MENU_ENTRIES = listOf("rail_search", "rail_assistant", "rail_tv", "rail_sports", "rail_radar", "rail_library", "rail_recordings")
@@ -219,6 +229,52 @@ fun rememberSearch(recent: List<String>, query: String): List<String> {
     if (q.isEmpty()) return recent
     return (listOf(q) + recent.filterNot { it.equals(q, ignoreCase = true) }).take(MAX_RECENT_SEARCHES)
 }
+
+/** Settings → Sports. */
+data class SportsPrefs(
+    /** Scores and fixtures from ESPN (Settings → Sports); off = nothing is asked of it. */
+    val sportsScores: Boolean = false,
+    /** The leagues picked (ids from [app.tiviate.core.sports.Leagues]); null = the device country's, empty = none. */
+    val sportsLeagues: Set<String>? = null,
+    /** Discussion #184 (drnks1-rgb): the leagues in the viewer's order (live ones still come first); the rest after, as listed. */
+    val sportsLeagueOrder: List<String> = emptyList(),
+    /** Followed teams, each "league␟teamId␟name" (␟ = \u001F). */
+    val sportsTeams: Set<String> = emptySet(),
+    /** A game's channels list 4K first, then FHD, HD, the untagged and SD, as their names say. */
+    val sportsBestQuality: Boolean = true,
+    /** Spoiler-free: scores hidden until asked. */
+    val sportsHideScores: ScoreSpoilers = ScoreSpoilers.OFF,
+    /** Resting on a live game's card plays its channel beside the board (an imd-tv idea, off by default). */
+    val sportsPreview: Boolean = false,
+    /** Sports → "Live events only" (Reddit, flchamp89): what is on now and the provider's event channels, not what starts later. */
+    val sportsLiveOnly: Boolean = false,
+    /** Choose a channel's remembered picks, each as [SportsPicks] keeps it. */
+    val sportsPicks: Set<String> = emptySet(),
+    /** Countries ("US", "GB") whose channels a game's list puts first; empty: none. */
+    val sportsCountries: Set<String> = emptySet(),
+    /** The playlist games are looked for in; null: the one in use. */
+    val sportsPlaylistId: Long? = null,
+    /** Followed teams' games are recorded when a channel is found for them (off by default). */
+    val sportsRecordTeams: Boolean = false,
+    /** Tiviate opens on Sports (off by default). */
+    val sportsMode: Boolean = false,
+    /** Kick-offs, goals and results of followed teams as notifications while Tiviate is closed (off by default). */
+    val sportsAlertsClosed: Boolean = false,
+    /** What those notifications last told, as [app.tiviate.core.sports.SportsAlerts] keeps it. */
+    val sportsAlertState: String = "",
+)
+
+/** Settings → Recording → Network folder: finished recordings are copied there over SMB and leave the device. */
+data class NasPrefs(
+    /** Finished recordings are copied to a network folder (SMB) and leave the device ([app.tiviate.data.record.NasConfig]). */
+    val nasEnabled: Boolean = false,
+    val nasHost: String? = null,
+    val nasShare: String? = null,
+    val nasFolder: String? = null,
+    val nasUser: String? = null,
+    /** Kept on this device only (never in a backup or a synced setup). */
+    val nasPass: String? = null,
+)
 
 data class AppSettings(
     val activePlaylistId: Long? = null,
@@ -291,10 +347,14 @@ data class AppSettings(
     val oneNumberForRepeats: Boolean = false,
     /** Movies & Series: when an episode ends, the next one plays. */
     val autoNextEpisode: Boolean = true,
+    /** Skip intro / recap and Next episode at the credits from IntroDB's times (introdb.app; off until the viewer turns it on). */
+    val introDb: Boolean = false,
     /** The viewer's own keys for online extras (Settings → API keys); null = not used. */
     val tmdbKey: String? = null,
     val omdbKey: String? = null,
     val openSubtitlesKey: String? = null,
+    /** Trakt and Simkl (Settings → API keys), this device only; nested: the constructor is at the JVM's parameter limit. */
+    val watchSync: WatchSync = WatchSync(),
     /** TV guide, channels with an archive: Left on what's on now goes back to what aired; a long Left opens the groups. */
     val leftToArchive: Boolean = false,
     /** Off: no TV guide screen; Tiviate opens fullscreen and Back leaves the app. */
@@ -368,6 +428,10 @@ data class AppSettings(
     val checkUpdates: Boolean = true,
     /** "Test builds": pre-releases with the newest fixes are offered too (a report's fix early). */
     val testBuilds: Boolean = false,
+    /** After an update, a short list of what's new in it (assets/whats_new.json). */
+    val whatsNew: Boolean = true,
+    /** The versionCode whose "What's new" was shown or skipped (this device only: each device sees its own). */
+    val seenVersionCode: Int = 0,
     // --- Parental control
     /** Hash of the parental PIN (see [Parental]); null = no PIN. */
     val pinHash: String? = null,
@@ -376,6 +440,8 @@ data class AppSettings(
     /** Locked channels as "playlistId:stableKey" and groups as "playlistId|group": they need the PIN to play. */
     val lockedChannels: Set<String> = emptySet(),
     val lockedGroups: Set<String> = emptySet(),
+    /** Playlists (ids) locked with the PIN (Settings → Playlists): switching to them, their channels and their settings ask for it. */
+    val lockedPlaylists: Set<String> = emptySet(),
     /** Grown-up profiles (ids) that ask for the PIN before someone switches to them. */
     val lockedProfiles: Set<String> = emptySet(),
     /** Record series rules ([app.tiviate.data.record.SeriesRecordings.Rule.stored]). */
@@ -386,8 +452,12 @@ data class AppSettings(
     val lockSettings: Boolean = false,
     /** Programme reminders, as [Reminders.encode] writes them. */
     val reminders: Set<String> = emptySet(),
+    /** Series with "Notify me" on, as [Follows.encode] writes them (JSON). */
+    val followedSeries: String? = null,
     /** Where recordings go (a folder from [app.tiviate.data.record.Recordings.folders]); null = the device. */
     val recordingFolder: String? = null,
+    /** [NasPrefs]: one class, as AppSettings' constructor and copy() would pass the JVM's limit of 255 parameters. */
+    val nas: NasPrefs = NasPrefs(),
     val lastUpdateCheck: Long = 0,
     // Sync between devices (Settings → Sync). Kept on this device only: never in backups or synced setups ("sync_" keys).
     /** off, cloud (a sync code), wifi, drive, webdav or folder. */
@@ -515,6 +585,8 @@ data class AppSettings(
     val touchSideGestures: Boolean = true,
     /** Phones/tablets: the screen turns with the device even with auto-rotate off (discussion #69). */
     val followTilt: Boolean = false,
+    /** Phones: the fullscreen button keeps the screen upright, the player filling it (Reddit, kaczi99). */
+    val fullscreenUpright: Boolean = false,
     /** A channel that can't play is played from the same channel in another playlist (another provider account). */
     val failoverToOtherPlaylists: Boolean = true,
     /** The video renders through a TextureView instead of a SurfaceView: switching keeps the last picture, at the cost of HDR/overlay on some TVs. */
@@ -525,9 +597,12 @@ data class AppSettings(
     val repeatsAsSources: Boolean = false,
     /** One channel listed per quality (SD/HD/FHD/4K) shows once, its best variant; the rest are its sources (#202, TV). */
     val groupQualityVariants: Boolean = false,
+    /** GitHub #202: a channel's quality copies ("DAZN F1 4K", "DAZN F1 HD") show as one row, the others play as its sources. */
+    val qualityCopiesAsOne: Boolean = false,
+    val preferredQuality: PreferredQuality = PreferredQuality.BEST,
     // --- Sports
-    /** Scores and fixtures from ESPN (Settings → Sports); off = nothing is asked of it. */
-    val sportsScores: Boolean = false,
+    /** [SportsPrefs]: one class, as AppSettings' constructor and copy() would pass the JVM's limit of 255 parameters. */
+    val sports: SportsPrefs = SportsPrefs(),
     /** Sports in the menus and the empty Search (Settings → Sports); off hides it for viewers who don't watch any. */
     val showSports: Boolean = true,
     /** Radar in the side menus (Reddit, WillingObscurity: some never use it); Search keeps its button. */
@@ -563,24 +638,16 @@ data class AppSettings(
     val aiLiveSubtitles: Boolean = false,
     /** Its speech-to-text model; null = the service's well-known one (OpenAI, Groq). */
     val aiSpeechModel: String? = null,
+    /** Optional local MCP server for external AI assistants (GitHub #140, off by default; requires [phoneFixedCode]). */
+    val mcpEnabled: Boolean = false,
+    /** Optional local Skill / REST API server exposing all tools and /skill.md (GitHub #140, off by default; requires [phoneFixedCode]). */
+    val skillServerEnabled: Boolean = false,
+    /** Port for the local MCP / Skill server (default 8787, outside PhoneLink's 8765–8775 range). */
+    val mcpPort: Int = McpServer.DEFAULT_PORT,
     /** The number of channels beside each group (Reddit, flchamp89: some want them gone); off on TV by default (owner, 25 Dec). */
     val groupCounts: Boolean = BuildConfig.FORM_FACTOR != "tv",
     /** Several playlists: "All playlists" and each playlist as a section in the groups (owner 11 Dec, LAUNCHdano); off = one list. */
     val playlistSections: Boolean = true,
-    /** The leagues picked (ids from [app.tiviate.core.sports.Leagues]); null = the device country's, empty = none. */
-    val sportsLeagues: Set<String>? = null,
-    /** Discussion #184 (drnks1-rgb): the leagues in the viewer's order (live ones still come first); the rest after, as listed. */
-    val sportsLeagueOrder: List<String> = emptyList(),
-    /** Followed teams, each "league␟teamId␟name" (␟ = \u001F). */
-    val sportsTeams: Set<String> = emptySet(),
-    /** A game's channels list 4K first, then FHD, HD, the untagged and SD, as their names say. */
-    val sportsBestQuality: Boolean = true,
-    /** Spoiler-free: scores hidden until asked. */
-    val sportsHideScores: ScoreSpoilers = ScoreSpoilers.OFF,
-    /** Resting on a live game's card plays its channel beside the board (an imd-tv idea, off by default). */
-    val sportsPreview: Boolean = false,
-    /** Sports → "Live events only" (Reddit, flchamp89): what is on now and the provider's event channels, not what starts later. */
-    val sportsLiveOnly: Boolean = false,
     /** A goal of a followed team (football, hockey) pops up over any screen while Tiviate is open. */
     val goalAlerts: Boolean = true,
     // --- B2: appearance
@@ -763,9 +830,14 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[SKIP_HIDDEN_GROUPS] = next.skipHiddenGroups
             p[ONE_NUMBER_REPEATS] = next.oneNumberForRepeats
             p[AUTO_NEXT_EPISODE] = next.autoNextEpisode
+            p[INTRO_DB] = next.introDb
             p.setOrRemove(TMDB_KEY, next.tmdbKey)
             p.setOrRemove(OMDB_KEY, next.omdbKey)
             p.setOrRemove(OPENSUBTITLES_KEY, next.openSubtitlesKey)
+            p.setOrRemove(TRAKT_CLIENT_ID, next.watchSync.traktClientId)
+            p.setOrRemove(TRAKT_ACCOUNT, next.watchSync.traktAccount)
+            p.setOrRemove(SIMKL_CLIENT_ID, next.watchSync.simklClientId)
+            p.setOrRemove(SIMKL_ACCOUNT, next.watchSync.simklAccount)
             p[LEFT_TO_ARCHIVE] = next.leftToArchive
             p[GUIDE_SCREEN] = next.guideScreen
             p.setOrRemove(AUDIO_LANG, next.preferredAudioLanguage)
@@ -810,16 +882,26 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[ENGLISH_SUBTITLES] = next.englishSubtitles
             p[CHECK_UPDATES] = next.checkUpdates
             p[TEST_BUILDS] = next.testBuilds
+            p[WHATS_NEW] = next.whatsNew
+            p[SEEN_VERSION] = next.seenVersionCode
             p.setOrRemove(PIN_HASH, next.pinHash)
             p.setOrRemove(PIN_RECOVERY, next.pinRecoveryHash)
             p[LOCKED_CHANNELS] = next.lockedChannels
             p[LOCKED_GROUPS] = next.lockedGroups
+            p[LOCKED_PLAYLISTS] = next.lockedPlaylists
             p[LOCKED_PROFILES] = next.lockedProfiles
             p[SERIES_RECORDINGS] = next.seriesRecordings
             p[CATCHUP_GUESS] = next.catchupGuess
             p[LOCK_SETTINGS] = next.lockSettings
             p[REMINDERS] = next.reminders
+            p.setOrRemove(FOLLOWED_SERIES, next.followedSeries)
             p.setOrRemove(RECORDING_FOLDER, next.recordingFolder)
+            p[NAS_ENABLED] = next.nas.nasEnabled
+            p.setOrRemove(NAS_HOST, next.nas.nasHost)
+            p.setOrRemove(NAS_SHARE, next.nas.nasShare)
+            p.setOrRemove(NAS_FOLDER, next.nas.nasFolder)
+            p.setOrRemove(NAS_USER, next.nas.nasUser)
+            p.setOrRemove(NAS_PASS, next.nas.nasPass)
             p[LAST_UPDATE_CHECK] = next.lastUpdateCheck
             p[SYNC_MODE] = next.syncMode
             p[SYNC_AUTO] = next.syncAuto
@@ -895,12 +977,15 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[BLACK_ON_SWITCH] = next.blackOnSwitch
             p[TOUCH_SIDE_GESTURES] = next.touchSideGestures
             p[FOLLOW_TILT] = next.followTilt
+            p[FULLSCREEN_UPRIGHT] = next.fullscreenUpright
             p[VIDEO_TEXTURE] = next.videoTextureView
             p[REPEATS_AS_SOURCES] = next.repeatsAsSources
             p[GROUP_QUALITY_VARIANTS] = next.groupQualityVariants
+            p[QUALITY_COPIES_AS_ONE] = next.qualityCopiesAsOne
+            p[PREFERRED_QUALITY] = next.preferredQuality.name
             p[FAILOVER] = next.failoverToOtherPlaylists
             p[FAILOVER_SIBLINGS] = next.failoverWithinPlaylist
-            p[SPORTS_SCORES] = next.sportsScores
+            p[SPORTS_SCORES] = next.sports.sportsScores
             p[SHOW_SPORTS] = next.showSports
             p[SHOW_BOTTOM_MENU] = next.showBottomMenu
             p[BOTTOM_MENU_SCALE] = next.bottomMenuScalePercent
@@ -922,16 +1007,26 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[AI_TRANSLATION_COLOR] = next.aiTranslationColor.name
             p[AI_LIVE_SUBTITLES] = next.aiLiveSubtitles
             p.setOrRemove(AI_SPEECH_MODEL, next.aiSpeechModel)
+            p[MCP_ENABLED] = next.mcpEnabled
+            p[SKILL_SERVER_ENABLED] = next.skillServerEnabled
+            p[MCP_PORT] = next.mcpPort.coerceIn(McpServer.MIN_PORT, McpServer.MAX_PORT)
             p[GROUP_COUNTS] = next.groupCounts
             p[PLAYLIST_SECTIONS] = next.playlistSections
-            p.setOrRemove(SPORTS_LEAGUES, next.sportsLeagues)
-            p[SPORTS_LEAGUE_ORDER] = next.sportsLeagueOrder.joinToString(",")
-            p[SPORTS_TEAMS] = next.sportsTeams
-            p[SPORTS_BEST_QUALITY] = next.sportsBestQuality
-            p[SPORTS_HIDE_SCORES] = next.sportsHideScores.name
-            p[SPORTS_PREVIEW] = next.sportsPreview
-            p[SPORTS_LIVE_ONLY] = next.sportsLiveOnly
+            p.setOrRemove(SPORTS_LEAGUES, next.sports.sportsLeagues)
+            p[SPORTS_LEAGUE_ORDER] = next.sports.sportsLeagueOrder.joinToString(",")
+            p[SPORTS_TEAMS] = next.sports.sportsTeams
+            p[SPORTS_BEST_QUALITY] = next.sports.sportsBestQuality
+            p[SPORTS_HIDE_SCORES] = next.sports.sportsHideScores.name
+            p[SPORTS_PREVIEW] = next.sports.sportsPreview
+            p[SPORTS_LIVE_ONLY] = next.sports.sportsLiveOnly
             p[GOAL_ALERTS] = next.goalAlerts
+            p[SPORTS_PICKS] = next.sports.sportsPicks
+            p[SPORTS_COUNTRIES] = next.sports.sportsCountries
+            p.setOrRemove(SPORTS_PLAYLIST, next.sports.sportsPlaylistId)
+            p[SPORTS_RECORD_TEAMS] = next.sports.sportsRecordTeams
+            p[SPORTS_MODE] = next.sports.sportsMode
+            p[SPORTS_ALERTS_CLOSED] = next.sports.sportsAlertsClosed
+            p[SPORTS_ALERT_STATE] = next.sports.sportsAlertState
             p[ACCENT] = next.accent.name
             p[BACKGROUND] = next.backgroundTheme.name
             p[FONT_SIZE] = next.fontSize.name
@@ -1017,9 +1112,11 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         skipHiddenGroups = p[SKIP_HIDDEN_GROUPS] ?: false,
         oneNumberForRepeats = p[ONE_NUMBER_REPEATS] ?: false,
         autoNextEpisode = p[AUTO_NEXT_EPISODE] ?: true,
+        introDb = p[INTRO_DB] ?: false,
         tmdbKey = p[TMDB_KEY],
         omdbKey = p[OMDB_KEY],
         openSubtitlesKey = p[OPENSUBTITLES_KEY],
+        watchSync = WatchSync(p[TRAKT_CLIENT_ID], p[TRAKT_ACCOUNT], p[SIMKL_CLIENT_ID], p[SIMKL_ACCOUNT]),
         leftToArchive = p[LEFT_TO_ARCHIVE] ?: false,
         guideScreen = p[GUIDE_SCREEN] ?: true,
         preferredAudioLanguage = p[AUDIO_LANG],
@@ -1080,15 +1177,19 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         englishSubtitles = p[ENGLISH_SUBTITLES] ?: true,
         checkUpdates = p[CHECK_UPDATES] ?: true,
         testBuilds = p[TEST_BUILDS] ?: false,
+        whatsNew = p[WHATS_NEW] ?: true,
+        seenVersionCode = p[SEEN_VERSION] ?: 0,
         pinHash = p[PIN_HASH],
         pinRecoveryHash = p[PIN_RECOVERY],
         lockedChannels = p[LOCKED_CHANNELS] ?: emptySet(),
         lockedGroups = p[LOCKED_GROUPS] ?: emptySet(),
+        lockedPlaylists = p[LOCKED_PLAYLISTS] ?: emptySet(),
         lockedProfiles = p[LOCKED_PROFILES] ?: emptySet(),
         seriesRecordings = p[SERIES_RECORDINGS] ?: emptySet(),
         catchupGuess = p[CATCHUP_GUESS] ?: false,
         lockSettings = p[LOCK_SETTINGS] ?: false,
         reminders = p[REMINDERS] ?: emptySet(),
+        followedSeries = p[FOLLOWED_SERIES],
         recordingFolder = p[RECORDING_FOLDER],
         lastUpdateCheck = p[LAST_UPDATE_CHECK] ?: 0L,
         syncMode = p[SYNC_MODE] ?: "off",
@@ -1165,12 +1266,14 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         blackOnSwitch = p[BLACK_ON_SWITCH] ?: false,
         touchSideGestures = p[TOUCH_SIDE_GESTURES] ?: true, // on by default since 0.8.5 (reports #137 #139 #143)
         followTilt = p[FOLLOW_TILT] ?: false,
+        fullscreenUpright = p[FULLSCREEN_UPRIGHT] ?: false,
         videoTextureView = p[VIDEO_TEXTURE] ?: false,
         failoverToOtherPlaylists = p[FAILOVER] ?: true,
         failoverWithinPlaylist = p[FAILOVER_SIBLINGS] ?: true,
         repeatsAsSources = p[REPEATS_AS_SOURCES] ?: false,
         groupQualityVariants = p[GROUP_QUALITY_VARIANTS] ?: false,
-        sportsScores = p[SPORTS_SCORES] ?: false,
+        qualityCopiesAsOne = p[QUALITY_COPIES_AS_ONE] ?: false,
+        preferredQuality = enumOr(p[PREFERRED_QUALITY], PreferredQuality.BEST),
         showSports = p[SHOW_SPORTS] ?: true,
         showBottomMenu = p[SHOW_BOTTOM_MENU] ?: true,
         bottomMenuScalePercent = p[BOTTOM_MENU_SCALE]?.takeIf { it in BOTTOM_MENU_SCALE_STEPS } ?: 100,
@@ -1192,15 +1295,11 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         aiTranslationColor = enumOr(p[AI_TRANSLATION_COLOR], SubtitleColor.TV),
         aiLiveSubtitles = p[AI_LIVE_SUBTITLES] ?: false,
         aiSpeechModel = p[AI_SPEECH_MODEL],
+        mcpEnabled = p[MCP_ENABLED] ?: false,
+        skillServerEnabled = p[SKILL_SERVER_ENABLED] ?: false,
+        mcpPort = (p[MCP_PORT] ?: McpServer.DEFAULT_PORT).coerceIn(McpServer.MIN_PORT, McpServer.MAX_PORT),
         groupCounts = p[GROUP_COUNTS] ?: (BuildConfig.FORM_FACTOR != "tv"),
         playlistSections = p[PLAYLIST_SECTIONS] ?: true,
-        sportsLeagues = p[SPORTS_LEAGUES],
-        sportsLeagueOrder = p[SPORTS_LEAGUE_ORDER]?.split(',')?.filter { it.isNotBlank() } ?: emptyList(),
-        sportsTeams = p[SPORTS_TEAMS] ?: emptySet(),
-        sportsBestQuality = p[SPORTS_BEST_QUALITY] ?: true,
-        sportsHideScores = enumOr(p[SPORTS_HIDE_SCORES], ScoreSpoilers.OFF),
-        sportsPreview = p[SPORTS_PREVIEW] ?: false,
-        sportsLiveOnly = p[SPORTS_LIVE_ONLY] ?: false,
         goalAlerts = p[GOAL_ALERTS] ?: true,
         accent = enumOr(p[ACCENT], if (BuildConfig.FORM_FACTOR == "tv") AccentColor.AMBER else AccentColor.CYAN),
         backgroundTheme = enumOr(p[BACKGROUND], if (BuildConfig.FORM_FACTOR == "tv") BackgroundTheme.BLUE_GREY else BackgroundTheme.DARK),
@@ -1231,6 +1330,31 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         guideOffsets = p[GUIDE_OFFSETS] ?: emptySet(),
         animations = p[ANIMATIONS] ?: true,
         language = p[LANGUAGE]?.let { app.tiviate.ui.I18n.normalize(it) },
+        sports = SportsPrefs(
+            sportsScores = p[SPORTS_SCORES] ?: false,
+            sportsLeagues = p[SPORTS_LEAGUES],
+            sportsLeagueOrder = p[SPORTS_LEAGUE_ORDER]?.split(',')?.filter { it.isNotBlank() } ?: emptyList(),
+            sportsTeams = p[SPORTS_TEAMS] ?: emptySet(),
+            sportsBestQuality = p[SPORTS_BEST_QUALITY] ?: true,
+            sportsHideScores = enumOr(p[SPORTS_HIDE_SCORES], ScoreSpoilers.OFF),
+            sportsPreview = p[SPORTS_PREVIEW] ?: false,
+            sportsLiveOnly = p[SPORTS_LIVE_ONLY] ?: false,
+            sportsPicks = p[SPORTS_PICKS] ?: emptySet(),
+            sportsCountries = p[SPORTS_COUNTRIES] ?: emptySet(),
+            sportsPlaylistId = p[SPORTS_PLAYLIST],
+            sportsRecordTeams = p[SPORTS_RECORD_TEAMS] ?: false,
+            sportsMode = p[SPORTS_MODE] ?: false,
+            sportsAlertsClosed = p[SPORTS_ALERTS_CLOSED] ?: false,
+            sportsAlertState = p[SPORTS_ALERT_STATE] ?: "",
+        ),
+        nas = NasPrefs(
+            nasEnabled = p[NAS_ENABLED] ?: false,
+            nasHost = p[NAS_HOST],
+            nasShare = p[NAS_SHARE],
+            nasFolder = p[NAS_FOLDER],
+            nasUser = p[NAS_USER],
+            nasPass = p[NAS_PASS],
+        ),
     )
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
@@ -1280,9 +1404,14 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val SKIP_HIDDEN_GROUPS = booleanPreferencesKey("skip_hidden_groups")
         private val ONE_NUMBER_REPEATS = booleanPreferencesKey("one_number_for_repeats")
         private val AUTO_NEXT_EPISODE = booleanPreferencesKey("auto_next_episode")
+        private val INTRO_DB = booleanPreferencesKey("intro_db")
         private val TMDB_KEY = stringPreferencesKey("tmdb_key")
         private val OMDB_KEY = stringPreferencesKey("omdb_key")
         private val OPENSUBTITLES_KEY = stringPreferencesKey("opensubtitles_key")
+        private val TRAKT_CLIENT_ID = stringPreferencesKey("trakt_client_id")
+        private val TRAKT_ACCOUNT = stringPreferencesKey("trakt_account")
+        private val SIMKL_CLIENT_ID = stringPreferencesKey("simkl_client_id")
+        private val SIMKL_ACCOUNT = stringPreferencesKey("simkl_account")
         private val LEFT_TO_ARCHIVE = booleanPreferencesKey("left_to_archive")
         private val GUIDE_SCREEN = booleanPreferencesKey("guide_screen")
         private val AUDIO_LANG = stringPreferencesKey("preferred_audio_language")
@@ -1327,16 +1456,26 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val ENGLISH_SUBTITLES = booleanPreferencesKey("english_subtitles")
         private val CHECK_UPDATES = booleanPreferencesKey("check_updates")
         private val TEST_BUILDS = booleanPreferencesKey("test_builds")
+        private val WHATS_NEW = booleanPreferencesKey("whats_new")
+        private val SEEN_VERSION = intPreferencesKey("seen_version_code")
         private val PIN_HASH = stringPreferencesKey("parental_pin_hash")
         private val PIN_RECOVERY = stringPreferencesKey("parental_recovery_hash")
         private val LOCKED_CHANNELS = stringSetPreferencesKey("locked_channels")
         private val LOCKED_GROUPS = stringSetPreferencesKey("locked_groups")
+        private val LOCKED_PLAYLISTS = stringSetPreferencesKey("locked_playlists")
         private val LOCKED_PROFILES = stringSetPreferencesKey("locked_profiles")
         private val SERIES_RECORDINGS = stringSetPreferencesKey("series_recordings")
         private val CATCHUP_GUESS = booleanPreferencesKey("catchup_guess")
         private val LOCK_SETTINGS = booleanPreferencesKey("lock_settings")
         private val REMINDERS = stringSetPreferencesKey("reminders")
+        private val FOLLOWED_SERIES = stringPreferencesKey("followed_series")
         private val RECORDING_FOLDER = stringPreferencesKey("recording_folder")
+        private val NAS_ENABLED = booleanPreferencesKey("nas_enabled")
+        private val NAS_HOST = stringPreferencesKey("nas_host")
+        private val NAS_SHARE = stringPreferencesKey("nas_share")
+        private val NAS_FOLDER = stringPreferencesKey("nas_folder")
+        private val NAS_USER = stringPreferencesKey("nas_user")
+        private val NAS_PASS = stringPreferencesKey("nas_pass")
         private val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
         private val SYNC_MODE = stringPreferencesKey("sync_mode")
         private val SYNC_AUTO = booleanPreferencesKey("sync_auto")
@@ -1354,20 +1493,27 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val SYNC_LAST_AT = longPreferencesKey("sync_last_at")
         private val SYNC_LAST_RESULT = stringPreferencesKey("sync_last_result")
         /** Settings this device keeps to itself: never in a backup or a synced setup. */
-        // The phone link's fixed code (PR #181) is a password: like the AI key, it stays out of backups and sync.
+        // The phone link's fixed code (PR #181) and local MCP server settings stay on this device, out of backups and sync.
+        // So do the Trakt and Simkl sign-ins and client IDs: a token copied to another device would be a second login.
         // The learned decoder/tunneling sets (#170) are this box's too: its decoder names, its playlists' channel keys.
-        fun deviceOnly(key: String) = key.startsWith("sync_") || key == "last_update_check" || key == "ai_key" || key == "phone_fixed_code" ||
-            key == "avoided_decoders" || key == "tunneling_channels"
+        fun deviceOnly(key: String) = key.startsWith("sync_") || key.startsWith("mcp_") || key == "last_update_check" || key == "ai_key" || key == "phone_fixed_code" ||
+            key == "seen_version_code" || key == "nas_pass" || key.startsWith("trakt_") || key.startsWith("simkl_") ||
+            key == "avoided_decoders" || key == "tunneling_channels" ||
+            key == "sports_alert_state" // the last: what this device's sports notifications already told
         /** Also left out of a synced setup (a backup keeps them): where this device is, its profile and folders, its upgrade step. */
         fun syncLocal(key: String) = deviceOnly(key) || key in SYNC_LOCAL
         private val SYNC_LOCAL = setOf(
             "last_channel_key", "last_channel_playlist", "last_group", "active_profile", "recording_folder", "logo_folder",
+            // The network folder this device copies its recordings to: another device would copy there without its password.
+            "nas_enabled", "nas_host", "nas_share", "nas_folder", "nas_user",
             "defaults_version", "skipped_update",
             // Reddit (n8th8n): what suits this box's decoders, screen and speakers. Tunnelling that fixed a Sony travelled to
             // an onn box, and synced back off again, bringing the stutter back.
             "prefer_software_decoder", "prefer_software_audio", "tunneling", "match_refresh_rate", "buffer_preset",
             "audio_passthrough", "video_texture_view", "audio_offset_ms", "stereo_upmix", "stereo_upmix_mode", "prefer_surround",
             "volume_boost_db", "night_mode",
+            // Notifications while closed are each device's own choice (a phone wants them, the TV it syncs with may not).
+            "sports_alerts_closed",
         )
         private val SKIPPED_UPDATE = stringPreferencesKey("skipped_update")
         private val AUDIO_OFFSET = intPreferencesKey("audio_offset_ms")
@@ -1429,6 +1575,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val BLACK_ON_SWITCH = booleanPreferencesKey("black_on_switch")
         private val TOUCH_SIDE_GESTURES = booleanPreferencesKey("touch_side_gestures")
         private val FOLLOW_TILT = booleanPreferencesKey("follow_tilt")
+        private val FULLSCREEN_UPRIGHT = booleanPreferencesKey("fullscreen_upright")
         private val SHOW_SPORTS = booleanPreferencesKey("show_sports")
         private val SHOW_BOTTOM_MENU = booleanPreferencesKey("show_bottom_menu")
         private val BOTTOM_MENU_SCALE = intPreferencesKey("bottom_menu_scale_percent")
@@ -1451,6 +1598,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val AI_TRANSLATION_COLOR = stringPreferencesKey("ai_translation_color")
         private val AI_LIVE_SUBTITLES = booleanPreferencesKey("ai_live_subtitles")
         private val AI_SPEECH_MODEL = stringPreferencesKey("ai_speech_model")
+        private val MCP_ENABLED = booleanPreferencesKey("mcp_enabled")
+        private val SKILL_SERVER_ENABLED = booleanPreferencesKey("mcp_skill_enabled")
+        private val MCP_PORT = intPreferencesKey("mcp_port")
         private val GROUP_COUNTS = booleanPreferencesKey("group_counts")
         private val PLAYLIST_SECTIONS = booleanPreferencesKey("playlist_sections")
         private val VIDEO_TEXTURE = booleanPreferencesKey("video_texture_view")
@@ -1458,6 +1608,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val FAILOVER_SIBLINGS = booleanPreferencesKey("failover_within_playlist")
         private val REPEATS_AS_SOURCES = booleanPreferencesKey("repeats_as_sources")
         private val GROUP_QUALITY_VARIANTS = booleanPreferencesKey("group_quality_variants")
+        private val QUALITY_COPIES_AS_ONE = booleanPreferencesKey("quality_copies_as_one")
+        private val PREFERRED_QUALITY = stringPreferencesKey("preferred_quality")
         private val SPORTS_SCORES = booleanPreferencesKey("sports_scores")
         private val SPORTS_LEAGUES = stringSetPreferencesKey("sports_leagues")
         private val SPORTS_LEAGUE_ORDER = stringPreferencesKey("sports_league_order")
@@ -1467,6 +1619,13 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val SPORTS_PREVIEW = booleanPreferencesKey("sports_preview")
         private val SPORTS_LIVE_ONLY = booleanPreferencesKey("sports_live_only")
         private val GOAL_ALERTS = booleanPreferencesKey("goal_alerts")
+        private val SPORTS_PICKS = stringSetPreferencesKey("sports_picks")
+        private val SPORTS_COUNTRIES = stringSetPreferencesKey("sports_countries")
+        private val SPORTS_PLAYLIST = longPreferencesKey("sports_playlist")
+        private val SPORTS_RECORD_TEAMS = booleanPreferencesKey("sports_record_teams")
+        private val SPORTS_MODE = booleanPreferencesKey("sports_mode")
+        private val SPORTS_ALERTS_CLOSED = booleanPreferencesKey("sports_alerts_closed")
+        private val SPORTS_ALERT_STATE = stringPreferencesKey("sports_alert_state")
         private val ACCENT = stringPreferencesKey("accent")
         private val BACKGROUND = stringPreferencesKey("background_theme")
         private val FONT_SIZE = stringPreferencesKey("font_size")
@@ -1529,6 +1688,7 @@ fun AppSettings.withPhoneKeys(fields: Map<String, String>): AppSettings {
     return copy(
         tmdbKey = given("tmdb") ?: tmdbKey, omdbKey = given("omdb") ?: omdbKey, openSubtitlesKey = given("opensubtitles") ?: openSubtitlesKey,
         aiKey = given("ai") ?: aiKey, syncDriveClientId = given("drive_id") ?: syncDriveClientId, syncDriveClientSecret = given("drive_secret") ?: syncDriveClientSecret,
+        watchSync = watchSync.copy(traktClientId = given("trakt_id") ?: watchSync.traktClientId, simklClientId = given("simkl_id") ?: watchSync.simklClientId),
     )
 }
 

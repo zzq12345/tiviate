@@ -356,6 +356,23 @@ interface ChannelDao {
            LIMIT 50""",
     )
     suspend fun foldSiblings(playlistId: Long, excludeId: Long, foldKey: String): List<ChannelEntity>
+
+    /** GitHub #202: the channel's quality copies (its [family]'s other rows in its own playlist): visible ones only, list order. */
+    @Query(
+        """SELECT c.* FROM channel c LEFT JOIN group_pref gp ON gp.playlistId = c.playlistId AND gp.name = c.groupName
+           WHERE c.playlistId = :playlistId AND c.qualityFamily = :family AND c.id != :excludeId AND c.hidden = 0 AND COALESCE(gp.hidden, 0) = 0
+             AND ${ChannelQuery.KIDS_OK}
+           ORDER BY c.sortIndex
+           LIMIT 50""",
+    )
+    suspend fun qualityCopies(playlistId: Long, family: String, excludeId: Long): List<ChannelEntity>
+
+    /** Rows written before quality families were stored (GitHub #202): their rank is still 0. */
+    @Query("SELECT id, originalName, name, renamed FROM channel WHERE qualityRank = 0")
+    suspend fun unranked(): List<NameRow>
+
+    @Query("UPDATE channel SET qualityFamily = :family, qualityRank = :rank WHERE id = :id")
+    suspend fun setQuality(id: Long, family: String?, rank: Int)
 }
 
 @Dao
@@ -376,6 +393,22 @@ interface OrganiseDao {
     @Query("SELECT * FROM custom_group WHERE playlistId = :playlistId ORDER BY position, id")
     fun customGroups(playlistId: Long): Flow<List<CustomGroupEntity>>
 
+    /** Every own group (pickers: a channel of any playlist can join any of them). */
+    @Query("SELECT * FROM custom_group ORDER BY position, id")
+    fun customGroups(): Flow<List<CustomGroupEntity>>
+
+    /**
+     * A playlist's lists: the groups made in it, those holding one of its channels, and those mixing playlists. Each
+     * playlist's own "Sports" groups would otherwise all show in every playlist.
+     */
+    @Query(
+        """SELECT * FROM custom_group WHERE playlistId = :playlistId
+             OR id IN (SELECT groupId FROM custom_group_member WHERE playlistId = :playlistId)
+             OR id IN (SELECT groupId FROM custom_group_member GROUP BY groupId HAVING COUNT(DISTINCT playlistId) > 1)
+           ORDER BY position, id""",
+    )
+    fun customGroupsIn(playlistId: Long): Flow<List<CustomGroupEntity>>
+
     @Insert suspend fun insertCustomGroup(g: CustomGroupEntity): Long
     @Update suspend fun updateCustomGroup(g: CustomGroupEntity)
     @Query("SELECT * FROM custom_group WHERE id = :id") suspend fun customGroup(id: Long): CustomGroupEntity?
@@ -385,14 +418,14 @@ interface OrganiseDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun addMembers(members: List<CustomGroupMemberEntity>)
 
-    @Query("DELETE FROM custom_group_member WHERE groupId = :groupId AND stableKey IN (:keys)")
-    suspend fun removeMembers(groupId: Long, keys: List<String>)
+    @Query("DELETE FROM custom_group_member WHERE groupId = :groupId AND playlistId = :playlistId AND stableKey IN (:keys)")
+    suspend fun removeMembers(groupId: Long, playlistId: Long, keys: List<String>)
 
     @Query("SELECT COALESCE(MAX(position), -1) FROM custom_group_member WHERE groupId = :groupId")
     suspend fun lastMemberPosition(groupId: Long): Int
 
-    @Query("UPDATE custom_group_member SET position = :position WHERE groupId = :groupId AND stableKey = :key")
-    suspend fun setMemberPosition(groupId: Long, key: String, position: Int)
+    @Query("UPDATE custom_group_member SET position = :position WHERE groupId = :groupId AND playlistId = :playlistId AND stableKey = :key")
+    suspend fun setMemberPosition(groupId: Long, playlistId: Long, key: String, position: Int)
 
     @Query("SELECT stableKey, position FROM custom_group_member WHERE groupId = :groupId")
     suspend fun memberPositions(groupId: Long): List<KeyPositionRow>
@@ -400,9 +433,15 @@ interface OrganiseDao {
     @Query("SELECT stableKey FROM custom_group_member WHERE groupId = :groupId")
     suspend fun memberKeys(groupId: Long): List<String>
 
-    @Query("DELETE FROM custom_group_member WHERE groupId IN (SELECT id FROM custom_group WHERE playlistId = :playlistId)")
+    @Query("SELECT * FROM custom_group_member WHERE groupId = :groupId ORDER BY position")
+    suspend fun members(groupId: Long): List<CustomGroupMemberEntity>
+
+    /** A deleted playlist's channels leave every own group. */
+    @Query("DELETE FROM custom_group_member WHERE playlistId = :playlistId")
     suspend fun clearMembersOfPlaylist(playlistId: Long)
-    @Query("DELETE FROM custom_group WHERE playlistId = :playlistId") suspend fun clearCustomGroups(playlistId: Long)
+    /** The groups made in a deleted playlist go, unless they still hold another playlist's channels. */
+    @Query("DELETE FROM custom_group WHERE playlistId = :playlistId AND id NOT IN (SELECT groupId FROM custom_group_member)")
+    suspend fun clearCustomGroups(playlistId: Long)
     @Query("DELETE FROM group_pref WHERE playlistId = :playlistId") suspend fun clearGroupPrefs(playlistId: Long)
 }
 
@@ -564,12 +603,15 @@ interface EpgDao {
      * [details] (discussion #176): descriptions and episode titles too, after the title matches.
      */
     @Query(
+        // Reports 419, 431 (12 guide sources): the whole guide was read at each search; only the playlists' own channels'
+        // programmes can be shown, and their (epgRef, startMs) index finds those without reading the rest.
         """SELECT p.* FROM programme p JOIN epg_source s ON s.id = p.sourceId AND p.generation = s.activeGeneration
-           WHERE (p.title LIKE '%' || :text || '%' ESCAPE '\' OR (:details AND (p.description LIKE '%' || :text || '%' ESCAPE '\' OR p.subtitle LIKE '%' || :text || '%' ESCAPE '\')))
+           WHERE p.epgRef IN (SELECT c.epgRef FROM channel c WHERE c.playlistId IN (:playlistIds) AND c.epgRef IS NOT NULL AND ${ChannelQuery.VISIBLE})
              AND p.stopMs > :fromMs AND p.startMs < :toMs
+             AND (p.title LIKE '%' || :text || '%' ESCAPE '\' OR (:details AND (p.description LIKE '%' || :text || '%' ESCAPE '\' OR p.subtitle LIKE '%' || :text || '%' ESCAPE '\')))
            ORDER BY (p.title LIKE '%' || :text || '%' ESCAPE '\') DESC, ABS(p.startMs - :nowMs) LIMIT :limit""",
     )
-    suspend fun searchProgrammes(text: String, fromMs: Long, toMs: Long, nowMs: Long, limit: Int, details: Boolean = false): List<ProgrammeEntity>
+    suspend fun searchProgrammes(playlistIds: List<Long>, text: String, fromMs: Long, toMs: Long, nowMs: Long, limit: Int, details: Boolean = false): List<ProgrammeEntity>
 
     /** Sports, step 1: the categories of what starts in [fromMs, toMs) on the playlist's visible channels and runs past [nowMs]. */
     @Query(

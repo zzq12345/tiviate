@@ -10,6 +10,7 @@ import app.tiviate.data.db.ChannelEntity
 import app.tiviate.data.db.ProgrammeEntity
 import app.tiviate.ui.I18n
 import app.tiviate.ui.Screen
+import app.tiviate.ui.t
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -125,30 +126,39 @@ class Assistant internal constructor(
             var s = withModel(graph.settings.settings.first())
             var chat = chatFor(s, device)
             _working.value = app.tiviate.ui.t("Thinking…")
-            var reply = try {
-                chat.ask(context(q, onScreen))
-            } catch (e: AiException) {
-                val service = "${s.aiService}|${s.aiModel ?: s.aiService.defaultModel}|${s.aiAddress?.ifBlank { null } ?: s.aiService.address}"
-                // Report 331: the chosen model was retired ("no longer available"): another from the service's list, kept.
-                val other = if (e.kind == AiException.Kind.MODEL && s.aiService.defaultModel == null) withModel(s.copy(aiModel = null), avoid = s.aiModel) else null
-                when {
-                    // Report 326: Gemini "experiencing high demand" passes in seconds: asked once more before giving up.
-                    e.kind == AiException.Kind.BUSY -> {
-                        EventLog.note("Assistant", "busy: asking once more")
-                        kotlinx.coroutines.delay(BUSY_RETRY_MS)
+            var first: AiReply? = null
+            var busyRetried = false
+            val tried = mutableSetOf<String>()
+            while (first == null) {
+                first = try {
+                    chat.ask(context(q, onScreen))
+                } catch (e: AiException) {
+                    val service = "${s.aiService}|${s.aiModel ?: s.aiService.defaultModel}|${s.aiAddress?.ifBlank { null } ?: s.aiService.address}"
+                    s.aiModel?.let(tried::add)
+                    // Reports 331, 417, 423-428: the chosen model was retired ("no longer available to new users"), and so was
+                    // the next "flash" one: the model the service names instead, else the newest other, up to MODEL_TRIES, kept.
+                    val other = if (e.kind == AiException.Kind.MODEL && tried.size <= MODEL_TRIES) otherModel(s, e, tried) else null
+                    when {
+                        // Report 326: Gemini "experiencing high demand" passes in seconds: asked once more before giving up.
+                        e.kind == AiException.Kind.BUSY && !busyRetried -> {
+                            busyRetried = true
+                            EventLog.note("Assistant", "busy: asking once more")
+                            kotlinx.coroutines.delay(BUSY_RETRY_MS)
+                        }
+                        other != null -> s = other
+                        !tooLarge(e) || compactFor == service -> throw e
+                        else -> {
+                            // Report 321: too large for this service's plan: asked again with the settings' names only, and so from now on.
+                            EventLog.note("Assistant", "too large for ${s.aiService}: asking with the short settings list")
+                            compactFor = service
+                        }
                     }
-                    other?.aiModel != null && other.aiModel != s.aiModel -> s = other
-                    !tooLarge(e) || compactFor == service -> throw e
-                    else -> {
-                        // Report 321: too large for this service's plan: asked again with the settings' names only, and so from now on.
-                        EventLog.note("Assistant", "too large for ${s.aiService}: asking with the short settings list")
-                        compactFor = service
-                    }
+                    this.chat = null
+                    chat = chatFor(s, device)
+                    null
                 }
-                this.chat = null
-                chat = chatFor(s, device)
-                chat.ask(context(q, onScreen))
             }
+            var reply: AiReply = first
             var rounds = 0
             while (reply is AiReply.Tools && rounds++ < MAX_ROUNDS) {
                 val results = reply.calls.map { call ->
@@ -204,6 +214,19 @@ class Assistant internal constructor(
      * Reports 333–335 (Groq, "No model chosen" three times): a service without a default model, none picked yet, takes the
      * likeliest chat model from the service's own list, saved as the viewer's choice. [avoid]: one that just failed.
      */
+    /** Another model for a [e] that says this one can't be used: the one the service suggests, else [pickModel]'s, kept. */
+    private suspend fun otherModel(s: AppSettings, e: AiException, tried: Set<String>): AppSettings? {
+        if (s.aiService.defaultModel != null || s.aiService == AiService.OFF) return null
+        val address = s.aiAddress?.ifBlank { null } ?: s.aiService.address ?: return null
+        val models = runCatching { OpenAiChat.models(graph.http, s.aiKey, address) }.getOrDefault(emptyList())
+        val left = models.filter { m -> tried.none { sameModel(it, m) } }
+        val pick = suggestedModel(e.detail)?.let { named -> left.firstOrNull { sameModel(it, named) } ?: named.takeIf { models.isEmpty() && tried.none { t -> sameModel(t, named) } } }
+            ?: pickModel(left) ?: return null
+        EventLog.note("Assistant", "${s.aiModel} unavailable: using $pick")
+        graph.settings.update { it.copy(aiModel = pick) }
+        return s.copy(aiModel = pick)
+    }
+
     private suspend fun withModel(s: AppSettings, avoid: String? = null): AppSettings {
         if (s.aiModel != null || s.aiService.defaultModel != null || s.aiService == AiService.OFF) return s
         val address = s.aiAddress?.ifBlank { null } ?: s.aiService.address ?: return s
@@ -256,6 +279,26 @@ class Assistant internal constructor(
             else -> "On it…"
         },
     )
+
+    /** Result of running a single assistant tool directly (used by the local MCP server and tests). */
+    internal data class DirectToolResult(val content: String, val error: Boolean, val effects: List<Effect>)
+
+    /** Runs one tool from [TOOLS] directly, respecting the kids profile and parental settings lock. */
+    internal suspend fun runTool(name: String, input: JSONObject): DirectToolResult {
+        if (graph.profiles.kidsOn.first()) {
+            return DirectToolResult(t("The assistant isn't available in a kids profile."), error = true, effects = emptyList())
+        }
+        val s = graph.settings.settings.first()
+        val effects = mutableListOf<Effect>()
+        val result = runCatching { run(ToolCall("direct", name, input), s, effects) }.getOrElse { e ->
+            val safe = withoutServers(e.message ?: e.javaClass.simpleName)
+            EventLog.note("Assistant", "$name failed: $safe")
+            ToolResult("direct", "Failed: $safe", error = true)
+        }
+        return DirectToolResult(result.content, result.error, effects)
+    }
+
+    internal fun isSettingsLocked(s: AppSettings): Boolean = locked(s)
 
     // ---- The tools ----------------------------------------------------------------------------------------------
 
@@ -804,7 +847,7 @@ class Assistant internal constructor(
 
     private suspend fun sports(dayName: String, s: AppSettings): String {
         val pid = playlistIds().firstOrNull()
-        if (s.sportsScores) {
+        if (s.sports.sportsScores) {
             val day = app.tiviate.data.SportsDay.entries.firstOrNull { it.name.equals(dayName, true) } ?: app.tiviate.data.SportsDay.TODAY
             val board = graph.scores.board(pid, day) ?: return "Scores couldn't be loaded."
             val games = (board.mine + board.leagues.flatMap { it.second }).distinctBy { it.game.id }.take(25)
@@ -872,6 +915,7 @@ class Assistant internal constructor(
     private suspend fun switchPlaylist(id: Long): String {
         val p = graph.playlists.get(id) ?: return "No playlist $id."
         if (!p.enabled) return "${p.name} is turned off (Settings › Playlists)."
+        if (!graph.player.unlocked.value && app.tiviate.data.Parental.playlistLocked(graph.settings.latest, id)) return "${p.name} is locked with the PIN: switch to it on the TV."
         graph.settings.update { it.copy(activePlaylistId = id, lastChannelKey = null, lastGroup = null) }
         return "Switched to ${p.name}."
     }
@@ -898,7 +942,7 @@ class Assistant internal constructor(
         val r = id.toLongOrNull()?.let { graph.db.recordings().get(it) } ?: return "No recording $id."
         val path = r.path?.takeIf { r.status == app.tiviate.data.db.RecordingStatus.DONE || r.status == app.tiviate.data.db.RecordingStatus.RECORDING }
             ?: return "\"${r.title}\" has no file to play yet (${r.status})."
-        effects += Effect.Go(Screen.VodPlayer(app.tiviate.data.VodPlay(r.playlistId, "recording:${r.id}", "${r.title} · ${r.channelName}", null, java.io.File(path).toURI().toString())))
+        effects += Effect.Go(Screen.VodPlayer(app.tiviate.data.VodPlay(r.playlistId, "recording:${r.id}", "${r.title} · ${r.channelName}", null, app.tiviate.data.record.Recordings.playUrl(path))))
         return "Playing the recording of \"${r.title}\"."
     }
 
@@ -1026,6 +1070,7 @@ class Assistant internal constructor(
 
     companion object {
         private const val BUSY_RETRY_MS = 3_000L
+        private const val MODEL_TRIES = 3
         private const val MAX_ROUNDS = 8
         private const val MAX_KEPT_TURNS = 30
         /** A longer conversation isn't carried on after a restart (its turns still show): each question would cost more. */
@@ -1100,16 +1145,16 @@ class Assistant internal constructor(
         )
 
         /** [props]: name to "type[?]:description", "?" = optional; "enum:a,b:description" for a fixed set. */
-        private fun tool(name: String, description: String, vararg props: Pair<String, String>): AiTool {
+        internal fun tool(name: String, description: String, vararg props: Pair<String, String>): AiTool {
             val properties = JSONObject()
             val required = JSONArray()
             props.forEach { (prop, spec) ->
                 val type = spec.substringBefore(':')
                 val rest = spec.substringAfter(':')
                 val p = JSONObject()
-                if (type == "integer[]") {
+                if (type == "integer[]" || type == "integer[]?") {
                     p.put("type", "array").put("items", JSONObject().put("type", "integer")).put("description", rest)
-                    required.put(prop)
+                    if (!type.endsWith("?")) required.put(prop)
                 } else if (type == "enum" || type == "enum?") {
                     p.put("type", "string").put("enum", JSONArray(rest.substringBefore(':').split(','))).put("description", rest.substringAfter(':'))
                     if (!type.endsWith("?")) required.put(prop)
@@ -1200,5 +1245,17 @@ internal fun pickModel(models: List<String>, avoid: String? = null): String? {
         if ("lite" in l || "nano" in l) s -= 1
         return s
     }
-    return chat.maxByOrNull(::score) // the first of the best, in the service's order
+    // Reports 423-428: gemini-2.5-flash outscored the 3.x ones and had been retired: a newer generation of the same kind first.
+    return chat.maxWithOrNull(compareBy<String>({ score(it) }, { modelVersion(it) }).thenByDescending { chat.indexOf(it) })
 }
+
+/** "gemini-3.5-flash" → 3.5, "gpt-4.1-mini" → 4.1; dates ("mistral-small-2506") and names without one → 0. */
+internal fun modelVersion(model: String): Double =
+    Regex("(?<![\\d.])(\\d{1,2}(?:\\.\\d{1,2})?)(?!\\d)").find(model.substringAfterLast('/'))?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+
+/** The model a "no longer available … use models/gemini-3.5-flash-lite" answer names, if it names one. */
+internal fun suggestedModel(detail: String): String? =
+    Regex("\\buse (?:the )?(?:model )?((?:models/)?[a-z][a-z0-9.\\-]*\\d[a-z0-9.\\-]*)", RegexOption.IGNORE_CASE).find(detail)?.groupValues?.get(1)?.trimEnd('.', '-')
+
+/** The same model with or without Gemini's "models/" in front. */
+internal fun sameModel(a: String, b: String): Boolean = a.removePrefix("models/").equals(b.removePrefix("models/"), ignoreCase = true)

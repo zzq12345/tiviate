@@ -34,7 +34,9 @@ class PhoneLink(
     /** The code the viewer chose in Settings (Fixed code, 6+ digits) instead of a new random one each time; null = random. */
     private val fixedCode: String? = null,
     /** Milliseconds from a clock that never jumps (not the wall clock); tests pass their own. */
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val clock: () -> Long = DEFAULT_CLOCK,
+    /** Shared lockout state for the fixed code (so PhoneLink and McpServer share one attempt budget). */
+    internal val fixedLockout: FixedCodeLockout? = null,
     private val onReceive: (Map<String, String>) -> Unit,
 ) {
     /** SYNC: another device on the Wi-Fi syncs with this one (Settings → Sync); it has no page of its own. */
@@ -47,10 +49,11 @@ class PhoneLink(
         private set
     @Volatile private var server: ServerSocket? = null
     // Guessing: wrong codes since the last lock, locks so far, and when the current lock ends (by [clock]).
-    private val guard = Any()
-    private var wrong = 0
-    private var locks = 0
-    private var lockedUntil: Long? = null
+    private val lockout: FixedCodeLockout = when {
+        fixedLockout != null -> fixedLockout
+        fixedCode != null && clock === DEFAULT_CLOCK -> sharedFixedCodeLockout
+        else -> FixedCodeLockout(clock)
+    }
 
     /** Starts listening (first free port of 8765–8775); false when none is free. */
     fun start(): Boolean = start(8765..8775)
@@ -156,22 +159,14 @@ class PhoneLink(
      * slip 4 tries between each of the real phone's requests forever. Checked under a lock, so guesses sent at the
      * same moment can't all be compared before the first lock starts; nothing sleeps, so no thread is held.
      */
-    private fun checkCode(given: String): Long = synchronized(guard) {
-        val now = clock()
-        lockedUntil?.let { if (now < it) return it - now }
-        if (MessageDigest.isEqual(given.toByteArray(), code.value.toByteArray())) return 0
-        if (++wrong >= MAX_WRONG) {
-            wrong = 0
-            // A fixed code is the viewer's: the lock alone keeps guessers out, the code stays as it is.
-            if (fixedCode == null) _code.value = newCode()
-            lockedUntil = now + (FIRST_LOCK_MS shl locks.coerceAtMost(20)).coerceAtMost(MAX_LOCK_MS)
-            locks++
-        }
-        -1
-    }
+    private fun checkCode(given: String): Long = lockout.check(
+        given = given,
+        expected = code.value,
+        onLockStarted = { if (fixedCode == null) _code.value = newCode() },
+    )
 
     /** The milliseconds left of the current lock, or 0 when codes are being checked. Changes no count. */
-    private fun lockLeft(): Long = synchronized(guard) { lockedUntil?.let { (it - clock()).coerceAtLeast(0) } ?: 0 }
+    private fun lockLeft(): Long = lockout.lockLeft()
 
     private fun waitBody(waitMs: Long) = """{"ok":false,"wait":${(waitMs + 999) / 1000}}"""
 
@@ -248,7 +243,9 @@ class PhoneLink(
             """
             Form.KEYS -> field("TMDB", "tmdb") + field("OMDb", "omdb") + field("OpenSubtitles", "opensubtitles") + field(t("AI key"), "ai") +
                 // GitHub #197 (Romerski): the Google key for Sync, long to type with a remote on each TV.
-                field(t("Google Drive client ID"), "drive_id") + field(t("Google Drive client secret"), "drive_secret", "password")
+                field(t("Google Drive client ID"), "drive_id") + field(t("Google Drive client secret"), "drive_secret", "password") +
+                // Your own Trakt or Simkl app instead of Tiviate's: as long to type with a remote.
+                field(t("Trakt client ID"), "trakt_id") + field(t("Simkl client ID"), "simkl_id")
             Form.GUIDE -> field(t("Add a guide link"), "guide", "url", "http://…/guide.xml.gz")
             // 16 characters are long to type with a remote: the phone, where the code may be saved too.
             Form.SYNC_CODE -> field(t("Sync code"), "sync_code", "text", "XXXX-XXXX-XXXX-XXXX")
@@ -441,6 +438,49 @@ if (code) open();
 </script></body></html>"""
     }
 
+    /**
+     * Thread-safe exponential lockout shared by [PhoneLink] (when using a fixed code) and [app.tiviate.data.ai.McpServer]:
+     * 5 wrong attempts start a 30 s lock, doubling up to 1 hour. A right code doesn't reset the counts (an AI app sending it
+     * all the time would let a guesser try 4 codes between its requests); six hours without a wrong code do, so a viewer's
+     * occasional typo never builds up to an hour-long lock.
+     */
+    class FixedCodeLockout internal constructor(
+        private val clock: () -> Long = DEFAULT_CLOCK,
+    ) {
+        private val guard = Any()
+        private var wrong = 0
+        private var locks = 0
+        private var lockedUntil: Long? = null
+        private var lastWrong = 0L
+
+        fun check(
+            given: String,
+            expected: String?,
+            onLockStarted: (() -> Unit)? = null,
+        ): Long = synchronized(guard) {
+            val now = clock()
+            lockedUntil?.let { if (now < it) return it - now }
+            if ((wrong > 0 || locks > 0) && now - lastWrong >= QUIET_MS) { wrong = 0; locks = 0 }
+            if (expected != null && MessageDigest.isEqual(given.toByteArray(Charsets.UTF_8), expected.toByteArray(Charsets.UTF_8))) return 0
+            lastWrong = now
+            if (++wrong >= MAX_WRONG) {
+                wrong = 0
+                onLockStarted?.invoke()
+                lockedUntil = now + (FIRST_LOCK_MS shl locks.coerceAtMost(20)).coerceAtMost(MAX_LOCK_MS)
+                locks++
+            }
+            -1
+        }
+
+        fun lockLeft(): Long = synchronized(guard) { lockedUntil?.let { (it - clock()).coerceAtLeast(0) } ?: 0 }
+
+        fun reset() = synchronized(guard) {
+            wrong = 0
+            locks = 0
+            lockedUntil = null
+        }
+    }
+
     companion object {
         private const val JSON = "application/json"
         /** Big enough for an M3U with tens of thousands of channels. */
@@ -448,6 +488,11 @@ if (code) open();
         private const val MAX_WRONG = 5
         private const val FIRST_LOCK_MS = 30_000L
         private const val MAX_LOCK_MS = 3_600_000L
+        /** Longer than the longest lock, so a guesser is never back at 30 s locks. */
+        private const val QUIET_MS = 6 * 3_600_000L
+        internal val DEFAULT_CLOCK: () -> Long = { System.nanoTime() / 1_000_000 }
+        /** Shared lockout counter across PhoneLink (fixed code) and McpServer for the viewer's fixed code. */
+        internal val sharedFixedCodeLockout = FixedCodeLockout(DEFAULT_CLOCK)
         /** A fixed code (Settings → Fixed code) is at least this long: 4 digits would be quick to guess. */
         const val MIN_FIXED_CODE = 6
         /** The longest code the typing fields take (a random one is 4). */
