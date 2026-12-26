@@ -58,7 +58,7 @@
 - 無 AI 畫質增強（超解析／降噪／銳化），只有硬解、HDR 透傳與去隔行。
 - DV→HDR10+ 轉換、P7 FEL 不做：公開 Media3 無 Dolby 私有 API；P7／P8／P10 可退到兼容 HDR10／AV1 基礎層播放（遺失 FEL 增強層），P5（IPTPQc2）無兼容基礎層仍需盒子 DV 解碼器。完整轉換／FEL 合成須靠服務端轉碼或系統級 Dolby 元件。
 - ASS 字幕僅純文字 cue 渲染（未整合 libass）：矢量繪圖 `\p`、漸變／變換 `\t`、卡拉 OK、嵌入字體不支援；此為未引入第三方原生庫的取捨，可另外整合 libass 補足，非 Media3 API 的天花板。
-- 部分 MPD 在斐訊 N1（Android 7）上仍可能受盒子 DRM／解碼缺陷限制（安卓 12 設備正常）；各頻道實際播通的 DRM 重試階段（最高 Widevine 強制 L3）會記住，之後開播直接用該階段、不再逐級失敗重試；仍播不了的只能改用備用線路／HLS。
+- 部分 MPD 在斐訊 N1（Android 7）上仍可能受盒子其他解碼缺陷限制（安卓 12 設備正常）；Widevine 已加設備級直接 L3（N1／斐訊機型開播即以單一 DRM session ＋ 強制 securityLevel=L3 起播，其他盒子在任一頻道以 L3 實際播通後全設備生效、原生等級播通後自動取消學習），不必逐頻道試錯；直接 L3 若失敗會給原生等級一次機會，仍播不了的只能改用備用線路／HLS。
 
 ## 建置
 GitHub Actions workflow `build-tiviatev2.yml`（`assemblePhoneRelease assembleTvRelease`，SDK 36，NDK 26.1.10909125，FFmpeg AVS+/DRA 在 Actions 編譯）產出上述 4 個 APK。本地建置需 JDK 17＋Android SDK；workflow 改版時需重新上傳覆蓋 `.github/workflows/build-tiviatev2.yml` 後再 Run。**不要按 Sync fork**（會沖掉自訂版），上游同步由維護者保留自訂合併。

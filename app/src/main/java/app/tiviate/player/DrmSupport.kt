@@ -168,3 +168,53 @@ object DrmSupport {
         override fun getCryptoType(format: Format) = inner.getCryptoType(fill(format))
     }
 }
+
+/**
+ * Device-wide direct Widevine L3 for Phicomm N1-class boxes (Android 7.1/7.2, Amlogic S905D):
+ * their Widevine L1/TEE path is broken, so MPDs that other players open by asking for L3 fail
+ * here with ERROR_CODE_DRM_SYSTEM_ERROR / CryptoException "Unknown Error". N1 hardware is
+ * recognised before the first tune; any other box that once played a Widevine channel at
+ * stage 3 is remembered too, so later channels (and later app runs) start straight at stage 3
+ * instead of paying for stages 1 and 2 on every channel. The learned flag is only written
+ * after stage 3 actually plays, is cleared when a Widevine channel plays at a native stage
+ * again (or on "Try again"), and lives in its own preferences file so the bounded per-channel
+ * stage store can never clear or collide with it. The N1 hardware check always stays.
+ */
+object WidevineL3Device {
+    private const val DEVICE_KEY = "direct_l3"
+    private val N1_WORD = Regex("(^|[^a-z0-9])n1([^a-z0-9]|$)")
+
+    /** Pure device check, also exercised by unit tests. */
+    fun isN1Like(
+        model: String?, product: String?, device: String?, brand: String?, manufacturer: String?, board: String?, sdk: Int,
+    ): Boolean {
+        val fields = listOfNotNull(model, product, device, brand, manufacturer, board).map { it.lowercase() }
+        val phicomm = fields.any { "phicomm" in it || "斐讯" in it }
+        val n1 = fields.any { N1_WORD.containsMatchIn(it) }
+        // An N1 on a newer custom ROM still counts, but an unrelated newer Phicomm
+        // device (whose L1 may work fine) must not be forced down to L3.
+        if (n1 && (phicomm || sdk <= android.os.Build.VERSION_CODES.N_MR1)) return true
+        if (sdk > android.os.Build.VERSION_CODES.N_MR1) return false
+        return phicomm || fields.any { "s905d" in it }
+    }
+
+    fun isN1Like(): Boolean = isN1Like(
+        android.os.Build.MODEL, android.os.Build.PRODUCT, android.os.Build.DEVICE,
+        android.os.Build.BRAND, android.os.Build.MANUFACTURER, android.os.Build.BOARD,
+        android.os.Build.VERSION.SDK_INT,
+    )
+
+    /** True when Widevine should start directly at stage 3 (one DRM session, securityLevel=L3). */
+    fun directL3(store: android.content.SharedPreferences): Boolean =
+        isN1Like() || store.getBoolean(DEVICE_KEY, false)
+
+    /** Remember that L3 played on this device, so every later Widevine channel starts there. */
+    fun remember(store: android.content.SharedPreferences) {
+        if (!store.getBoolean(DEVICE_KEY, false)) store.edit().putBoolean(DEVICE_KEY, true).apply()
+    }
+
+    /** Native security level played again (or "Try again"): drop the learned flag; N1 hardware stays. */
+    fun forget(store: android.content.SharedPreferences) {
+        if (store.contains(DEVICE_KEY)) store.edit().remove(DEVICE_KEY).apply()
+    }
+}

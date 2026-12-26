@@ -107,6 +107,34 @@ internal fun drmRetryStage(errorCode: Int, spent: Int): Int? {
 }
 
 /**
+ * Starting DRM stage for a channel: on a box that needs direct L3 (Phicomm N1, or a device
+ * that learned it from an earlier channel), every Widevine channel starts at stage 3 -- one
+ * session at securityLevel=L3 -- instead of failing through stages 1 and 2 first. Other
+ * schemes and ordinary devices keep their channel stage (0 normally, or the stage that
+ * channel actually played at before).
+ */
+internal fun initialDrmStage(channelStage: Int, widevine: Boolean, directL3: Boolean): Int =
+    if (widevine && directL3) 3 else channelStage
+
+/**
+ * Next DRM retry stage. [nativeFallback] marks a tune that *started* at stage 3 (direct L3,
+ * or a channel remembered at stage 3): if that fails, the box's own security level gets one
+ * chance (stage 1, then single-session stage 2) in case the hint was learned wrongly or the
+ * provider changed. [l3Failed] marks that fallback already spent its L3 attempt, so stage 2
+ * failing stops instead of looping back to L3. A tune that started below stage 3 (including
+ * "Try again", which resets to stage 0) escalates 0 -> 1 -> 2 -> 3 as before, so L3 is
+ * always reachable.
+ */
+internal fun nextDrmStage(
+    errorCode: Int, spent: Int, nativeFallback: Boolean = false, l3Failed: Boolean = false,
+): Int? = when {
+    nativeFallback && spent >= 3 ->
+        if (drmRetryStage(errorCode, 0) != null) 1 else null
+    l3Failed && spent >= 2 -> null
+    else -> drmRetryStage(errorCode, spent)
+}
+
+/**
  * Detects streams that are stuck: buffering for longer than [bufferingLimitMs], or "playing" while the
  * position hasn't moved for [frozenLimitMs] (a frozen picture). Fed once per second by the engine.
  */
