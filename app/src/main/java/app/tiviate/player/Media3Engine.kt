@@ -348,16 +348,19 @@ class Media3Engine(
     private var nativeLastUrl: String? = null
     /** Same-route fresh-player retries spent on this tune after a black-with-sound verdict. */
     private var nativeNoPictureRetries = 0
+    /** Silent re-tune rounds spent on a not-yet-learned channel (error card delayed behind them). */
+    private var nativeSilentRounds = 0
+    private var pendingNativeKind: TvAvs.Kind? = null
     /** Silent re-tune for a learned native channel that came up black: no error card. */
     private val nativeSilentRetry = Runnable { silentNativeRetry() }
 
     private fun silentNativeRetry() {
         val r = request ?: return
-        val learned = nativeChannels[r.channelKey] ?: mStarNativeChannels[r.channelKey] ?: return
+        val learned = nativeChannels[r.channelKey] ?: mStarNativeChannels[r.channelKey] ?: pendingNativeKind ?: return
         nativeNoPictureRetries = 0
         nativeOriginalMulticastTried = false
         nativeHttpFallbackTried = false
-        if (!startNative(learned, "learned AVS2 channel; silent retry after black tune", force = true)) {
+        if (!startNative(learned, "AVS2 channel; silent retry after black tune", force = true)) {
             main.postDelayed(nativeSilentRetry, 5_000L)
         }
     }
@@ -1364,6 +1367,8 @@ class Media3Engine(
     ) {
         main.removeCallbacks(retryRunnable)
         nativeNoPictureRetries = 0
+        nativeSilentRounds = 0
+        pendingNativeKind = null
         main.removeCallbacks(nativeSilentRetry)
         stopNative()
         if (parseMulticast(url) == null) multicastProxy.stop()
@@ -2046,6 +2051,8 @@ class Media3Engine(
                     nativeChannels[req.channelKey] = k
                     nativeLastUrl?.let { nativePictureUrls[req.channelKey] = it }
                     nativeUnavailable.remove(req.channelKey)
+                    nativeSilentRounds = 0
+                    pendingNativeKind = null
                     // Kept on this box: the next tune (and the next app start) goes
                     // straight to the system player, without waiting for a picture verdict.
                     persistNativeAvs2()
@@ -2171,7 +2178,9 @@ class Media3Engine(
             ) return
         }
         val learnedNative = nativeChannels[r.channelKey] != null || mStarNativeChannels[r.channelKey] != null
-        if (nativeLearnedSilentRetry(learnedNative, failure)) {
+        if (kind != null && nativeSilentRetryAllowed(learnedNative, failure, nativeSilentRounds)) {
+            if (!learnedNative) nativeSilentRounds++
+            pendingNativeKind = kind
             // This channel has pictured through the system player before
             // (learned/persisted): a black tune is the firmware race, not a
             // verdict. Keep the learning, never mark unavailable, no error
@@ -2180,7 +2189,7 @@ class Media3Engine(
             _state.update { it.copy(isBuffering = true, isPlaying = false, issue = null, issueDetail = null, error = null, retrying = 0, notice = null) }
             app.tiviate.data.EventLog.note(
                 "Player",
-                "${kind?.label ?: "AVS"}: learned channel black ($why); silent retry, no error card",
+                "${kind?.label ?: "AVS"}: channel black ($why); silent retry round $nativeSilentRounds, error card delayed",
             )
             main.removeCallbacks(nativeSilentRetry)
             main.postDelayed(nativeSilentRetry, 2_000L)
@@ -2771,6 +2780,8 @@ class Media3Engine(
         // "Try again" may hand the picture to the system player again; a channel
         // learned to need it goes straight there.
         nativeNoPictureRetries = 0
+        nativeSilentRounds = 0
+        pendingNativeKind = null
         main.removeCallbacks(nativeSilentRetry)
         request?.channelKey?.let { nativeTriedKeys.remove(it); nativeUnavailable.remove(it) }
         val learnedNative = request?.channelKey?.let { nativeChannels[it] ?: mStarNativeChannels[it] }

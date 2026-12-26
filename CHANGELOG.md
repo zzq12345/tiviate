@@ -4,6 +4,16 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 TCL AVS2 先彈無法播放後出畫、切台舊畫面縮小卡住
+
+用戶視頻回報：AVS2 先彈無法播放錯誤卡、之後才出畫；切台時舊畫面縮小卡住。修法：靜默重試由已學頻道擴大到未學頻道（未學上限 2 輪、已學不設上限、SERVER_DIED 仍不重試），期間維持緩衝狀態、錯誤卡延遲到輪次用完才彈，未學頻道不再首輪就標記不可用；出畫/換台/Try again 重置輪次。切台 surface 尺寸恢復全屏：同一 holder 由面板預覽切全屏時原快路徑不查尺寸、buffer 停在預覽大小使舊畫面縮小，改尺寸真的不同才 setSizeFromLayout 恢復佈局尺寸並重交 surface，VideoSurface 原生路徑同查。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：新增 NATIVE_UNLEARNED_SILENT_ROUNDS=2 與 nativeSilentRetryAllowed 純函數；attach 同 holder 快路徑加尺寸檢查與恢復日誌。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：nativeSilentRounds/pendingNativeKind、nativeFailed 未學頻道靜默重試分支（錯誤卡延遲）、silentNativeRetry 用 pending kind、play/Try again/出畫重置。
+- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：原生路徑 holder 尺寸與佈局不同時 setSizeFromLayout 恢復全屏。
+- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：nativeSilentRetryAllowed 真值表（未學有界、已學不限、SERVER_DIED 不重試）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 TCL AVS2 已學頻道黑屏：縮短無畫判定、自動重試、不彈錯誤卡
 
 用戶回報只開「AVS2 強制使用系統播放器」、原本能解 AVS2，新進 app 選台黑屏出聲音 7-8 秒後彈錯誤。無畫判定由 prepared 後 10 秒縮短為 4 秒（固件會出畫通常聲音後兩秒內，久等只拖延真正能修顯示面競態的全新播放器重試）；同連結全新系統播放器重試由 1 次增至 3 次（備援連結形式仍先試）；已學頻道（出畫過學習/持久化/MStar 識別）黑屏不再取消學習、不標記不可用、不彈錯誤卡，改緩衝狀態下 2 秒後靜默重調、失敗 5 秒再試直至出畫，換台/Try again/stop 取消待定靜默重試。SERVER_DIED 仍不重試並彈錯（mediaserver 已崩）；未學頻道維持原判定與錯誤卡；第二級命名解碼器開關不變、預設關。已本地修改、未推送、未編譯、未實機驗證。逐檔：

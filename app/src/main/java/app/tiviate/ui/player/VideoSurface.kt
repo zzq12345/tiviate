@@ -104,6 +104,15 @@ private fun PlayerSurface(engine: PlaybackEngine, modifier: Modifier, blackOnSwi
                 val frame = holder.surfaceFrame
                 if (frame.width() != videoWidth || frame.height() != videoHeight) holder.setFixedSize(videoWidth, videoHeight)
             }
+            // Native route, panel preview -> fullscreen: a leftover preview-size
+            // buffer leaves the old picture shrunk. Restore the layout size.
+            if (nativeSurface && holder != null && it.width > 0 && it.height > 0) {
+                val frame = holder.surfaceFrame
+                val surfaceView = it.videoSurfaceView as? android.view.SurfaceView
+                if (surfaceView != null && surfaceView.width > 0 &&
+                    (frame.width() != surfaceView.width || frame.height() != surfaceView.height)
+                ) holder.setSizeFromLayout()
+            }
             // Keep the last picture while the next channel loads, unless "black screen while switching" is on.
             it.setKeepContentOnPlayerReset(!blackOnSwitch)
             // Subtitles follow the TV's caption style (Settings → Accessibility → Captions) unless Tiviate's own is chosen (#165).

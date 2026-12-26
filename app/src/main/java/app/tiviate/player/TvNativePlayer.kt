@@ -139,6 +139,15 @@ internal const val NATIVE_NO_PICTURE_RETRIES = 3
 internal fun nativeLearnedSilentRetry(learned: Boolean, failure: NativeFailure): Boolean =
     learned && failure != NativeFailure.SERVER_DIED
 
+/** Extra silent re-tune rounds for a channel not learned yet: the first tune
+ *  on this firmware can flash the error card and then picture seconds later
+ *  (video report), so the card waits behind buffering while these run.
+ *  Learned channels retry without a cap (above); SERVER_DIED never retries. */
+internal const val NATIVE_UNLEARNED_SILENT_ROUNDS = 2
+
+internal fun nativeSilentRetryAllowed(learned: Boolean, failure: NativeFailure, roundsSpent: Int): Boolean =
+    failure != NativeFailure.SERVER_DIED && (learned || roundsSpent < NATIVE_UNLEARNED_SILENT_ROUNDS)
+
 /**
  * MediaPlayer error codes: IO/timeout are source/network, malformed/
  * unsupported are format. SERVER_DIED is its own verdict: mediaserver has
@@ -227,6 +236,20 @@ internal class NativeAvsPlayer(
         // size -- each rebuild races the firmware display plane and is one
         // way a switch lands black with sound. Just keep the binding.
         if (surfaceView is SurfaceView && surfaceView.holder === holder && textureSurface == null) {
+            // Same holder, new place (panel preview -> fullscreen on a switch):
+            // the buffer can still carry the preview size, leaving the old
+            // picture shrunk in a corner. Restore the layout size when it
+            // really differs, then hand the surface over again.
+            val frame = holder?.surfaceFrame
+            if (surfaceView.width > 0 && surfaceView.height > 0 &&
+                (frame?.width() != surfaceView.width || frame?.height() != surfaceView.height)
+            ) {
+                runCatching { holder?.setSizeFromLayout() }
+                app.tiviate.data.EventLog.note(
+                    "Player",
+                    "system native player surface size restored ${frame?.width()}x${frame?.height()} -> ${surfaceView.width}x${surfaceView.height}",
+                )
+            }
             player?.let { reattachSurface(it) }
             return
         }

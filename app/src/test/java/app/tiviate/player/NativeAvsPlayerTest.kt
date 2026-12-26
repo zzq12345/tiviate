@@ -78,6 +78,12 @@ class NativeAvsPlayerTest {
         assertFalse(nativeLearnedSilentRetry(false, NativeFailure.FORMAT))
         assertEquals(4_000L, NATIVE_RENDER_TIMEOUT_MS)
         assertEquals(3, NATIVE_NO_PICTURE_RETRIES)
+        // Unlearned channels also retry silently (error card delayed), bounded.
+        assertTrue(nativeSilentRetryAllowed(false, NativeFailure.FORMAT, 0))
+        assertTrue(nativeSilentRetryAllowed(false, NativeFailure.NETWORK, 1))
+        assertFalse(nativeSilentRetryAllowed(false, NativeFailure.FORMAT, NATIVE_UNLEARNED_SILENT_ROUNDS))
+        assertTrue(nativeSilentRetryAllowed(true, NativeFailure.FORMAT, 99))
+        assertFalse(nativeSilentRetryAllowed(false, NativeFailure.SERVER_DIED, 0))
         val kept = nativeHeaders(mapOf("user-agent" to "Playlist"), "Default")
         assertEquals(mapOf("user-agent" to "Playlist"), kept)
         assertEquals("Default", nativeHeaders(emptyMap(), "Default")["User-Agent"])
