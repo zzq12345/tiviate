@@ -65,14 +65,26 @@ internal fun nativeAvsEligible(
         !hasDrm && !isDash && !isArchive && !hasExternalSubtitle &&
         nativeAvsUrlOk(url, hasUdpProxy)
 
-internal enum class NativeFailure { NETWORK, FORMAT }
+internal enum class NativeFailure { NETWORK, FORMAT, SERVER_DIED }
 
-/** MediaPlayer error codes: IO/timeout/server-died are source/network, malformed/unsupported are format. */
+/**
+ * MediaPlayer error codes: IO/timeout are source/network, malformed/
+ * unsupported are format. SERVER_DIED is its own verdict: mediaserver has
+ * already crashed once for this channel, so neither route may be retried
+ * into it on a re-tune (the engine records the channel unavailable).
+ */
 internal fun nativeFailureKind(what: Int, extra: Int): NativeFailure = when {
-    extra == MediaPlayer.MEDIA_ERROR_IO || extra == MediaPlayer.MEDIA_ERROR_TIMED_OUT ||
-        what == MediaPlayer.MEDIA_ERROR_SERVER_DIED -> NativeFailure.NETWORK
+    what == MediaPlayer.MEDIA_ERROR_SERVER_DIED -> NativeFailure.SERVER_DIED
+    extra == MediaPlayer.MEDIA_ERROR_IO || extra == MediaPlayer.MEDIA_ERROR_TIMED_OUT -> NativeFailure.NETWORK
     else -> NativeFailure.FORMAT
 }
+
+/** Whether a Media3 error chain says the media server died under the decoder. */
+internal fun isServerDiedCause(error: Throwable?): Boolean =
+    generateSequence(error) { it.cause }.any {
+        val text = "${it.javaClass.name} ${it.message.orEmpty()}".lowercase()
+        "server died" in text || "server_died" in text || "mediaserver" in text && "died" in text
+    }
 
 /** Playlist headers win; never send two User-Agent keys differing only by case. */
 internal fun nativeHeaders(headers: Map<String, String>, userAgent: String): Map<String, String> =

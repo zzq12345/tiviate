@@ -58,7 +58,9 @@ class NativeAvsPlayerTest {
     @Test
     fun nativeFailureAndHeaders() {
         assertEquals(NativeFailure.NETWORK, nativeFailureKind(1, -1004)) // MEDIA_ERROR_IO
-        assertEquals(NativeFailure.NETWORK, nativeFailureKind(100, 0)) // SERVER_DIED
+        assertEquals(NativeFailure.SERVER_DIED, nativeFailureKind(100, 0)) // SERVER_DIED: own verdict, no retry into a crashed mediaserver
+        assertTrue(isServerDiedCause(RuntimeException("wrap", RuntimeException("MediaCodec server died"))))
+        assertFalse(isServerDiedCause(RuntimeException("connection reset")))
         assertEquals(NativeFailure.FORMAT, nativeFailureKind(1, -1010)) // UNSUPPORTED
         val kept = nativeHeaders(mapOf("user-agent" to "Playlist"), "Default")
         assertEquals(mapOf("user-agent" to "Playlist"), kept)

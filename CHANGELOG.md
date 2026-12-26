@@ -4,6 +4,17 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 MStar AVS2 起播前走系統播放器＋SERVER_DIED 自愈（P0+P2）
+
+TCL 75V2 實測：普通 `video/avs2` 路徑進 `OMX.MS.AVS2.Decoder` 後，vendor HAL（MS_MFC_AVSDec_Init）在 configure/start 階段 SIGSEGV mediaserver，黑屏兜底來不及執行。改為 MStar AVS2 在 track selection 階段（demux 已識別、MediaCodec 未建立/configure）即拒絕，引擎直接交系統 MediaPlayer；已學會原生頻道每次 (re)start 在 demux 前直達原生。Amlogic/N1、AVS+/AVS3、DRM/DASH/回看/外掛字幕路徑不變。原生 SERVER_DIED 記入 nativeUnavailable，切回快速失敗不重觸崩潰（手動 Try again 才清）；Media3 解碼/server-died 錯誤若仍發生，強切原生不再試下一個 MediaCodec。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvAvs.kt`：新增 `mStarAvs2NativeOnly(kind, decoderName)`（只 AVS2＋MStar 組件）；`TvAvsVideoRenderer.supportsFormat` 對其回 FORMAT_UNSUPPORTED_SUBTYPE、`getDecoderInfos` 回空，MediaCodec 不建立不 configure；installVideoRenderer 傳入引擎路由判定。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：新增 `mStarAvs2NativeRoute`（電視版、非軟解/外部模式、無 DRM/DASH/回看/外掛字幕、URL 形狀可交原生）與 `forceMStarAvs2Native`；onTracksChanged 識別被拒的 MStar AVS2 後 force 系統播放器（代理/eligibility 拒絕或已記不可用時誠實錯誤卡，不回 HAL）；startCurrent 已學原生直達、nativeUnavailable 快速失敗、原生播放中不被 stale restart 蓋掉；handleError 解碼/server-died 錯誤強切原生；nativeFailed SERVER_DIED 記 nativeUnavailable 並清已學原生；request 改 @Volatile 供 renderer 判定讀取。
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：NativeFailure 新增 SERVER_DIED（不再歸 NETWORK 可再試）；新增 `isServerDiedCause` 辨識 Media3 錯誤鏈的 mediaserver 死亡。
+- `app/src/test/java/app/tiviate/player/TvAvsTest.kt`：mStarAvs2NativeOnly 用例（MStar AVS2 真、Amlogic/AVS3/AVS+ 假）。
+- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：SERVER_DIED 改期望獨立分類；isServerDiedCause 用例。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 AVS2 路徑確認（demux 日誌／selector 優先／quirks／非 tunneling）
 - `app/src/main/java/app/tiviate/player/TvAvs.kt`：TS demux 產出 format 時事件日誌記錄 MIME／尺寸／幀率／maxInputSize（如 video/avs2 3840x2160），區分 demux 與解碼器問題；新增 probedFirst/probedDecoderForMime 供 selector 把 probed 組件排第一；allocate quirks 由全尺寸 setMaxInputSize＋csd-0 序列頭處理（既有，確認保留）。
 - `app/src/main/java/app/tiviate/player/Media3Engine.kt`：AVS MediaCodecSelector 強制 probed 組件優先（TCL 為 OMX.MS.AVS2.Decoder），非 tunneling 普通 surface 路徑不變。

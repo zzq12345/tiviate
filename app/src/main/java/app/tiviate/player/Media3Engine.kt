@@ -105,7 +105,7 @@ class Media3Engine(
     private val _state = MutableStateFlow(PlaybackState())
     override val state: StateFlow<PlaybackState> = _state
 
-    private var request: Request? = null
+    @Volatile private var request: Request? = null
 
     /** Sound against picture, µs (+ = sound later); read by the audio sink on the playback thread. */
     @Volatile private var audioOffsetUs: Long = settings.audioOffsetMs * 1_000L
@@ -679,8 +679,31 @@ class Media3Engine(
                 val r = request
                 if (unsupportedAvs != null && r != null) {
                     main.post {
-                        if (request?.channelKey == r.channelKey && request?.url == r.url) {
-                            nativeFallback(unsupportedAvs, "no MediaCodec decoder registered for this picture")
+                        if (request?.channelKey == r.channelKey && request?.url == r.url && !nativeActive) {
+                            val kind = TvAvs.kindForFormat(unsupportedAvs.label, unsupportedAvs.sampleMimeType)
+                            when {
+                                // MStar AVS2 was refused at track selection on
+                                // purpose (its MediaCodec HAL crashes
+                                // mediaserver): straight to the system player,
+                                // never through a decoder error first.
+                                kind != null && TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind)) &&
+                                    mStarAvs2NativeRoute() -> {
+                                    if (nativeUnavailable[r.channelKey] != null) {
+                                        gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, kind.label)
+                                    } else if (!startNative(
+                                            kind,
+                                            "MStar AVS2 MediaCodec HAL crashes mediaserver; system player before MediaCodec",
+                                            force = true,
+                                        )
+                                    ) {
+                                        // Proxy/eligibility refused: an honest
+                                        // card, not silent sound over black --
+                                        // and never a retry into the HAL.
+                                        gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, kind.label)
+                                    }
+                                }
+                                else -> nativeFallback(unsupportedAvs, "no MediaCodec decoder registered for this picture")
+                            }
                         }
                     }
                 }
@@ -905,6 +928,7 @@ class Media3Engine(
                     eventHandler, eventListener, allowedVideoJoiningTimeMs,
                     allowHardwareAvs = s.tvDecoderMode != DecoderMode.SOFTWARE,
                     avoidedDecoders = { avoidedDecoders },
+                    mStarAvs2NativeOnly = { mStarAvs2NativeRoute(s) },
                 )
                 // Phone and TV: FFmpeg AVS+ software (Actions-built) only; AVS2/AVS3 have
                 // no software renderer. Normally behind the MediaCodec renderer, so the
@@ -1344,8 +1368,55 @@ class Media3Engine(
     private fun isDashRequest(r: Request? = request): Boolean =
         r != null && StreamType.isDash(r.url, r.forcedMime, r.manifestMime)
 
+    /**
+     * The current request may take the system-player route for MStar AVS2:
+     * TV build, a decoder mode that did not forbid the chip or demand
+     * another player, and none of the settled Media3-only routes
+     * (DRM/DASH/archive/external subtitle). Multicast counts: startNative
+     * rewrites it through the local proxy and re-checks eligibility with
+     * the rewritten URL. Amlogic/N1 requests are untouched by this gate --
+     * it only ever refuses an MStar AVS2 component (see TvAvs).
+     */
+    private fun mStarAvs2NativeRoute(s: AppSettings = settings): Boolean {
+        val r = request ?: return false
+        return BuildConfig.FORM_FACTOR == "tv" &&
+            s.tvDecoderMode != DecoderMode.SOFTWARE && s.tvDecoderMode != DecoderMode.EXTERNAL &&
+            r.drm == null && !isDashRequest(r) && archiveSpan == null && r.subtitle == null &&
+            nativeAvsUrlOk(r.url, hasUdpProxy = true)
+    }
+
+    /** Force the system player for an MStar AVS2 picture; false keeps the ordinary path. */
+    private fun forceMStarAvs2Native(format: Format?, reason: String): Boolean {
+        val kind = TvAvs.kindForFormat(format?.label, format?.sampleMimeType) ?: return false
+        if (!TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))) return false
+        if (!mStarAvs2NativeRoute()) return false
+        val r = request ?: return false
+        if (nativeUnavailable[r.channelKey] != null) return false
+        return startNative(kind, reason, force = true)
+    }
+
     private fun startCurrent(keepPlace: Boolean = false) {
         val r = request ?: return
+        // The system player owns the picture: a stale reconnect/reconfigure
+        // must not restart Media3 over it (or into the MStar AVS2 HAL).
+        if (nativeActive) return
+        // A channel already proved native-only goes straight there on every
+        // (re)start, before Media3 demux -- and a channel the system player
+        // proved it cannot show (incl. SERVER_DIED) fails fast instead of
+        // re-entering either route. "Try again" clears unavailable first.
+        val learnedNative = nativeChannels[r.channelKey]
+        if (learnedNative != null &&
+            startNative(learnedNative, "this channel only played through the system player", force = true)
+        ) return
+        val unavailableNative = nativeUnavailable[r.channelKey]
+        if (unavailableNative != null) {
+            app.tiviate.data.EventLog.problem(
+                "Player",
+                "${unavailableNative.label}: system native player already proved it cannot show this channel",
+            )
+            gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, unavailableNative.label)
+            return
+        }
         stopNative()
         allAudioPath = false // set again below, once the source is built
         if (rebuildBeforeStart) {
@@ -1854,7 +1925,19 @@ class Media3Engine(
         val r = request ?: return
         val kind = nativeKind
         stopNative()
-        if (failure == NativeFailure.FORMAT) {
+        if (failure == NativeFailure.SERVER_DIED) {
+            // mediaserver crashed under the system player too: record the
+            // channel unavailable so a re-tune fails fast instead of
+            // triggering another SIGSEGV. Only an explicit "Try again"
+            // (which clears nativeUnavailable) may attempt it again.
+            nativeChannels.remove(r.channelKey)
+            kind?.let { nativeUnavailable[r.channelKey] = it }
+            app.tiviate.data.EventLog.problem(
+                "Player",
+                "${kind?.label ?: "AVS"}: $why; mediaserver died, channel marked native-unavailable",
+            )
+            gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, kind?.label)
+        } else if (failure == NativeFailure.FORMAT) {
             nativeChannels.remove(r.channelKey)
             kind?.let { nativeUnavailable[r.channelKey] = it }
             app.tiviate.data.EventLog.problem("Player", "${kind?.label ?: "AVS"}: $why; no route left for this picture")
@@ -2152,6 +2235,15 @@ class Media3Engine(
             // The chip's video decoder failed: try the next decoder (another hardware one first,
             // then software) instead of reconnecting into the same failure. Decoder fallback inside
             // Media3 already had its chance; this rebuild is the last resort, once per decoder.
+            // MStar AVS2 should never have opened MediaCodec (refused at
+            // track selection); if a decoder/server-died error still arrives
+            // for it, force the system player now instead of trying the
+            // next MediaCodec component into the same crashing HAL.
+            (videoDecoderFailed(error) || isServerDiedCause(error)) &&
+                forceMStarAvs2Native(
+                    (error as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat,
+                    "MStar AVS2 decoder failed (${error.errorCodeName}); system player, no more MediaCodec",
+                ) -> return
             videoDecoderFailed(error) && videoDecoderFallback(error) -> return
             audioDecoderFailed(error) && !softwareAudio && !settings.preferSoftwareAudio -> {
                 // GitHub #88 (Fire TV Stick 4K Max): MPEG Layer 2 sound that the box's decoder can't take. The same

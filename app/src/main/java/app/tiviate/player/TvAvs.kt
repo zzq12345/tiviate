@@ -425,6 +425,7 @@ internal object TvAvs {
         allowedVideoJoiningTimeMs: Long,
         allowHardwareAvs: Boolean = true,
         avoidedDecoders: () -> Set<String> = { emptySet() },
+        mStarAvs2NativeOnly: () -> Boolean = { false },
     ) {
         tvDevice = (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)?.currentModeType ==
             Configuration.UI_MODE_TYPE_TELEVISION ||
@@ -452,6 +453,7 @@ internal object TvAvs {
                 .setMaxDroppedFramesToNotify(50),
             allowHardwareAvs,
             avoidedDecoders,
+            mStarAvs2NativeOnly,
         )
     }
 
@@ -555,6 +557,17 @@ internal object TvAvs {
         val n = name?.lowercase() ?: return false
         return n.startsWith("omx.ms.") || n.startsWith("c2.ms.") || "mstar" in n
     }
+
+    /**
+     * TCL/MStar AVS2 must not open through MediaCodec at all: on the owner's
+     * TCL 75V2 the plain `video/avs2` route reaches OMX.MS.AVS2.Decoder and
+     * its HAL (MS_MFC_AVSDec_Init) SIGSEGVs mediaserver during configure/start,
+     * before any black-screen fallback can run. The system MediaPlayer route
+     * is the only AVS2 route on such firmware. AVS+/AVS3 and every other
+     * vendor (Amlogic included) keep their existing MediaCodec paths.
+     */
+    internal fun mStarAvs2NativeOnly(kind: Kind?, decoderName: String?): Boolean =
+        kind == Kind.AVS2 && isMStarDecoder(decoderName)
 
     /** Selector order for an AVS MIME: the probed component first (on TCL
      * that is OMX.MS.AVS2.Decoder for video/avs2), then the rest unchanged.
@@ -724,12 +737,30 @@ internal class TvAvsVideoRenderer(
     builder: Builder,
     private val allowHardwareAvs: Boolean = true,
     private val avoidedDecoders: () -> Set<String> = { emptySet() },
+    /** Current request may go to the system player (engine decides: TV, mode, no DRM/DASH/archive). */
+    private val mStarAvs2NativeOnly: () -> Boolean = { false },
 ) : MediaCodecVideoRenderer(builder) {
+
+    /**
+     * MStar AVS2 is refused here, at track selection -- after demux has
+     * identified the picture, before any MediaCodec is created/configured.
+     * The engine then hands the channel to the system MediaPlayer. Opening
+     * OMX.MS.AVS2.Decoder first and falling back after an error is too late:
+     * its HAL crashes mediaserver inside configure/start.
+     */
+    private fun refuseMStarAvs2(kind: TvAvs.Kind?): Boolean =
+        allowHardwareAvs && kind == TvAvs.Kind.AVS2 && !TvAvs.isSoftwareForced(kind) &&
+            mStarAvs2NativeOnly() &&
+            TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))
+
 
     protected override fun supportsFormat(mediaCodecSelector: MediaCodecSelector, format: Format): Int {
         val kind = TvAvs.kindForFormat(format.label, format.sampleMimeType)
         val mime = format.sampleMimeType
         if (kind != null && mime != null && !TvAvs.isSoftwareForced(kind)) {
+            if (refuseMStarAvs2(kind)) {
+                return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
+            }
             val chosen = if (allowHardwareAvs) TvAvs.decoderInfoFor(kind, false) else null
             // Tunneled only if the chosen component itself declares tunneled
             // AVS playback; no tunneled component -> plain decoder.
@@ -786,6 +817,9 @@ internal class TvAvsVideoRenderer(
         requiresSecureDecoder: Boolean,
     ): MutableList<MediaCodecInfo> {
         val kind = TvAvs.kindForFormat(format.label, format.sampleMimeType)
+        // Belt and braces: even if a stale track selection asks, no MStar
+        // AVS2 component is ever offered for creation.
+        if (refuseMStarAvs2(kind)) return mutableListOf()
         if (kind != null && allowHardwareAvs && !TvAvs.isSoftwareForced(kind)) {
             val chosen = TvAvs.decoderInfoFor(kind, requiresSecureDecoder)
             if (chosen != null && chosen.name !in avoidedDecoders()) {

@@ -378,6 +378,14 @@ class TvAvsTest {
         assertTrue(TvAvs.isMStarDecoder("OMX.MS.AVS2.Decoder"))
         assertEquals(false, TvAvs.isMStarDecoder("OMX.amlogic.avs2.decoder"))
         assertEquals(false, TvAvs.isMStarDecoder(null))
+        // MStar AVS2 only: system player before MediaCodec (HAL crashes
+        // mediaserver in configure/start). Amlogic and other kinds unchanged.
+        assertTrue(TvAvs.mStarAvs2NativeOnly(TvAvs.Kind.AVS2, "OMX.MS.AVS2.Decoder"))
+        assertTrue(TvAvs.mStarAvs2NativeOnly(TvAvs.Kind.AVS2, "OMX.MS.HEVC.Decoder"))
+        assertEquals(false, TvAvs.mStarAvs2NativeOnly(TvAvs.Kind.AVS2, "OMX.amlogic.avs2.decoder"))
+        assertEquals(false, TvAvs.mStarAvs2NativeOnly(TvAvs.Kind.AVS3, "OMX.MS.AVS2.Decoder"))
+        assertEquals(false, TvAvs.mStarAvs2NativeOnly(TvAvs.Kind.AVS_PLUS, "OMX.MS.AVS.Decoder"))
+        assertEquals(false, TvAvs.mStarAvs2NativeOnly(null, "OMX.MS.AVS2.Decoder"))
         // Same declared 4K size: the instance whose capabilities cover
         // 4K50/60 10-bit beats the 4K30 one listed first.
         val rates = listOf(
