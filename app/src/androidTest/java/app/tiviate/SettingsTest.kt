@@ -128,7 +128,21 @@ class SettingsTest {
     /** On a short screen (a TV, a phone turned sideways) the list scrolls to the last section, "About", instead of hiding its name. */
     /** Settings → About: on the TV, QR codes for the maker's PayPal page and UPI ID (Fire TV has no browser); phones get buttons. */
     @Test
+    fun tvAboutHasNoHelpMenuAndShowsForkCredit() {
+        org.junit.Assume.assumeTrue(BuildConfig.FORM_FACTOR == "tv")
+        launchWith(xtream = false)
+        rule.onNodeWithTag("section_about").activate()
+        rule.waitUntil(5_000) {
+            rule.onAllNodes(androidx.compose.ui.test.hasText("A fork based on https://github.com/Amitk2108/tiviate", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(rule.onAllNodesWithTagExists("setting_about_help_group").not())
+        assertTrue(rule.onAllNodesWithTagExists("about_send_report").not())
+        assertTrue(rule.onAllNodes(androidx.compose.ui.test.hasText("Developer: Anonymous", substring = true)).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
     fun aboutOffersPayPalAndUpiAsQrCodesOnTheTv() {
+        org.junit.Assume.assumeTrue(BuildConfig.FORM_FACTOR != "tv")
         launchWith(xtream = false)
         rule.onNodeWithTag("section_about").activate()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("support_paypal") && rule.onAllNodesWithTagExists("support_upi") }
@@ -139,6 +153,7 @@ class SettingsTest {
     /** Owner (4 Dec 2026): Settings → About → Send a report to the developer, with a note; the relay's number is shown. */
     @Test
     fun aReportGoesToTheDeveloperWithTheViewersNote() {
+        org.junit.Assume.assumeTrue(BuildConfig.FORM_FACTOR != "tv")
         app.tiviate.data.Reports.relay = fixtures.url("/").trimEnd('/')
         try {
             launchWith(xtream = false)
@@ -162,6 +177,7 @@ class SettingsTest {
     /** The owner (7 Dec 2026): reports came in anonymous and couldn't be answered; a viewer can add how to reach them. */
     @Test
     fun aReportCanSayHowToReachTheViewer() {
+        org.junit.Assume.assumeTrue(BuildConfig.FORM_FACTOR != "tv")
         app.tiviate.data.Reports.relay = fixtures.url("/").trimEnd('/')
         try {
             launchWith(xtream = false)

@@ -8,6 +8,16 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ### 2026-12-26
 
+#### 電視版取消幫助與反饋、關於改二次開發署名
+
+Xivimate 電視版（tv APK）設定→關於不再顯示「幫助與反饋」菜單，設定搜尋也不再給出該菜單的入口；關於右側改為「基於 https://github.com/Amitk2108/tiviate 二次開發／開發者：無名」，移除 Amit Kumar 與個人 GitHub 鏈接展示，保留上游項目鏈接。手機版不變。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：電視版隱藏 Help and feedback 分組、搜尋過濾該分組、寬度標籤同步、AboutHero 電視版改二次開發署名
+- `app/src/main/assets/i18n/zh.json`：新增簡體「基于 %s 二次开发」「开发者：%s」「无名」
+- `app/src/main/assets/i18n/zh-Hant.json`：新增繁體「基於 %s 二次開發」「開發者：%s」「無名」
+- `app/src/androidTest/java/app/tiviate/SettingsTest.kt`：新增電視版無幫助菜單與署名測試，原幫助/捐贈測試限手機版
+- `CHANGELOG.md`：自訂區段加本次逐檔說明
+
 #### 同步上游官方 0.9.28（code 79，33062802）
 
 保留全部自訂（電視界面、EPG、AVS/DRA 解碼、原生兜底、簡繁），接上游 Sports Mode、Trakt/Simkl、SMB 網絡資料夾、設定搜尋、畫質合併官方版與自訂版並存；DB 改號 v15，15.json 待建置再生。已本地合併、未推送、未編譯、未實機驗證。逐檔：

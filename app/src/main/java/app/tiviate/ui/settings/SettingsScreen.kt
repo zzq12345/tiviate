@@ -310,7 +310,9 @@ private fun sectionOf(info: app.tiviate.data.ai.SettingInfo) = Section.entries.f
 /** The search's answer as rows: each opens its section with the setting focused. */
 @Composable
 private fun SearchResults(query: String, first: FocusRequester, onPick: (Section, String) -> Unit) {
-    val results = remember(query) { searchSettings(query).filter { sectionOf(it) != null } }
+    val results = remember(query) {
+        searchSettings(query).filter { sectionOf(it) != null && !(Tokens.IsTv && it.heading == "Help and feedback") }
+    }
     if (results.isEmpty()) Caption(tf("No setting matches \"%s\".", query.trim()))
     results.forEachIndexed { i, info ->
         val section = sectionOf(info)!!
@@ -507,8 +509,8 @@ private fun sectionMenuLabels(section: Section): List<String> = when (section) {
     Section.REMOTE -> listOf(t("Remote control"), t("Bottom menu"), t("Remote buttons"), t("Fixed code"))
     Section.PARENTAL -> listOf(t("Parental control"))
     Section.OTHER -> listOf(t("Backup"), t("Recent channels"))
-    Section.ABOUT -> listOf(
-        t("More"), t("About"), t("Updates"), t("Help and feedback"), t("Legal"),
+    Section.ABOUT -> listOfNotNull(
+        t("More"), t("About"), t("Updates"), if (Tokens.IsTv) null else t("Help and feedback"), t("Legal"),
         t("Profiles"), t("Sports"), t("AI assistant"), t("API keys"), t("Sync between devices"),
     )
     Section.AI -> listOf(t("AI assistant"))
@@ -4762,6 +4764,8 @@ private fun AboutSection(onOpenSection: (Section) -> Unit = {}) {
                 UpdateRows()
             }
         }
+        // Xivimate TV: no Help and feedback menu (phones keep it).
+        if (!Tokens.IsTv) {
         SettingsGroup(t("Help and feedback"), "setting_about_help_group") {
         val context = androidx.compose.ui.platform.LocalContext.current
         val scope = rememberCoroutineScope()
@@ -4785,6 +4789,7 @@ private fun AboutSection(onOpenSection: (Section) -> Unit = {}) {
         }
         // Google Play builds: no donation links in the app (Play's payments policy), and the privacy policy linked.
         if (!BuildConfig.PLAY) SupportRows() else PrivacyRow()
+        }
         }
         SettingsGroup(t("Legal"), "setting_about_legal_group") {
         Column(Modifier.fillMaxWidth().reachableByRemote().background(Tokens.Surface, AboutPanel).padding(horizontal = 20.dp, vertical = 18.dp).testTag("about_legal"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -4848,19 +4853,27 @@ private fun AboutHero() {
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Tokens.Background))
-        // Who made it.
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Box(Modifier.size(48.dp).background(Tokens.BrandGradient, CircleShape), contentAlignment = Alignment.Center) {
-                Text("AK", style = TextStyle(color = Tokens.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold))
+        if (Tokens.IsTv) {
+            // Xivimate TV credit: upstream project only, no personal profile link.
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(tf("A fork based on %s", "https://$PROJECT_URL"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
+                Text(tf("Developer: %s", t("Anonymous")), style = TextStyle(color = Tokens.TextSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium))
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(tf("Made by %s", AUTHOR_NAME), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
-                Text("github.com/$AUTHOR_GITHUB", style = TextStyle(color = Tokens.Cyan, fontSize = 14.sp, fontWeight = FontWeight.Medium))
-                // Google Play builds update only through Play.
-                Text(
-                    if (BuildConfig.PLAY) tf("Source code: %s", PROJECT_URL) else tf("Source code and updates: %s", PROJECT_URL),
-                    style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize),
-                )
+        } else {
+            // Who made it.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(Modifier.size(48.dp).background(Tokens.BrandGradient, CircleShape), contentAlignment = Alignment.Center) {
+                    Text("AK", style = TextStyle(color = Tokens.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(tf("Made by %s", AUTHOR_NAME), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
+                    Text("github.com/$AUTHOR_GITHUB", style = TextStyle(color = Tokens.Cyan, fontSize = 14.sp, fontWeight = FontWeight.Medium))
+                    // Google Play builds update only through Play.
+                    Text(
+                        if (BuildConfig.PLAY) tf("Source code: %s", PROJECT_URL) else tf("Source code and updates: %s", PROJECT_URL),
+                        style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize),
+                    )
+                }
             }
         }
     }
