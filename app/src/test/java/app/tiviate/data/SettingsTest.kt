@@ -230,6 +230,28 @@ class SettingsTest {
         }
     }
 
+    /** Owner (27 Dec): TV font size defaults to Medium — re-applied once on installs already past version 2; phone untouched. */
+    @Test
+    fun tvFontIsMediumReappliedOnceForCurrentInstalls() = runBlocking {
+        val tv = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val fresh = SettingsStore.forFile(File(context.filesDir, "settings-font-medium-${System.nanoTime()}.preferences_pb"))
+        assertEquals(FontSize.MEDIUM, fresh.settings.first().fontSize)
+
+        // A current install (defaults already migrated) saved another size.
+        val earlier = SettingsStore.forFile(File(context.filesDir, "settings-font-medium-old-${System.nanoTime()}.preferences_pb"))
+        earlier.importRaw(mapOf("font_size" to "LARGE", "defaults_version" to 6))
+        earlier.turnOnNewDefaults()
+        if (tv) {
+            assertEquals(FontSize.MEDIUM, earlier.settings.first().fontSize)
+            earlier.update { it.copy(fontSize = FontSize.LARGE) } // the viewer picks it again
+            earlier.turnOnNewDefaults()
+            assertEquals("not set twice", FontSize.LARGE, earlier.settings.first().fontSize)
+        } else {
+            assertEquals("the phone is untouched", FontSize.LARGE, earlier.settings.first().fontSize)
+        }
+    }
+
     /**
      * Reddit (Cool_Preference4053, 7 Dec 2026): Settings drew its switches from the defaults first and the saved values a
      * moment later. The store remembers what it read last, for a screen's first frame.

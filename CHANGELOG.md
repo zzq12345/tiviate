@@ -4,6 +4,14 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 字體大小預設中（電視版，舊安裝再套用一次）
+
+用戶要求字體大小預設中。檢查結果：電視版（手機版同）新裝預設本來就是中（FontSize.MEDIUM），且 defaults_version 2 遷移已在舊安裝一次性設過中；但已跑完該遷移、之後存下其他字體的現有安裝不會再被套用。補遷移 defaults_version 6→7：電視版舊安裝存下的字體大小一次性改回中，之後用戶再改不再被覆蓋；手機版不動（預設本來就是中）。節目指南獨立字體（guideFontSize，未設時跟隨主字體）未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：turnOnNewDefaults 遷移版號 6→7（電視版一次性把 font_size 設為 MEDIUM；新裝預設本來就是中、未改）。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：新增遷移單測（新裝預設中、defaults_version 6 存大字一次性改中且不重複、手機不動）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 顯示頻道號碼預設關閉（電視版）
 
 用戶要求這些設置作預設，並補充顯示頻道號碼預設關閉。電視版「顯示頻道號碼」改為預設關（手機版維持預設開、不動）：新裝無存值時不顯示號碼；遷移 defaults_version 5→6，電視版舊安裝存下的開啟一次性改關，之後用戶再打開不再被關閉。已本地修改、未推送、未編譯、未實機驗證。逐檔：
