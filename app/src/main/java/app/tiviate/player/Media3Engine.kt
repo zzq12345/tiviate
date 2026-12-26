@@ -1886,19 +1886,29 @@ class Media3Engine(
             return false
         }
         if (!originalMulticastRetry) {
-            nativeOriginalUrl = r.url
             nativeOriginalMulticastTried = false
-            nativeRewrittenFromMulticast = proxied &&
+            val rawMulticast = proxied &&
                 r.url.substringBefore("://", "").lowercase() in setOf("rtp", "udp")
-            if (nativeRewrittenFromMulticast) {
-                // Keep the original group visible: whether the firmware
-                // private path still recognises the stream after the
-                // rtp->http rewrite is the open question on MStar.
+            // An rtp2http unicast link (http://host/rtp/239.x:port) is not a
+            // rewrite of ours, so it never armed the raw-group retry -- yet
+            // that is exactly the form that comes up audio-only on TCL while
+            // DIYP pictures the raw group. Derive the group from the path.
+            val derived = if (rawMulticast) null else originalMulticastFromRtp2Http(r.url)
+            nativeOriginalUrl = if (rawMulticast) r.url else derived
+            nativeRewrittenFromMulticast = rawMulticast || derived != null
+            if (rawMulticast) {
                 val uri = runCatching { android.net.Uri.parse(r.url) }.getOrNull()
                 app.tiviate.data.EventLog.note(
                     "Player",
                     "${kind.label}: original multicast ${uri?.scheme}://${uri?.host}:${uri?.port} " +
                         "rewritten to http for the system player",
+                )
+            } else if (derived != null) {
+                val uri = runCatching { android.net.Uri.parse(derived) }.getOrNull()
+                app.tiviate.data.EventLog.note(
+                    "Player",
+                    "${kind.label}: rtp2http unicast for the system player; " +
+                        "original multicast ${uri?.scheme}://${uri?.host}:${uri?.port} kept for a no-picture retry",
                 )
             }
         } else {
@@ -1921,6 +1931,10 @@ class Media3Engine(
         dropBuffer()
         player.stop()
         boundView?.player = null
+        // PlayerView's black shutter covers the surface while its player is
+        // null -- exactly the native route's state -- which reads as
+        // sound with a black picture. Clear it while native owns the view.
+        boundView?.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
         nativeKind = kind
         nativeWidth = 0
         nativeHeight = 0
@@ -2045,6 +2059,7 @@ class Media3Engine(
         nativeKind = null
         nativeWidth = 0
         nativeHeight = 0
+        boundView?.setShutterBackgroundColor(android.graphics.Color.BLACK)
         boundView?.player = player
     }
 
@@ -3066,8 +3081,10 @@ class Media3Engine(
         boundView = view
         if (nativeActive) {
             view.player = null
+            view.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
             nativePlayer?.attach(view)
         } else {
+            view.setShutterBackgroundColor(android.graphics.Color.BLACK)
             view.player = player
         }
     }

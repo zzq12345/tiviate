@@ -77,6 +77,16 @@ class NativeAvsPlayerTest {
     }
 
     @Test
+    fun rtp2HttpDerivesOriginalMulticast() {
+        assertEquals("rtp://239.77.1.16:5146", originalMulticastFromRtp2Http("http://192.168.31.1:5140/rtp/239.77.1.16:5146"))
+        assertEquals("udp://239.0.0.1:1234", originalMulticastFromRtp2Http("https://host/udp/239.0.0.1:1234?x=1"))
+        assertEquals(null, originalMulticastFromRtp2Http("http://host/live.ts"))
+        assertEquals(null, originalMulticastFromRtp2Http("http://host/rtp/192.168.1.1:5146")) // not multicast
+        assertEquals(null, originalMulticastFromRtp2Http("rtp://239.77.1.16:5146")) // already raw
+        assertEquals(null, originalMulticastFromRtp2Http("http://host/rtp/239.77.1.16:99999"))
+    }
+
+    @Test
     fun multicastParseAndRtpStrip() {
         assertEquals(MulticastTarget("rtp", "239.0.0.1", 1234, null), parseMulticast("rtp://@239.0.0.1:1234"))
         assertEquals(MulticastTarget("udp", "239.0.0.2", 5000, "10.0.0.1"), parseMulticast("udp://10.0.0.1@239.0.0.2:5000"))

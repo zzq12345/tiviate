@@ -54,6 +54,31 @@ internal fun nativeAvsUrlOk(url: String, hasUdpProxy: Boolean = false): Boolean 
  * intercepted after demux identifies it (or on a learned channel), never
  * forced native before the codec is known.
  */
+/**
+ * The original multicast behind an rtp2http/udpxy-style unicast link
+ * (`http://host:5140/rtp/239.77.1.16:5146`), or null. DIYP's native path
+ * pictures the raw `rtp://` group on TCL/MStar while the http unicast form
+ * can come up audio-only, so a no-picture native attempt on the unicast
+ * form retries the group itself. Pure, for tests.
+ */
+internal fun originalMulticastFromRtp2Http(url: String): String? {
+    val scheme = url.substringBefore("://", "").lowercase()
+    if (scheme != "http" && scheme != "https") return null
+    val path = url.substringAfter("://", "").substringBefore('?').substringBefore('#')
+    val segments = path.split('/').filter { it.isNotEmpty() }
+    // host[:port], then "rtp"/"udp", then "<multicast-ip>:<port>"
+    if (segments.size < 3) return null
+    val proto = segments[1].lowercase()
+    if (proto != "rtp" && proto != "udp") return null
+    val target = segments[2]
+    val ip = target.substringBeforeLast(':', "")
+    val port = target.substringAfterLast(':', "").toIntOrNull() ?: return null
+    if (port !in 1..65535) return null
+    val octets = ip.split('.').map { it.toIntOrNull() ?: return null }
+    if (octets.size != 4 || octets.any { it !in 0..255 } || octets[0] !in 224..239) return null
+    return "$proto://$ip:$port"
+}
+
 internal fun nativeAvsEligible(
     kind: TvAvs.Kind?,
     tvBuild: Boolean,
@@ -128,9 +153,20 @@ internal class NativeAvsPlayer(
 
     private val holderCallback = object : SurfaceHolder.Callback {
         override fun surfaceCreated(h: SurfaceHolder) {
-            if (h === holder) player?.let { runCatching { it.setSurface(h.surface) } }
+            if (h === holder) player?.let {
+                runCatching { it.setSurface(h.surface) }
+                app.tiviate.data.EventLog.note("Player", "system native player surface created ${h.surfaceFrame.width()}x${h.surfaceFrame.height()}")
+            }
         }
-        override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+        override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) {
+            // Guide <-> fullscreen swaps resize the surface under the system
+            // player; MStar firmware can drop the picture (audio only) until
+            // the surface is handed over again at its new size.
+            if (h === holder) player?.let {
+                runCatching { it.setSurface(h.surface) }
+                app.tiviate.data.EventLog.note("Player", "system native player surface changed ${width}x$height; surface re-attached")
+            }
+        }
         override fun surfaceDestroyed(h: SurfaceHolder) {
             if (h === holder) player?.let { runCatching { it.setSurface(null) } }
         }
@@ -147,6 +183,16 @@ internal class NativeAvsPlayer(
         when (surfaceView) {
             is SurfaceView -> {
                 holder = surfaceView.holder.also { it.addCallback(holderCallback) }
+                // Media3 pins the buffer to the stream size (3840x2160 for
+                // this AVS2); the firmware private path wants the layout
+                // size -- a leftover 4K fixed buffer can stay black with
+                // sound. Undo it before handing the surface over.
+                runCatching { holder?.setSizeFromLayout() }
+                app.tiviate.data.EventLog.note(
+                    "Player",
+                    "system native player attach surface ${surfaceView.width}x${surfaceView.height} " +
+                        "frame ${holder?.surfaceFrame?.width()}x${holder?.surfaceFrame?.height()} valid=${holder?.surface?.isValid}",
+                )
                 if (holder?.surface?.isValid == true) {
                     player?.let { runCatching { it.setSurface(holder?.surface) } }
                 }
@@ -196,10 +242,9 @@ internal class NativeAvsPlayer(
                 main.removeCallbacksAndMessages(mine)
                 val width = runCatching { it.videoWidth }.getOrDefault(0)
                 val height = runCatching { it.videoHeight }.getOrDefault(0)
-                if (width <= 0 || height <= 0) {
-                    fail(mine, NativeFailure.FORMAT, "system player prepared without a picture (${width}x$height)")
-                    return@setOnPreparedListener
-                }
+                // 0x0 at prepare is not yet a verdict: vendor players can
+                // report the video size after start (onVideoSizeChanged).
+                // The rendering-start timeout below is the audio-only judge.
                 if (startAtMs > 0) runCatching { it.seekTo(startAtMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) }
                 if (playWhenReady) {
                     runCatching { it.start() }

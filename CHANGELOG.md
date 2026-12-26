@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 TCL AVS2 原生路徑有聲無畫修復
+
+用戶實測 TCL AVS2 只有聲音沒畫面。查出三個真缺口：rtp2http 單播連結（http://host/rtp/239.x:port）不是我們的改寫、從未武裝原始組播重試，而 DIYP 正是播原始 rtp 組播出畫；Media3 先把 surface buffer 固定成串流尺寸 3840×2160，原生路徑只跳過後續 setFixedSize、未還原，固件私有路徑可能黑屏有聲；PlayerView 在 player=null（原生路徑狀態）時黑色 shutter 蓋住 surface，同樣讀作有聲黑屏。另 prepared 時 0×0 不再立即判死（廠商播放器可能 start 後才報尺寸），改由 10 秒無 rendering-start 超時判有聲無畫並觸發原始組播重試。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：新增 originalMulticastFromRtp2Http 從 rtp2http 路徑還原原始組播；attach 時 holder.setSizeFromLayout 還原 Media3 的 4K fixed buffer 並記 surface 尺寸日誌；surfaceChanged 重交 surface 並記日誌；prepared 0×0 延後判定。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：startNative 對 rtp2http 單播武裝原始組播重試（無畫/失敗、SERVER_DIED 除外、只試一次）並記日誌；原生擁有 surface 期間 shutter 透明、stopNative/bindView 還原黑色。
+- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：rtp2http 還原組播用例（正常/udp/非組播/已原始/壞端口）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 頻道面板欄寬調整（左側加大、預覽稍窄）
 
 左側頻道欄稍微加大、頻道名保留顯示約 6 個字，右側預覽欄稍微窄點：分組顯示時三欄 20／35／45（分組／頻道／預覽），分組隱藏時 25／30／45（頻道／節目表／預覽），960dp 時頻道欄 240dp、預覽欄 432dp。已本地修改、未推送、未編譯、未實機驗證。逐檔：
