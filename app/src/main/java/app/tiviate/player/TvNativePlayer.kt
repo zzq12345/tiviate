@@ -140,7 +140,7 @@ internal enum class NativeFailure { NETWORK, FORMAT, SERVER_DIED }
  *  was sitting 7-8 s before anything reacted. A picture that will come on this
  *  firmware comes within a couple of seconds of sound; waiting longer only
  *  delays the fresh-player retry that actually fixes the display-plane race. */
-internal const val NATIVE_RENDER_TIMEOUT_MS = 4_000L
+internal const val NATIVE_RENDER_TIMEOUT_MS = 3_000L
 
 /** Fresh-player same-link retries after a no-picture verdict before giving up
  *  (learned channels then keep retrying silently instead of an error card). */
@@ -207,10 +207,12 @@ internal class NativeAvsPlayer(
     private var textureSurface: Surface? = null
     private var prepared = false
     private var rendering = false
+    /** A tune is live on [player]; a parked player (zap hand-over) is retained but not active. */
+    private var live = false
     private var preparedWidth = 0
     private var preparedHeight = 0
 
-    val active: Boolean get() = player != null
+    val active: Boolean get() = live && player != null
     val isPlaying: Boolean get() = runCatching { player?.isPlaying == true }.getOrDefault(false)
     val positionMs: Long get() = runCatching { player?.currentPosition?.toLong() ?: 0L }.getOrDefault(0L)
     val durationMs: Long get() = runCatching { player?.duration?.toLong() ?: -1L }.getOrDefault(-1L)
@@ -333,14 +335,25 @@ internal class NativeAvsPlayer(
      * player could not even be created or fed the link.
      */
     fun start(url: String, headers: Map<String, String>, userAgent: String, startAtMs: Long, playWhenReady: Boolean): Boolean {
-        stop()
+        // Reuse the one MediaPlayer across zaps (reset, never release+recreate):
+        // recreating it -- and handing the surface back to Media3 and grabbing
+        // it again -- is the slow, racy part of a channel switch on vendor
+        // firmware; a native player that keeps its player and display plane
+        // (DIYP's shape) tunes in a fraction of the time. Failure paths still
+        // release through stop(), so a no-picture retry really is a fresh
+        // player, and a reset that throws falls back to a new instance.
         val mine = ++session
+        main.removeCallbacksAndMessages(null)
         prepared = false
         rendering = false
         preparedWidth = 0
         preparedHeight = 0
-        val mp = runCatching { MediaPlayer() }.getOrNull() ?: return false
+        val existing = player
+        val mp = existing?.takeIf { runCatching { it.reset() }.isSuccess }
+            ?: runCatching { MediaPlayer() }.getOrNull() ?: return false
+        if (mp !== existing) existing?.let { runCatching { it.release() } }
         player = mp
+        live = true
         return try {
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -473,7 +486,30 @@ internal class NativeAvsPlayer(
         }
     }
 
+    /**
+     * Park for a zap: cancel the old tune at once (session bump makes its
+     * callbacks inert, reset drops its connection) but keep the MediaPlayer
+     * instance and the bound surface/holder for the next tune's [start] to
+     * reuse. Leaving the native route altogether still goes through [stop].
+     */
+    fun park() {
+        val mp = player ?: return
+        session++
+        main.removeCallbacksAndMessages(null)
+        live = false
+        prepared = false
+        rendering = false
+        runCatching { mp.setOnPreparedListener(null) }
+        runCatching { mp.setOnErrorListener(null) }
+        runCatching { mp.setOnCompletionListener(null) }
+        runCatching { mp.setOnInfoListener(null) }
+        runCatching { mp.setOnVideoSizeChangedListener(null) }
+        // No setSurface(null): the display plane stays ours across the zap.
+        runCatching { mp.reset() }
+    }
+
     fun stop() {
+        live = false
         session++
         main.removeCallbacksAndMessages(null)
         player?.let { mp ->
@@ -496,6 +532,9 @@ internal class NativeAvsPlayer(
     }
 
     private companion object {
-        const val PREPARE_TIMEOUT_MS = 20_000L
+        // 8 s, not 20: a live link the firmware player will take prepares in
+        // a second or two; waiting longer only delays the silent retry /
+        // Media3 fallback that actually pictures.
+        const val PREPARE_TIMEOUT_MS = 8_000L
     }
 }

@@ -26,4 +26,20 @@ class NeighborWarmTest {
         )
         assertEquals(emptyList<String>(), NeighborWarm.hostsToWarm("rtp://239.0.0.1:1", listOf("rtp://239.0.0.2:1")))
     }
+
+    @Test
+    fun endpointsCarryPortOrSchemeDefault() {
+        assertEquals("cdn.example.com" to 8080, NeighborWarm.endpointOf("https://user:pass@CDN.Example.com:8080/live/1.ts?t=1"))
+        assertEquals("192.168.1.1" to 4022, NeighborWarm.endpointOf("http://192.168.1.1:4022/udp/239.1.1.1:1234"))
+        assertEquals("a.example.com" to 80, NeighborWarm.endpointOf("http://a.example.com/1.ts"))
+        assertEquals("a.example.com" to 443, NeighborWarm.endpointOf("https://a.example.com/1.ts"))
+        assertNull("multicast is never pre-joined or pre-connected", NeighborWarm.endpointOf("rtp://239.1.1.1:1234"))
+        assertEquals(
+            listOf("b.example.com" to 80),
+            NeighborWarm.endpointsToWarm(
+                "http://a.example.com/1.ts",
+                listOf("http://a.example.com/2.ts", "http://b.example.com/3.ts", "rtp://239.0.0.1:1"),
+            ),
+        )
+    }
 }

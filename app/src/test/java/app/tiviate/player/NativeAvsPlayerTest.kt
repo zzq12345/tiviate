@@ -76,7 +76,7 @@ class NativeAvsPlayerTest {
         assertTrue(nativeLearnedSilentRetry(true, NativeFailure.NETWORK))
         assertFalse(nativeLearnedSilentRetry(true, NativeFailure.SERVER_DIED))
         assertFalse(nativeLearnedSilentRetry(false, NativeFailure.FORMAT))
-        assertEquals(4_000L, NATIVE_RENDER_TIMEOUT_MS)
+        assertEquals(3_000L, NATIVE_RENDER_TIMEOUT_MS)
         assertEquals(3, NATIVE_NO_PICTURE_RETRIES)
         // Unlearned channels also retry silently (error card delayed), bounded.
         assertTrue(nativeSilentRetryAllowed(false, NativeFailure.FORMAT, 0))

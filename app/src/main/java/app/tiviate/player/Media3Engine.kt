@@ -377,12 +377,12 @@ class Media3Engine(
         // Buffering, never an error card, while the silent retry is owed.
         _state.update { it.copy(isBuffering = true, issue = null, issueDetail = null, error = null, retrying = 0) }
         if (!startNative(learned, "silent retry after black tune; no error card", force = true)) {
-            main.postDelayed(nativeSilentRetry, 5_000L)
+            main.postDelayed(nativeSilentRetry, 1_500L)
         }
     }
 
     /** Owe this channel a silent native re-tune instead of an error card (zap must not flash one). */
-    private fun scheduleSilentNativeRetry(kind: TvAvs.Kind?, why: String, delayMs: Long = 2_000L) {
+    private fun scheduleSilentNativeRetry(kind: TvAvs.Kind?, why: String, delayMs: Long = 600L) {
         val r = request ?: return
         pendingNativeKind = kind
         pendingNativeGeneric = kind == null
@@ -429,7 +429,7 @@ class Media3Engine(
             scheduleSilentNativeRetry(
                 nativeChannels[r.channelKey] ?: mStarNativeChannels[r.channelKey],
                 "both libraries failed this tune (${issue.title}); silent retry, no error card",
-                delayMs = 5_000L,
+                delayMs = 1_500L,
             )
             return
         }
@@ -1449,7 +1449,19 @@ class Media3Engine(
         pendingNativeKind = null
         pendingNativeGeneric = false
         main.removeCallbacks(nativeSilentRetry)
-        stopNative()
+        // Zap hand-over: park the system player (instance + surface kept,
+        // old tune cancelled at once) instead of releasing it and handing
+        // the surface to Media3 only for startNative to grab it back --
+        // that round trip is the slow, black-prone part of a switch. If
+        // this channel takes the Media3 route instead, startCurrent's
+        // stopNative releases the parked player and rebinds the view.
+        stopCodecFallback()
+        if (nativeActive) {
+            nativePlayer?.park()
+            nativeKind = null
+        } else {
+            stopNative()
+        }
         if (parseMulticast(url) == null) multicastProxy.stop()
         if (channelKey !in scrambleFilteredKeys) scrambleProxy.stop()
         // A new channel: forget the last one's SEI-detected HDR kind (HDR10+/Vivid).
@@ -1621,7 +1633,7 @@ class Media3Engine(
             // MStar AVS2 the system player proved it cannot show: Media3 must
             // never open it (HAL crash), so keep silently re-trying the
             // private route instead of flashing the error card on zap.
-            scheduleSilentNativeRetry(unavailableNative, "system player cannot show this channel yet", delayMs = 5_000L)
+            scheduleSilentNativeRetry(unavailableNative, "system player cannot show this channel yet", delayMs = 2_000L)
             return
         }
         stopNative()
@@ -1754,7 +1766,7 @@ class Media3Engine(
                 BuildConfig.FORM_FACTOR == "tv"
             ) {
                 media3AfterNativeKeys.remove(r.channelKey)
-                scheduleSilentNativeRetry(null, "Media3 has no player for $kind links", delayMs = 5_000L)
+                scheduleSilentNativeRetry(null, "Media3 has no player for $kind links", delayMs = 1_500L)
             } else showIssue(PlaybackIssue.UNSUPPORTED_FORMAT, "$kind://")
             return
         }
@@ -2141,8 +2153,10 @@ class Media3Engine(
         main.removeCallbacks(retryRunnable)
         reconnector.reset()
         dropBuffer()
-        player.stop()
-        boundView?.player = null
+        // On a native-to-native zap Media3 is already stopped and the view
+        // already playerless: touching either again only churns the surface.
+        if (player.playbackState != Player.STATE_IDLE) player.stop()
+        if (boundView?.player != null) boundView?.player = null
         // PlayerView's black shutter covers the surface while its player is
         // null -- exactly the native route's state -- which reads as
         // sound with a black picture. Clear it while native owns the view.
@@ -2373,7 +2387,7 @@ class Media3Engine(
             // reconnect path and SERVER_DIED never reaches here.
             if (startCodecFallback(kind, why)) return
             app.tiviate.data.EventLog.problem("Player", "${kind?.label ?: "Live"}: $why; silent retry instead of error card")
-            scheduleSilentNativeRetry(kind, "no route left this round ($why)", delayMs = 5_000L)
+            scheduleSilentNativeRetry(kind, "no route left this round ($why)", delayMs = 1_500L)
         } else {
             // The system player could not even open the source (headers,
             // redirects it does not follow): Media3 gets its turn before the
@@ -2384,7 +2398,7 @@ class Media3Engine(
             // keep any learned native channel and allow another native try.
             nativeTriedKeys.remove(r.channelKey)
             app.tiviate.data.EventLog.problem("Player", "${kind?.label ?: "Live"}: $why; source/network failure, silent retry")
-            scheduleSilentNativeRetry(kind, "source/network failure ($why)", delayMs = 5_000L)
+            scheduleSilentNativeRetry(kind, "source/network failure ($why)", delayMs = 1_500L)
         }
     }
 
@@ -2454,11 +2468,11 @@ class Media3Engine(
             onError = { message ->
                 stopCodecFallback()
                 app.tiviate.data.EventLog.problem("Player", message)
-                scheduleSilentNativeRetry(TvAvs.Kind.AVS2, "named decoder failed", delayMs = 5_000L)
+                scheduleSilentNativeRetry(TvAvs.Kind.AVS2, "named decoder failed", delayMs = 1_500L)
             },
             onEnded = {
                 stopCodecFallback()
-                scheduleSilentNativeRetry(TvAvs.Kind.AVS2, "named decoder stream ended", delayMs = 5_000L)
+                scheduleSilentNativeRetry(TvAvs.Kind.AVS2, "named decoder stream ended", delayMs = 1_500L)
             },
         ).also { codecFallbackPlayer = it }
         boundView?.player = null

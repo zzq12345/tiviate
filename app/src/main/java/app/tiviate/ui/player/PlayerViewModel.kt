@@ -232,7 +232,7 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
         val pid = channel.playlistId
         val category = _category.value
         warmJob = viewModelScope.launch {
-            delay(3_000)
+            delay(1_500)
             // Still on this channel and actually playing: warming under a stall or a zap is waste.
             if (controller.current.value?.id != channel.id) return@launch
             val state = controller.engine.state.value
@@ -244,9 +244,12 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
             if (neighbours.isEmpty()) return@launch
             loadNowNext(neighbours.mapNotNull { it.epgRef })
             val hosts = app.tiviate.player.NeighborWarm.hostsToWarm(channel.streamUrl, neighbours.map { it.streamUrl })
-            if (hosts.isNotEmpty()) {
+            val endpoints = app.tiviate.player.NeighborWarm.endpointsToWarm(channel.streamUrl, neighbours.map { it.streamUrl })
+            if (hosts.isNotEmpty() || endpoints.isNotEmpty()) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     app.tiviate.player.NeighborWarm.resolve(hosts)
+                    // Bare TCP only (no HTTP request): warms the path, opens no stream session.
+                    app.tiviate.player.NeighborWarm.preconnect(endpoints)
                 }
             }
         }
@@ -297,7 +300,7 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
         return true
     }
 
-    /** Zaps within the current category. Rapid presses only move the banner; the stream follows 250 ms after the last press. */
+    /** Zaps within the current category. Rapid presses only move the banner; the stream follows 120 ms after the last press. */
     fun zap(forward: Boolean) {
         val pid = _playlist.value?.id ?: return
         viewModelScope.launch {
@@ -318,7 +321,7 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
             showBanner()
             tuneJob?.cancel()
             tuneJob = viewModelScope.launch {
-                delay(250)
+                delay(120)
                 tune(next)
             }
         }

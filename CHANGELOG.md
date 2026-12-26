@@ -4,6 +4,18 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 原生換台優化：播放器複用、surface 保持、鄰台預熱、快速取消舊嘗試
+
+用戶回報江西 AVS2 能播了，但換台不穩定、做不到 DIYP 那樣幾乎絲滑換台出畫面。根因形狀：此前每次換台都 release 系統 MediaPlayer 再新建、surface 先交回 Media3 再被原生路線搶回，兩次顯示面交接都是廠商固件上的競態與延遲；鄰台預熱只有 DNS 且等 3 秒；黑屏靜默重試要等 2–5 秒才再試。修法：系統播放器實例跨換台複用（reset 不 release，reset 失敗才新建；失敗路徑仍 release，黑屏重試仍是全新播放器）、換台 park 保留實例與 surface/holder 不交回 Media3（新台走 Media3 路線時才釋放並交回）、舊嘗試 session 遞增即刻取消（回調失效、reset 斷連）、鄰台預熱加裸 TCP 預連（不發 HTTP 請求、不開串流會話，單連接供應商不受影響；組播不預加入）且提前到出畫後 1.5 秒、連按換台跟隨延遲 250→120ms、無畫判定 4→3 秒、prepare 超時 20→8 秒、靜默重試等待 2–5 秒縮到 0.6–1.5 秒（SERVER_DIED 仍 10 秒不重入崩潰的 mediaserver）。DASH/DRM（N1 MPD）不動，手機版不動。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；絲滑與否以 TCL 實機連續換台手感為準。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：新增 live/park()（取消舊嘗試、保留實例與 surface）；start() 複用既有 MediaPlayer（reset，失敗才新建）；active 改 live 且實例存在；無畫判定 4→3 秒；prepare 超時 20→8 秒。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：play() 換台 park 原生播放器而非 stopNative 交回 surface（走 Media3 時 startCurrent 才釋放交回）；startNative 不再 stop 已 idle 的 Media3、不再重複把 view 設 null；靜默重試預設延遲 2→0.6 秒、各失敗路徑 5→1.5 秒（SERVER_DIED 10 秒不變）、不可用頻道重試 5→2 秒。
+- `app/src/main/java/app/tiviate/player/NeighborWarm.kt`：新增 endpointOf/endpointsToWarm/preconnect（裸 TCP 連接即關、不發 HTTP、組播不預連）。
+- `app/src/main/java/app/tiviate/ui/player/PlayerViewModel.kt`：鄰台預熱 3→1.5 秒並加 TCP 預連；連按換台跟隨延遲 250→120ms。
+- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：無畫判定斷言同步 3 秒。
+- `app/src/test/java/app/tiviate/player/NeighborWarmTest.kt`：新增 endpoint 埠/預設埠/組播不預連斷言。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 修建置錯誤：Media3Engine Unresolved reference 'label'（611、2010）
 
 Compile Kotlin first 閘門報 Media3Engine.kt:611、2010 Unresolved reference 'label'：兩處事件日誌用了不存在的 label 變數（label 只定義在 startNative 內）。兩處 kind 都已確定非空（611 在 kind != null 判斷內、2010 在 kind ?: return false 之後），改用 kind.label，行為不變。逐檔：
