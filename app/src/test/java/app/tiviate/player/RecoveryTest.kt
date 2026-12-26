@@ -78,47 +78,6 @@ class PlaybackIssueTest {
     }
 }
 
-class DirectL3Test {
-
-    @Test
-    fun recognisesPhicommN1WithoutCatchingUnrelatedBoxes() {
-        assertTrue(WidevineL3Device.isN1Like("Phicomm N1", "S905D_N1", "N1", "Phicomm", "phicomm", "gxl", 25))
-        assertTrue(WidevineL3Device.isN1Like("N1", "N1", "n1", "Android", "unknown", "", 25))
-        assertTrue(WidevineL3Device.isN1Like("S905D", "S905D_box", "", "", "Amlogic", "", 25))
-        // An N1 on a newer custom ROM still counts; unrelated newer devices do not.
-        assertTrue(WidevineL3Device.isN1Like("Phicomm N1", "N1", "n1", "Phicomm", "phicomm", "gxl", 30))
-        assertFalse(WidevineL3Device.isN1Like("Phicomm T1", "T1", "t1", "Phicomm", "phicomm", "", 30))
-        assertFalse(WidevineL3Device.isN1Like("S905D", "S905D_box", "", "", "Amlogic", "", 30))
-        assertFalse(WidevineL3Device.isN1Like("Pixel 6", "oriole", "", "", "Google", "", 32))
-        assertFalse(WidevineL3Device.isN1Like("TN1-900", "tn1", "", "", "Vendor", "", 25))
-        assertFalse(WidevineL3Device.isN1Like("N1", "N1", "n1", "Android", "unknown", "", 30))
-    }
-
-    @Test
-    fun deviceWideL3AppliesToWidevineOnly() {
-        assertEquals(3, initialDrmStage(0, widevine = true, directL3 = true))
-        assertEquals(3, initialDrmStage(2, widevine = true, directL3 = true))
-        assertEquals(0, initialDrmStage(0, widevine = false, directL3 = true))
-        assertEquals(2, initialDrmStage(2, widevine = true, directL3 = false))
-    }
-
-    @Test
-    fun directL3HintFailureGetsOneNativeChance() {
-        val code = PlaybackException.ERROR_CODE_DRM_SYSTEM_ERROR
-        // Started at stage 3: native stage 1, then single-session stage 2, then stop.
-        assertEquals(1, nextDrmStage(code, spent = 3, nativeFallback = true))
-        assertEquals(2, nextDrmStage(code, spent = 1, l3Failed = true))
-        assertNull(nextDrmStage(code, spent = 2, l3Failed = true))
-        // Escalated to stage 3 this tune: no second native loop.
-        assertNull(nextDrmStage(code, spent = 3))
-        // "Try again" starts at stage 0 and can still escalate all the way to L3.
-        assertEquals(1, nextDrmStage(code, spent = 0))
-        assertEquals(2, nextDrmStage(code, spent = 1))
-        assertEquals(3, nextDrmStage(code, spent = 2))
-        // A keys/content error is not fixed by another security level, even on an N1.
-        assertNull(nextDrmStage(PlaybackException.ERROR_CODE_DRM_CONTENT_ERROR, spent = 3, nativeFallback = true))
-    }
-}
 
 /** Report #240: a decoder that stops showing frames while the sound (the clock) carries on. */
 class FrozenPictureWatchTest {

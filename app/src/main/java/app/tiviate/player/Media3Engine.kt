@@ -81,10 +81,6 @@ class Media3Engine(
         val decoderInitRetries: Int = 0,
         /** DRM retry stage spent (see drmRetryStage): 1 fresh player, 2 single session, 3 single session at Widevine L3. */
         val drmRetries: Int = 0,
-        /** This tune started at stage 3 (direct L3 / remembered channel): a failure may fall back to the native level. */
-        val drmNativeFallback: Boolean = false,
-        /** Stage 3 already failed this tune and the native fallback is running: stop after stage 2. */
-        val drmL3Failed: Boolean = false,
         /** The channel's own link from the playlist (url may be the other format, after a fallback). */
         val originalUrl: String = url,
         /** The stream has played at least once: later errors reconnect to the same link, no format guessing. */
@@ -564,7 +560,6 @@ class Media3Engine(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 reconnector.onPlaying()
-                request?.let { rememberDrmStage(it) }
                 request?.let {
                     if (!it.played) {
                         // The settings that change what is heard, for a report on a silent channel (TOX3 reports).
@@ -1188,24 +1183,15 @@ class Media3Engine(
         }
         requestedAtMs = SystemClock.elapsedRealtime()
         tuneMs = null
-        val channelDrmStage = drmStages[channelKey]
-            ?: drmStageStore.getInt(channelKey, 0).takeIf { it in 1..3 } ?: 0
-        val directL3 = drm?.scheme == Drm.WIDEVINE && WidevineL3Device.directL3(widevineL3Store)
-        val initialDrmRetries = if (drm == null) 0 else initialDrmStage(channelDrmStage, drm.scheme == Drm.WIDEVINE, directL3)
         videoDecoderName = null; videoDecoderKind = null; audioDecoderName = null
         val wasDash = isDashRequest()
         plutoSid = java.util.UUID.randomUUID().toString()
         request = Request(
             workingUrl[channelKey]?.takeIf { StreamFallback.otherFormat(it) == url } ?: url, headers, userAgent, channelKey,
             originalUrl = url, startAtMs = startAtMs, drm = drm, manifestMime = manifestMime, alternatives = alternatives, subtitle = subtitle,
-            // A channel that only played at a DRM retry stage goes straight there next tune
-            // instead of failing through the earlier stages again (also after an app restart).
-            // On N1-class boxes (and any device that learned L3) every Widevine channel starts
-            // at stage 3 directly. Only a stage that actually played is persisted (see
-            // rememberDrmStage), so a stage that merely failed is not locked in. A tune that
-            // starts at stage 3 may fall back to the native level once if L3 now fails.
-            drmRetries = initialDrmRetries,
-            drmNativeFallback = initialDrmRetries >= 3,
+            // DRM always starts at stage 0 and escalates only after failures
+            // (fresh player -> one session -> one session at Widevine L3).
+            // Starting directly at L3 broke MPD playback on the Phicomm N1.
         )
         reconnector.reset()
         reconnector.quick = quick
@@ -1453,41 +1439,6 @@ class Media3Engine(
      */
     private val softwareVideoChannels = mutableSetOf<String>()
 
-    /** The DRM retry stage each protected channel needed (see drmRetryStage), learned and kept across restarts. */
-    private val drmStages = HashMap<String, Int>()
-    private val drmStageStore = context.getSharedPreferences("drm_stages", Context.MODE_PRIVATE)
-    /** Device-wide learned direct-L3 flag, kept apart from the bounded per-channel stages. */
-    private val widevineL3Store = context.getSharedPreferences("widevine_l3_device", Context.MODE_PRIVATE)
-
-    /**
-     * Persist the DRM stage [r] is playing at, called when playback is actually running.
-     * Stage 0 clears any learned stage (the box's own level works again, e.g. after
-     * "Try again"); a higher stage is remembered so the next tune -- and the next app
-     * start -- goes straight there instead of failing through the earlier stages.
-     */
-    private fun rememberDrmStage(r: Request) {
-        val spec = r.drm ?: return
-        if (spec.scheme == Drm.WIDEVINE) {
-            // One Widevine channel playing at L3 marks the whole device, so the next
-            // protected channel starts there; a native stage playing again unmarks it.
-            if (r.drmRetries >= 3) WidevineL3Device.remember(widevineL3Store)
-            else WidevineL3Device.forget(widevineL3Store)
-        }
-        if (r.drmRetries <= 0) {
-            if (drmStages.remove(r.channelKey) != null || drmStageStore.contains(r.channelKey)) {
-                drmStageStore.edit().remove(r.channelKey).apply()
-            }
-            return
-        }
-        if (drmStages[r.channelKey] == r.drmRetries &&
-            drmStageStore.getInt(r.channelKey, 0) == r.drmRetries) return
-        drmStages[r.channelKey] = r.drmRetries
-        val edit = drmStageStore.edit()
-        // Bounded like the other learned sets: years of channels must not grow the
-        // settings file without end; a dropped channel simply re-learns its stage.
-        if (!drmStageStore.contains(r.channelKey) && drmStageStore.all.size >= MAX_DRM_STAGES) edit.clear()
-        edit.putInt(r.channelKey, r.drmRetries).apply()
-    }
     private val frozenPicture = FrozenPictureWatch()
 
     /** When the current AVS picture started buffering with data but no frame out (tick watch). */
@@ -1853,17 +1804,11 @@ class Media3Engine(
             // DRM_REFUSED card with no retry at all). Stage 1: fresh player (the old
             // player's sessions close first). Stage 2: a single DRM session instead of one
             // per track. Stage 3: the same at Widevine security level L3, as the players
-            // that play these MPDs on the box ask. N1-class boxes start at stage 3; if a
-            // direct-L3 hint was wrong, the native level gets one chance before the card.
-            r.drm != null && nextDrmStage(error.errorCode, r.drmRetries, r.drmNativeFallback, r.drmL3Failed) != null -> {
-                val stage = nextDrmStage(error.errorCode, r.drmRetries, r.drmNativeFallback, r.drmL3Failed)!!
-                // Not remembered yet: only a stage that actually plays is learned
-                // (rememberDrmStage), so a failing stage is never locked in.
-                request = r.copy(
-                    drmRetries = stage,
-                    drmNativeFallback = false,
-                    drmL3Failed = r.drmL3Failed || (r.drmNativeFallback && r.drmRetries >= 3),
-                )
+            // that play these MPDs on the box ask. Every tune starts at stage 0;
+            // L3 is reached only after the earlier stages fail.
+            r.drm != null && drmRetryStage(error.errorCode, r.drmRetries) != null -> {
+                val stage = drmRetryStage(error.errorCode, r.drmRetries)!!
+                request = r.copy(drmRetries = stage)
                 app.tiviate.data.EventLog.note(
                     "Player",
                     "DRM failed (${error.errorCodeName}): fresh player" + when (stage) {
@@ -2071,13 +2016,9 @@ class Media3Engine(
             r.copy(
                 url = workingUrl[r.channelKey] ?: r.originalUrl, forcedMime = null,
                 triedOtherFormat = false, triedFlv = false, triedPlainAgent = false, triedPlainDash = false, played = false,
-                decoderInitRetries = 0, drmRetries = 0, drmNativeFallback = false, drmL3Failed = false,
+                decoderInitRetries = 0, drmRetries = 0,
             )
         }
-        // "Try again" also gives the box's own DRM security level another chance (on non-N1
-        // boxes); starting from stage 0 it can still escalate back to L3 if native fails.
-        request?.channelKey?.let { drmStages.remove(it); drmStageStore.edit().remove(it).apply() }
-        WidevineL3Device.forget(widevineL3Store)
         failedAudioSignatures.clear()
         audioGuardSignature = null
         // Sound disabled after a decoder failure comes back too, as on a fresh play.
@@ -2646,7 +2587,6 @@ class Media3Engine(
         /** Caps for the learned sets saved in the settings (#170): far above what a box learns, still bounded. */
         private const val MAX_AVOIDED_DECODERS = 128
         private const val MAX_TUNNELING_CHANNELS = 512
-        private const val MAX_DRM_STAGES = 200
         private const val LIVE_REJOIN_MS = 30_000L
         /** Live channels get a seek bar only when the provider keeps at least this much to rewind. */
         private const val MIN_REWIND_MS = 2 * 60_000L
