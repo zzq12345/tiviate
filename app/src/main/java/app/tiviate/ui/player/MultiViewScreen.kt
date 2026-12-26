@@ -682,10 +682,8 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
                 )
                 if (claimAll || app.tiviate.player.TvAvs.anySoftwareForced()) out.addAll(0, soft) else out.addAll(soft)
             }
-            // Same as the main player: "always native hardware" never falls to FFmpeg software.
-            if (tv && decoderMode == app.tiviate.data.DecoderMode.HARDWARE) {
-                app.tiviate.player.TvAvs.stripSoftwareVideoRenderers(out)
-            }
+            // Same as the main player: native hardware first keeps the AVS+
+            // software renderer behind the chip decoder as Media3 fallback.
         }
     }
         .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
@@ -699,7 +697,8 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
                 runCatching { MediaCodecUtil.getDecoderInfos(baseMime, secure, tunneling) }.getOrDefault(emptyList())
             }.distinctBy { it.name }
             val hardwareBase = if (tv && decoderMode == app.tiviate.data.DecoderMode.SOFTWARE) base.filterNot { it.hardwareAccelerated }
-                else base.filter { it.hardwareAccelerated }.ifEmpty { base }
+                else if (tunneling) base.filter { it.hardwareAccelerated }.ifEmpty { base }
+                else base.sortedBy { !it.hardwareAccelerated }
             return@setMediaCodecSelector app.tiviate.player.TvHdr.preferredFirst(hardwareBase, settings.preferredVideoDecoder)
         }
         val all = MediaCodecUtil.getDecoderInfos(mimeType, secure, tunneling)
@@ -715,13 +714,17 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
         }
         val ordered = if (app.tiviate.player.TvAv3a.isAv3aMime(mimeType) || app.tiviate.player.TvDra.isDraMime(mimeType)) pool.sortedBy { !it.hardwareAccelerated }
         else if (tv && app.tiviate.player.TvAvs.isAvsMime(mimeType)) when {
-            decoderMode == app.tiviate.data.DecoderMode.HARDWARE -> pool.filter(chipAvs)
+            decoderMode == app.tiviate.data.DecoderMode.HARDWARE ->
+                if (tunneling) pool.filter(chipAvs) else pool.sortedBy { !chipAvs(it) }
             decoderMode == app.tiviate.data.DecoderMode.SOFTWARE -> pool.filterNot(chipAvs)
             else -> pool.sortedBy { !chipAvs(it) }
         }
         else if (!MimeTypes.isVideo(mimeType)) pool else when {
-            // Same choice as the main player: always native hardware / always software stay in kind.
-            tv && decoderMode == app.tiviate.data.DecoderMode.HARDWARE -> pool.filter { it.hardwareAccelerated }
+            // Same choice as the main player: native hardware first with the
+            // Media3 list behind it (tunneling hardware-only); always
+            // software stays in kind.
+            tv && decoderMode == app.tiviate.data.DecoderMode.HARDWARE ->
+                if (tunneling) pool.filter { it.hardwareAccelerated } else pool.sortedBy { !it.hardwareAccelerated }
             tv && decoderMode == app.tiviate.data.DecoderMode.SOFTWARE -> pool.filter { !it.hardwareAccelerated }
             else -> pool
         }

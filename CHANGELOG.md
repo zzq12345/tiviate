@@ -4,6 +4,20 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 解碼預設：原生硬解優先，不行再換 Media3 公共庫
+
+用戶要求優先預設硬件原生解碼、不行再換公共庫讀取。檢查結果：電視版新裝預設本來就是原生硬解，但該模式原為嚴格「只用硬解、不兜底」——晶片沒有該格式硬解、硬解開不了或凍結時直接失敗；舊安裝存下的平台順序預設也不會遷移。改為原生硬解優先＋Media3 兜底：選擇器把晶片解碼器排最前、Media3 其餘解碼器排後（decoder fallback 已開，硬解缺席/初始化失敗自動換下一個），凍結/卡住/卡頓的軟體逃生在該模式開放，FFmpeg/libdav1d/libvpx 擴展渲染器不再被剝除（排在 MediaCodec 之後）；tunneling 查詢仍只給硬解（軟體不能 tunneling），DV/基礎層/AVS/多畫面同規則。遷移：defaults_version 3→4，電視版存有舊平台順序預設（或未存）一次性遷到原生硬解優先，明確選的軟體/ExoPlayer/外部/系統檢視保留，之後改回平台順序不再被覆蓋；手機版不動（其選擇器本來就硬解優先、除非用戶偏好軟體）。菜單名稱改「優先使用原生硬體解碼器」。N1 MPD/DRM 路徑未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：DecoderMode.HARDWARE 標籤改「Native hardware decoder first」；turnOnNewDefaults 遷移版號 3→4（電視版舊 DEFAULT/未存一次性遷 HARDWARE，外部播放器與明確選擇不動，來源/EPG 自動載入守衛同步收緊為 version<3）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：softwareFallbackAllowed 納入 HARDWARE；選擇器 DV/基礎層/AVS/一般分支硬解排前、Media3 其餘排後（tunneling 硬解限定），避免清單只在「始終軟體」保持空；卡頓與解碼器失敗的替代清單硬解優先、軟體可兜底；不再剝除軟體擴展渲染器。
+- `app/src/main/java/app/tiviate/player/TvAvs.kt`：刪除已無呼叫的 stripSoftwareVideoRenderers（嚴格只用硬解的剝除邏輯）。
+- `app/src/main/java/app/tiviate/ui/player/MultiViewScreen.kt`：多畫面同規則（硬解優先＋Media3 兜底、DV 基礎層排序、不再剝除軟體渲染器）。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：解碼菜單 HARDWARE 說明改硬解優先、Media3 接手；註解同步。
+- `app/src/main/assets/i18n/zh.json`：名稱與說明簡體譯文同步。
+- `app/src/main/assets/i18n/zh-Hant.json`：名稱與說明繁體譯文同步。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：新增遷移單測（新裝電視預設 HARDWARE、舊 DEFAULT 一次遷移且不重複、明確 SOFTWARE 不遷、手機不動）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 TCL AVS2 先彈無法播放後出畫、切台舊畫面縮小卡住
 
 用戶視頻回報：AVS2 先彈無法播放錯誤卡、之後才出畫；切台時舊畫面縮小卡住。修法：靜默重試由已學頻道擴大到未學頻道（未學上限 2 輪、已學不設上限、SERVER_DIED 仍不重試），期間維持緩衝狀態、錯誤卡延遲到輪次用完才彈，未學頻道不再首輪就標記不可用；出畫/換台/Try again 重置輪次。切台 surface 尺寸恢復全屏：同一 holder 由面板預覽切全屏時原快路徑不查尺寸、buffer 停在預覽大小使舊畫面縮小，改尺寸真的不同才 setSizeFromLayout 恢復佈局尺寸並重交 surface，VideoSurface 原生路徑同查。已本地修改、未推送、未編譯、未實機驗證。逐檔：

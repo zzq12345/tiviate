@@ -73,7 +73,7 @@ enum class BufferPreset(override val english: String, val minMs: Int, val maxMs:
 /** TV decoder choice (Settings → Playback → Decoder). Phone keeps its own switches; this is read only on TV. */
 enum class DecoderMode(override val english: String) : Labelled {
     DEFAULT("Use the default decoder"),
-    HARDWARE("Always use the native hardware decoder"),
+    HARDWARE("Native hardware decoder first"),
     EXO("ExoPlayer (Media3) decoder"),
     SYSTEM_VIEW("System default view (TextureView)"),
     SOFTWARE("Always use the software decoder"),
@@ -788,7 +788,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
     suspend fun turnOnNewDefaults() {
         store.edit { p ->
             val version = p[DEFAULTS_VERSION] ?: 0
-            if (version >= 3) return@edit
+            if (version >= 4) return@edit
             if (version < 1) {
                 for (key in listOf(SEARCH_FAVORITES_FIRST, SHOW_CATCHUP, PLAIN_NAMES, LOOSE_GUIDE, SPORTS_BEST_QUALITY, HOME_WATCH_NEXT, FILM_SPEED, DOWNLOADS)) p[key] = true
             }
@@ -803,11 +803,24 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             // automatically at every start. An earlier install may have saved either
             // switch off (or inherited the old single switch's off), so both are set
             // on once here; turning one off afterwards stays off. Phone untouched.
-            if (BuildConfig.FORM_FACTOR == "tv") {
+            if (version < 3 && BuildConfig.FORM_FACTOR == "tv") {
                 p[SOURCE_UPDATE_ON_START] = true
                 p[EPG_UPDATE_ON_START] = true
             }
-            p[DEFAULTS_VERSION] = 3
+            // Owner (27 Dec): decoding defaults to the native hardware decoder
+            // first, with Media3 (the public library) as the fallback when the
+            // chip decoder is absent or fails. A TV install that saved the old
+            // platform-order default is moved to that choice once; an explicit
+            // software / ExoPlayer / external / system-view choice is kept, and
+            // picking the platform order again afterwards stays. Phone untouched
+            // (its selector already puts hardware first unless software is preferred).
+            if (version < 4 && BuildConfig.FORM_FACTOR == "tv" &&
+                (p[DECODER_MODE] == null || p[DECODER_MODE] == DecoderMode.DEFAULT.name) &&
+                p[ALWAYS_EXTERNAL] != true
+            ) {
+                p[DECODER_MODE] = DecoderMode.HARDWARE.name
+            }
+            p[DEFAULTS_VERSION] = 4
         }
     }
 

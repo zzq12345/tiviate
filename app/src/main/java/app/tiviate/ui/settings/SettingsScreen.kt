@@ -4241,7 +4241,7 @@ private fun PlayerSection() {
             }
         }
         // TV: decoder choice always visible (not folded in Advanced). The default
-        // is the native hardware decoder: only the box chip's own MediaCodec decoders play.
+        // is native hardware first, with Media3's decoders as the fallback.
         if (Tokens.IsTv) {
             SettingsGroup(t("Decoder"), "setting_decoder_group", phoneHeading = false) {
             DecoderMode.entries.forEach { mode ->
@@ -4265,7 +4265,7 @@ private fun PlayerSection() {
                         }
                         app.tiviate.ui.components.RowText(mode.label, t(when (mode) {
                             DecoderMode.DEFAULT -> "The platform's own decoder order."
-                            DecoderMode.HARDWARE -> "Only the TV box chip's own decoder is called; no software decoder is substituted. HDR Vivid metadata goes to the box and display unchanged."
+                            DecoderMode.HARDWARE -> "The TV box chip's own decoder is called first; if it is missing or fails, Media3's other decoders take over. HDR Vivid metadata goes to the box and display unchanged."
                             DecoderMode.EXO -> "Media3 ExoPlayer with the platform's decoder order and decoder fallback."
                             DecoderMode.SYSTEM_VIEW -> "The picture goes through a TextureView instead of straight to the display hardware."
                             DecoderMode.SOFTWARE -> "Only software video decoders are called; the chip decoder is not used."

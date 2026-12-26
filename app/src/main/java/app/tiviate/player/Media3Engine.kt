@@ -926,9 +926,15 @@ class Media3Engine(
     /** TV decoder choice; null on the phone build, which keeps its own switches. */
     private val AppSettings.tvDecoderMode get() = if (BuildConfig.FORM_FACTOR == "tv") decoderMode else null
 
-    /** Runtime fall to a software video decoder is allowed except in the two "always" TV modes. */
+    /**
+     * Runtime fall to a software video decoder (through Media3) is allowed in
+     * every mode except "always software" (already software) and external.
+     * In the default native-hardware-first mode the chip decoder is tried
+     * first and only a failure / frozen picture / absent hardware decoder
+     * falls through to Media3's remaining decoders.
+     */
     private val AppSettings.softwareFallbackAllowed get() =
-        tvDecoderMode == null || tvDecoderMode == DecoderMode.DEFAULT || tvDecoderMode == DecoderMode.EXO || tvDecoderMode == DecoderMode.SYSTEM_VIEW
+        tvDecoderMode == null || tvDecoderMode == DecoderMode.HARDWARE || tvDecoderMode == DecoderMode.DEFAULT || tvDecoderMode == DecoderMode.EXO || tvDecoderMode == DecoderMode.SYSTEM_VIEW
 
     // Tunneling needs the hardware decoder writing to a SurfaceView: off for the software,
     // system-view (TextureView) and external choices, whatever the tunneling switch says.
@@ -979,12 +985,11 @@ class Media3Engine(
                 }
             }
 
-            // Native hardware first, FFmpeg software only as fallback: extension renderers stay
-            // behind the MediaCodec ones for video whatever the audio preference says (the
-            // extension mode below used to flip both together). "Always native hardware"
-            // removes the software video renderers, so an AVS picture the chip cannot decode
-            // fails there instead of quietly going soft; other choices keep FFmpeg as the
-            // AVS+ fallback for boxes with no hardware AVS+ decoder. AVS2/AVS3 are
+            // Native hardware first, Media3/FFmpeg software only as fallback:
+            // extension renderers stay behind the MediaCodec ones for video
+            // whatever the audio preference says (the extension mode below
+            // used to flip both together), so a picture the chip cannot
+            // decode falls through to them instead of failing. AVS2/AVS3 are
             // hardware-only (software cancelled 2026-12-24).
             override fun buildVideoRenderers(
                 context: Context, extensionRendererMode: Int,
@@ -1027,7 +1032,10 @@ class Media3Engine(
                     val noHardwareAvs = TvAvs.hardwareMime(TvAvs.Kind.AVS_PLUS) == null
                     if (claimAll || TvAvs.anySoftwareForced() || noHardwareAvs) out.addAll(0, soft) else out.addAll(soft)
                 }
-                if (s.tvDecoderMode == DecoderMode.HARDWARE) TvAvs.stripSoftwareVideoRenderers(out)
+                // Native hardware first keeps the AVS+ software renderer behind
+                // the chip decoder as the Media3 fallback (it claims only when
+                // no hardware AVS+ decoder exists or one was forced off after
+                // a failure); stripping it left such channels with no picture.
             }
 
             override fun buildAudioRenderers(
@@ -1092,7 +1100,10 @@ class Media3Engine(
                 // software one, because this branch returned before the mode filter below.
                 val dvInMode = when {
                     decoderInitSoftwareEscape -> dv.sortedBy { it.hardwareAccelerated }
-                    tvMode == DecoderMode.HARDWARE -> dv.filter { it.hardwareAccelerated }
+                    // Native hardware first, Media3 fallback after: hardware DV
+                    // decoders ahead of any software one (tunneling stays
+                    // hardware-only, a software decoder cannot tunnel).
+                    tvMode == DecoderMode.HARDWARE -> if (tunneling) dv.filter { it.hardwareAccelerated } else dv.sortedBy { !it.hardwareAccelerated }
                     tvMode == DecoderMode.SOFTWARE -> dv.filterNot { it.hardwareAccelerated }
                     // Hardware first, always: getDecoderInfos returns the platform list order,
                     // which on some TVs (Sony) puts a software decoder ahead of the chip's.
@@ -1100,7 +1111,7 @@ class Media3Engine(
                 }
                 if (dvInMode.isNotEmpty()) {
                     val usable = dvInMode.filterNot { it.name in avoidedDecoders }
-                        .ifEmpty { if (tvMode == DecoderMode.HARDWARE || tvMode == DecoderMode.SOFTWARE) emptyList() else dvInMode }
+                        .ifEmpty { if (tvMode == DecoderMode.SOFTWARE) emptyList() else dvInMode }
                     if (usable.isNotEmpty()) {
                         return@setMediaCodecSelector TvHdr.preferredFirst(usable, s.preferredVideoDecoder)
                     }
@@ -1115,13 +1126,13 @@ class Media3Engine(
                 // wrong colours -- it cannot be told apart here, and is not claimed fixed.
                 val hardwareBase = when {
                     decoderInitSoftwareEscape -> base.sortedBy { it.hardwareAccelerated }
-                    tvMode == DecoderMode.HARDWARE -> base.filter { it.hardwareAccelerated }
+                    tvMode == DecoderMode.HARDWARE -> if (tunneling) base.filter { it.hardwareAccelerated } else base.sortedBy { !it.hardwareAccelerated }
                     tvMode == DecoderMode.SOFTWARE -> base.filterNot { it.hardwareAccelerated }
                     else -> if (softwareFirst) base.sortedBy { it.hardwareAccelerated }
                         else base.filter { it.hardwareAccelerated }.ifEmpty { base }
                 }
                 val usable = hardwareBase.filterNot { it.name in avoidedDecoders }
-                    .ifEmpty { if (tvMode == DecoderMode.HARDWARE || tvMode == DecoderMode.SOFTWARE) emptyList() else hardwareBase }
+                    .ifEmpty { if (tvMode == DecoderMode.SOFTWARE) emptyList() else hardwareBase }
                 return@setMediaCodecSelector TvHdr.preferredFirst(usable, s.preferredVideoDecoder)
             }
             val all = MediaCodecUtil.getDecoderInfos(mimeType, secure, tunneling)
@@ -1163,10 +1174,13 @@ class Media3Engine(
                 val inMode = when {
                     tvMode == DecoderMode.SOFTWARE -> pool.filterNot { it in chip }
                     softwareFirst -> pool.sortedBy { it in chip }
-                    else -> chip.ifEmpty { pool }
+                    // Chip (native hardware) first, the rest of Media3's list
+                    // behind it as fallback; tunneling stays chip-only.
+                    tunneling -> chip
+                    else -> chip + pool.filterNot { it in chip }
                 }
                 val usable = inMode.filterNot { it.name in avoidedDecoders }
-                    .ifEmpty { if (tvMode == DecoderMode.HARDWARE || tvMode == DecoderMode.SOFTWARE) emptyList() else inMode }
+                    .ifEmpty { if (tvMode == DecoderMode.SOFTWARE) emptyList() else inMode }
                 // Probed component first (TCL: OMX.MS.AVS2.Decoder for
                 // video/avs2), plain surface path: tunneling queries already
                 // answered empty above for firmware with no tunneled AVS.
@@ -1175,14 +1189,19 @@ class Media3Engine(
             }
             // Stable order: the vendor's own order stays within hardware (and within software).
             val ordered = when {
-                // Always native hardware: only the box chip's own MediaCodec decoders are
-                // offered, in the vendor's order. No software decoder is ever substituted;
-                // a codec the chip has no hardware decoder for fails instead of going soft.
-                tvMode == DecoderMode.HARDWARE && !softwareFirst -> all.filter { it.hardwareAccelerated }.ifEmpty {
-                    // Priority: (1) the native chip decoder, (2) Media3 ExoPlayer calling the
-                    // hardware again without tunneling. Software is never substituted.
-                    if (tunneling) MediaCodecUtil.getDecoderInfos(mimeType, secure, false).filter { it.hardwareAccelerated } else emptyList()
-                }
+                // Native hardware first (the default): the box chip's own
+                // MediaCodec decoders ahead, in the vendor's order, and
+                // Media3's remaining decoders behind them -- with decoder
+                // fallback enabled, a codec the chip has no hardware decoder
+                // for, or a chip decoder that fails to open, falls through
+                // to the public library's next decoder instead of failing.
+                // Tunneling stays hardware-only (software cannot tunnel);
+                // an empty tunnelled list retries the hardware untunnelled.
+                tvMode == DecoderMode.HARDWARE && !softwareFirst -> if (tunneling) {
+                    all.filter { it.hardwareAccelerated }.ifEmpty {
+                        MediaCodecUtil.getDecoderInfos(mimeType, secure, false).filter { it.hardwareAccelerated }
+                    }
+                } else all.sortedBy { !it.hardwareAccelerated }
                 // Always software: only software (e.g. c2.android.*) video decoders.
                 tvMode == DecoderMode.SOFTWARE -> all.filter { !it.hardwareAccelerated }
                 softwareFirst -> all.sortedBy { it.hardwareAccelerated }
@@ -1203,9 +1222,10 @@ class Media3Engine(
                     left.none { it.hardwareAccelerated } && ordered.any { it.hardwareAccelerated }
                 ) ordered.filter { it.hardwareAccelerated } else left
             }
-            // In an "always" mode an empty list stays empty (no silent switch of kind);
-            // otherwise a decoder that failed before is still better than none.
-            val result = if (tvMode == DecoderMode.HARDWARE || tvMode == DecoderMode.SOFTWARE) usable else usable.ifEmpty { ordered }
+            // In "always software" an empty list stays empty (no silent switch
+            // of kind); otherwise a decoder that failed before is still better
+            // than none, and native-hardware-first keeps its Media3 fallback.
+            val result = if (tvMode == DecoderMode.SOFTWARE) usable else usable.ifEmpty { ordered }
             // The viewer's decoder-by-name choice first, within the kind the mode allows:
             // a name outside the compatible list (or filtered out by the mode) changes nothing.
             TvHdr.preferredFirst(result, s.preferredVideoDecoder)
@@ -1798,13 +1818,14 @@ class Media3Engine(
         if (isDashRequest()) return
         val effectiveTunneling = settings.useTunneling && !TvAvs.anySoftwareForced()
         if (!effectiveTunneling && forceTunneling(reason)) return
+        // Native hardware first: another chip decoder is preferred below, but
+        // a software decoder stays available as the Media3 fallback.
         val alternatives = decoders.filter { it.name != name && it.name !in avoidedDecoders }.filter {
             when (settings.tvDecoderMode) {
-                DecoderMode.HARDWARE -> it.hardwareAccelerated
                 DecoderMode.SOFTWARE -> !it.hardwareAccelerated
                 else -> true
             }
-        }
+        }.sortedBy { !it.hardwareAccelerated }
         val hardwareAlternative = alternatives.firstOrNull { it.hardwareAccelerated }
         when {
             hardwareAlternative != null && avoidedDecoders.add(name) -> {
@@ -1812,8 +1833,10 @@ class Media3Engine(
                 app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on $name: trying ${hardwareAlternative.name} from now on")
                 rebuildAndResume()
             }
-            // No hardware decoder exists at all for this codec: the next software one.
-            hardware.isEmpty() && alternatives.isNotEmpty() && avoidedDecoders.add(name) -> {
+            // No other hardware decoder for this codec (or none at all): the
+            // next decoder Media3 offers, software included. Tunneling was
+            // already tried above, so this is the last route before giving up.
+            alternatives.isNotEmpty() && avoidedDecoders.add(name) -> {
                 persistLearned()
                 app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on $name: trying ${alternatives.first().name} from now on")
                 rebuildAndResume()
@@ -2323,14 +2346,16 @@ class Media3Engine(
         val alternatives = runCatching {
             MediaCodecUtil.getDecoderInfos(mime, request?.drm != null, settings.useTunneling)
         }.getOrDefault(emptyList()).filter { it.name != failed && it.name !in avoidedDecoders }
-            // "Always" modes stay in kind: next hardware decoder, or next software one.
+            // Native hardware first: the next chip decoder if one exists,
+            // otherwise Media3's remaining (software) decoders. "Always
+            // software" stays in kind.
             .filter {
                 when (settings.tvDecoderMode) {
-                    DecoderMode.HARDWARE -> it.hardwareAccelerated
                     DecoderMode.SOFTWARE -> !it.hardwareAccelerated
                     else -> true
                 }
             }
+            .sortedBy { !it.hardwareAccelerated }
         if (alternatives.isEmpty()) {
             // No other decoder of the allowed kind (the usual case: one chip decoder, and in
             // "always native hardware" no software offered). An init failure is often transient

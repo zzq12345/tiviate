@@ -265,24 +265,6 @@ internal object TvAvs {
     }
 
     /**
-     * Removes the software extension video renderers (FFmpeg, libdav1d, libvpx) from [out]. Used by
-     * the "always native hardware" choice: with them present the track selector would hand an AVS
-     * picture the chip cannot decode to FFmpeg instead of failing, which that choice forbids.
-     */
-    // The AVS+ software renderer (TvAvsSoftRenderer) is deliberately not
-    // stripped: it claims only when the box has no hardware AVS+ decoder,
-    // or after that decoder failed and AVS+ was forced to software --
-    // hardware is always tried first either way. AVS2/AVS3 have no
-    // software renderer at all.
-    fun stripSoftwareVideoRenderers(out: MutableList<*>) {
-        out.removeAll {
-            val name = it?.javaClass?.name.orEmpty()
-            name.endsWith("FfmpegVideoRenderer") || name.endsWith("Libdav1dVideoRenderer") ||
-                name.endsWith("LibvpxVideoRenderer")
-        }
-    }
-
-    /**
      * Whether a decoder name is the box vendor's own (chip) decoder rather than a
      * software one. Android 9 boxes (E900V22C / S905L3A) predate
      * `isHardwareAccelerated`, and Media3's name heuristic does not flag every

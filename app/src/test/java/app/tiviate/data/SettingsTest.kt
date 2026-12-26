@@ -156,6 +156,34 @@ class SettingsTest {
         }
     }
 
+    /** Owner (27 Dec): TV decoding defaults to native hardware first (Media3 fallback) — also on earlier installs, once. */
+    @Test
+    fun tvDecoderIsNativeHardwareFirstAlsoForEarlierInstallsOnce() = runBlocking {
+        val tv = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val fresh = SettingsStore.forFile(File(context.filesDir, "settings-decoder-${System.nanoTime()}.preferences_pb"))
+        assertEquals(if (tv) DecoderMode.HARDWARE else DecoderMode.DEFAULT, fresh.settings.first().decoderMode)
+
+        // An earlier TV install saved the old platform-order default.
+        val earlier = SettingsStore.forFile(File(context.filesDir, "settings-decoder-old-${System.nanoTime()}.preferences_pb"))
+        earlier.importRaw(mapOf("decoder_mode" to "DEFAULT", "defaults_version" to 3))
+        earlier.turnOnNewDefaults()
+        if (tv) {
+            assertEquals(DecoderMode.HARDWARE, earlier.settings.first().decoderMode)
+            earlier.update { it.copy(decoderMode = DecoderMode.DEFAULT) } // the viewer picks it again
+            earlier.turnOnNewDefaults()
+            assertEquals("not set twice", DecoderMode.DEFAULT, earlier.settings.first().decoderMode)
+        } else {
+            assertEquals("the phone is untouched", DecoderMode.DEFAULT, earlier.settings.first().decoderMode)
+        }
+
+        // An explicit software choice is never migrated away.
+        val explicit = SettingsStore.forFile(File(context.filesDir, "settings-decoder-soft-${System.nanoTime()}.preferences_pb"))
+        explicit.importRaw(mapOf("decoder_mode" to "SOFTWARE", "defaults_version" to 3))
+        explicit.turnOnNewDefaults()
+        assertEquals(DecoderMode.SOFTWARE, explicit.settings.first().decoderMode)
+    }
+
     /**
      * Reddit (Cool_Preference4053, 7 Dec 2026): Settings drew its switches from the defaults first and the saved values a
      * moment later. The store remembers what it read last, for a screen's first frame.
