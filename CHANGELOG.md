@@ -4,6 +4,12 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 AVS2 路徑確認（demux 日誌／selector 優先／quirks／非 tunneling）
+- `app/src/main/java/app/tiviate/player/TvAvs.kt`：TS demux 產出 format 時事件日誌記錄 MIME／尺寸／幀率／maxInputSize（如 video/avs2 3840x2160），區分 demux 與解碼器問題；新增 probedFirst/probedDecoderForMime 供 selector 把 probed 組件排第一；allocate quirks 由全尺寸 setMaxInputSize＋csd-0 序列頭處理（既有，確認保留）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：AVS MediaCodecSelector 強制 probed 組件優先（TCL 為 OMX.MS.AVS2.Decoder），非 tunneling 普通 surface 路徑不變。
+- `app/src/test/java/app/tiviate/player/TvAvsTest.kt`：probedFirst 排序用例。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 AVS tunneling 按組件真實能力判定
 - `app/src/main/java/app/tiviate/player/TvAvs.kt`：新增 tunneledDecoderNames(kind)，以 MediaCodecUtil.getDecoderInfos(AVS MIME, false, tunneling=true) 查詢固件真實 tunneled 組件清單（快取、只查 AVS MIME 不查 AVC/HEVC alias、過濾 MStar）；avsTunnelingSupported 改為選中組件在 tunneled 清單內才成立，不再按 3840x2160 尺寸猜測；renderer supportsFormat（含無 probed 組件 fallback）同按清單 claim。無 tunneled 組件（如 TCL 75V2 僅註冊普通 video/avs2／OMX.MS.AVS2.Decoder）直接走普通解碼器；MStar 禁用保留。
 - `app/src/main/java/app/tiviate/player/Media3Engine.kt`：4K AVS 強制 tunneling 與 forceTunneling 改按真實能力判定；已學 tunneling 頻道在選中組件無 tunneled 宣告時取消學習並重建（泛化原 MStar 專用取消）；MediaCodec selector 的 AVS tunneling 查詢只回真實 tunneled 清單，不再把普通解碼器冒充 tunneled 回傳（MStar 過濾保留）。

@@ -556,6 +556,23 @@ internal object TvAvs {
         return n.startsWith("omx.ms.") || n.startsWith("c2.ms.") || "mstar" in n
     }
 
+    /** Selector order for an AVS MIME: the probed component first (on TCL
+     * that is OMX.MS.AVS2.Decoder for video/avs2), then the rest unchanged.
+     * The platform list order alone could offer another vendor component
+     * first and the known-good AVS2 decoder never got created. */
+    internal fun <T> probedFirst(items: List<T>, nameOf: (T) -> String, probedName: String?): List<T> {
+        if (probedName == null) return items
+        val (first, rest) = items.partition { nameOf(it) == probedName }
+        return first + rest
+    }
+
+    /** The probed component for the kind [mime] names, for selector ordering. */
+    fun probedDecoderForMime(mime: String): String? {
+        val kind = Kind.entries.firstOrNull { mime.lowercase() in it.candidates || namesCodec(mime, it) }
+            ?: return null
+        return selectedDecoderName(kind)
+    }
+
     /** The component probed for [kind], for the event log and tunneling gate. */
     fun selectedDecoderName(kind: Kind): String? {
         mimeFor(kind)
@@ -1242,6 +1259,15 @@ internal class AvsElementaryReader(
         if (key == emittedFormat) return
         emittedFormat = key
         formatEmitted = true
+        // Demux evidence in the event log: the TS reader produced this
+        // MIME (video/avs2 on TCL) at this size, so a black screen after
+        // this line is decoder/surface, not demux failing to name AVS2.
+        app.tiviate.data.EventLog.note(
+            "Player",
+            "${kind.label}: demux format $mimeType ${seq.width}x${seq.height}" +
+                (if (seq.frameRate > 0) " ${seq.frameRate}fps" else "") +
+                " maxInputSize=${seq.width * seq.height / 2}",
+        )
         output?.format(
             Format.Builder()
                 .setId(formatId)

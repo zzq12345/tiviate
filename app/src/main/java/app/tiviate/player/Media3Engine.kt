@@ -1067,7 +1067,11 @@ class Media3Engine(
                 }
                 val usable = inMode.filterNot { it.name in avoidedDecoders }
                     .ifEmpty { if (tvMode == DecoderMode.HARDWARE || tvMode == DecoderMode.SOFTWARE) emptyList() else inMode }
-                return@setMediaCodecSelector TvHdr.preferredFirst(usable, s.preferredVideoDecoder)
+                // Probed component first (TCL: OMX.MS.AVS2.Decoder for
+                // video/avs2), plain surface path: tunneling queries already
+                // answered empty above for firmware with no tunneled AVS.
+                val probedFirst = TvAvs.probedFirst(usable, { it.name }, TvAvs.probedDecoderForMime(mimeType))
+                return@setMediaCodecSelector TvHdr.preferredFirst(probedFirst, s.preferredVideoDecoder)
             }
             // Stable order: the vendor's own order stays within hardware (and within software).
             val ordered = when {

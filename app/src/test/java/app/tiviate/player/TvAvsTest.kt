@@ -370,6 +370,11 @@ class TvAvsTest {
         // No tunneled component declared at all: nobody tunnels, any size.
         assertEquals(false, TvAvs.avsTunnelingSupported("OMX.amlogic.avs2.decoder", emptySet()))
         assertEquals(false, TvAvs.avsTunnelingSupported(null, tunneled))
+        // Selector order: probed OMX.MS.AVS2.Decoder first for video/avs2.
+        assertEquals(
+            listOf("OMX.MS.AVS2.Decoder", "OMX.other.decoder"),
+            TvAvs.probedFirst(listOf("OMX.other.decoder", "OMX.MS.AVS2.Decoder"), { it }, "OMX.MS.AVS2.Decoder"),
+        )
         assertTrue(TvAvs.isMStarDecoder("OMX.MS.AVS2.Decoder"))
         assertEquals(false, TvAvs.isMStarDecoder("OMX.amlogic.avs2.decoder"))
         assertEquals(false, TvAvs.isMStarDecoder(null))
