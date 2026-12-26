@@ -70,17 +70,6 @@ class AppGraph(context: Context) {
     val assistant: app.tiviate.data.ai.Assistant by lazy { app.tiviate.data.ai.Assistant(this, appContext) }
     /** Optional local MCP server for external AI assistants (Settings → AI assistant, off by default). */
     val mcp: McpServerManager by lazy { McpServerManager(this, appContext) }
-    /** AI subtitles: text subtitles translated by the viewer's AI service (Settings → AI assistant, off by default). */
-    val subtitleTranslator: app.tiviate.data.ai.SubtitleTranslator by lazy { app.tiviate.data.ai.SubtitleTranslator(this) }
-
-    init { hookLiveCaptions() }
-
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun hookLiveCaptions() {
-        app.tiviate.data.ai.LiveCaptions.graph = this
-        // On-device live subtitles: models live in filesDir/asr/<modelId>, downloaded on demand.
-        app.tiviate.data.ai.SherpaModelManager.init(appContext.filesDir) { http }
-    }
     val meta: app.tiviate.data.MetaRepository by lazy {
         val version = runCatching { appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName }.getOrNull() ?: "1"
         app.tiviate.data.MetaRepository(db, http, settings, "$APP_NAME v$version")

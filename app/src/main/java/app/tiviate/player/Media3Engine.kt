@@ -1027,8 +1027,6 @@ class Media3Engine(
                     val fullStereo = s.stereoUpmixMode == StereoUpmixMode.FULL_STEREO
                     processors += StereoUpmix(fullStereo, { rearSpeakerPercent }) { rate -> supportsPcm51(context, rate) }
                 }
-                // Live subtitles (a test, off by default): a copy of the sound for the speech-to-text; nothing changes otherwise.
-                if (s.aiLiveSubtitles) processors += androidx.media3.exoplayer.audio.TeeAudioProcessor(app.tiviate.data.ai.LiveCaptions)
                 if (processors.isNotEmpty()) builder.setAudioProcessors(processors.toTypedArray())
                 val sink = builder.setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
@@ -1370,7 +1368,6 @@ class Media3Engine(
             // The subtitle clock is chosen when the media source is built: rebuild to apply it now.
             newSettings.syncDvbSubtitles != settings.syncDvbSubtitles ||
             newSettings.hlsAllAudio != settings.hlsAllAudio ||
-            newSettings.aiLiveSubtitles != settings.aiLiveSubtitles
         val prefsChanged = newSettings.preferAac != settings.preferAac ||
             newSettings.preferredAudioLanguage != settings.preferredAudioLanguage ||
             newSettings.subtitlesForAll != settings.subtitlesForAll ||

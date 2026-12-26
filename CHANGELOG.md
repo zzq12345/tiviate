@@ -4,6 +4,10 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 無即時翻譯分支（xivimate-no-live-translation）
+
+本分支取消即時語音翻譯：設定一級無「即時翻譯」、底部菜單無翻譯按鈕、無 sherpa-onnx/字幕翻譯引擎，workflow 不編譯 sherpa。舊設定值保留相容但無消費者、不生效。逐檔見分支提交說明。
+
 ### 2026-12-27 三種建置：Xivimate手機／Xivimate電視／Xivimate機頂盒
 
 用戶要求改三種並分開命名、包名共存：手機端不需要 AVS2；電視端先調固件私有庫、用系統播放器原生解碼播 AVS2；機頂盒端先調 Media3 公共庫、用晶片原生硬解播 AVS2。新增 box flavor（界面與電視版相同，FORM_FACTOR 維持 tv，只差 AVS2 路線與預設），三種 app 名稱 Xivimate手機／Xivimate電視／Xivimate機頂盒，包名 `app.xivimate.custom.phone`／`.tv`／`.box` 可互相共存（機頂盒版是全新 app，清單/設定不自動帶過）。產出 6 個 APK：`xivimate-phone-armeabi-v7a.apk`、`xivimate-phone-arm64-v8a.apk`、`xivimate-tv-armeabi-v7a.apk`、`xivimate-tv-arm64-v8a.apk`、`xivimate-box-armeabi-v7a.apk`（N1/E900V22C）、`xivimate-box-arm64-v8a.apk`。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；workflow 需重新上傳覆蓋 `.github/workflows/build-tiviatev4.yml` 後再 Run。逐檔：

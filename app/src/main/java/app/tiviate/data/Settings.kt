@@ -152,7 +152,7 @@ enum class LogoStyle(override val english: String) : Labelled { ROUNDED("Rounded
  * Phone keeps the upstream order and shows everything by default.
  */
 val DEFAULT_OPTION_CARDS = if (BuildConfig.FORM_FACTOR == "tv") listOf(
-    "option_channels", "option_quality", "option_audio", "option_subtitles", "option_live_translation", "option_settings", "option_clear_recent", "option_programme_guide",
+    "option_channels", "option_quality", "option_audio", "option_subtitles", "option_settings", "option_clear_recent", "option_programme_guide",
     "option_search", "option_history", "option_movies", "option_series", "option_recordings", "option_my_list",
     "option_multiview", "option_pip", "option_audio_sync", "option_subtitle_sync", "option_display",
     "option_exit_fullscreen", "option_library", "option_archive", "option_start_over", "option_playpause", "option_live", "option_reload",
@@ -175,7 +175,7 @@ internal val LEGACY_TV_OPTION_CARDS = listOf(
 
 /** TV cards hidden on a new installation: everything after the screenshot's visible row. */
 val DEFAULT_HIDDEN_OPTION_CARDS: Set<String> = if (BuildConfig.FORM_FACTOR == "tv") {
-    DEFAULT_OPTION_CARDS.drop(8).toSet() // the eight visible buttons above, live translation included
+    DEFAULT_OPTION_CARDS.drop(7).toSet() // the seven visible buttons above
 } else emptySet()
 
 /** The TV default order just before the screenshot defaults; an untouched copy migrates. */
@@ -191,7 +191,7 @@ internal val PREVIOUS_TV_OPTION_CARDS = listOf(
 val BOTTOM_MENU_SCALE_STEPS = listOf(100, 90, 80, 70, 60, 50)
 
 /** Option cards added after viewers saved their own order, and the card each goes before then. */
-val NEWER_CARDS = mapOf("option_this_game" to "option_sources", "option_live_translation" to "option_settings")
+val NEWER_CARDS = mapOf("option_this_game" to "option_sources")
 
 /** The TV side menu's entries that can be hidden or moved, in their default order (GitHub #198). The playlist, the
  *  profile and Settings stay where they are. */
@@ -655,7 +655,7 @@ data class AppSettings(
     /** The language they're translated into; null = the app's language. */
     val aiSubtitleLanguage: String? = null,
     /** Translation backend: free key-less endpoints by default (Google), or the AI service. */
-    val aiTranslationBackend: app.tiviate.data.ai.TranslationBackend = app.tiviate.data.ai.TranslationBackend.GOOGLE,
+    val aiTranslationBackend: String = "GOOGLE",
     /** The original line above the translation (discussion #175); kept in step with [aiSubtitleDisplayMode]. */
     val aiSubtitlesBilingual: Boolean = true,
     /** Subtitle display: bilingual (default, owner screenshot), translation only, or original only. */
@@ -667,9 +667,9 @@ data class AppSettings(
     /** Its speech-to-text model; null = the service's well-known one (OpenAI, Groq). */
     val aiSpeechModel: String? = null,
     /** Where live subtitles are recognised: the AI service (default, original behaviour) or on this device (sherpa-onnx). */
-    val aiLiveSubtitleSource: app.tiviate.data.ai.LiveSubtitleSource = app.tiviate.data.ai.LiveSubtitleSource.LOCAL,
-    /** The on-device language pack's code ([app.tiviate.data.ai.SherpaLanguagePack]); unknown codes fall back to zh-en. */
-    val aiLiveSubtitlePack: String = app.tiviate.data.ai.SherpaLanguagePack.DEFAULT.code,
+    val aiLiveSubtitleSource: String = "LOCAL",
+    /** The on-device language pack's code ; unknown codes fall back to zh-en. */
+    val aiLiveSubtitlePack: String = "zh-en",
     /** Optional local MCP server for external AI assistants (GitHub #140, off by default; requires [phoneFixedCode]). */
     val mcpEnabled: Boolean = false,
     /** Optional local Skill / REST API server exposing all tools and /skill.md (GitHub #140, off by default; requires [phoneFixedCode]). */
@@ -1085,13 +1085,13 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[AI_CHANGES] = next.aiChangesSettings
             p[AI_SUBTITLES] = next.aiSubtitles
             p.setOrRemove(AI_SUBTITLE_LANGUAGE, next.aiSubtitleLanguage)
-            p[AI_TRANSLATION_BACKEND] = next.aiTranslationBackend.name
+            p[AI_TRANSLATION_BACKEND] = next.aiTranslationBackend
             p[AI_SUBTITLES_BILINGUAL] = next.aiSubtitleDisplayMode == SubtitleDisplayMode.BILINGUAL
             p[AI_SUBTITLE_DISPLAY_MODE] = next.aiSubtitleDisplayMode.name
             p[AI_TRANSLATION_COLOR] = next.aiTranslationColor.name
             p[AI_LIVE_SUBTITLES] = next.aiLiveSubtitles
             p.setOrRemove(AI_SPEECH_MODEL, next.aiSpeechModel)
-            p[AI_LIVE_SUBTITLE_SOURCE] = next.aiLiveSubtitleSource.name
+            p[AI_LIVE_SUBTITLE_SOURCE] = next.aiLiveSubtitleSource
             p[AI_LIVE_SUBTITLE_PACK] = next.aiLiveSubtitlePack
             p[MCP_ENABLED] = next.mcpEnabled
             p[SKILL_SERVER_ENABLED] = next.skillServerEnabled
@@ -1384,15 +1384,15 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         aiChangesSettings = p[AI_CHANGES] ?: true,
         aiSubtitles = p[AI_SUBTITLES] ?: false,
         aiSubtitleLanguage = p[AI_SUBTITLE_LANGUAGE],
-        aiTranslationBackend = enumOr(p[AI_TRANSLATION_BACKEND], app.tiviate.data.ai.TranslationBackend.GOOGLE),
+        aiTranslationBackend = p[AI_TRANSLATION_BACKEND] ?: "GOOGLE",
         aiSubtitlesBilingual = p[AI_SUBTITLES_BILINGUAL] ?: true,
         // Older installs only saved the bilingual switch: on = bilingual, off = translation only.
         aiSubtitleDisplayMode = enumOr(p[AI_SUBTITLE_DISPLAY_MODE], if (p[AI_SUBTITLES_BILINGUAL] == false) SubtitleDisplayMode.TRANSLATION_ONLY else SubtitleDisplayMode.BILINGUAL),
         aiTranslationColor = enumOr(p[AI_TRANSLATION_COLOR], SubtitleColor.TV),
         aiLiveSubtitles = p[AI_LIVE_SUBTITLES] ?: false,
         aiSpeechModel = p[AI_SPEECH_MODEL],
-        aiLiveSubtitleSource = enumOr(p[AI_LIVE_SUBTITLE_SOURCE], app.tiviate.data.ai.LiveSubtitleSource.LOCAL),
-        aiLiveSubtitlePack = app.tiviate.data.ai.SherpaLanguagePack.fromCode(p[AI_LIVE_SUBTITLE_PACK]).code,
+        aiLiveSubtitleSource = p[AI_LIVE_SUBTITLE_SOURCE] ?: "LOCAL",
+        aiLiveSubtitlePack = p[AI_LIVE_SUBTITLE_PACK] ?: "zh-en",
         mcpEnabled = p[MCP_ENABLED] ?: false,
         skillServerEnabled = p[SKILL_SERVER_ENABLED] ?: false,
         mcpPort = (p[MCP_PORT] ?: McpServer.DEFAULT_PORT).coerceIn(McpServer.MIN_PORT, McpServer.MAX_PORT),
@@ -1809,13 +1809,9 @@ fun mergeCardOrder(saved: List<String>, defaults: List<String>): List<String> {
             // immediately right of Clear channels, wherever the viewer put that button.
             // Once saved in the order it can be moved or hidden like every other button.
             val clearAt = if (card == "option_programme_guide") out.indexOf("option_clear_recent") else -1
-            // Live translation is new too: on an existing installation it lands immediately
-            // before Settings, wherever the viewer put that button.
-            val settingsAt = if (card == "option_live_translation") out.indexOf("option_settings") else -1
             out.add(
                 when {
                     clearAt >= 0 -> clearAt + 1
-                    settingsAt >= 0 -> settingsAt
                     else -> i.coerceAtMost(out.size)
                 },
                 card,
