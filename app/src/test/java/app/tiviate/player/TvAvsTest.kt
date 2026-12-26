@@ -367,6 +367,15 @@ class TvAvsTest {
         assertEquals(false, TvAvs.avsTunnelingSupported(2160, 3840))
         assertEquals(false, TvAvs.avsTunnelingSupported(3840, 720))
         assertEquals(false, TvAvs.avsTunnelingSupported(10307, 0))
+        // MStar AVS decoder (TCL OMX.MS.AVS2.Decoder, allocate-on-ports quirks):
+        // never tunnelled, even at 4K; other vendors keep the 4K claim.
+        assertEquals(false, TvAvs.avsTunnelingSupported(3840, 2160, "OMX.MS.AVS2.Decoder"))
+        assertEquals(false, TvAvs.avsTunnelingSupported(3840, 2160, "OMX.MS.AVS.Decoder"))
+        assertEquals(false, TvAvs.avsTunnelingSupported(3840, 2160, "c2.ms.avs2.decoder"))
+        assertTrue(TvAvs.avsTunnelingSupported(3840, 2160, "OMX.amlogic.avs2.decoder"))
+        assertTrue(TvAvs.isMStarDecoder("OMX.MS.AVS2.Decoder"))
+        assertEquals(false, TvAvs.isMStarDecoder("OMX.amlogic.avs2.decoder"))
+        assertEquals(false, TvAvs.isMStarDecoder(null))
         // Same declared 4K size: the instance whose capabilities cover
         // 4K50/60 10-bit beats the 4K30 one listed first.
         val rates = listOf(

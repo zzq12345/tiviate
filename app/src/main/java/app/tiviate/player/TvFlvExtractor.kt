@@ -550,6 +550,9 @@ internal class TvFlvExtractor(
             .apply {
                 val frameRate = if (state.frameRate > 0) state.frameRate else metadataFrameRate
                 if (frameRate > 0) setFrameRate(frameRate)
+                // AVS allocate-on-input-ports decoders (MStar) size their input
+                // buffers from maxInputSize; state it like the TS reader does.
+                if (state.kind.avs != null) setMaxInputSize(width * height / 2)
                 if (state.initializationData.isNotEmpty()) setInitializationData(state.initializationData)
             }
             .build()

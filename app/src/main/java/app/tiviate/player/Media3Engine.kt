@@ -492,6 +492,22 @@ class Media3Engine(
                     interlacedTriedKey = request?.channelKey
                     forceTunneling("1080-line field-rate broadcast, chip deinterlace from the start")
                 }
+                // A channel learned tunnelled before the MStar gate existed: unlearn it
+                // once the AVS picture and its MStar decoder are known, or every start
+                // re-enters the tunnelled path that may crash mediaserver on TCL.
+                if (video != null && tunnelingForced) {
+                    val kind = TvAvs.kindForFormat(video.label, video.sampleMimeType)
+                    if (kind != null && TvAvs.isMStarDecoder(TvAvs.selectedDecoderName(kind))) {
+                        tunnelingForced = false
+                        if (request?.channelKey?.let(tunnelingChannels::remove) == true) persistLearned()
+                        app.tiviate.data.EventLog.note(
+                            "Player",
+                            "${kind.label}: decoder ${TvAvs.selectedDecoderName(kind)} is MStar, " +
+                                "tunneling unlearned for this channel (plain surface path)",
+                        )
+                        rebuildAndResume()
+                    }
+                }
                 // 4K AVS2/AVS3 on a television (TCL 75V2): the set's native
                 // player decodes it through the tunnelled display-plane path,
                 // while the plain surface path shows nothing. Route a
@@ -502,8 +518,9 @@ class Media3Engine(
                 if (video != null && BuildConfig.FORM_FACTOR == "tv" && p.isPlaying &&
                     !(settings.useTunneling && !TvAvs.anySoftwareForced()) && !settings.preferSoftwareVideo &&
                     settings.tunnelingAllowed &&
-                    TvAvs.kindForFormat(video.label, video.sampleMimeType) != null &&
-                    TvAvs.avsTunnelingSupported(video.width, video.height) &&
+                    TvAvs.kindForFormat(video.label, video.sampleMimeType)?.let { kind ->
+                        TvAvs.avsTunnelingSupportedFor(kind, video.width, video.height)
+                    } == true &&
                     (request?.channelKey ?: request?.url)?.let { it !in avs4kTriedKeys } == true
                 ) {
                     (request?.channelKey ?: request?.url)?.let { avs4kTriedKeys.add(it) }
@@ -1033,11 +1050,16 @@ class Media3Engine(
             // empty and the 1080 picture was dropped. Software mode keeps
             // only software; every other mode offers the chip decoder first.
             if (TvAvs.isAvsMime(mimeType)) {
+                // MStar AVS decoders (OMX.MS.AVS2.Decoder) declare allocate-on-ports /
+                // loaded-to-idle quirks and no tunneled playback: a tunneling query must
+                // not hand them back as tunnelled decoders (suspected mediaserver crash
+                // on TCL). Answer a tunneling query for them from the plain list.
                 val pool = if (tunneling) {
-                    all.ifEmpty {
-                        runCatching { MediaCodecUtil.getDecoderInfos(mimeType, secure, false) }
-                            .getOrDefault(emptyList())
-                    }
+                    val plain = runCatching { MediaCodecUtil.getDecoderInfos(mimeType, secure, false) }
+                        .getOrDefault(emptyList())
+                    if (all.any { TvAvs.isMStarDecoder(it.name) } ||
+                        plain.any { TvAvs.isMStarDecoder(it.name) }
+                    ) plain.ifEmpty { all } else all.ifEmpty { plain }
                 } else all
                 val chip = pool.filter { it.hardwareAccelerated || TvAvs.isVendorDecoder(it.name) }
                 val inMode = when {
@@ -1546,8 +1568,9 @@ class Media3Engine(
         // firmware (TCL): only the tunnelled display-plane path the native
         // player uses reaches the chip, so 4K AVS may tunnel.
         val avsVideo = player.videoFormat
-        if (TvAvs.kindForFormat(avsVideo?.label, avsVideo?.sampleMimeType) != null &&
-            !TvAvs.avsTunnelingSupported(avsVideo?.width ?: 0, avsVideo?.height ?: 0)
+        val avsKind = TvAvs.kindForFormat(avsVideo?.label, avsVideo?.sampleMimeType)
+        if (avsKind != null &&
+            !TvAvs.avsTunnelingSupportedFor(avsKind, avsVideo?.width ?: 0, avsVideo?.height ?: 0)
         ) return false
         val mime = player.videoFormat?.sampleMimeType
         if (TvAvs.anySoftwareForced() && TvAvs.kindForFormat(player.videoFormat?.label, mime) == null) {

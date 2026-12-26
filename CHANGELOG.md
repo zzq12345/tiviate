@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-26 TCL MStar AVS 解碼器禁用 tunneling
+- `app/src/main/java/app/tiviate/player/TvAvs.kt`：新增 isMStarDecoder（OMX.MS.*/c2.ms.*）與 selectedDecoderName；avsTunnelingSupported 加解碼器名參數，MStar AVS 解碼器（TCL OMX.MS.AVS2.Decoder，allocate-on-ports/loaded-to-idle quirks）任何尺寸不 claim tunneling，renderer 以選中/候選解碼器名判定；AVS format 全尺寸 setMaxInputSize（原僅 4K），配合 allocate-on-input-ports 分配輸入緩衝；選中 MStar 解碼器時事件日誌列名並註明 tunneling disabled。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：4K AVS 強制 tunneling 與 forceTunneling 改按選中解碼器判定（MStar 不進）；已學 tunneling 頻道偵測到 MStar AVS 時取消學習並重建、日誌列解碼器名；MediaCodec selector 對 MStar AVS 的 tunneling 查詢改回普通（非 tunnel）解碼器清單。
+- `app/src/main/java/app/tiviate/player/TvFlvExtractor.kt`：FLV AVS format 同步 setMaxInputSize。
+- `app/src/test/java/app/tiviate/player/TvAvsTest.kt`：MStar 4K 不 tunnel、其他廠商 4K 仍 claim、isMStarDecoder 判定用例。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-26 建置修復：Spacer import
 - `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：補 `Spacer` import，修 phone/tv 編譯 Unresolved reference。
 - `CHANGELOG.md`：本條逐檔說明。
