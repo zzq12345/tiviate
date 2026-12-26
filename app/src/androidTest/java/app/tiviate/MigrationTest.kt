@@ -20,6 +20,44 @@ class MigrationTest {
     @get:Rule
     val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), TiviateDatabase::class.java)
 
+    /**
+     * v15 (upstream 0.9.28's v13, renumbered over this build's v12–v14): own groups keep their channels, each now
+     * naming its playlist (the group's own until then); members of a group that is gone stay behind. Channels gain
+     * an empty quality family and rank 0 (GitHub #202).
+     */
+    @Test
+    fun migration14To15KeepsOwnGroupsAndAddsQualityColumns() {
+        val v14 = "migration-v14-test.db"
+        helper.createDatabase(v14, 14).apply {
+            execSQL(
+                "INSERT INTO channel (id, playlistId, stableKey, number, name, groupName, streamUrl, sortIndex, syncStamp) " +
+                    "VALUES (7, 3, 'k7', 1, 'DAZN F1 4K', 'Sport', 'http://x/7', 0, 1)",
+            )
+            execSQL("INSERT INTO custom_group (id, playlistId, name, position) VALUES (1, 3, 'Mine', 0)")
+            execSQL("INSERT INTO custom_group_member (groupId, stableKey, position) VALUES (1, 'k7', 2)")
+            execSQL("INSERT INTO custom_group_member (groupId, stableKey, position) VALUES (5, 'gone', 0)")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(v14, 15, true, Migrations.MIGRATION_14_15)
+        db.query("SELECT groupId, playlistId, stableKey, position FROM custom_group_member").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(1, c.getInt(0))
+            assertEquals(3, c.getInt(1))
+            assertEquals("k7", c.getString(2))
+            assertEquals(2, c.getInt(3))
+            assertTrue("a member of no group stays behind", !c.moveToNext())
+        }
+        // The same channel key of another playlist can join the group now.
+        db.execSQL("INSERT INTO custom_group_member (groupId, playlistId, stableKey) VALUES (1, 4, 'k7')")
+        db.query("SELECT COUNT(*) FROM custom_group_member WHERE groupId = 1").use { c -> c.moveToFirst(); assertEquals(2, c.getInt(0)) }
+        db.query("SELECT qualityFamily, qualityRank FROM channel WHERE id = 7").use { c ->
+            assertTrue(c.moveToFirst())
+            assertTrue(c.isNull(0))
+            assertEquals(0, c.getInt(1))
+        }
+        db.close()
+    }
+
     /** v13 (#202): channels gain their quality-variant fold key and rank, filled from the stored name. */
     @Test
     fun channelsGainQualityVariantFolding() {

@@ -24,8 +24,8 @@ android {
         applicationId = if (play) "com.amitdevstudio.couchwave" else "app.xivimate.custom"
         minSdk = 24
         targetSdk = if (play) 36 else 35
-        versionCode = 78
-        versionName = if (play) "1.4.0" else "0.9.27"
+        versionCode = 79
+        versionName = if (play) "1.4.0" else "0.9.28"
         resValue("string", "app_name", if (play) "TVphile" else "Xivimate")
         testInstrumentationRunner = "app.tiviate.TiviateTestRunner"
         // Each instrumented test runs in a fresh process with cleared app data.
@@ -201,6 +201,8 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.coil.svg)
+    // Recordings copied to a network folder (Settings → Recording) and played from it.
+    implementation(libs.smbj)
 
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)

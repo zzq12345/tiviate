@@ -1,6 +1,6 @@
 # Xivimate
 
-**Xivimate 是 [Tiviate](https://github.com/Amitk2108/tiviate)（作者 Amit Kumar，GPL-3.0）的自訂 fork**，為電視盒（斐訊 N1／Android 7、E900V22C 等低端盒）與中文使用者客製：電視版界面重做、簡繁中文、硬解優先與 AVS／DRA／AV3A／FLV／DASH 解碼補強。版本號跟隨上游（目前同步至 **0.9.27**），上游新版會同步進來並保留自訂功能。
+**Xivimate 是 [Tiviate](https://github.com/Amitk2108/tiviate)（作者 Amit Kumar，GPL-3.0）的自訂 fork**，為電視盒（斐訊 N1／Android 7、E900V22C 等低端盒）與中文使用者客製：電視版界面重做、簡繁中文、硬解優先與 AVS／DRA／AV3A／FLV／DASH 解碼補強。版本號跟隨上游（目前同步至 **0.9.28**），上游新版會同步進來並保留自訂功能。
 
 > **只是播放器。** 本專案不提供、不販售、不儲存任何頻道、播放清單或訂閱；頻道與節目表都來自你自己添加的播放清單（M3U／Xtream Codes／Stalker／Tvheadend／本地檔案）。
 
