@@ -4274,11 +4274,12 @@ private fun PlayerSection() {
                     }
                 }
             }
-            // AVS2 has no software decoder: on firmware that only decodes it in the
-            // system player, Media3 can never name the component. On by default on
-            // TV (private route first, Media3 fallback); the phone keeps it off.
-            ToggleRow(t("Force system player first on channel change"), settings.avs.forceNativeAvs2, { update { it.copy(avs = it.avs.copy(forceNativeAvs2 = !it.avs.forceNativeAvs2)) } }, tag = "setting_force_native_avs2",
-                caption = t("On by default on TV. Every live channel change goes straight to the TV's own player (the firmware's private decoder) first; if it cannot show the channel, Media3 (the public library) takes over silently, with no error card in between. DASH/DRM and catch-up keep the Media3 route."),
+            // Global native decoding (DIYP mode), TV only: every live zap goes
+            // straight to the system player (the firmware's own decoder chain),
+            // whatever the codec; Media3 is the silent fallback. On by default
+            // on TV; the phone has no such row and keeps it off.
+            ToggleRow(t("Global native decoding (DIYP mode)"), settings.avs.globalNativeDecoding, { update { it.copy(avs = it.avs.copy(globalNativeDecoding = !it.avs.globalNativeDecoding)) } }, tag = "setting_global_native_decoding",
+                caption = t("On by default on TV. Every live channel change is handed straight to the system player (the firmware's own decoder chain), whatever the codec, with no Media3 identification first; if it cannot show the channel, Media3 takes over silently, with no error card in between. Off: Media3 first, and only learned or MStar AVS2 channels use the system player. DASH/MPD, DRM, catch-up, films, external subtitles, software and external-player modes keep the Media3 route."),
             )
             ToggleRow(t("Try a named AVS2 decoder after the system player"), settings.avs.tryNamedAvs2Decoder, { update { it.copy(avs = it.avs.copy(tryNamedAvs2Decoder = !it.avs.tryNamedAvs2Decoder)) } }, tag = "setting_try_named_avs2_decoder",
                 caption = t("Off by default. If the system player cannot show an AVS2 channel, the named firmware decoder component is tried directly. Video only, no audio."),

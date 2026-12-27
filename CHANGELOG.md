@@ -4,6 +4,21 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 全局原生解碼（DIYP 模式）開關（回退版上，未推送）
+
+用戶要求學 DIYP：全局固定走系統原生鏈，一次 setDataSource 交給系統 NuPlayer／固件私有解碼鏈，換台不辨識編碼、不學習試錯。把既有「換台優先強制使用系統播放器」（forceNativeAvs2）升級改名為「全局原生解碼（DIYP 模式）」（設定→播放→解碼，僅電視版顯示；電視預設開、手機預設關，與回退版既有預設一致，不改變既有行為）：開啟時所有直播頻道不論編碼，換台直達系統播放器、不先經 Media3 demux 辨識，失敗靜默交 Media3、不彈錯誤卡；關閉時 Media3 優先，僅已學頻道與 MStar AVS2 走原生。既有閘門全保留：DASH/MPD、DRM、回看、點播、外掛字幕、軟解、外部播放器模式不走原生，MStar AVS2 守衛不變，手機版不啟用。舊存值 force_native_avs2 遷移沿用（新 key global_native_decoding 優先、舊 key 唯讀遷移、下次存檔移除），用戶已存的開關值不丟。只改 tiviate-custom 一棵樹；無翻譯分支未回退、這次不動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：AvsPrefs.forceNativeAvs2 改名 globalNativeDecoding（預設電視開／手機關不變）；新 key global_native_decoding，read() 無新值時讀舊 key force_native_avs2 遷移、edit() 寫新 key 並移除舊 key；turnOnNewDefaults 版號 5 步驟改寫新 key；SYNC_LOCAL 新舊兩 key 都留本機（備份仍保留）。
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：判定函數 forceNativeAvs2 改名 avs2ViaGlobalNative、參數 forceSwitchOn 改名 globalNativeOn；檔頭與 nativeLiveFirst 註解改寫為全局原生（DIYP 模式）語意與行為邊界；診斷日誌 force-system-player= 改 global-native-decoding=。判定邏輯不變。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：呼叫點改新欄位／函數名，註解同步新語意；已學頻道表不再被開關閘住（啟動與存檔設定到達時一律恢復、切換開關不清、persistNativeAvs2 一律保存），使關閉時僅已學／MStar AVS2 直達原生、其餘 Media3 優先。換台原生優先、失敗靜默交 Media3、DASH/DRM/回看/點播/外掛字幕/軟解/外部播放器閘門不變。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：開關行改名「Global native decoding (DIYP mode)」、tag 改 setting_global_native_decoding、說明文案改寫開／關行為與閘門；仍在電視版解碼組內，手機版不顯示。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：登記 id 改 setting_global_native_decoding，標題與說明同步新文案，Change.Switch 改綁 globalNativeDecoding。
+- `app/src/main/assets/i18n/zh.json`：標題「全局原生解码（DIYP 模式）」與新說明簡體譯文（舊文案條目移除）。
+- `app/src/main/assets/i18n/zh-Hant.json`：標題「全局原生解碼（DIYP 模式）」與新說明繁體譯文（舊文案條目移除）。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：測試改新欄位／新 key（舊 key 不再寫入、兩 key 都 sync-local）；新增 globalNativeReadsTheOldStoredValue（舊 key 開／關遷移沿用、新 key 優先、存檔移除舊 key）；既有預設遷移測試改名並沿用舊 key 存值情境。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：改新函數／欄位名與診斷字串 global-native-decoding=，everyLiveZapNativeFirst 改名 globalNativeEveryLiveZap；閘門斷言不變。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-27 回退到 db542b4（v4 #10，用戶實測版）
 
 用戶要求 Xivimate 代碼回退到截圖 v4 #10（`db542b4`，phone/tv 32/64-bit）。回退其後 29 個提交：三產出 phone/tv/box、自定義大模型、codec-first/全格式秒開、DIYP 原生、安全 X-02..X-05、隔行/逐行識別、啟動閃退防護等一併退掉，回到 phone/tv。`.github/workflows/` 未動（推送工具不能改 workflow），回退後 Run v4。逐檔：

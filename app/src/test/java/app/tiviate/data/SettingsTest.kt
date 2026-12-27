@@ -27,22 +27,26 @@ class SettingsTest {
         assertFalse("favourites and looks still sync", SettingsStore.syncLocal("accent"))
     }
 
-    /** The AVS2 system-player switch and its learned channels belong to this box's firmware, not another device's. */
+    /** The global native decoding (DIYP mode) switch and its learned channels belong to this box's firmware, not another device's. */
     @Test
-    fun avs2NativeSettingsStayOnTheirDevice() = runBlocking {
-        assertTrue("force_native_avs2", SettingsStore.syncLocal("force_native_avs2"))
+    fun globalNativeSettingsStayOnTheirDevice() = runBlocking {
+        assertTrue("global_native_decoding", SettingsStore.syncLocal("global_native_decoding"))
+        assertFalse("global_native_decoding is still in a backup", SettingsStore.deviceOnly("global_native_decoding"))
+        // The switch's old key stays sync-local too, so a synced old value never travels.
+        assertTrue("force_native_avs2 (old key)", SettingsStore.syncLocal("force_native_avs2"))
         assertFalse("force_native_avs2 is still in a backup", SettingsStore.deviceOnly("force_native_avs2"))
         assertTrue("native_avs2_channels", SettingsStore.deviceOnly("native_avs2_channels"))
         assertTrue("native_avs2_channels", SettingsStore.syncLocal("native_avs2_channels"))
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = SettingsStore.forFile(File(context.filesDir, "settings-avs2-${System.nanoTime()}.preferences_pb"))
         assertEquals("on by default on TV, off on phone",
-            app.tiviate.BuildConfig.FORM_FACTOR == "tv", store.settings.first().avs.forceNativeAvs2)
-        store.update { it.copy(avs = it.avs.copy(forceNativeAvs2 = true, nativeAvs2Channels = setOf("pl:1:ch:2"))) }
+            app.tiviate.BuildConfig.FORM_FACTOR == "tv", store.settings.first().avs.globalNativeDecoding)
+        store.update { it.copy(avs = it.avs.copy(globalNativeDecoding = true, nativeAvs2Channels = setOf("pl:1:ch:2"))) }
         val raw = store.exportRaw()
-        assertEquals(true, raw["force_native_avs2"])
+        assertEquals(true, raw["global_native_decoding"])
+        assertEquals("the old key is not written any more", null, raw["force_native_avs2"])
         assertEquals(setOf("pl:1:ch:2"), raw["native_avs2_channels"])
-        assertEquals(true, store.settings.first().avs.forceNativeAvs2)
+        assertEquals(true, store.settings.first().avs.globalNativeDecoding)
         assertEquals(setOf("pl:1:ch:2"), store.settings.first().avs.nativeAvs2Channels)
     }
 
@@ -185,27 +189,52 @@ class SettingsTest {
         assertEquals(DecoderMode.SOFTWARE, explicit.settings.first().decoderMode)
     }
 
-    /** Owner (27 Dec): TV AVS2 goes to the system player (private route) first by default,
+    /** Owner (27 Dec): global native decoding (DIYP mode) is on by default on TV,
      *  Media3 fallback -- also on earlier installs, once; phone untouched. */
     @Test
-    fun tvAvs2SystemPlayerFirstAlsoForEarlierInstallsOnce() = runBlocking {
+    fun tvGlobalNativeAlsoForEarlierInstallsOnce() = runBlocking {
         val tv = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val fresh = SettingsStore.forFile(File(context.filesDir, "settings-avs2-default-${System.nanoTime()}.preferences_pb"))
-        assertEquals(tv, fresh.settings.first().avs.forceNativeAvs2)
+        assertEquals(tv, fresh.settings.first().avs.globalNativeDecoding)
 
-        // An earlier install saved the switch off.
+        // An earlier install saved the switch off, under its old key.
         val earlier = SettingsStore.forFile(File(context.filesDir, "settings-avs2-old-${System.nanoTime()}.preferences_pb"))
         earlier.importRaw(mapOf("force_native_avs2" to false, "defaults_version" to 4))
         earlier.turnOnNewDefaults()
         if (tv) {
-            assertEquals(true, earlier.settings.first().avs.forceNativeAvs2)
-            earlier.update { it.copy(avs = it.avs.copy(forceNativeAvs2 = false)) } // the viewer turns it off again
+            assertEquals(true, earlier.settings.first().avs.globalNativeDecoding)
+            earlier.update { it.copy(avs = it.avs.copy(globalNativeDecoding = false)) } // the viewer turns it off again
             earlier.turnOnNewDefaults()
-            assertEquals("not set twice", false, earlier.settings.first().avs.forceNativeAvs2)
+            assertEquals("not set twice", false, earlier.settings.first().avs.globalNativeDecoding)
         } else {
-            assertEquals("the phone is untouched", false, earlier.settings.first().avs.forceNativeAvs2)
+            assertEquals("the phone is untouched", false, earlier.settings.first().avs.globalNativeDecoding)
         }
+    }
+
+    /** The switch was renamed (force_native_avs2 -> global_native_decoding): a value stored
+     *  under the old key is the switch's value, the new key wins when both exist, and the
+     *  next save drops the old key. The viewer's choice is never lost in the rename. */
+    @Test
+    fun globalNativeReadsTheOldStoredValue() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        fun store(name: String) = SettingsStore.forFile(File(context.filesDir, "$name-${System.nanoTime()}.preferences_pb"))
+
+        val oldOff = store("settings-global-native-old-off")
+        oldOff.importRaw(mapOf("force_native_avs2" to false, "defaults_version" to 8))
+        assertEquals("old key off stays off", false, oldOff.settings.first().avs.globalNativeDecoding)
+
+        val oldOn = store("settings-global-native-old-on")
+        oldOn.importRaw(mapOf("force_native_avs2" to true, "defaults_version" to 8))
+        assertEquals("old key on stays on", true, oldOn.settings.first().avs.globalNativeDecoding)
+        oldOn.update { it.copy(avs = it.avs.copy(globalNativeDecoding = false)) }
+        val raw = oldOn.exportRaw()
+        assertEquals(false, raw["global_native_decoding"])
+        assertEquals("old key removed on save", null, raw["force_native_avs2"])
+
+        val both = store("settings-global-native-both")
+        both.importRaw(mapOf("force_native_avs2" to true, "global_native_decoding" to false, "defaults_version" to 8))
+        assertEquals("new key wins", false, both.settings.first().avs.globalNativeDecoding)
     }
 
     /** Owner (27 Dec): TV does not show channel numbers by default — also on earlier installs, once; phone untouched. */

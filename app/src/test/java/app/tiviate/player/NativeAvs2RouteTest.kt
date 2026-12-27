@@ -10,11 +10,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-/** The AVS2 system-player switch: on by default on TV, and only ever on the routes MediaPlayer can take. */
+/** Global native decoding (DIYP mode): on by default on TV, off on phone, and only ever on the routes MediaPlayer can take. */
 @RunWith(RobolectricTestRunner::class)
 class NativeAvs2RouteTest {
 
-    private fun forced(
+    private fun viaSwitch(
         on: Boolean = true,
         kind: TvAvs.Kind? = TvAvs.Kind.AVS2,
         tvBuild: Boolean = true,
@@ -25,16 +25,16 @@ class NativeAvs2RouteTest {
         hasExternalSubtitle: Boolean = false,
         url: String = "http://example.test/live.ts",
         hasUdpProxy: Boolean = true,
-    ) = forceNativeAvs2(
-        AppSettings(avs = AvsPrefs(forceNativeAvs2 = on)), kind, tvBuild, mode,
+    ) = avs2ViaGlobalNative(
+        AppSettings(avs = AvsPrefs(globalNativeDecoding = on)), kind, tvBuild, mode,
         hasDrm, isDash, isArchive, hasExternalSubtitle, url, hasUdpProxy,
     )
 
     @Test
     fun onByDefaultOnTv() {
-        assertFalse(forced(on = false))
+        assertFalse(viaSwitch(on = false))
         assertEquals("a fresh install with no stored choice",
-            app.tiviate.BuildConfig.FORM_FACTOR == "tv", forceNativeAvs2(
+            app.tiviate.BuildConfig.FORM_FACTOR == "tv", avs2ViaGlobalNative(
                 AppSettings(), TvAvs.Kind.AVS2, true, DecoderMode.HARDWARE,
                 false, false, false, false, "http://example.test/live.ts", true,
             ))
@@ -77,37 +77,37 @@ class NativeAvs2RouteTest {
 
     @Test
     fun avs2OnATvTakesTheSystemPlayer() {
-        assertTrue(forced())
-        assertTrue(forced(mode = DecoderMode.DEFAULT))
-        assertTrue(forced(url = "https://example.test/list.m3u8"))
-        assertTrue(forced(url = "rtp://239.0.0.1:1234"))
-        assertTrue(forced(url = "file:///storage/emulated/0/avs2.ts"))
+        assertTrue(viaSwitch())
+        assertTrue(viaSwitch(mode = DecoderMode.DEFAULT))
+        assertTrue(viaSwitch(url = "https://example.test/list.m3u8"))
+        assertTrue(viaSwitch(url = "rtp://239.0.0.1:1234"))
+        assertTrue(viaSwitch(url = "file:///storage/emulated/0/avs2.ts"))
     }
 
     @Test
     fun onlyAvs2AndOnlyWhereTheSystemPlayerWorks() {
-        assertFalse(forced(kind = TvAvs.Kind.AVS3))
-        assertFalse(forced(kind = TvAvs.Kind.AVS_PLUS))
-        assertFalse(forced(kind = null))
-        assertFalse(forced(tvBuild = false))
-        assertFalse(forced(mode = DecoderMode.SOFTWARE))
-        assertFalse(forced(mode = DecoderMode.EXTERNAL))
-        assertFalse(forced(hasDrm = true))
-        assertFalse(forced(isDash = true))
-        assertFalse(forced(isArchive = true))
-        assertFalse(forced(hasExternalSubtitle = true))
-        assertFalse(forced(url = "http://example.test/manifest.mpd"))
-        assertFalse(forced(url = "http://example.test/live.flv"))
-        assertFalse(forced(url = "stalker://portal/channel"))
-        assertFalse("raw multicast still needs a proxy", forced(url = "rtp://239.0.0.1:1234", hasUdpProxy = false))
+        assertFalse(viaSwitch(kind = TvAvs.Kind.AVS3))
+        assertFalse(viaSwitch(kind = TvAvs.Kind.AVS_PLUS))
+        assertFalse(viaSwitch(kind = null))
+        assertFalse(viaSwitch(tvBuild = false))
+        assertFalse(viaSwitch(mode = DecoderMode.SOFTWARE))
+        assertFalse(viaSwitch(mode = DecoderMode.EXTERNAL))
+        assertFalse(viaSwitch(hasDrm = true))
+        assertFalse(viaSwitch(isDash = true))
+        assertFalse(viaSwitch(isArchive = true))
+        assertFalse(viaSwitch(hasExternalSubtitle = true))
+        assertFalse(viaSwitch(url = "http://example.test/manifest.mpd"))
+        assertFalse(viaSwitch(url = "http://example.test/live.flv"))
+        assertFalse(viaSwitch(url = "stalker://portal/channel"))
+        assertFalse("raw multicast still needs a proxy", viaSwitch(url = "rtp://239.0.0.1:1234", hasUdpProxy = false))
     }
 
     @Test
-    fun everyLiveZapNativeFirst() {
+    fun globalNativeEveryLiveZap() {
         fun live(on: Boolean = true, tvBuild: Boolean = true, mode: DecoderMode? = DecoderMode.HARDWARE,
                  isLive: Boolean = true, hasDrm: Boolean = false, isDash: Boolean = false,
                  hasExternalSubtitle: Boolean = false, url: String = "http://example.test/live.ts") =
-            nativeLiveFirst(AppSettings(avs = AvsPrefs(forceNativeAvs2 = on)), tvBuild, mode, isLive,
+            nativeLiveFirst(AppSettings(avs = AvsPrefs(globalNativeDecoding = on)), tvBuild, mode, isLive,
                 hasDrm, isDash, hasExternalSubtitle, url, hasUdpProxy = true)
         assertTrue(live())
         assertTrue(live(url = "https://example.test/list.m3u8"))
@@ -129,11 +129,11 @@ class NativeAvs2RouteTest {
     @Test
     fun diagnosisNamesTheRoute() {
         val none = nativeAvs2Diagnosis(null, "http://example.test/live.ts", true)
-        assertTrue(none, "force-system-player=on" in none)
+        assertTrue(none, "global-native-decoding=on" in none)
         assertTrue(none, "none registered for apps" in none)
         assertTrue(none, "system MediaPlayer" in none)
         val named = nativeAvs2Diagnosis("OMX.MS.AVS2.Decoder", "rtp://239.0.0.1:1234", false)
-        assertTrue(named, "force-system-player=off" in named)
+        assertTrue(named, "global-native-decoding=off" in named)
         assertTrue(named, "OMX.MS.AVS2.Decoder" in named)
     }
 }
