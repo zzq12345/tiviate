@@ -573,6 +573,17 @@ internal object TvAvs {
             .map { systemProperty(it) },
     )
 
+    /** Raw identity values behind [isMtkMStarSoc], for the no-ADB route
+     *  self-check: export firmware (TCL C3Q) hides the platform in
+     *  ro.board.platform, so the viewer must see what was actually read. */
+    internal fun socIdentityLines(): List<String> = listOf(
+        "Build.HARDWARE=${Build.HARDWARE} BOARD=${Build.BOARD}",
+        "Build.DEVICE=${Build.DEVICE} PRODUCT=${Build.PRODUCT}",
+        "ro.board.platform=${systemProperty("ro.board.platform") ?: "-"} " +
+            "ro.hardware=${systemProperty("ro.hardware") ?: "-"} " +
+            "ro.product.board=${systemProperty("ro.product.board") ?: "-"}",
+    )
+
     private fun systemProperty(key: String): String? = runCatching {
         Class.forName("android.os.SystemProperties")
             .getMethod("get", String::class.java, String::class.java)

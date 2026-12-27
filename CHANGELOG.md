@@ -4,6 +4,17 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-28 無 ADB 三路線自檢（未推送）
+
+TCL C3Q 外貿機沒辦法 ADB，EventLog 在電視上又無入口（Send logs 整組只在手機版），SoC 是否命中、AVS2 元件是否註冊、走哪條路線全看不到。新增設定→播放→Decoder「AVS2 三路線自檢（無需 ADB）」唯讀頁，一頁截圖全包括：路線1 系統播放器原生（全局原生開關、mtk-mstar-soc yes/no、Build 四欄位與 ro.board.platform/ro.hardware/ro.product.board 原始值、組播優先結論）；路線2 Media3 公共庫＋晶片硬解（AVS+/AVS2/AVS3 已註冊元件名或 none registered、MStar/MTK 守衛結論、命名解碼器開關及無元件時明示無效）；路線3 連結形態（udpxy 已設定覆蓋本地代理／未設定用內建本地代理、rtp2http 還原組播、加擾剝除）；加最近 12 行路線相關事件（已清理、無串流網址）。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/RouteSelfCheck.kt`：新增。三路線純函數格式化＋裝置快照（探測 AVS 元件名、SoC 判定、最近事件過濾），唯讀不開解碼器、不改設定。
+- `app/src/main/java/app/tiviate/player/TvAvs.kt`：新增 socIdentityLines()，回傳 Build 欄位與三個系統屬性原始值供自檢頁顯示。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：Decoder 組命名解碼器開關下加自檢 NavRow 與全屏捲動對話框（電視版，焦點落頂部、Close 關閉）。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：自檢標題、說明、Close 簡繁譯文。
+- `app/src/test/java/app/tiviate/player/RouteSelfCheckTest.kt`：新增 C3Q 無元件、MStar 守衛＋udpxy、事件過濾上限斷言。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-27 TCL C3Q 外貿版 SoC 屬性保險（未推送）
 
 C3Q 與雷鳥鵬7 2025 同為 MT9653，上一輪 MT9653 規則本來適用；但外貿固件 Build.BOARD 常是通用值，真實平台只寫在 ro.board.platform=mt5879，只看 Build 四欄位可能漏判、首調又先試慢 http 單播等判定（3 秒以上出圖）。修正：isMtkMStarSoc 除 Build.HARDWARE/DEVICE/BOARD/PRODUCT 外，反射讀 ro.board.platform／ro.hardware／ro.product.board 一併判定；純函數支援追加屬性參數。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
