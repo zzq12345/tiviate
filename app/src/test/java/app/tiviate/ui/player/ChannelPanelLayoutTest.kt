@@ -4,21 +4,21 @@ import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** TV channel panel: approved 360 / 800 / 760 proportions (left / timetable / preview). */
+/** TV channel panel: approved 440 / 750 / 730 proportions (left / timetable / preview). */
 class ChannelPanelLayoutTest {
     @Test
     fun approvedProportionsLeftMiddlePreview() {
         val first = TvChannelPanelLayout.widths(960.dp, programmes = true, groupsVisible = true)
         val deeper = TvChannelPanelLayout.widths(960.dp, programmes = true, groupsVisible = false)
-        // 960 dp design width: 360 / 800 / 760 of 1920 = 180 / 400 / 380 dp.
-        assertEquals(180f, first.groups.value, 0.01f)
-        assertEquals(400f, first.channels.value, 0.01f)
-        assertEquals(380f, first.right.value, 0.01f)
+        // 960 dp design width: 440 / 750 / 730 of 1920 = 220 / 375 / 365 dp.
+        assertEquals(220f, first.groups.value, 0.01f)
+        assertEquals(375f, first.channels.value, 0.01f)
+        assertEquals(365f, first.right.value, 0.01f)
         assertEquals(0f, deeper.groups.value, 0.01f)
-        assertEquals(180f, deeper.channels.value, 0.01f)
+        assertEquals(220f, deeper.channels.value, 0.01f)
         // The timetable takes the wide middle share; the preview column
         // stays put between levels.
-        assertEquals(400f, deeper.programmes.value, 0.01f)
+        assertEquals(375f, deeper.programmes.value, 0.01f)
         assertEquals(first.right.value, deeper.right.value, 0.01f)
         assertEquals(960f, deeper.channels.value + deeper.programmes.value + deeper.right.value, 0.01f)
     }

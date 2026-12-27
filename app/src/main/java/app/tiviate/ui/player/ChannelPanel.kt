@@ -195,18 +195,19 @@ fun categoryLabel(c: Category) = when (c) {
  * shrink together on a 960 dp TV so all four columns stay on screen; PlayerScreen sizes the
  * preview window from the same numbers (including whether the groups are showing). Focus on
  * the channels (second level) or the timetable (third) hides the groups (first level), and
- * the three visible columns split the screen 360 / 800 / 760 (the proportions the user
- * approved on a 1920-wide mockup: narrow channel list on the left, a much wider EPG
- * timetable in the middle, and the big preview on the right) at both levels
+ * the three visible columns split the screen 440 / 750 / 730 (the proportions the user
+ * approved on a 1920-wide mockup: channel list on the left wide enough for about
+ * eight Chinese characters, a wide EPG timetable in the middle, and the big
+ * preview on the right) at both levels
  * (groups / channels / preview, then channels / timetable / preview).
  */
 internal object TvChannelPanelLayout {
     data class Widths(val groups: androidx.compose.ui.unit.Dp, val channels: androidx.compose.ui.unit.Dp, val programmes: androidx.compose.ui.unit.Dp, val right: androidx.compose.ui.unit.Dp)
 
-    // Approved proportions 360 / 800 / 760 of 1920 (left / middle / right), so on the
-    // 960 dp TV design canvas the three visible columns are 180 / 400 / 380 dp.
-    private const val LEFT = 360f / 1920f
-    private const val MIDDLE = 800f / 1920f
+    // Approved proportions 440 / 750 / 730 of 1920 (left / middle / right), so on the
+    // 960 dp TV design canvas the three visible columns are 220 / 375 / 365 dp.
+    private const val LEFT = 440f / 1920f
+    private const val MIDDLE = 750f / 1920f
 
     fun widths(screenWidth: androidx.compose.ui.unit.Dp, programmes: Boolean, groupsVisible: Boolean = true): Widths {
         if (!programmes) {
@@ -215,10 +216,10 @@ internal object TvChannelPanelLayout {
             val channels = screenWidth * (LEFT + MIDDLE) - groups
             return Widths(groups, channels, 0.dp, screenWidth - groups - channels)
         }
-        // Groups showing: groups / channels / preview = 360 / 800 / 760, timetable hidden.
-        // Groups hidden: channels / timetable / preview = 360 / 800 / 760. The preview
+        // Groups showing: groups / channels / preview = 440 / 750 / 730, timetable hidden.
+        // Groups hidden: channels / timetable / preview = 440 / 750 / 730. The preview
         // column keeps the same width at both levels; the timetable takes the wide
-        // middle share. On a 960 dp TV both splits are 180 / 400 / 380.
+        // middle share. On a 960 dp TV both splits are 220 / 375 / 365.
         if (groupsVisible) {
             val groups = screenWidth * LEFT
             val channels = screenWidth * MIDDLE
