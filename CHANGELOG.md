@@ -4,6 +4,16 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 即時翻譯三種顯示模式修復：僅譯文不先閃原文、雙語原文上譯文下
+
+用戶選「僅保留譯文」卻先顯示一句原文、再顯示一句譯文。根因兩處：翻譯未回來時先把原文塞進譯文行等譯文回來再換；即時辨識 partial 也會頂進譯文行。修後三種模式嚴格分開：僅原文（即時 partial 照常即時顯示、頻道字幕顯示原文行，不顯示譯文）；僅譯文（只顯示真譯文，翻譯進行中/失敗/冷卻時該行空白，原文與 partial 永不先閃）；雙語（上面原文、下面譯文，原文是譯文所屬的 final 段落、不拿下一段 partial 配上一句譯文，譯文與原文相同不重複畫兩行）。翻譯未啟用/無後端時即時辨識原文照常顯示（無譯文可顯示，不受模式影響）。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：譯文行（text）只放真譯文——新行翻譯進行中、後端失敗、失敗冷卻、AI 回空白/工具回覆時一律留空，不再拿原文頂替；原文獨立放在 original 行；新增純判定 subtitleDisplayLines 與 SubtitleDisplayLines（original 上、translation 下），三種模式與即時 partial/頻道字幕/未啟用翻譯的顯示選擇集中一處。
+- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：移除舊的 line/source/main 拼湊（partial 頂譯文行、雙語拿 partial 配譯文），改用 subtitleDisplayLines 決定兩行；繪製順序維持原文行在上（較小較灰）、譯文行在下。
+- `app/src/main/java/app/tiviate/data/ai/FreeTranslation.kt`：註解同步失敗行為（譯文行留空，原文只在僅原文/雙語模式顯示）。
+- `app/src/test/java/app/tiviate/data/ai/AiSubtitlesTest.kt`：新增 subtitleDisplayModesShowOnlyTheirLines，覆蓋僅譯文進行中空白/譯文落地/partial 不顯示、僅原文 partial 即時、雙語原文上譯文下且不配下一段 partial、首段前 partial、譯文同原文不重複、頻道字幕三模式、未啟用翻譯顯示辨識原文。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 三種建置：Xivimate手機／Xivimate電視／Xivimate機頂盒
 
 用戶要求改三種並分開命名、包名共存：手機端不需要 AVS2；電視端先調固件私有庫、用系統播放器原生解碼播 AVS2；機頂盒端先調 Media3 公共庫、用晶片原生硬解播 AVS2。新增 box flavor（界面與電視版相同，FORM_FACTOR 維持 tv，只差 AVS2 路線與預設），三種 app 名稱 Xivimate手機／Xivimate電視／Xivimate機頂盒，包名 `app.xivimate.custom.phone`／`.tv`／`.box` 可互相共存（機頂盒版是全新 app，清單/設定不自動帶過）。產出 6 個 APK：`xivimate-phone-armeabi-v7a.apk`、`xivimate-phone-arm64-v8a.apk`、`xivimate-tv-armeabi-v7a.apk`、`xivimate-tv-arm64-v8a.apk`、`xivimate-box-armeabi-v7a.apk`（N1/E900V22C）、`xivimate-box-arm64-v8a.apk`。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；workflow 需重新上傳覆蓋 `.github/workflows/build-tiviatev4.yml` 後再 Run。逐檔：

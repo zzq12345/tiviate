@@ -45,6 +45,54 @@ class AiSubtitlesTest {
     }
 
     @Test
+    fun subtitleDisplayModesShowOnlyTheirLines() {
+        // Live, translation of the final segment still on its way: partials are in `heard`, no translation yet.
+        // Translation only must show nothing — not the partial/original first (owner, 27 Dec 2026).
+        assertEquals(
+            SubtitleDisplayLines(null, null),
+            subtitleDisplayLines(app.tiviate.data.SubtitleDisplayMode.TRANSLATION_ONLY, translating = true, live = true, heard = "partial words", original = "final words", translation = null),
+        )
+        // Translation only, landed: the translation alone, partials of the next segment ignored.
+        assertEquals(
+            SubtitleDisplayLines(null, "譯文"),
+            subtitleDisplayLines(app.tiviate.data.SubtitleDisplayMode.TRANSLATION_ONLY, translating = true, live = true, heard = "next partial", original = "final words", translation = "譯文"),
+        )
+        // Original only: recognised words as they come, translation never.
+        assertEquals(
+            SubtitleDisplayLines("partial words", null),
+            subtitleDisplayLines(app.tiviate.data.SubtitleDisplayMode.ORIGINAL_ONLY, translating = true, live = true, heard = "partial words", original = "final words", translation = "譯文"),
+        )
+        // Bilingual: original above, its translation below — the final segment, not the next partial.
+        assertEquals(
+            SubtitleDisplayLines("final words", "譯文"),
+            subtitleDisplayLines(app.tiviate.data.SubtitleDisplayMode.BILINGUAL, translating = true, live = true, heard = "next partial", original = "final words", translation = "譯文"),
+        )
+        // Bilingual before the first final segment: partials alone; pending: original alone, no duplicate line.
+        assertEquals(
+            SubtitleDisplayLines("partial words", null),
+            subtitleDisplayLines(app.tiviate.data.SubtitleDisplayMode.BILINGUAL, translating = true, live = true, heard = "partial words", original = null, translation = null),
+        )
+        assertEquals(
+            SubtitleDisplayLines("final words", null),
+            subtitleDisplayLines(app.tiviate.data.SubtitleDisplayMode.BILINGUAL, translating = true, live = false, heard = null, original = "final words", translation = "final words"),
+        )
+        // Channel subtitles (not live): same three modes off the cue line.
+        assertEquals(
+            SubtitleDisplayLines(null, null),
+            subtitleDisplayLines(app.tiviate.data.SubtitleDisplayMode.TRANSLATION_ONLY, translating = true, live = false, heard = null, original = "cue", translation = null),
+        )
+        assertEquals(
+            SubtitleDisplayLines("cue", null),
+            subtitleDisplayLines(app.tiviate.data.SubtitleDisplayMode.ORIGINAL_ONLY, translating = true, live = false, heard = null, original = "cue", translation = "譯文"),
+        )
+        // Translation not enabled: recognised words still show, whatever the mode.
+        assertEquals(
+            SubtitleDisplayLines("heard words", null),
+            subtitleDisplayLines(app.tiviate.data.SubtitleDisplayMode.TRANSLATION_ONLY, translating = false, live = true, heard = "heard words", original = null, translation = null),
+        )
+    }
+
+    @Test
     fun speechModelsForTheServicesThatHaveOne() {
         assertEquals("whisper-1", speechModelFor(app.tiviate.data.AppSettings(aiService = AiService.OPENAI)))
         assertEquals("whisper-large-v3-turbo", speechModelFor(app.tiviate.data.AppSettings(aiService = AiService.GROQ)))

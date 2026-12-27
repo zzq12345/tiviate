@@ -14,16 +14,22 @@ import kotlinx.coroutines.launch
 /**
  * AI subtitles (owner, 21 Dec 2026; Settings → AI assistant → "Translate subtitles with AI", off by default): each text
  * subtitle line the player shows is translated by the viewer's AI service and shown in its place. One short question per
- * new line (lines seen before come from memory); a failing service leaves the original lines for a minute, then tries again.
+ * new line (lines seen before come from memory); a failing service pauses for a minute, then tries again.
  * Subtitles sent as pictures can't be read, so they stay as they are.
+ *
+ * The two lines are kept apart so the display mode can be honoured exactly (owner, 27 Dec 2026): [text] only ever
+ * holds a real translation — never the original while it is being translated or after a failure, which made
+ * "Translation only" flash the original first and then swap in the translation — and [original] holds the line as
+ * recognised / as the channel sends it. Which of them shows (original only, translation only, or bilingual with the
+ * original above the translation) is decided by [subtitleDisplayLines].
  */
 class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> Long = System::currentTimeMillis) {
     private val _text = MutableStateFlow<String?>(null)
-    /** The line to show now (translated, or the original while it is being translated or when that failed). */
+    /** The translation of [original]; null while it is being translated, after a failure, or when there is no line. */
     val text: StateFlow<String?> = _text
 
     private val _original = MutableStateFlow<String?>(null)
-    /** The line as the channel sends it, for "Show the original above the translation" (discussion #175). */
+    /** The line as recognised / as the channel sends it, for the original and bilingual display modes. */
     val original: StateFlow<String?> = _original
 
     private val cache = LruCache<String, String>(400)
@@ -41,15 +47,17 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         job?.cancel()
         if (lines.isNullOrBlank()) { _text.value = null; return }
         cache.get(lines)?.let { _text.value = it; return }
-        // The original until the translation is back: a line never waits empty.
-        _text.value = lines
+        // Nothing in the translation line until the translation is back: putting the original here made
+        // "Translation only" show the original first and the translation second (owner, 27 Dec 2026).
+        // The original is in [original] for the modes that show it; a failure likewise leaves this empty.
+        _text.value = null
         if (clock() < pausedUntil) return
         job = graph.appScope.launch(Dispatchers.IO) {
             val translated = runCatching { translate(lines) }.getOrElse { e ->
                 pausedUntil = clock() + 60_000
                 EventLog.note("Assistant", "subtitle translation failed: ${(e as? AiException)?.kind ?: e.javaClass.simpleName}")
                 null
-            } ?: return@launch
+            }?.takeIf { it.isNotBlank() } ?: return@launch
             cache.put(lines, translated)
             if (current == lines) _text.value = translated
         }
@@ -95,9 +103,10 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
             return FreeTranslation.translate(graph.http, s.aiTranslationBackend, lines, tag)
         }
         val chat = newChat(graph.http, s, systemFor(languageName(tag)), emptyList())
+        // No original-as-translation fallback: it would surface in the translation line (see above).
         return when (val reply = chat.ask(lines)) {
-            is AiReply.Done -> reply.text.ifBlank { lines }
-            is AiReply.Tools -> lines
+            is AiReply.Done -> reply.text.ifBlank { throw AiException(AiException.Kind.OTHER, "empty translation") }
+            is AiReply.Tools -> throw AiException(AiException.Kind.OTHER, "no translation in reply")
         }
     }
 
@@ -113,6 +122,42 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
             val l = Locale.forLanguageTag(tag)
             val name = l.getDisplayLanguage(Locale.ENGLISH).ifBlank { tag }
             return if (l.country.isNotEmpty()) "$name (${l.getDisplayCountry(Locale.ENGLISH)})" else name
+        }
+    }
+}
+
+/** The two subtitle lines to draw: [original] above, [translation] below; either may be absent. */
+data class SubtitleDisplayLines(val original: String?, val translation: String?)
+
+/**
+ * Which lines show for each display mode (owner, 27 Dec 2026):
+ * - Original only: the recognised words as they come (live partials included) / the channel line; no translation.
+ * - Translation only: the translation and nothing else — live partials and the original never show, so while a
+ *   translation is still on its way (or failed) the line is empty rather than flashing the original first.
+ * - Bilingual: the original above, its translation below. Live, the original is the final segment the translation
+ *   belongs to (partials of the next segment don't pair with the previous translation); before the first final
+ *   segment, the partial words show alone. A translation identical to the original isn't drawn twice.
+ *
+ * [translating] off (translation not enabled / no backend) with live subtitles on keeps the recognised words,
+ * whatever the mode: there is no translation to show instead.
+ */
+internal fun subtitleDisplayLines(
+    mode: app.tiviate.data.SubtitleDisplayMode,
+    translating: Boolean,
+    live: Boolean,
+    heard: String?,
+    original: String?,
+    translation: String?,
+): SubtitleDisplayLines {
+    if (!translating) return SubtitleDisplayLines(if (live) heard else null, null)
+    return when (mode) {
+        app.tiviate.data.SubtitleDisplayMode.ORIGINAL_ONLY ->
+            SubtitleDisplayLines(if (live) heard else original, null)
+        app.tiviate.data.SubtitleDisplayMode.TRANSLATION_ONLY ->
+            SubtitleDisplayLines(null, translation)
+        app.tiviate.data.SubtitleDisplayMode.BILINGUAL -> {
+            val above = if (live) original ?: heard else original
+            SubtitleDisplayLines(above, translation?.takeIf { it != above })
         }
     }
 }
