@@ -357,7 +357,7 @@ fun ChannelPanel(
             val f = focused
             if (f == null || keys[2] == true || keys[3] == true || keys[4] == true) return@collectLatest
             val waitMs = when {
-                Tokens.IsTv -> 600L
+                Tokens.IsTv -> 350L
                 autoplayDelaySec > 0 -> autoplayDelaySec * 1_000L
                 else -> return@collectLatest
             }

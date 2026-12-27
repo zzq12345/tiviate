@@ -142,6 +142,39 @@ internal enum class NativeFailure { NETWORK, FORMAT, SERVER_DIED }
  *  delays the fresh-player retry that actually fixes the display-plane race. */
 internal const val NATIVE_RENDER_TIMEOUT_MS = 3_000L
 
+/** Prepare verdict when no alternate link form is waiting (see [nativeAttemptTimeouts]). */
+internal const val NATIVE_PREPARE_TIMEOUT_MS = 8_000L
+
+/**
+ * LAN multicast form order. A known AVS2/AVS3 picture, and -- under global
+ * native decoding (DIYP mode) -- any live channel on firmware whose AVS2
+ * component is MStar's, takes the original rtp/udp group first: that is the
+ * form the firmware private chain pictures at once, while the rtp2http /
+ * local-proxy http form can prepare, play sound and stay black until the
+ * no-picture verdict expires (the reported "at least 3 s" on the LAN).
+ * The http form stays as the one silent fallback. Ordinary channels on
+ * other firmware keep http first, so a box whose system player cannot
+ * join a group is not made slower. Pure, for tests.
+ */
+internal fun nativeLanMulticastFirst(
+    globalNativeOn: Boolean,
+    kind: TvAvs.Kind?,
+    mStarAvs2Firmware: Boolean,
+): Boolean = kind == TvAvs.Kind.AVS2 || kind == TvAvs.Kind.AVS3 ||
+    (globalNativeOn && mStarAvs2Firmware)
+
+/**
+ * (prepare, rendering) verdicts for one native attempt. When the alternate
+ * LAN form (original group vs http unicast/proxy) is waiting behind this
+ * attempt, judge fast: on a LAN a form that will picture prepares and
+ * renders well inside these bounds, and every extra second here is a
+ * second added to the form that actually works. With no alternate form
+ * the settled patient verdicts stay. Pure, for tests.
+ */
+internal fun nativeAttemptTimeouts(hasAlternateForm: Boolean): Pair<Long, Long> =
+    if (hasAlternateForm) 2_500L to 1_500L
+    else NATIVE_PREPARE_TIMEOUT_MS to NATIVE_RENDER_TIMEOUT_MS
+
 /** Fresh-player same-link retries after a no-picture verdict before giving up
  *  (learned channels then keep retrying silently instead of an error card). */
 internal const val NATIVE_NO_PICTURE_RETRIES = 3
@@ -334,7 +367,7 @@ internal class NativeAvsPlayer(
      * accepts them), seeking to [startAtMs] once prepared. False when the
      * player could not even be created or fed the link.
      */
-    fun start(url: String, headers: Map<String, String>, userAgent: String, startAtMs: Long, playWhenReady: Boolean): Boolean {
+    fun start(url: String, headers: Map<String, String>, userAgent: String, startAtMs: Long, playWhenReady: Boolean, prepareTimeoutMs: Long = NATIVE_PREPARE_TIMEOUT_MS, renderTimeoutMs: Long = NATIVE_RENDER_TIMEOUT_MS): Boolean {
         // Reuse the one MediaPlayer across zaps (reset, never release+recreate):
         // recreating it -- and handing the surface back to Media3 and grabbing
         // it again -- is the slow, racy part of a channel switch on vendor
@@ -386,8 +419,8 @@ internal class NativeAvsPlayer(
                     // Prepared is not a picture: TCL firmware can prepare, play
                     // sound and stay black. Only rendering-start proves video.
                     main.postAtTime(
-                        { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player prepared but showed no picture in ${NATIVE_RENDER_TIMEOUT_MS / 1000} s") },
-                        mine, android.os.SystemClock.uptimeMillis() + NATIVE_RENDER_TIMEOUT_MS,
+                        { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player prepared but showed no picture in ${renderTimeoutMs / 1000.0} s") },
+                        mine, android.os.SystemClock.uptimeMillis() + renderTimeoutMs,
                     )
                 }
                 preparedWidth = width
@@ -442,7 +475,7 @@ internal class NativeAvsPlayer(
             mp.prepareAsync()
             // A native player that neither prepares nor errors must not spin
             // forever holding the account's one connection.
-            main.postAtTime({ if (mine == session && !prepared) fail(mine, NativeFailure.NETWORK, "system player did not prepare in ${PREPARE_TIMEOUT_MS / 1000} s") }, mine, android.os.SystemClock.uptimeMillis() + PREPARE_TIMEOUT_MS)
+            main.postAtTime({ if (mine == session && !prepared) fail(mine, NativeFailure.NETWORK, "system player did not prepare in ${prepareTimeoutMs / 1000.0} s") }, mine, android.os.SystemClock.uptimeMillis() + prepareTimeoutMs)
             true
         } catch (e: Exception) {
             app.tiviate.data.EventLog.problem(
@@ -531,10 +564,4 @@ internal class NativeAvsPlayer(
         rendering = false
     }
 
-    private companion object {
-        // 8 s, not 20: a live link the firmware player will take prepares in
-        // a second or two; waiting longer only delays the silent retry /
-        // Media3 fallback that actually pictures.
-        const val PREPARE_TIMEOUT_MS = 8_000L
-    }
 }

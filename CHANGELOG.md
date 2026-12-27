@@ -4,6 +4,16 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 Xivimate AVS2 局域網出圖優化（未推送）
+
+用戶回報局域網 AVS2 至少 3 秒才出圖。定位：全局原生換台時編碼未辨識（kind=null），舊閘門只在已識別 MStar AVS2 時才原始組播優先，rtp2http 單播／本地代理 http 形態先試，黑屏有聲要等滿 3 秒無畫判定才切原始組播；原始 rtp/udp 連結也先被本地代理改寫成 http。改為：已知 AVS2/AVS3 一律原始組播優先；全局原生開啟且固件有 MStar AVS2 解碼器時，未知編碼的局域網組播台也原始組播直達系統播放器（DIYP 形態），http 單播／代理保留為唯一靜默兜底；有兜底形態等候時 prepare／無畫判定縮短為 2.5 秒／1.5 秒（無兜底維持 8 秒／3 秒）；頻道面板電視版停留自動預覽 600ms 縮為 350ms。加擾剝除台不走原始組播（避免加擾流回來）；DASH/DRM/回看/點播/外掛字幕/軟解/外部播放器閘門與 MStar AVS2 不開 MediaCodec 守衛不變；普通台在非 MStar 固件仍 http 優先。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：新增 nativeLanMulticastFirst（已知 AVS2/AVS3 或全局原生+MStar AVS2 固件時原始組播優先）與 nativeAttemptTimeouts（有兜底形態 2.5s/1.5s、無兜底 8s/3s）純函數；NativeAvsPlayer.start 新增 prepareTimeoutMs/renderTimeoutMs 參數（預設原值），判定訊息改秒小數。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：startNative 的 derived 同時涵蓋 rtp2http 還原組播與原始 rtp/udp 連結（加擾台除外），multicastFirst 改用新閘門（補上 kind=null 首調），attempts 去重，依兜底形態是否等候傳短判定，出圖日誌加換台起算毫秒。
+- `app/src/main/java/app/tiviate/ui/player/ChannelPanel.kt`：電視版頻道面板停留自動播放 debounce 600ms 改 350ms。
+- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：新增 lanMulticastFirstAndFastVerdict 斷言新閘門與短判定。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-27 頻道面板改左440／中750／右730（取代360/800/760，未推送）
 
 用戶改定比例：左側頻道列 440、中間 EPG 時間表 750、右側視頻預覽 730（1920 寬基準，合計 1920）。換算 960dp 電視設計畫布為左 220dp／中 375dp／右 365dp（上一版 360/800/760 即 180/400/380，左列放不下 8 個漢字）：左列加寬 40dp，扣 logo（38dp）與間距／內距後台名約容 8 個漢字；中間收窄 25dp、右側預覽收窄 15dp，預覽高度維持右欄 60%（324dp）、ZOOM 填滿不變，PlayerScreen 預覽窗沿用同一組數字自動跟隨。分組顯示時同比例（分組／頻道／預覽），預覽欄寬兩級一致不跳動；無時間表時中間份額併入頻道列。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：

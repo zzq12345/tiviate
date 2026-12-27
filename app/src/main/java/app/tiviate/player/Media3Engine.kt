@@ -2067,23 +2067,34 @@ class Media3Engine(
         // the deliberate raw-multicast attempt, which hands the original
         // rtp/udp link to the firmware player itself.
         //
-        // MStar AVS2 behind an rtp2http unicast link is that deliberate
+        // LAN AVS2 behind an rtp2http unicast link -- and an original
+        // rtp/udp link the local proxy would rewrite -- is that deliberate
         // attempt, first: DIYP's native choice pictures the raw group on
-        // TCL while the http unicast form comes up audio-only, so waiting
-        // for a no-picture verdict on http only delays the route that
-        // works. The http unicast stays as the one fallback if the group
-        // itself fails. Every other native picture keeps http first with
-        // the group as its no-picture retry.
-        val requestedUrl = urlOverride ?: if (r.channelKey in scrambleFilteredKeys) {
+        // TCL while the http form can come up audio-only, so waiting for
+        // a no-picture verdict on http only delays the route that works
+        // (the reported at-least-3 s LAN start). Known AVS2/AVS3 always,
+        // and under global native decoding any live channel on MStar-AVS2
+        // firmware even before demux names the codec (kind still null on
+        // a generic zap -- the old MStar-only gate missed exactly that
+        // first tune). The http form stays as the one fallback if the
+        // group itself fails; other firmware keeps http first.
+        val scrambleFiltered = r.channelKey in scrambleFilteredKeys
+        val requestedUrl = urlOverride ?: if (scrambleFiltered) {
             scrambleProxy.start(r.url, r.headers, r.userAgent) ?: playableUrl(r.url)
         } else playableUrl(r.url)
-        val derived = if (urlOverride == null) originalMulticastFromRtp2Http(r.url) else null
-        val multicastFirst = derived != null &&
-            TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))
+        val derived = when {
+            urlOverride != null || scrambleFiltered -> null
+            nativeIsRawMulticast(r.url) -> r.url
+            else -> originalMulticastFromRtp2Http(r.url)
+        }
+        val multicastFirst = derived != null && nativeLanMulticastFirst(
+            settings.avs.globalNativeDecoding, kind,
+            TvAvs.isMStarDecoder(TvAvs.selectedDecoderName(TvAvs.Kind.AVS2)),
+        )
         val attempts = nativeAttemptsPicturedFirst(
             nativeRtp2HttpAttempts(requestedUrl, derived, multicastFirst),
             if (urlOverride == null) nativePictureUrls[r.channelKey] else null,
-        )
+        ).distinct()
         val url = attempts.first()
         val proxied = requestedUrl != r.url && requestedUrl.startsWith("http", ignoreCase = true)
         val eligible = if (kind != null) nativeAvsEligible(
@@ -2112,7 +2123,7 @@ class Media3Engine(
                 r.url.substringBefore("://", "").lowercase() in setOf("rtp", "udp")
             nativeOriginalUrl = if (rawMulticast) r.url else derived
             nativeRewrittenFromMulticast = rawMulticast || derived != null
-            if (rawMulticast) {
+            if (rawMulticast && !multicastFirst) {
                 val uri = runCatching { android.net.Uri.parse(r.url) }.getOrNull()
                 app.tiviate.data.EventLog.note(
                     "Player",
@@ -2124,7 +2135,7 @@ class Media3Engine(
                 app.tiviate.data.EventLog.note(
                     "Player",
                     if (multicastFirst) {
-                        "${label}: MStar rtp2http unicast; trying original multicast " +
+                        "${label}: LAN multicast; trying original multicast " +
                             "${uri?.scheme}://${uri?.host}:${uri?.port} directly first, http unicast kept as fallback"
                     } else {
                         "${label}: rtp2http unicast for the system player; " +
@@ -2197,7 +2208,7 @@ class Media3Engine(
                     nativeRewrittenFromMulticast = false
                     if (!nativeRenderingNoted) {
                         nativeRenderingNoted = true
-                        app.tiviate.data.EventLog.note("Player", "${k?.label ?: "Live"}: system native player is showing the picture")
+                        app.tiviate.data.EventLog.note("Player", "${k?.label ?: "Live"}: system native player is showing the picture (${SystemClock.elapsedRealtime() - requestedAtMs} ms from tune)")
                     }
                 }
             },
@@ -2229,7 +2240,12 @@ class Media3Engine(
                 nativeAvs2Diagnosis(TvAvs.selectedDecoderName(kind), url, settings.avs.globalNativeDecoding),
             )
         }
-        if (!native.start(url, r.headers, r.userAgent, place, playWhenReady = pausedAtMs == null)) {
+        val alternateFormWaiting =
+            (nativeHttpFallbackUrl != null &&
+                !(if (nativeIsRawMulticast(nativeHttpFallbackUrl!!)) nativeOriginalMulticastTried else nativeHttpFallbackTried)) ||
+                (nativeRewrittenFromMulticast && !nativeOriginalMulticastTried && nativeOriginalUrl != null && nativeOriginalUrl != url)
+        val (prepareTimeoutMs, renderTimeoutMs) = nativeAttemptTimeouts(alternateFormWaiting)
+        if (!native.start(url, r.headers, r.userAgent, place, playWhenReady = pausedAtMs == null, prepareTimeoutMs = prepareTimeoutMs, renderTimeoutMs = renderTimeoutMs)) {
             stopNative()
             // MStar AVS2 original multicast could not even be fed: fall
             // back to the rtp2http http unicast it was derived from.
