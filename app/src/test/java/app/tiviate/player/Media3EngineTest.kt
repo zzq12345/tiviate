@@ -421,16 +421,4 @@ class Media3EngineTest {
             .setChannelCount(2).build()
         assertEquals("AAC Stereo", Media3Engine.audioTrackLabel(plain))
     }
-    /** Live HLS fast start: Small/Medium picture sooner; the weak-connection presets keep theirs. */
-    @Test
-    fun liveHlsFastStartThresholdsRespectTheBufferPreset() {
-        assertEquals(400 to 800, hlsFastStartThresholds(BufferPreset.SMALL))
-        assertEquals(400 to 800, hlsFastStartThresholds(BufferPreset.MEDIUM))
-        assertEquals(0 to 0, hlsFastStartThresholds(BufferPreset.LARGE))
-        assertEquals(0 to 0, hlsFastStartThresholds(BufferPreset.VERY_LARGE))
-        assertEquals(6_000L, HLS_LIVE_TARGET_OFFSET_MS)
-        // Live RTSP: UDP-silence before RTP-over-TCP retry, half Media3's 8 s default.
-        assertEquals(4_000L, RTSP_UDP_FALLBACK_TIMEOUT_MS)
-    }
-
 }

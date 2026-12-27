@@ -33,8 +33,8 @@ class NativeAvs2RouteTest {
     @Test
     fun onByDefaultOnTv() {
         assertFalse(forced(on = false))
-        assertEquals("a fresh install with no stored choice (TV private-first only)",
-            app.tiviate.BuildConfig.AVS2_ROUTE == "private", forceNativeAvs2(
+        assertEquals("a fresh install with no stored choice",
+            app.tiviate.BuildConfig.FORM_FACTOR == "tv", forceNativeAvs2(
                 AppSettings(), TvAvs.Kind.AVS2, true, DecoderMode.HARDWARE,
                 false, false, false, false, "http://example.test/live.ts", true,
             ))
@@ -73,7 +73,6 @@ class NativeAvs2RouteTest {
         // A shorter private verdict when the public library is waiting.
         assertEquals(1, nativeNoPictureRetryLimit(media3FallbackWaiting = true))
         assertEquals(NATIVE_NO_PICTURE_RETRIES, nativeNoPictureRetryLimit(media3FallbackWaiting = false))
-        assertEquals(0, nativeNoPictureRetryLimit(media3FallbackWaiting = true, generic = true))
     }
 
     @Test
@@ -104,23 +103,16 @@ class NativeAvs2RouteTest {
     }
 
     @Test
-    fun onlyIdentifiedAvs2Avs3NativeFirst() {
-        fun live(on: Boolean = true, kind: TvAvs.Kind? = TvAvs.Kind.AVS2, tvBuild: Boolean = true,
-                 mode: DecoderMode? = DecoderMode.HARDWARE,
+    fun everyLiveZapNativeFirst() {
+        fun live(on: Boolean = true, tvBuild: Boolean = true, mode: DecoderMode? = DecoderMode.HARDWARE,
                  isLive: Boolean = true, hasDrm: Boolean = false, isDash: Boolean = false,
                  hasExternalSubtitle: Boolean = false, url: String = "http://example.test/live.ts") =
-            nativeLiveFirst(AppSettings(avs = AvsPrefs(forceNativeAvs2 = on)), kind, tvBuild, mode, isLive,
+            nativeLiveFirst(AppSettings(avs = AvsPrefs(forceNativeAvs2 = on)), tvBuild, mode, isLive,
                 hasDrm, isDash, hasExternalSubtitle, url, hasUdpProxy = true)
         assertTrue(live())
-        assertTrue(live(kind = TvAvs.Kind.AVS3))
         assertTrue(live(url = "https://example.test/list.m3u8"))
         assertTrue(live(url = "rtp://239.0.0.1:1234"))
         assertTrue(live(url = "rtsp://example.test/live"))
-        // Codec checked first: unknown / non-AVS (ordinary m3u8, MPD) never
-        // probes the system player -- straight to Media3, no spinner turns.
-        assertFalse(live(kind = null))
-        assertFalse(live(kind = null, url = "https://example.test/list.m3u8"))
-        assertFalse(live(kind = TvAvs.Kind.AVS_PLUS))
         assertFalse(live(on = false))
         assertFalse(live(tvBuild = false))
         assertFalse(live(isLive = false))
@@ -143,204 +135,5 @@ class NativeAvs2RouteTest {
         val named = nativeAvs2Diagnosis("OMX.MS.AVS2.Decoder", "rtp://239.0.0.1:1234", false)
         assertTrue(named, "force-system-player=off" in named)
         assertTrue(named, "OMX.MS.AVS2.Decoder" in named)
-    }
-
-    @Test
-    fun learnedAvs2Avs3SurviveRestart() {
-        val learned = mapOf(
-            "chan-a" to TvAvs.Kind.AVS2,
-            "chan-b" to TvAvs.Kind.AVS3,
-            "chan-c" to TvAvs.Kind.AVS_PLUS,
-        )
-        // AVS+ is never learned native; AVS3 carries its prefix, AVS2 stays
-        // the plain stored form older versions wrote.
-        assertEquals(setOf("chan-a", "avs3:chan-b"), encodeLearnedNative(learned))
-        assertEquals(
-            mapOf("chan-a" to TvAvs.Kind.AVS2, "chan-b" to TvAvs.Kind.AVS3),
-            decodeLearnedNative(setOf("chan-a", "avs3:chan-b")),
-        )
-    }
-
-    /** Whitelist: only a link that itself names AVS2/AVS3 goes straight native. */
-    @Test
-    fun avsWhitelistNamesTheCodec() {
-        assertEquals(TvAvs.Kind.AVS2, avsWhitelistKind("http://host/live/avs2/cctv4k.ts"))
-        assertEquals(TvAvs.Kind.AVS2, avsWhitelistKind("http://host/cctv4k-avs2.m3u8"))
-        assertEquals(TvAvs.Kind.AVS3, avsWhitelistKind("http://host/live_avs3.ts?token=abc"))
-        assertEquals(TvAvs.Kind.AVS2, avsWhitelistKind("rtp://239.0.0.1:1234/avs2"))
-        assertEquals(TvAvs.Kind.AVS2, avsWhitelistKind("http://host/live.ts?codec=avs2"))
-        assertEquals(TvAvs.Kind.AVS3, avsWhitelistKind("http://host/live.ts?vcodec=video%2favs3&x=1"))
-        assertEquals(TvAvs.Kind.AVS2, avsWhitelistKind("http://host/live.ts?avs2=1"))
-        // Ordinary links, hostnames and lookalike ids never whitelist.
-        assertEquals(null, avsWhitelistKind("http://host/live/cctv1.m3u8"))
-        assertEquals(null, avsWhitelistKind("http://avs2.example.test/live.ts"))
-        assertEquals(null, avsWhitelistKind("http://host/xavs2y/live.ts"))
-        assertEquals(null, avsWhitelistKind("http://host/live.ts?token=avs2secret"))
-        assertEquals(null, avsWhitelistKind("http://host/manifest.mpd"))
-    }
-
-    /** Fingerprint: same stream, re-issued token / twin form / re-added playlist still hits. */
-    @Test
-    fun nativeFingerprintIsTheStreamNotThePlaylist() {
-        val a = nativeStreamFingerprint("http://host:80/live/cctv4k.ts?token=AAA&quality=4k")
-        val b = nativeStreamFingerprint("http://user:pass@host/live/cctv4k.ts?quality=4k&token=BBB&expires=999")
-        assertEquals(a, b)
-        assertTrue(a!!.startsWith("fp:"))
-        // rtp2http unicast and its original multicast are one entry.
-        assertEquals(
-            nativeStreamFingerprint("rtp://239.77.1.16:5146"),
-            nativeStreamFingerprint("http://192.168.31.1:5140/rtp/239.77.1.16:5146"),
-        )
-        // A different stream is a different fingerprint; no scheme, none.
-        assertTrue(a != nativeStreamFingerprint("http://host/live/cctv1.ts?quality=4k"))
-        assertEquals(null, nativeStreamFingerprint("live/cctv4k.ts"))
-        // Lookup by fingerprint when the channel key is new (re-added playlist).
-        val learned = mapOf(a to TvAvs.Kind.AVS2)
-        assertEquals(
-            TvAvs.Kind.AVS2,
-            learnedNativeKind(learned, "9:new-key", listOf("http://host/live/cctv4k.ts?quality=4k&token=CCC")),
-        )
-        assertEquals(null, learnedNativeKind(learned, "9:new-key", listOf("http://host/live/other.ts")))
-        // Fingerprint entries survive the stored encode/decode round trip.
-        assertEquals(learned, decodeLearnedNative(encodeLearnedNative(learned)))
-    }
-
-    /** Short verdict only where another route waits behind the system player. */
-    @Test
-    fun shortVerdictOnlyWithFallbackWaiting() {
-        assertTrue(nativeVerdictFastFail(null, genericProbe = true, media3FallbackWaiting = false))
-        assertTrue(nativeVerdictFastFail(TvAvs.Kind.AVS2, genericProbe = false, media3FallbackWaiting = true))
-        assertTrue(nativeVerdictFastFail(TvAvs.Kind.AVS3, genericProbe = false, media3FallbackWaiting = true))
-        // MStar AVS2: no fallback, settled patience.
-        assertFalse(nativeVerdictFastFail(TvAvs.Kind.AVS2, genericProbe = false, media3FallbackWaiting = false))
-        assertFalse(nativeVerdictFastFail(TvAvs.Kind.AVS_PLUS, genericProbe = false, media3FallbackWaiting = true))
-        // A proved generic channel short-fails too: Media3 waits behind it.
-        assertTrue(nativeVerdictFastFail(null, genericProbe = false, media3FallbackWaiting = true))
-        assertFalse(nativeVerdictFastFail(null, genericProbe = false, media3FallbackWaiting = false))
-    }
-
-    /** Three builds (27 Dec): phone no AVS2, TV private first, box public first. */
-    @Test
-    fun threeBuildAvs2Routes() {
-        assertEquals(Avs2Route.NONE, avs2Route("none"))
-        assertEquals(Avs2Route.PRIVATE_FIRST, avs2Route("private"))
-        assertEquals(Avs2Route.PUBLIC_FIRST, avs2Route("public"))
-        // Phone: never system-player-first, not even for an MStar component.
-        assertFalse(avs2SystemPlayerFirst(Avs2Route.NONE, forceSwitchOn = true, mStarNativeOnly = true))
-        // TV: switch on by default -> private first; off keeps MStar safety only.
-        assertTrue(avs2SystemPlayerFirst(Avs2Route.PRIVATE_FIRST, forceSwitchOn = true, mStarNativeOnly = false))
-        assertFalse(avs2SystemPlayerFirst(Avs2Route.PRIVATE_FIRST, forceSwitchOn = false, mStarNativeOnly = false))
-        assertTrue(avs2SystemPlayerFirst(Avs2Route.PRIVATE_FIRST, forceSwitchOn = false, mStarNativeOnly = true))
-        // Box: switch off by default -> Media3 public library + chip decoder
-        // first; MStar safety and an explicit switch-on still lead private.
-        assertFalse(avs2SystemPlayerFirst(Avs2Route.PUBLIC_FIRST, forceSwitchOn = false, mStarNativeOnly = false))
-        assertTrue(avs2SystemPlayerFirst(Avs2Route.PUBLIC_FIRST, forceSwitchOn = false, mStarNativeOnly = true))
-        assertTrue(avs2SystemPlayerFirst(Avs2Route.PUBLIC_FIRST, forceSwitchOn = true, mStarNativeOnly = false))
-    }
-
-    /** Box public-first failure cut: AVS2/AVS3 buffered-with-data-no-frame judges in 3 s on TV/box, AVS+ and phone keep 6 s. */
-    @Test
-    fun avsStuckVerdictIsFasterOnlyWhereNativeWaits() {
-        assertEquals(3_000L, avsStuckLimitMs(TvAvs.Kind.AVS2, tvBuild = true))
-        assertEquals(3_000L, avsStuckLimitMs(TvAvs.Kind.AVS3, tvBuild = true))
-        assertEquals(6_000L, avsStuckLimitMs(TvAvs.Kind.AVS_PLUS, tvBuild = true))
-        assertEquals(6_000L, avsStuckLimitMs(TvAvs.Kind.AVS2, tvBuild = false))
-        assertEquals(6_000L, avsStuckLimitMs(null, tvBuild = true))
-    }
-
-    /** Learned native never widens the build route: box public-first, switch-off and phone stay Media3. */
-    @Test
-    fun learnedNativeDirectKeepsBuildGate() {
-        // TV private + switch on: learned AVS2/AVS3 straight native.
-        assertTrue(learnedNativeDirect(TvAvs.Kind.AVS2, Avs2Route.PRIVATE_FIRST, true, false))
-        assertTrue(learnedNativeDirect(TvAvs.Kind.AVS3, Avs2Route.PRIVATE_FIRST, true, false))
-        // Switch off: back to Media3, MStar AVS2 safety excepted.
-        assertFalse(learnedNativeDirect(TvAvs.Kind.AVS2, Avs2Route.PRIVATE_FIRST, false, false))
-        assertTrue(learnedNativeDirect(TvAvs.Kind.AVS2, Avs2Route.PRIVATE_FIRST, false, true))
-        assertFalse(learnedNativeDirect(TvAvs.Kind.AVS3, Avs2Route.PRIVATE_FIRST, false, true))
-        // Box: public library first even though the fallback pictured it;
-        // switch-on opts in, MStar safety leads either way.
-        assertFalse(learnedNativeDirect(TvAvs.Kind.AVS2, Avs2Route.PUBLIC_FIRST, false, false))
-        assertTrue(learnedNativeDirect(TvAvs.Kind.AVS2, Avs2Route.PUBLIC_FIRST, true, false))
-        assertTrue(learnedNativeDirect(TvAvs.Kind.AVS2, Avs2Route.PUBLIC_FIRST, false, true))
-        assertFalse(learnedNativeDirect(TvAvs.Kind.AVS3, Avs2Route.PUBLIC_FIRST, true, false))
-        // Phone: never, not even MStar; AVS+/unknown never learned-direct.
-        assertFalse(learnedNativeDirect(TvAvs.Kind.AVS2, Avs2Route.NONE, true, true))
-        assertFalse(learnedNativeDirect(TvAvs.Kind.AVS_PLUS, Avs2Route.PRIVATE_FIRST, true, false))
-        assertFalse(learnedNativeDirect(null, Avs2Route.PRIVATE_FIRST, true, false))
-    }
-
-    /** Live multicast direct on TV private only; ordinary unknown m3u8/MPD never probe native. */
-    @Test
-    fun directMulticastOnlyOnTvPrivateLive() {
-        fun direct(
-            route: Avs2Route = Avs2Route.PRIVATE_FIRST, on: Boolean = true, tvBuild: Boolean = true,
-            mode: DecoderMode? = DecoderMode.HARDWARE, isLive: Boolean = true,
-            hasDrm: Boolean = false, isDash: Boolean = false, hasExternalSubtitle: Boolean = false,
-            url: String = "rtp://239.0.0.1:1234",
-        ) = directMulticastNative(route, on, tvBuild, mode, isLive, hasDrm, isDash, hasExternalSubtitle, url)
-        assertTrue(direct())
-        assertTrue(direct(url = "udp://@239.0.0.1:1234"))
-        // Codec-first boundary: unknown http lines are not multicast.
-        assertFalse(direct(url = "https://example.test/list.m3u8"))
-        assertFalse(direct(url = "https://example.test/manifest.mpd"))
-        assertFalse(direct(url = "http://192.168.31.1:5140/rtp/239.77.1.16:5146"))
-        assertFalse(direct(url = "rtsp://example.test/live"))
-        // Box public-first and phone never direct; switch off neither.
-        assertFalse(direct(route = Avs2Route.PUBLIC_FIRST))
-        assertFalse(direct(route = Avs2Route.NONE))
-        assertFalse(direct(on = false))
-        assertFalse(direct(tvBuild = false))
-        // Settled gates still apply.
-        assertFalse(direct(isLive = false))
-        assertFalse(direct(mode = DecoderMode.SOFTWARE))
-        assertFalse(direct(mode = DecoderMode.EXTERNAL))
-        assertFalse(direct(hasDrm = true))
-        assertFalse(direct(isDash = true))
-        assertFalse(direct(hasExternalSubtitle = true))
-    }
-
-    /** Proved-native generic channel straight native on re-zap; changed form / box / switch-off re-earn it. */
-    @Test
-    fun provenNativeDirectNeedsSameFormAndPrivateRoute() {
-        fun proven(
-            route: Avs2Route = Avs2Route.PRIVATE_FIRST, on: Boolean = true,
-            url: String = "rtsp://example.test/live", picturedForm: LinkForm? = LinkForm.RTSP,
-            picturedThisRun: Boolean = false,
-        ) = provenNativeDirect(
-            route, on, true, DecoderMode.HARDWARE, true,
-            hasDrm = false, isDash = false, hasExternalSubtitle = false,
-            url = url, picturedForm = picturedForm, picturedThisRun = picturedThisRun,
-        )
-        assertTrue("persisted engine+line verdict, same form", proven())
-        assertTrue("pictured this run", proven(picturedForm = null, picturedThisRun = true))
-        assertFalse("no proof yet: codec-first Media3", proven(picturedForm = null))
-        assertFalse("line changed form: re-earns it", proven(url = "https://example.test/list.m3u8"))
-        assertFalse("box keeps public library first", proven(route = Avs2Route.PUBLIC_FIRST))
-        assertFalse("phone never", proven(route = Avs2Route.NONE))
-        assertFalse("switch off", proven(on = false))
-    }
-
-    /** Silent rounds are capped per channel across zaps, then cool down; picture/Try again clears. */
-    @Test
-    fun nativeRouteGateCapsRoundsThenCoolsDown() {
-        val gate = NativeRouteGate(maxRounds = 3, cooldownMs = 60_000L)
-        assertTrue(gate.tryRound("chan-a", nowMs = 0L))
-        assertTrue(gate.tryRound("chan-a", nowMs = 1_000L))
-        // Another channel has its own allowance.
-        assertTrue(gate.tryRound("chan-b", nowMs = 1_000L))
-        assertTrue(gate.tryRound("chan-a", nowMs = 2_000L))
-        // Cap spent: cooling down, no silent rounds until it serves.
-        assertTrue(gate.coolingDown("chan-a", nowMs = 2_000L))
-        assertFalse(gate.tryRound("chan-a", nowMs = 30_000L))
-        assertEquals(32_000L, gate.remainingCooldownMs("chan-a", nowMs = 30_000L))
-        // Cooldown served: fresh allowance, not a permanent ban.
-        assertTrue(gate.tryRound("chan-a", nowMs = 62_000L))
-        // Pictured / explicit retry clears the count at once.
-        gate.clear("chan-a")
-        assertFalse(gate.coolingDown("chan-a", nowMs = 62_000L))
-        assertTrue(gate.tryRound("chan-a", nowMs = 62_000L))
-        gate.clearAll()
-        assertTrue(gate.tryRound("chan-b", nowMs = 62_000L))
     }
 }

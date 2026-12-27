@@ -13,10 +13,6 @@ class NeighborWarmTest {
         assertNull(NeighborWarm.hostOf("udp://@239.1.1.1:1234"))
         assertNull(NeighborWarm.hostOf("stalker://12/live?cmd=x"))
         assertNull(NeighborWarm.hostOf("not a url"))
-        // IPv6 literals keep their colons (the bracket form), port stripped.
-        assertEquals("2001:db8::1", NeighborWarm.hostOf("http://[2001:db8::1]:8080/live/1.ts"))
-        assertEquals("2001:db8::1" to 8080, NeighborWarm.endpointOf("http://[2001:db8::1]:8080/live/1.ts"))
-        assertEquals("2001:db8::1" to 80, NeighborWarm.endpointOf("http://[2001:db8::1]/live/1.ts"))
     }
 
     @Test

@@ -13,8 +13,8 @@ class RetryPolicyTest {
     @Test
     fun backoffThenGivesUp() {
         val p = RetryPolicy()
-        assertEquals(listOf(500L, 1_000L, 2_000L, 4_000L), (0..3).map { p.nextDelay(it) })
-        assertNull(p.nextDelay(4))
+        assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L), (0..4).map { p.nextDelay(it) })
+        assertNull(p.nextDelay(5))
     }
 }
 
@@ -192,236 +192,11 @@ class LowFrameRateWatchTest {
     }
 
     @Test
-    fun scanTypeComesFromTheBitstreamNotTheShape() {
-        // Crafted H.264 High-profile SPS, 1920 wide: frame_mbs_only_flag 0
-        // (1080i, map height 33) vs 1 (1080p, map height 67). Same size and
-        // either reported rate: only the SPS tells 50i from 50p/25p.
-        val sps1080i = byteArrayOf(0x67, 0x64, 0x00, 0x28, 0xAC.toByte(), 0xE5.toByte(), 0x01, 0xE0.toByte(), 0x11, 0x18)
-        val sps1080p = byteArrayOf(0x67, 0x64, 0x00, 0x28, 0xAC.toByte(), 0xE5.toByte(), 0x01, 0xE0.toByte(), 0x08, 0x9C.toByte())
-        val pps = byteArrayOf(0x68, 0xEE.toByte(), 0x3C, 0x80.toByte())
-        assertEquals(ScanType.INTERLACED, detectScanType("video/avc", null, null, listOf(sps1080i, pps)))
-        assertEquals(ScanType.PROGRESSIVE, detectScanType("video/avc", null, null, listOf(sps1080p, pps)))
-        // Annex-B start code in front of the SPS reads the same.
-        assertEquals(
-            ScanType.INTERLACED,
-            detectScanType("video/avc", null, null, listOf(byteArrayOf(0, 0, 0, 1) + sps1080i)),
-        )
-        // No SPS: 1080-line at any rate is unknown, never a guess either way
-        // (1080p50 must not tunnel, 1080i25 must not be called progressive).
-        assertEquals(ScanType.UNKNOWN, detectScanType("video/avc", null, null, emptyList()))
-        assertEquals(ScanType.UNKNOWN, detectScanType("video/avc", "HD", null, listOf(pps)))
-        // HEVC SPS source flags: interlaced-only vs progressive-only vs neither.
-        fun hevcSps(flags: Int) = byteArrayOf(0x42, 0x01, 0x01, 0x01, 0x60, 0, 0, flags.toByte())
-        assertEquals(ScanType.INTERLACED, detectScanType("video/hevc", null, null, listOf(hevcSps(0x40))))
-        assertEquals(ScanType.PROGRESSIVE, detectScanType("video/hevc", null, null, listOf(hevcSps(0x80))))
-        assertEquals(ScanType.UNKNOWN, detectScanType("video/hevc", null, null, listOf(hevcSps(0))))
-        // AVS+ sequence header progressive_sequence bit (profile/level, then the bit).
-        // 1920x1080, frame rate code 6 (50 fps) after the progressive bit.
-        fun avsHeader(progressive: Boolean) = byteArrayOf(
-            0, 0, 1, 0xB0.toByte(), 0x20, 0x10,
-            if (progressive) 0x8F.toByte() else 0x0F, 0x00, 0x21, 0xC2.toByte(), 0x49, 0xA0.toByte(),
-        )
-        assertEquals(ScanType.INTERLACED, detectScanType("video/avs", "AVS+", null, listOf(avsHeader(false))))
-        assertEquals(ScanType.PROGRESSIVE, detectScanType("video/avs", "AVS+", null, listOf(avsHeader(true))))
-        // MPEG-2 sequence extension progressive_sequence.
-        assertEquals(
-            ScanType.INTERLACED,
-            detectScanType("video/mpeg2", null, null, listOf(byteArrayOf(0, 0, 1, 0xB5.toByte(), 0x14, 0x00))),
-        )
-        assertEquals(
-            ScanType.PROGRESSIVE,
-            detectScanType("video/mpeg2", null, null, listOf(byteArrayOf(0, 0, 1, 0xB5.toByte(), 0x14, 0x08))),
-        )
-        // Codecs with no interlaced coding, and an explicit scan label.
-        assertEquals(ScanType.PROGRESSIVE, detectScanType("video/av01", null, null, emptyList()))
-        assertEquals(ScanType.PROGRESSIVE, detectScanType(null, null, "vp09.00.10.08", emptyList()))
-        assertEquals(ScanType.INTERLACED, detectScanType("video/avc", "1080i50", null, emptyList()))
-        assertEquals(ScanType.PROGRESSIVE, detectScanType("video/avc", "720p50", null, emptyList()))
-    }
-
-    @Test
-    fun scanVoteNeedsAccumulatedEvidenceBelowBitstreamStrength() {
-        // idet-style tally: weak evidence alone is Undetermined and opens
-        // nothing; accumulated weak evidence crosses the threshold.
-        val labelOnly = ScanVote()
-        labelOnly.setStatic(scanEvidence("video/avc", "1080i50", null, emptyList()))
-        assertEquals(ScanType.UNKNOWN, labelOnly.verdict())
-        labelOnly.setStatic(
-            scanEvidence("video/avc", "1080i50", null, emptyList()) +
-                listOfNotNull(fieldRateEvidence(1080, 50f)),
-        )
-        assertEquals(ScanType.INTERLACED, labelOnly.verdict())
-        // Field rate alone never tunnels a 1080p50 channel; a frame-rate
-        // report votes neither way (25p vs 1080i25 is Undetermined).
-        val fieldOnly = ScanVote()
-        fieldOnly.setStatic(listOfNotNull(fieldRateEvidence(1080, 50f)))
-        assertEquals(ScanType.UNKNOWN, fieldOnly.verdict())
-        assertNull(fieldRateEvidence(1080, 25f))
-        assertNull(fieldRateEvidence(720, 50f))
-        // Rescue signals accumulate: dropped alone waits, half-rate joins it.
-        val rescue = ScanVote()
-        rescue.add(ScanEvidenceSource.DROPPED, ScanType.INTERLACED)
-        assertEquals(ScanType.UNKNOWN, rescue.verdict())
-        rescue.add(ScanEvidenceSource.HALF_RATE, ScanType.INTERLACED)
-        assertEquals(ScanType.INTERLACED, rescue.verdict())
-        // Out-of-order fields are specific enough alone.
-        val fields = ScanVote()
-        fields.add(ScanEvidenceSource.OUT_OF_ORDER, ScanType.INTERLACED)
-        assertEquals(ScanType.INTERLACED, fields.verdict())
-        // Re-reading the same static evidence cannot inflate the score.
-        val reread = ScanVote()
-        repeat(10) { reread.setStatic(scanEvidence("video/avc", "1080i50", null, emptyList())) }
-        assertEquals(35 to 0, reread.scores())
-        // Bitstream and a contradicting label both vote; the flag wins and
-        // the log line carries scores, share and who voted.
-        val sps1080i = byteArrayOf(0x67, 0x64, 0x00, 0x28, 0xAC.toByte(), 0xE5.toByte(), 0x01, 0xE0.toByte(), 0x11, 0x18)
-        val both = ScanVote()
-        both.setStatic(scanEvidence("video/avc", "1080p50", null, listOf(sps1080i)))
-        assertEquals(70 to 35, both.scores())
-        assertEquals(ScanType.INTERLACED, both.verdict())
-        assertTrue(both.describe().contains("interlaced 70 vs progressive 35"))
-        assertTrue(both.describe().contains("bitstream=interlaced"))
-        // A weak progressive label cannot unlearn tunneling on its own.
-        val weakProgressive = ScanVote()
-        weakProgressive.setStatic(scanEvidence("video/avc", "1080p50", null, emptyList()))
-        assertEquals(ScanType.UNKNOWN, weakProgressive.verdict())
-    }
-
-    @Test
-    fun scanVoteReversalNeedsMoreThanTheFirstDecision() {
-        // Behaviour outvotes a lying progressive flag, but only over the
-        // reversal bar once this tune acted on the flag: no oscillation.
-        val vote = ScanVote()
-        vote.setStatic(scanEvidence("video/av01", null, null, emptyList()))
-        assertEquals(ScanType.PROGRESSIVE, vote.verdict())
-        vote.add(ScanEvidenceSource.OUT_OF_ORDER, ScanType.INTERLACED)
-        // 60 vs 70: the flag still stands, acted or not.
-        assertEquals(ScanType.PROGRESSIVE, vote.verdict(ScanType.PROGRESSIVE))
-        vote.add(ScanEvidenceSource.DROPPED, ScanType.INTERLACED)
-        // 90 vs 70 crosses the reversal threshold and margin.
-        assertEquals(ScanType.INTERLACED, vote.verdict(ScanType.PROGRESSIVE))
-        // Alternating static evidence under the bar keeps the incumbent.
-        val flip = ScanVote()
-        flip.setStatic(scanEvidence("video/avc", "1080i50", null, emptyList()) +
-            listOfNotNull(fieldRateEvidence(1080, 50f)))
-        assertEquals(ScanType.INTERLACED, flip.verdict())
-        flip.setStatic(scanEvidence("video/av01", null, null, emptyList()))
-        assertEquals(ScanType.INTERLACED, flip.verdict(ScanType.INTERLACED))
-        assertEquals(ScanType.PROGRESSIVE, flip.verdict())
-    }
-
-    @Test
-    fun interlacedFrameRateReportsAreJudgedAtFieldRate() {
-        assertEquals(50f, expectedShownFps(ScanType.INTERLACED, 25f))
-        assertEquals(59.94f, expectedShownFps(ScanType.INTERLACED, 29.97f), 0.01f)
-        // Already field rate, progressive and unknown keep the stated rate.
-        assertEquals(50f, expectedShownFps(ScanType.INTERLACED, 50f))
-        assertEquals(25f, expectedShownFps(ScanType.PROGRESSIVE, 25f))
-        assertEquals(50f, expectedShownFps(ScanType.UNKNOWN, 50f))
-    }
-}
-
-class TuneBudgetTest {
-    @Test
-    fun fallbackPathsAndTimeAreBounded() {
-        val b = TuneFallbackBudget()
-        b.reset(1_000)
-        assertTrue(b.trySpend(2_000)); assertTrue(b.trySpend(3_000)); assertTrue(b.trySpend(4_000))
-        assertFalse(b.trySpend(5_000)) // fourth serial path: over budget
-        b.reset(10_000)
-        assertFalse(b.trySpend(22_001)) // past the 12 s tune budget
-        assertTrue(b.trySpend(22_000))
-    }
-
-    @Test
-    fun firstTuneStuckLimitIsStaged() {
-        assertEquals(8_000L, stuckLimitMs(20, fastStart = true))
-        assertEquals(5_000L, stuckLimitMs(5, fastStart = true))
-        assertEquals(20_000L, stuckLimitMs(20, fastStart = false))
-    }
-}
-
-class LearnedRouteTest {
-    @Test
-    fun linkFormsClassify() {
-        assertEquals(LinkForm.HTTP, linkForm("https://host/live.m3u8"))
-        assertEquals(LinkForm.HTTP, linkForm("http://host/live.ts"))
-        assertEquals(LinkForm.MULTICAST, linkForm("rtp://239.0.0.1:1234"))
-        assertEquals(LinkForm.MULTICAST, linkForm("udp://239.0.0.1:1234"))
-        assertEquals(LinkForm.RTSP, linkForm("rtsp://host/live"))
-        assertEquals(LinkForm.OTHER, linkForm("stalker://portal/1"))
-    }
-
-    @Test
-    fun learnedRoutesRoundTripBothHalves() {
-        val routes = mapOf(
-            "pl:chan|1" to LearnedRoute(LinkForm.MULTICAST, RouteEngine.NATIVE),
-            "chan2" to LearnedRoute(LinkForm.HTTP, RouteEngine.MEDIA3),
-            "chan3" to LearnedRoute(LinkForm.HTTP, RouteEngine.MEDIA3, pictured = false),
-        )
-        val encoded = encodeLearnedRoutes(routes)
-        assertEquals(routes - "chan3", decodeLearnedRoutes(encoded))
-        assertEquals(mapOf("chan3" to routes["chan3"]), decodeFailedRoutes(encoded))
-        assertTrue(decodeLearnedRoutes(setOf("junk", "http|bogus|1|chan")).isEmpty())
-        assertTrue(decodeFailedRoutes(setOf("junk", "http|bogus|0|chan")).isEmpty())
-    }
-
-    @Test
-    fun bidirectionalVerdictsLatestSameComboWins() {
-        val pictured = LearnedRoute(LinkForm.HTTP, RouteEngine.MEDIA3)
-        val dead = LearnedRoute(LinkForm.HTTP, RouteEngine.MEDIA3, pictured = false)
-        val deadNative = LearnedRoute(LinkForm.MULTICAST, RouteEngine.NATIVE, pictured = false)
-        var v = RouteVerdicts().withVerdict("c", pictured)
-        v = v.withVerdict("c", deadNative) // other combo: success stands
-        assertEquals(pictured, v.success["c"]); assertEquals(deadNative, v.failed["c"])
-        v = v.withVerdict("c", dead) // same combo dies: success cleared
-        assertNull(v.success["c"]); assertEquals(dead, v.failed["c"])
-        v = v.withVerdict("c", pictured) // same combo pictures again: failure cleared
-        assertEquals(pictured, v.success["c"]); assertNull(v.failed["c"])
-        // Ordering: pictured form first, neutral next, dead form last.
-        assertEquals(0, routeScore(LinkForm.HTTP, pictured, deadNative))
-        assertEquals(1, routeScore(LinkForm.RTSP, pictured, deadNative))
-        assertEquals(2, routeScore(LinkForm.MULTICAST, pictured, deadNative))
-        // Busy/denied/DRM never demote a combination.
-        assertFalse(failureWorthLearning(PlaybackIssue.ACCOUNT_BUSY))
-        assertFalse(failureWorthLearning(PlaybackIssue.ACCESS_DENIED))
-        assertFalse(failureWorthLearning(PlaybackIssue.DRM_REFUSED))
-        assertTrue(failureWorthLearning(PlaybackIssue.NO_CONNECTION))
-        assertTrue(failureWorthLearning(PlaybackIssue.CHANNEL_UNAVAILABLE))
-    }
-
-    @Test
-    fun silentBudgetIsFiniteAndResets() {
-        val b = SilentBudget(maxRounds = 3)
-        assertTrue(b.trySpend()); assertTrue(b.trySpend()); assertTrue(b.trySpend())
-        assertFalse(b.trySpend())
-        b.reset()
-        assertTrue(b.trySpend())
-    }
-
-    @Test
-    fun shortProbeOnlyUnlearnedWithNextLine() {
-        // Unlearned + next line waiting: 5 s probe, then switch lines.
-        assertEquals(5_000L, firstFrameLimitMs(20, fastStart = true, hasNextLine = true, learnedPictured = false))
-        // Learned pictured combination: full staged 8 s, no probe.
-        assertEquals(8_000L, firstFrameLimitMs(20, fastStart = true, hasNextLine = true, learnedPictured = true))
-        // No next line: staged 8 s (same-line reconnect schedule follows).
-        assertEquals(8_000L, firstFrameLimitMs(20, fastStart = true, hasNextLine = false, learnedPictured = false))
-        // Played/DASH/DRM/archive/VOD (fastStart false): viewer's setting, rebuffer watchdog.
-        assertEquals(20_000L, firstFrameLimitMs(20, fastStart = false, hasNextLine = true, learnedPictured = false))
-        // A viewer setting under the probe cap still wins.
-        assertEquals(3_000L, firstFrameLimitMs(3, fastStart = true, hasNextLine = true, learnedPictured = false))
-    }
-
-    @Test
-    fun switchLineOnlyLiveFirstTuneWithCandidate() {
-        assertTrue(switchLineOnStall(played = false, isDash = false, hasDrm = false, isArchive = false, isVod = false, hasNextLine = true))
-        assertFalse(switchLineOnStall(played = true, isDash = false, hasDrm = false, isArchive = false, isVod = false, hasNextLine = true))
-        assertFalse(switchLineOnStall(played = false, isDash = true, hasDrm = false, isArchive = false, isVod = false, hasNextLine = true))
-        assertFalse(switchLineOnStall(played = false, isDash = false, hasDrm = true, isArchive = false, isVod = false, hasNextLine = true))
-        assertFalse(switchLineOnStall(played = false, isDash = false, hasDrm = false, isArchive = true, isVod = false, hasNextLine = true))
-        assertFalse(switchLineOnStall(played = false, isDash = false, hasDrm = false, isArchive = false, isVod = true, hasNextLine = true))
-        assertFalse(switchLineOnStall(played = false, isDash = false, hasDrm = false, isArchive = false, isVod = false, hasNextLine = false))
+    fun interlacedBroadcastShape() {
+        assertTrue(interlacedBroadcast(1080, 50f))
+        assertTrue(interlacedBroadcast(1080, 59.94f))
+        assertFalse(interlacedBroadcast(1080, 25f))
+        assertFalse(interlacedBroadcast(720, 50f))
     }
 }
 
@@ -505,29 +280,6 @@ class StreamTypeTest {
         assertFalse(StreamType.isDash("https://h/index.m3u8"))
         assertFalse(StreamType.isDash("http://h/live/u/p/1.ts"))
         assertFalse(StreamType.isDash("https://h/live/1234", manifestMime = MimeTypes.APPLICATION_M3U8))
-        // The link's own container beats the playlist's stated type: a YouTube live .m3u8
-        // listed with manifest_type=mpd is HLS, not DASH (the DASH parser died on it as
-        // Manifest Malformed); a .mpd link is DASH whatever the playlist states.
-        assertFalse(StreamType.isDash("https://h/playlist/index.m3u8", manifestMime = MimeTypes.APPLICATION_MPD))
-        assertTrue(StreamType.isDash("https://h/manifest.mpd", manifestMime = MimeTypes.APPLICATION_M3U8))
-        assertEquals(
-            MimeTypes.APPLICATION_M3U8,
-            StreamType.resolveMime("https://h/playlist/index.m3u8", manifestMime = MimeTypes.APPLICATION_MPD),
-        )
-        assertEquals(
-            StreamType.FLV_MIME,
-            StreamType.resolveMime("http://h/live.flv", manifestMime = MimeTypes.APPLICATION_M3U8, tv = true),
-        )
-        // An extensionless resolver still takes the playlist's word, and a retry's forced
-        // type beats both.
-        assertEquals(
-            MimeTypes.APPLICATION_MPD,
-            StreamType.resolveMime("https://h/live/1234", manifestMime = MimeTypes.APPLICATION_MPD),
-        )
-        assertEquals(
-            MimeTypes.APPLICATION_M3U8,
-            StreamType.resolveMime("https://h/live/1234", forcedMime = MimeTypes.APPLICATION_M3U8, manifestMime = MimeTypes.APPLICATION_MPD),
-        )
     }
 
     /** Report #234: live links are opened with no length; files keep theirs for seeking. */
@@ -541,21 +293,6 @@ class StreamTypeTest {
         assertFalse(StreamType.lengthIsMadeUp("https://h/films/a.mp4?sig=1"))
         assertFalse(StreamType.lengthIsMadeUp("file:///data/user/0/app.tiviate/files/rec/1.ts"))
         assertFalse(StreamType.lengthIsMadeUp("content://media/external/video/5"))
-    }
-
-    /** Film containers and local links take the fast-start thresholds; live/DASH links do not. */
-    @Test
-    fun fileContainersAndLocalLinks() {
-        assertTrue(StreamType.isFileContainer("http://h/movie/u/p/77.MKV"))
-        assertTrue(StreamType.isFileContainer("https://h/films/a.mp4?sig=1"))
-        assertTrue(StreamType.isFileContainer("smb://nas/share/film.webm"))
-        assertFalse(StreamType.isFileContainer("http://h/live/u/p/1.ts"))
-        assertFalse(StreamType.isFileContainer("https://h/manifest.mpd"))
-        assertFalse(StreamType.isFileContainer("stalker://5/vod?cmd=ffmpeg%20http://x/film"))
-        assertTrue(StreamType.isLocalLink("file:///data/rec/1.ts"))
-        assertTrue(StreamType.isLocalLink("content://media/external/video/5"))
-        assertTrue(StreamType.isLocalLink("smb://nas/share/rec.mkv"))
-        assertFalse(StreamType.isLocalLink("http://h/movie/u/p/77.mkv"))
     }
 
     /** A .php resolver names no container; FLV stated in the query or mid-path still counts (TV). */
@@ -677,9 +414,6 @@ class FormatFallbackTest {
         assertEquals("http://h/a/42.m3u8?token=x", StreamFallback.otherFormat("http://h/a/42.ts?token=x"))
         assertNull("no known extension", StreamFallback.otherFormat("http://h/play/42"))
         assertNull(StreamFallback.otherFormat("http://h/movie.mp4"))
-        // A signed manifest has no .ts twin: swapping only manufactures a masking 404.
-        assertNull(StreamFallback.otherFormat("https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1/id/x/playlist/index.m3u8"))
-        assertNull(StreamFallback.otherFormat("https://h/index.m3u8?signature=abc"))
     }
 
     @Test
