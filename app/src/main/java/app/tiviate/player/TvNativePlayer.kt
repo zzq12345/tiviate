@@ -100,6 +100,16 @@ internal fun nativeAttemptsPicturedFirst(attempts: List<String>, picturedUrl: St
     if (picturedUrl != null && picturedUrl in attempts) listOf(picturedUrl) + attempts.filter { it != picturedUrl }
     else attempts
 
+/**
+ * Final native attempt order. When [multicastFirst] holds, the original
+ * group leads unconditionally: a channel that once pictured through the
+ * slow http form must not keep re-trying http first and waiting out the
+ * no-picture verdict on every zap (that memory was overriding the LAN
+ * multicast-first rule). Other routes keep pictured-form-first. Pure.
+ */
+internal fun nativeAttemptOrder(attempts: List<String>, picturedUrl: String?, multicastFirst: Boolean): List<String> =
+    if (multicastFirst) attempts else nativeAttemptsPicturedFirst(attempts, picturedUrl)
+
 /** Whether a native retry link is the raw multicast form (needs the multicast eligibility grant). Pure. */
 internal fun nativeIsRawMulticast(url: String): Boolean =
     url.substringBefore("://", "").lowercase() in setOf("rtp", "udp")
@@ -161,18 +171,20 @@ internal fun nativeLanMulticastFirst(
     kind: TvAvs.Kind?,
     mStarAvs2Firmware: Boolean,
 ): Boolean = kind == TvAvs.Kind.AVS2 || kind == TvAvs.Kind.AVS3 ||
-    (globalNativeOn && mStarAvs2Firmware)
+    (globalNativeOn && mStarAvs2Firmware && kind == null)
 
 /**
  * (prepare, rendering) verdicts for one native attempt. When the alternate
  * LAN form (original group vs http unicast/proxy) is waiting behind this
- * attempt, judge fast: on a LAN a form that will picture prepares and
- * renders well inside these bounds, and every extra second here is a
- * second added to the form that actually works. With no alternate form
+ * attempt, split the verdict: prepare fast (firmware that refuses the
+ * group form says so quickly, hand over to http), but give rendering a
+ * full AVS2 GOP (broadcast GOPs run 1-2 s; judging at 1.5 s killed
+ * attempts whose first I-frame had not arrived yet and forced a slower
+ * form switch + fresh player). With no alternate form
  * the settled patient verdicts stay. Pure, for tests.
  */
 internal fun nativeAttemptTimeouts(hasAlternateForm: Boolean): Pair<Long, Long> =
-    if (hasAlternateForm) 2_500L to 1_500L
+    if (hasAlternateForm) 1_500L to 2_500L
     else NATIVE_PREPARE_TIMEOUT_MS to NATIVE_RENDER_TIMEOUT_MS
 
 /** Fresh-player same-link retries after a no-picture verdict before giving up
@@ -434,8 +446,10 @@ internal class NativeAvsPlayer(
                     preparedWidth = width
                     preparedHeight = height
                     // First real size known: rebind once more, same reason as
-                    // the prepared rebind above.
-                    player?.let { reattachSurface(it) }
+                    // the prepared rebind above -- but only before rendering;
+                    // rebinding after the first frame rebuilds the vendor
+                    // display plane and can drop MStar back to black.
+                    if (!rendering) player?.let { reattachSurface(it) }
                     onPrepared(width, height, durationMs)
                 }
             }

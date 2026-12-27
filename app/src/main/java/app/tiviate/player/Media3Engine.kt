@@ -2091,9 +2091,10 @@ class Media3Engine(
             settings.avs.globalNativeDecoding, kind,
             TvAvs.isMStarDecoder(TvAvs.selectedDecoderName(TvAvs.Kind.AVS2)),
         )
-        val attempts = nativeAttemptsPicturedFirst(
+        val attempts = nativeAttemptOrder(
             nativeRtp2HttpAttempts(requestedUrl, derived, multicastFirst),
             if (urlOverride == null) nativePictureUrls[r.channelKey] else null,
+            multicastFirst,
         ).distinct()
         val url = attempts.first()
         val proxied = requestedUrl != r.url && requestedUrl.startsWith("http", ignoreCase = true)

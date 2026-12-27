@@ -56,11 +56,11 @@ class Avs2CodecFallbackTest {
 
     private fun pes(videoPid: Int, pts90k: Long, es: ByteArray): ByteArray {
         val pts = byteArrayOf(
-            (0x20 or (((pts90k shr 30) and 0x07) shl 1) or 1).toByte(),
-            (pts90k shr 22).toByte(),
-            ((((pts90k shr 15) and 0x7F) shl 1) or 1).toByte(),
-            (pts90k shr 7).toByte(),
-            (((pts90k and 0x7F) shl 1) or 1).toByte(),
+            (0x20 or (((pts90k shr 30).toInt() and 0x07) shl 1) or 1).toByte(),
+            (pts90k shr 22).toInt().toByte(),
+            ((((pts90k shr 15).toInt() and 0x7F) shl 1) or 1).toByte(),
+            (pts90k shr 7).toInt().toByte(),
+            (((pts90k.toInt() and 0x7F) shl 1) or 1).toByte(),
         )
         val header = byteArrayOf(0, 0, 1, 0xE0.toByte(), 0, 0, 0x80.toByte(), 0x80.toByte(), 5) + pts
         return packet(videoPid, true, header + es)

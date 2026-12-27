@@ -128,7 +128,7 @@ class NativeAvsPlayerTest {
         assertFalse(nativeLanMulticastFirst(false, null, true))
         assertFalse(nativeLanMulticastFirst(true, TvAvs.Kind.AVS_PLUS, true))
         // Alternate LAN form waiting: fast verdict; otherwise patient.
-        assertEquals(2_500L to 1_500L, nativeAttemptTimeouts(true))
+        assertEquals(1_500L to 2_500L, nativeAttemptTimeouts(true))
         assertEquals(NATIVE_PREPARE_TIMEOUT_MS to NATIVE_RENDER_TIMEOUT_MS, nativeAttemptTimeouts(false))
     }
 
@@ -141,6 +141,9 @@ class NativeAvsPlayerTest {
         assertEquals(listOf(group, unicast), nativeAttemptsPicturedFirst(listOf(unicast, group), group))
         assertEquals(listOf(group, unicast), nativeAttemptsPicturedFirst(listOf(group, unicast), null))
         assertEquals(listOf(group, unicast), nativeAttemptsPicturedFirst(listOf(group, unicast), "http://other.test/x"))
+        // Multicast-first route: pictured http memory must not override it.
+        assertEquals(listOf(group, unicast), nativeAttemptOrder(listOf(group, unicast), unicast, multicastFirst = true))
+        assertEquals(listOf(unicast, group), nativeAttemptOrder(listOf(group, unicast), unicast, multicastFirst = false))
         assertEquals(true, nativeIsRawMulticast(group))
         assertEquals(true, nativeIsRawMulticast("udp://239.0.0.1:1234"))
         assertEquals(false, nativeIsRawMulticast(unicast))
