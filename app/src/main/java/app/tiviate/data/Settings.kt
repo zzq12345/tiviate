@@ -749,7 +749,7 @@ data class AppSettings(
 
 class SettingsStore private constructor(private val store: DataStore<Preferences>) {
 
-    val settings: Flow<AppSettings> = store.data.map(::read).onEach { latest = it }
+    val settings: Flow<AppSettings> = store.data.map { runCatching { read(it) }.getOrDefault(AppSettings()) }.onEach { latest = it }
 
     /**
      * The settings as last read (AppRoot reads them all the time): a screen's first frame starts from these, not from
@@ -793,7 +793,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
      * Owner (0.7.7): useful features most viewers never find in Settings are on by default. An earlier install saved them
      * as off with every other setting, so they are turned on there once; one the viewer turns off again stays off.
      */
-    suspend fun turnOnNewDefaults() {
+    suspend fun turnOnNewDefaults() { runCatching {
         store.edit { p ->
             val version = p[DEFAULTS_VERSION] ?: 0
             if (version >= 8) return@edit
@@ -864,6 +864,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             }
             p[DEFAULTS_VERSION] = 8
         }
+        } }
     }
 
     suspend fun update(transform: (AppSettings) -> AppSettings) {
@@ -1779,7 +1780,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
 
         fun create(context: Context): SettingsStore = forFile(context.preferencesDataStoreFile("settings"))
 
-        fun forFile(file: File): SettingsStore = SettingsStore(PreferenceDataStoreFactory.create(produceFile = { file }))
+        fun forFile(file: File): SettingsStore = SettingsStore(PreferenceDataStoreFactory.create(corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler { androidx.datastore.preferences.core.emptyPreferences() }, produceFile = { file }))
     }
 }
 
