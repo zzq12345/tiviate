@@ -280,6 +280,29 @@ class StreamTypeTest {
         assertFalse(StreamType.isDash("https://h/index.m3u8"))
         assertFalse(StreamType.isDash("http://h/live/u/p/1.ts"))
         assertFalse(StreamType.isDash("https://h/live/1234", manifestMime = MimeTypes.APPLICATION_M3U8))
+        // The link's own container beats the playlist's stated type: a YouTube live .m3u8
+        // listed with manifest_type=mpd is HLS, not DASH (the DASH parser died on it as
+        // Manifest Malformed); a .mpd link is DASH whatever the playlist states.
+        assertFalse(StreamType.isDash("https://h/playlist/index.m3u8", manifestMime = MimeTypes.APPLICATION_MPD))
+        assertTrue(StreamType.isDash("https://h/manifest.mpd", manifestMime = MimeTypes.APPLICATION_M3U8))
+        assertEquals(
+            MimeTypes.APPLICATION_M3U8,
+            StreamType.resolveMime("https://h/playlist/index.m3u8", manifestMime = MimeTypes.APPLICATION_MPD),
+        )
+        assertEquals(
+            StreamType.FLV_MIME,
+            StreamType.resolveMime("http://h/live.flv", manifestMime = MimeTypes.APPLICATION_M3U8, tv = true),
+        )
+        // An extensionless resolver still takes the playlist's word, and a retry's forced
+        // type beats both.
+        assertEquals(
+            MimeTypes.APPLICATION_MPD,
+            StreamType.resolveMime("https://h/live/1234", manifestMime = MimeTypes.APPLICATION_MPD),
+        )
+        assertEquals(
+            MimeTypes.APPLICATION_M3U8,
+            StreamType.resolveMime("https://h/live/1234", forcedMime = MimeTypes.APPLICATION_M3U8, manifestMime = MimeTypes.APPLICATION_MPD),
+        )
     }
 
     /** Report #234: live links are opened with no length; files keep theirs for seeking. */
@@ -414,6 +437,9 @@ class FormatFallbackTest {
         assertEquals("http://h/a/42.m3u8?token=x", StreamFallback.otherFormat("http://h/a/42.ts?token=x"))
         assertNull("no known extension", StreamFallback.otherFormat("http://h/play/42"))
         assertNull(StreamFallback.otherFormat("http://h/movie.mp4"))
+        // A signed manifest has no .ts twin: swapping only manufactures a masking 404.
+        assertNull(StreamFallback.otherFormat("https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1/id/x/playlist/index.m3u8"))
+        assertNull(StreamFallback.otherFormat("https://h/index.m3u8?signature=abc"))
     }
 
     @Test

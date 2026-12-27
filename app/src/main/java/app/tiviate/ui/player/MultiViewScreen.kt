@@ -746,7 +746,7 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
         .setTrackSelector(selector)
         .build()
         .apply {
-            val mime = app.tiviate.player.DrmSupport.mime(channel.manifestType, tv) ?: StreamType.mimeFromUrl(channel.streamUrl, tv)
+            val mime = StreamType.resolveMime(channel.streamUrl, manifestMime = app.tiviate.player.DrmSupport.mime(channel.manifestType, tv), tv = tv)
             val item = MediaItem.Builder().setUri(channel.streamUrl).setMimeType(mime).build()
             if (tv && mime == MimeTypes.APPLICATION_MPD) {
                 // Same sloppy-manifest repair as the main player (TvDashManifest.kt), with the
