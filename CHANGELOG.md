@@ -10,7 +10,11 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 - `app/src/box/AndroidManifest.xml`：新增（與 tv 版相同，TiviateActivity sensorLandscape），box flavor 不再缺 manifest 來源集。
 - `app/src/main/java/app/tiviate/player/Recovery.kt`：StreamType 新增 resolveMime（forced＞連結副檔名＞manifest_type），isDash 改走 resolveMime；StreamFallback.otherFormat 對 googlevideo/expire/signature 簽名連結回 null 不換形。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：MediaItem mime 改 resolveMime；bufferable 改用 isDash 判定；handleError 新增兩條有界回退——stated-mpd 無副檔名連結 Manifest Malformed 改 HLS 一次（.mpd/DRM 不進此分支、plain DASH 重試不變）、FLV 連結 container-unsupported 改 HLS 一次（排在 plain-agent 重試之後、triedFlv 花掉防回彈）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：MediaItem mime 改 resolveMime；bufferable 改用 isDash 判定；handleError 新增兩條有界回退——stated-mpd 無副檔名連結 Manifest Malformed 改 HLS 一次（.mpd/DRM 不進此分支、plain 
+### 啟動閃退防護
+- `Settings.kt`：DataStore 損壞自動重置、讀取失敗回預設、遷移失敗不崩。
+- `TiviateDatabase.kt`：Room 身份/遷移不符時重建而非閃退循環。
+DASH 重試不變）、FLV 連結 container-unsupported 改 HLS 一次（排在 plain-agent 重試之後、triedFlv 花掉防回彈）。
 - `app/src/main/java/app/tiviate/ui/player/MultiViewScreen.kt`：多畫面 mime 同改 resolveMime，不再 manifest_type 蓋副檔名。
 - `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：新增 resolveMime/isDash 優先序斷言（.m3u8＋stated mpd 為 HLS、.mpd＋stated hls 為 DASH、無副檔名取 stated、forced 最高）與 otherFormat 簽名連結不換形斷言。
 - workflow（不在 repo 推送清單）：`~/workspace/user/files/build-tiviate.yml` 與 `build-tiviate-no-translation.yml` 新增 Verify APK identity and ABI 步驟，逐 APK 用 aapt 校驗 applicationId 對 flavor、有 launchable-activity、且含檔名 ABI 的 lib/ 目錄，錯 ABI/錯包名在 Actions 就失敗、不再產出裝上打不開的 APK；需用戶重新上傳覆蓋 `.github/workflows/build-tiviatev4.yml`（無翻譯分支對應 workflow）後再 Run。
