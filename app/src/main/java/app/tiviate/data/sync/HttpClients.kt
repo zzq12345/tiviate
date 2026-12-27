@@ -60,12 +60,17 @@ object HttpClients {
             try {
                 proceed(req)
             } catch (e: javax.net.ssl.SSLException) {
-                // TV: some live FLV dispatchers hand out an https:// link to a port that only
-                // speaks plain HTTP; the TLS handshake fails before any stream arrives. The
-                // same link over http is the stream meant (headers and cookies kept).
+                // TV only, and only the case this exists for: some live FLV dispatchers hand out an
+                // https:// link to a port that only speaks plain HTTP; the TLS handshake fails before
+                // any stream arrives, and the same link over http is the stream meant. Anything else
+                // must NOT silently downgrade -- an attacker who can break TLS could otherwise force
+                // playlists, guides or Tvheadend logins onto cleartext and inject the answer. So the
+                // retry is limited to a credential-free GET of an .flv stream: no Authorization (a
+                // login in the address was already turned into one by withUrlLogin), no Cookie header,
+                // no body. Playlists/EPG/API calls fail as TLS errors instead.
                 val url = req.url
-                if (BuildConfig.FORM_FACTOR != "tv" || url.scheme != "https") throw e
-                app.tiviate.data.EventLog.note("Player", "TLS failed on an https link: retrying over plain http")
+                if (!tlsDowngradeAllowed(req)) throw e
+                app.tiviate.data.EventLog.note("Player", "TLS failed on an https FLV link (${url.host}): retrying over plain http")
                 proceed(req.newBuilder().url(url.newBuilder().scheme("http").build()).build())
             }
         }
@@ -83,6 +88,18 @@ object HttpClients {
         if (path.endsWith(".m3u8") || path.endsWith(".m3u")) {
             chain.withCallTimeout(12, TimeUnit.SECONDS).proceed(chain.request())
         } else chain.proceed(chain.request())
+    }
+
+    /**
+     * Whether an https request that failed TLS may be retried over plain http (see the interceptor):
+     * TV builds only, a GET with no credentials and no body, and an .flv stream path -- the one
+     * dispatcher shape known to need it. Everything else keeps its TLS failure.
+     */
+    internal fun tlsDowngradeAllowed(req: Request): Boolean {
+        val url = req.url
+        return BuildConfig.FORM_FACTOR == "tv" && url.scheme == "https" && req.method == "GET" &&
+            req.body == null && req.header("Authorization") == null && req.header("Cookie") == null &&
+            url.username.isEmpty() && url.encodedPath.lowercase().endsWith(".flv")
     }
 
     /** The answer to a Digest challenge (RFC 7616: MD5 or SHA-256, qop "auth" or none). */

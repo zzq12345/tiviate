@@ -525,7 +525,12 @@ class EpgSyncer(
     // stays the shared 20 s -- a panel may build a big guide before byte one.
     private val guideHttp: OkHttpClient by lazy {
         http.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1))
-            .connectTimeout(5, TimeUnit.SECONDS).build()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            // A whole-call bound as well as the read (inactivity) timeout: a guide source that drips
+            // a few bytes every few seconds never trips the read timeout and would otherwise hold a
+            // download slot (and keep writing its temp file) indefinitely. Ten minutes is far beyond
+            // a real guide even on a slow box; progressive streams keep no callTimeout (see HttpClients).
+            .callTimeout(GUIDE_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS).build()
     }
 
     /**
@@ -582,6 +587,11 @@ class EpgSyncer(
                                     atBackgroundPriority {
                                         fetchHttp.getOrThrow(link, job.owner?.userAgent, "Guide").use { response ->
                                             val size = response.body.contentLength()
+                                            // One link's guide is bounded: a broken or hostile source must not
+                                            // fill the box's storage. The stated length fails fast; the count
+                                            // while streaming catches a lying/absent one. Either way the
+                                            // temp file is deleted by the catch below and the old guide stays.
+                                            if (size > MAX_GUIDE_BYTES) throw SyncException("Guide download too large")
                                             response.body.byteStream().use { input ->
                                                 FileOutputStream(file).use { out ->
                                                     val buffer = ByteArray(256 * 1024)
@@ -589,9 +599,10 @@ class EpgSyncer(
                                                     while (true) {
                                                         val n = input.read(buffer)
                                                         if (n < 0) break
-                                                        out.write(buffer, 0, n)
                                                         read += n
-                                                        if (size > 0) report(i, read.toDouble() / size)
+                                                        if (read > MAX_GUIDE_BYTES) throw SyncException("Guide download too large")
+                                                        out.write(buffer, 0, n)
+                                                        if (size > 0) report(i, (read.toDouble() / size).coerceAtMost(1.0))
                                                     }
                                                 }
                                             }
@@ -656,8 +667,10 @@ class EpgSyncer(
                     link.startsWith(PORTAL_GUIDE) -> portalGuide(link, handler)
                     file != null -> atBackgroundPriority {
                         FileInputStream(file).use { input ->
+                            // Decompressed size is bounded too (gzip/xz/zip bomb): the download cap
+                            // alone would let a small archive expand without limit while parsing.
                             XmltvParser(newPullParser, windowStartMs = now - archiveMs, windowEndMs = now + futureMs)
-                                .parse(Decompress.wrap(input), handler)
+                                .parse(BoundedInputStream(Decompress.wrap(input), MAX_GUIDE_XML_BYTES), handler)
                         }
                     }
                     else -> continue // a link that failed to download keeps its channels' programmes (keepMissing below)
@@ -996,6 +1009,12 @@ class EpgSyncer(
         private const val PORTAL_GUIDE_HOURS = 48
         /** Guide links downloaded at once, across all sources; parsing/writing stays serial. */
         private const val DOWNLOAD_THREADS = 6
+        /** One guide link's download cap (compressed as sent); real guides are far below this. */
+        internal const val MAX_GUIDE_BYTES = 512L * 1024 * 1024
+        /** Decompressed XML cap while parsing (zip/gzip/xz bomb guard), twice the download cap. */
+        internal const val MAX_GUIDE_XML_BYTES = 1024L * 1024 * 1024
+        /** Whole-call bound for one guide link, so a trickling source can't hold a slot forever. */
+        internal const val GUIDE_CALL_TIMEOUT_MS = 10 * 60_000L
         /** Longest a not-yet-started guide download waits for a tuning channel to picture. */
         private const val TUNING_HOLD_MS = 4_000L
         /**
@@ -1015,6 +1034,21 @@ class EpgSyncer(
         // shortcut: a fixed date before this release; a clock earlier than it is unset. Move it on in a later release if needed.
         private const val CLOCK_SET = 1_767_225_600_000L // 2026-01-01
     }
+}
+
+/** An [InputStream] that fails once more than [limit] bytes have been read through it. */
+internal class BoundedInputStream(private val input: java.io.InputStream, private val limit: Long) : java.io.InputStream() {
+    private var read = 0L
+    private fun count(n: Int): Int {
+        if (n > 0) {
+            read += n
+            if (read > limit) throw SyncException("Guide download too large")
+        }
+        return n
+    }
+    override fun read(): Int = input.read().also { if (it >= 0) count(1) }
+    override fun read(b: ByteArray, off: Int, len: Int): Int = count(input.read(b, off, len))
+    override fun close() = input.close()
 }
 
 /**

@@ -4,6 +4,21 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 安全審計 X-02..X-05：更新器綁定本 fork＋摘要/簽名驗證、TLS 不再無條件降級、PhoneLink 本地綁定＋6 位碼、EPG 下載上限
+
+照 2026-12-27 審計報告修 X-02..X-05；X-01（公開固定簽名）用戶定案不換、不動 signing/ 與 workflow。已本地修改兩樹（main＋無翻譯分支，翻譯差異未帶入無翻譯樹）、未推送、未編譯（本機無 JDK）、未實機驗證。注意：更新器改指本 fork 後，需本 fork 有 Release 且資產名為 `xivimate-<phone|tv|box>-<armeabi-v7a|arm64-v8a>.apk`（workflow 現行命名）並帶 GitHub digest 才會提供更新；在此之前手動檢查更新只會顯示無更新，不再下載上游 APK。SELF_UPDATE 維持關閉（不自動提示）。逐檔：
+
+- `app/src/main/java/app/tiviate/data/update/UpdateChecker.kt`（X-02）：更新源由上游 `Amitk2108/tiviate` 改本 fork `zzq12345/tiviate`；只認本 build 資產名（依 AVS2_ROUTE 定 phone/tv/box、依 SUPPORTED_ABIS 定 ABI，認不出就不提供更新，不再取第一個 .apk）；資產須帶 GitHub `digest`（sha256）且大小在 1..512MB 才算更新；下載按 stated 大小封頂（超量即中止）、串流算 SHA-256 與 digest 常量時間比對、再以 PackageManager 驗封包名與簽名證書集合與已安裝 app 完全一致，任一不符刪檔拋錯，未驗證 APK 不進安裝器。
+- `app/src/main/java/app/tiviate/data/sync/HttpClients.kt`（X-03）：TLS 失敗自動降級明文收窄為唯一已知需要情形——電視/機頂盒 build、無 Authorization/Cookie、無 URL 登入、無 body 的 GET `.flv` 連結（鳳凰秀 dispatcher 型）；清單/EPG/Tvheadend 等一律保留 TLS 錯誤，不再被主動干擾握手逼成明文送登入或注入回應；降級事件日誌帶 host。
+- `app/src/main/java/app/tiviate/data/PhoneLink.kt`（X-04）：改綁 Wi-Fi/乙太網 site-local 地址（複用 McpServer.localBindAddress，無家庭網路不啟動，不再 0.0.0.0 全網卡）；對端非本地網段、Host 非本地、Origin 非本地一律 403 且在比對代碼前拒絕（不燒鎖定額度，防 DNS rebinding）；隨機碼 4 位→6 位（鎖定節奏不變，約 35 猜/首小時對 1,000,000 碼）；並發上限 8（超額 503）、請求頭上限 64；address() 用實際綁定地址；手機頁代碼欄加寬容 6 位。
+- `app/src/main/java/app/tiviate/data/sync/EpgSyncer.kt`（X-05）：每條指南連結下載上限 512MB（stated 長度先擋、串流計數再擋，超限刪臨時檔、舊指南保留）；指南專用 client 加 10 分鐘 callTimeout（慢速滴流不再無限佔下載槽，串流播放路徑不加）；解壓後 XML 上限 1GB（BoundedInputStream，防 gzip/xz/zip bomb）；進度百分比夾限 1.0。
+- `app/src/test/java/app/tiviate/data/update/UpdateCheckerTest.kt`：改測本 build 資產挑選（他 flavor/無 digest/超大/認不出 ABI 皆無更新）、資產名與 digest 解析、更新源為本 fork。
+- `app/src/test/java/app/tiviate/data/sync/UrlLoginTest.kt`：新增 tlsDowngradeAllowed 斷言（僅電視無憑證 .flv GET 可降級，清單/EPG/帶 Authorization/Cookie/URL 登入/http 皆不可）。
+- `app/src/test/java/app/tiviate/data/PhoneLinkTest.kt`：既有 start 改傳 loopback 綁定、原始 socket Host 改 127.0.0.1、錯碼改 6 位；新增綁定/6 位碼/Host/Origin 拒絕與同站 Origin 放行斷言。
+- `app/src/test/java/app/tiviate/data/ai/McpServerTest.kt`：PhoneLink start 改傳 loopback 綁定。
+- `app/src/test/java/app/tiviate/data/sync/BoundedGuideTest.kt`：新增（BoundedInputStream 超限拋錯、EPG 上限/超時常數合理範圍）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 高優先執行審計：代理舊連接洩漏、回看緩衝重定向與無界讀取、HLS 忙迴圈、字幕舊行失敗誤暫停
 
 檢查啟動、換台起播、AVS2/AVS3 路由、字幕三模式、EPG/清單與競態/洩漏路徑，只修真缺陷、不重做已落地（codec-first、電視私有/盒子公共庫/手機無 AVS2、MStar 永不開 MediaCodec、MPD/DRM、最高畫質、live offset、啟動自動加載、字幕三模式、即時翻譯預設關均未動）。四項真缺陷（含僅 main 的字幕項）：(1) 兩個 localhost 代理（組播轉 http、加擾剝除）換客戶端/停止時只關客戶端 socket，舊 serve 線程卡在組播 receive/上游讀取不醒，舊組播加入/服務商連接與新客戶端並存（單連接帳號雙開、每次重連漏一線程）；(2) 回看緩衝 HLS 相對分片以重定向前的 resolver 連結解析（重定向到 CDN 路徑後分片全 404、緩衝永遠填不滿），且 variant/刷新清單與分片/init 讀取無上限（串流型回應整段讀入記憶體），currentCall 發佈不在 stop 的鎖內（舊 fill 可覆蓋新台的 currentCall，stop 取消錯的 call），且恰好 2 分片的清單 initial 索引 -1 崩 fill；(3) 清單 TARGETDURATION 為 0/負數時 HLS 跟隨者零等待緊迴圈重問清單（打爆服務器/CPU），HlsAsTs open 被拒/失敗時已開的分片連接不關（呼叫者可能永不 close open 失敗的 source，佔單連接）。(4) 字幕翻譯後端是阻塞 socket，換行取消 job 停不了請求，舊行稍後失敗會把新行翻譯暫停 60 秒（Save-and-apply 後同理），CancellationException 也被當後端失敗。 已本地修改兩樹（main＋無翻譯分支，翻譯差異未帶入無翻譯樹）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
