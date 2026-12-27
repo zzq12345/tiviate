@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 修編譯錯誤：setTunnelingEnabled unresolved（Media3Engine.kt:1356）
+
+CI compile gate 三 flavor 同錯：`setTunnelingEnabled` 只在 `DefaultTrackSelector.Parameters.Builder`，不在 `player.trackSelectionParameters.buildUpon()` 的基礎 `TrackSelectionParameters.Builder`。本地兩樹（main＋無翻譯）同步、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：保留當前 player 的 `trackSelector` 實例（欄位宣告在 `player` 之前，buildPlayer 每次重建時更新）；applyPreferences 移除基礎 builder 上的錯誤呼叫，改在參數賦值後以 `trackSelector.buildUponParameters().setTunnelingEnabled(...)` 原地更新（僅真變化時，避免無謂 reselection）；effective tunneling 語意不變（DASH 永不、AVS 軟解強制時關），免重建換台保留。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 DIYP 全局原生原理（codec-first 邊界內）：組播/已證原生直達系統播放器、實例複用、短失敗、學習引擎+線路
 
 學習 DIYP 全局原生形狀但守用戶定案邊界：普通未知 m3u8/mpd 不全台原生探測（codec-first，MPD/DRM 不動），box 公共庫優先，phone 無 AVS2，MStar 守衛不變。審計現碼真缺口五項：(1) 電視版直播原始組播（rtp/udp）未知編碼仍先 Media3 本地代理 demux 辨識、且原生嘗試先經代理試錯；(2) 已證通用原生（組播/rtsp 等 codec 未知）只記本輪 nativeLiveChannels、重切台不直達、重啟後持久化引擎+線路判定不被用於直達，且出畫線路記成 127.0.0.1 代理形式；(3) learned AVS2/AVS3 直達繞過三產出閘門——box 公共庫優先、電視關開關、phone 都可能被學習帶回原生優先；(4) 原生失敗/切 Media3 頻道就釋放 MediaPlayer 實例，備選線路/靜默重調/下次原生切台都重建；(5) 已證通用原生失敗不短判（prepare 6 秒），且快速 render 判定與常規同為 2 秒。已查不改：白名單/指紋學習、MStar 原始組播優先、無畫 fresh player 重試、靜默輪次上限+冷卻、鄰台不預加入組播。只改本地兩樹（main＋無翻譯）同步、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：

@@ -1325,6 +1325,11 @@ class Media3Engine(
         app.tiviate.data.EventLog.note("Player", "No playable sound: every audio track is unsupported on this box ($what)")
     }
 
+    // The current player's selector: tunneling lives on its extended Parameters, so
+    // applyPreferences updates it here instead of rebuilding the player. Declared
+    // before player, whose initializer (buildPlayer) assigns it.
+    private var trackSelector: DefaultTrackSelector? = null
+
     var player: ExoPlayer = buildPlayer(settings)
         private set
 
@@ -1349,11 +1354,11 @@ class Media3Engine(
         val builder = player.trackSelectionParameters.buildUpon()
             .apply { if (!keepOverrides) clearOverrides() }
             .apply { if (enableAudio) setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false) }
-            // Tunneling is a track-selection parameter, changed here at runtime: it used to
+            // Tunneling is changed at runtime below, on the selector's extended
+            // Parameters (setTunnelingEnabled is not on the base builder): it used to
             // force a whole player rebuild (release, surface rebind, source re-download) on
             // every zap between a tunnelled and a plain channel, and across the DASH line
             // with the global switch on. Effective tunneling still never applies to DASH.
-            .setTunnelingEnabled(effectiveTunneling(s) && !TvAvs.anySoftwareForced())
             .setPreferredAudioLanguages(*listOfNotNull(pickLanguage, s.preferredAudioLanguage).distinct().toTypedArray())
             .setPreferredAudioMimeTypes(*if (s.preferAac) arrayOf(MimeTypes.AUDIO_AAC) else emptyArray())
             .setPreferredTextLanguages(*listOfNotNull(s.preferredTextLanguage.takeIf { s.subtitlesForAll }).toTypedArray())
@@ -1378,6 +1383,12 @@ class Media3Engine(
         // changes): only a real change is handed to the player.
         val parameters = builder.build()
         if (parameters != player.trackSelectionParameters) player.trackSelectionParameters = parameters
+        // Player parameters merge into the selector's extended Parameters, keeping
+        // tunneling; update it in place, only on a real change (an identical set
+        // would invalidate the playing channel's selection on the zap path).
+        val tunneling = effectiveTunneling(s) && !TvAvs.anySoftwareForced()
+        trackSelector?.takeIf { it.parameters.tunnelingEnabled != tunneling }
+            ?.setParameters(it.buildUponParameters().setTunnelingEnabled(tunneling))
     }
 
     /** TV decoder choice; null on the phone build, which keeps its own switches. */
@@ -1710,6 +1721,7 @@ class Media3Engine(
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()) { rebuffering -> if (rebuffering) hlsFastRestartMs else hlsFastStartMs }
         val trackSelector = DefaultTrackSelector(context).apply {
+            this@Media3Engine.trackSelector = this
             // Tunnelling needs the hardware decoder writing to a SurfaceView; the
             // AVS software renderer cannot tunnel, so it is off while forced.
             setParameters(
