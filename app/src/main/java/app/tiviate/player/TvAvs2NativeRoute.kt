@@ -54,6 +54,78 @@ internal fun avs2SystemPlayerFirst(route: Avs2Route, forceSwitchOn: Boolean, mSt
         Avs2Route.PRIVATE_FIRST, Avs2Route.PUBLIC_FIRST -> forceSwitchOn || mStarNativeOnly
     }
 
+/**
+ * A channel already learned native may go straight there on the next tune
+ * only through the same build gate as a fresh identification: learning
+ * must not widen the route. A box channel that pictured through the
+ * system-player fallback keeps the public library first next zap (switch
+ * off by default), a TV channel with the switch turned off returns to
+ * Media3, and the phone never goes native -- the one exception is MStar
+ * AVS2, whose MediaCodec HAL crashes mediaserver in every AVS2 build.
+ * Pure, for tests.
+ */
+internal fun learnedNativeDirect(
+    kind: TvAvs.Kind?,
+    route: Avs2Route,
+    forceSwitchOn: Boolean,
+    mStarNativeOnly: Boolean,
+): Boolean = when (kind) {
+    TvAvs.Kind.AVS2 -> avs2SystemPlayerFirst(route, forceSwitchOn, mStarNativeOnly)
+    TvAvs.Kind.AVS3 -> route == Avs2Route.PRIVATE_FIRST && forceSwitchOn
+    else -> false
+}
+
+/**
+ * Live multicast on the TV private route goes straight to the system
+ * player, codec unknown and unidentified (DIYP's global-native shape):
+ * the firmware joins the group itself, so there is no Media3 demux, no
+ * local-proxy trial and no decoder probe in front of the picture. This
+ * is the one unknown-codec exception to codec-first -- ordinary unknown
+ * m3u8/MPD never probe native -- and it stays inside every settled gate:
+ * TV private build only (box keeps the public library first, phone has
+ * no native route), switch on, live only, no DASH/DRM/external subtitle,
+ * no software/external decoder choice. A short native failure hands the
+ * channel to Media3 through the local proxy. Pure, for tests.
+ */
+internal fun directMulticastNative(
+    route: Avs2Route,
+    forceSwitchOn: Boolean,
+    tvBuild: Boolean,
+    mode: DecoderMode?,
+    isLive: Boolean,
+    hasDrm: Boolean,
+    isDash: Boolean,
+    hasExternalSubtitle: Boolean,
+    url: String,
+): Boolean = route == Avs2Route.PRIVATE_FIRST && forceSwitchOn && tvBuild && isLive &&
+    nativeIsRawMulticast(url) &&
+    nativeLiveEligible(mode, hasDrm, isDash, hasExternalSubtitle, url, hasUdpProxy = true)
+
+/**
+ * A live channel already proved to picture through the system player
+ * (this run, or the persisted engine+line verdict with the same link
+ * form) goes straight native on a re-zap, codec unknown included: the
+ * proof replaces identification. TV private route and switch on only --
+ * a box keeps the public library first even for a channel its fallback
+ * pictured, and a changed link form is a new line that re-earns it.
+ * Pure, for tests.
+ */
+internal fun provenNativeDirect(
+    route: Avs2Route,
+    forceSwitchOn: Boolean,
+    tvBuild: Boolean,
+    mode: DecoderMode?,
+    isLive: Boolean,
+    hasDrm: Boolean,
+    isDash: Boolean,
+    hasExternalSubtitle: Boolean,
+    url: String,
+    picturedForm: LinkForm?,
+    picturedThisRun: Boolean,
+): Boolean = route == Avs2Route.PRIVATE_FIRST && forceSwitchOn && tvBuild && isLive &&
+    (picturedThisRun || picturedForm == linkForm(url)) &&
+    nativeLiveEligible(mode, hasDrm, isDash, hasExternalSubtitle, url, hasUdpProxy = true)
+
 internal fun forceNativeAvs2(
     settings: AppSettings,
     kind: TvAvs.Kind?,
@@ -294,7 +366,11 @@ internal fun nativeVerdictFastFail(
     genericProbe: Boolean,
     media3FallbackWaiting: Boolean,
 ): Boolean = genericProbe ||
-    ((kind == TvAvs.Kind.AVS2 || kind == TvAvs.Kind.AVS3) && media3FallbackWaiting)
+    // A proved generic channel (multicast / unknown codec) short-fails
+    // too: Media3 is waiting behind it exactly as for AVS2/AVS3, and the
+    // settled patience only ever belonged to MStar AVS2, which has no
+    // fallback and so never sets media3FallbackWaiting.
+    ((kind == TvAvs.Kind.AVS2 || kind == TvAvs.Kind.AVS3 || kind == null) && media3FallbackWaiting)
 
 /**
  * Per-channel cap on silent native re-tune rounds, with a cooldown once the

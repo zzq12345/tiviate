@@ -104,6 +104,30 @@ internal fun nativeAttemptsPicturedFirst(attempts: List<String>, picturedUrl: St
 internal fun nativeIsRawMulticast(url: String): Boolean =
     url.substringBefore("://", "").lowercase() in setOf("rtp", "udp")
 
+/**
+ * Attempt order for a raw multicast line handed to the system player:
+ * the group itself first on the direct route (the firmware joins it; a
+ * proxy in front is a trial that can come up audio-only), the proxied
+ * http form kept as the one fallback. Off the direct route the settled
+ * proxied-first order stands. Pure, for tests.
+ */
+internal fun nativeMulticastAttempts(rawUrl: String, proxiedUrl: String?, directFirst: Boolean): List<String> = when {
+    proxiedUrl == null || proxiedUrl == rawUrl -> listOf(rawUrl)
+    directFirst -> listOf(rawUrl, proxiedUrl)
+    else -> listOf(proxiedUrl, rawUrl)
+}
+
+/**
+ * Whether a native failure keeps the one MediaPlayer instance for the
+ * next attempt (alternate link form, silent re-tune, next native zap):
+ * recreating it is the slow, racy part of a switch on vendor firmware.
+ * Two verdicts still release it: SERVER_DIED (the instance's server is
+ * gone) and the no-picture verdict, whose settled fix is a genuinely
+ * fresh player against the display-plane race. Pure, for tests.
+ */
+internal fun nativeFailureRetainsInstance(failure: NativeFailure, noPicture: Boolean): Boolean =
+    failure != NativeFailure.SERVER_DIED && !noPicture
+
 internal fun nativeAvsEligible(
     kind: TvAvs.Kind?,
     tvBuild: Boolean,
@@ -348,9 +372,10 @@ internal class NativeAvsPlayer(
         // recreating it -- and handing the surface back to Media3 and grabbing
         // it again -- is the slow, racy part of a channel switch on vendor
         // firmware; a native player that keeps its player and display plane
-        // (DIYP's shape) tunes in a fraction of the time. Failure paths still
-        // release through stop(), so a no-picture retry really is a fresh
-        // player, and a reset that throws falls back to a new instance.
+        // (DIYP's shape) tunes in a fraction of the time. Only the
+        // no-picture and SERVER_DIED verdicts release it (a genuinely
+        // fresh player for those retries), and a reset that throws
+        // falls back to a new instance.
         val mine = ++session
         main.removeCallbacksAndMessages(null)
         prepared = false
@@ -396,7 +421,7 @@ internal class NativeAvsPlayer(
                     // sound and stay black. Only rendering-start proves video.
                     val renderTimeoutMs = if (fastFail) FAST_RENDER_TIMEOUT_MS else NATIVE_RENDER_TIMEOUT_MS
                     main.postAtTime(
-                        { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player prepared but showed no picture in ${renderTimeoutMs / 1000} s") },
+                        { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player prepared but showed no picture in ${renderTimeoutMs / 1000} s", noPicture = true) },
                         mine, android.os.SystemClock.uptimeMillis() + renderTimeoutMs,
                     )
                 }
@@ -436,7 +461,10 @@ internal class NativeAvsPlayer(
             }
             mp.setOnCompletionListener {
                 if (mine == session) {
-                    stop()
+                    // Retain the instance: a live stream that ended is
+                    // re-tuned on the same player; a film's engine stop
+                    // releases it through stopNative.
+                    park()
                     onCompletion()
                 }
             }
@@ -460,14 +488,20 @@ internal class NativeAvsPlayer(
                 "Player",
                 "system native player could not take the link: ${e.javaClass.simpleName}: ${e.message}",
             )
-            stop()
+            // A refused link says nothing about the instance: retain it
+            // for the alternate form / next native zap.
+            park()
             false
         }
     }
 
-    private fun fail(mine: Int, kind: NativeFailure, why: String) {
+    private fun fail(mine: Int, kind: NativeFailure, why: String, noPicture: Boolean = false) {
         if (mine != session) return
-        stop()
+        // Instance reuse across failures (nativeFailureRetainsInstance):
+        // alternate-form and silent re-tunes reset the same player
+        // instead of recreating it; only SERVER_DIED and the no-picture
+        // verdict release it for a genuinely fresh one.
+        if (nativeFailureRetainsInstance(kind, noPicture)) park() else stop()
         onError(kind, why)
     }
 
@@ -481,7 +515,7 @@ internal class NativeAvsPlayer(
         if (!rendering) {
             val mine = session
             main.postAtTime(
-                { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player showed no picture in ${NATIVE_RENDER_TIMEOUT_MS / 1000} s") },
+                { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player showed no picture in ${NATIVE_RENDER_TIMEOUT_MS / 1000} s", noPicture = true) },
                 mine, android.os.SystemClock.uptimeMillis() + NATIVE_RENDER_TIMEOUT_MS,
             )
         }
@@ -501,9 +535,12 @@ internal class NativeAvsPlayer(
      * Park for a zap: cancel the old tune at once (session bump makes its
      * callbacks inert, reset drops its connection) but keep the MediaPlayer
      * instance and the bound surface/holder for the next tune's [start] to
-     * reuse. Leaving the native route altogether still goes through [stop].
+     * reuse. [detachSurface] hands the display plane back first, for a
+     * Media3 channel in between; the holder binding stays, so the next
+     * native tune re-attaches the same surface. Leaving playback
+     * altogether still goes through [stop].
      */
-    fun park() {
+    fun park(detachSurface: Boolean = false) {
         val mp = player ?: return
         session++
         main.removeCallbacksAndMessages(null)
@@ -515,7 +552,9 @@ internal class NativeAvsPlayer(
         runCatching { mp.setOnCompletionListener(null) }
         runCatching { mp.setOnInfoListener(null) }
         runCatching { mp.setOnVideoSizeChangedListener(null) }
-        // No setSurface(null): the display plane stays ours across the zap.
+        // Native-to-native zap: no setSurface(null), the display plane
+        // stays ours. A Media3 interlude detaches it first.
+        if (detachSurface) runCatching { mp.setSurface(null) }
         runCatching { mp.reset() }
     }
 
@@ -550,10 +589,13 @@ internal class NativeAvsPlayer(
         // verdict above is likewise 2 s: sound with no picture by then
         // is the display-plane race, and the fresh player fixes it.
         const val PREPARE_TIMEOUT_MS = 6_000L
-        // Generic probe verdicts (Media3 waiting): half the learned-route
-        // patience, so a channel the firmware player cannot take reaches
-        // the public library in ~2-4 s instead of ~11 s of spinner.
-        const val FAST_PREPARE_TIMEOUT_MS = 4_000L
-        const val FAST_RENDER_TIMEOUT_MS = 2_000L
+        // Short verdicts (Media3 waiting behind the system player): a
+        // channel the firmware player will take prepares in a second or
+        // two and pictures right after sound, so 3 s prepare / 1.5 s
+        // render reaches the public library (or the alternate link form)
+        // without the settled patience -- and two serial forms still
+        // judge inside ~6 s. MStar AVS2 keeps the settled timeouts.
+        const val FAST_PREPARE_TIMEOUT_MS = 3_000L
+        const val FAST_RENDER_TIMEOUT_MS = 1_500L
     }
 }

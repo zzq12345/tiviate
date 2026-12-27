@@ -214,7 +214,9 @@ class NativeAvs2RouteTest {
         // MStar AVS2: no fallback, settled patience.
         assertFalse(nativeVerdictFastFail(TvAvs.Kind.AVS2, genericProbe = false, media3FallbackWaiting = false))
         assertFalse(nativeVerdictFastFail(TvAvs.Kind.AVS_PLUS, genericProbe = false, media3FallbackWaiting = true))
-        assertFalse(nativeVerdictFastFail(null, genericProbe = false, media3FallbackWaiting = true))
+        // A proved generic channel short-fails too: Media3 waits behind it.
+        assertTrue(nativeVerdictFastFail(null, genericProbe = false, media3FallbackWaiting = true))
+        assertFalse(nativeVerdictFastFail(null, genericProbe = false, media3FallbackWaiting = false))
     }
 
     /** Three builds (27 Dec): phone no AVS2, TV private first, box public first. */
@@ -244,6 +246,79 @@ class NativeAvs2RouteTest {
         assertEquals(6_000L, avsStuckLimitMs(TvAvs.Kind.AVS_PLUS, tvBuild = true))
         assertEquals(6_000L, avsStuckLimitMs(TvAvs.Kind.AVS2, tvBuild = false))
         assertEquals(6_000L, avsStuckLimitMs(null, tvBuild = true))
+    }
+
+    /** Learned native never widens the build route: box public-first, switch-off and phone stay Media3. */
+    @Test
+    fun learnedNativeDirectKeepsBuildGate() {
+        // TV private + switch on: learned AVS2/AVS3 straight native.
+        assertTrue(learnedNativeDirect(TvAvs.Kind.AVS2, Avs2Route.PRIVATE_FIRST, true, false))
+        assertTrue(learnedNativeDirect(TvAvs.Kind.AVS3, Avs2Route.PRIVATE_FIRST, true, false))
+        // Switch off: back to Media3, MStar AVS2 safety excepted.
+        assertFalse(learnedNativeDirect(TvAvs.Kind.AVS2, Avs2Route.PRIVATE_FIRST, false, false))
+        assertTrue(learnedNativeDirect(TvAvs.Kind.AVS2, Avs2Route.PRIVATE_FIRST, false, true))
+        assertFalse(learnedNativeDirect(TvAvs.Kind.AVS3, Avs2Route.PRIVATE_FIRST, false, true))
+        // Box: public library first even though the fallback pictured it;
+        // switch-on opts in, MStar safety leads either way.
+        assertFalse(learnedNativeDirect(TvAvs.Kind.AVS2, Avs2Route.PUBLIC_FIRST, false, false))
+        assertTrue(learnedNativeDirect(TvAvs.Kind.AVS2, Avs2Route.PUBLIC_FIRST, true, false))
+        assertTrue(learnedNativeDirect(TvAvs.Kind.AVS2, Avs2Route.PUBLIC_FIRST, false, true))
+        assertFalse(learnedNativeDirect(TvAvs.Kind.AVS3, Avs2Route.PUBLIC_FIRST, true, false))
+        // Phone: never, not even MStar; AVS+/unknown never learned-direct.
+        assertFalse(learnedNativeDirect(TvAvs.Kind.AVS2, Avs2Route.NONE, true, true))
+        assertFalse(learnedNativeDirect(TvAvs.Kind.AVS_PLUS, Avs2Route.PRIVATE_FIRST, true, false))
+        assertFalse(learnedNativeDirect(null, Avs2Route.PRIVATE_FIRST, true, false))
+    }
+
+    /** Live multicast direct on TV private only; ordinary unknown m3u8/MPD never probe native. */
+    @Test
+    fun directMulticastOnlyOnTvPrivateLive() {
+        fun direct(
+            route: Avs2Route = Avs2Route.PRIVATE_FIRST, on: Boolean = true, tvBuild: Boolean = true,
+            mode: DecoderMode? = DecoderMode.HARDWARE, isLive: Boolean = true,
+            hasDrm: Boolean = false, isDash: Boolean = false, hasExternalSubtitle: Boolean = false,
+            url: String = "rtp://239.0.0.1:1234",
+        ) = directMulticastNative(route, on, tvBuild, mode, isLive, hasDrm, isDash, hasExternalSubtitle, url)
+        assertTrue(direct())
+        assertTrue(direct(url = "udp://@239.0.0.1:1234"))
+        // Codec-first boundary: unknown http lines are not multicast.
+        assertFalse(direct(url = "https://example.test/list.m3u8"))
+        assertFalse(direct(url = "https://example.test/manifest.mpd"))
+        assertFalse(direct(url = "http://192.168.31.1:5140/rtp/239.77.1.16:5146"))
+        assertFalse(direct(url = "rtsp://example.test/live"))
+        // Box public-first and phone never direct; switch off neither.
+        assertFalse(direct(route = Avs2Route.PUBLIC_FIRST))
+        assertFalse(direct(route = Avs2Route.NONE))
+        assertFalse(direct(on = false))
+        assertFalse(direct(tvBuild = false))
+        // Settled gates still apply.
+        assertFalse(direct(isLive = false))
+        assertFalse(direct(mode = DecoderMode.SOFTWARE))
+        assertFalse(direct(mode = DecoderMode.EXTERNAL))
+        assertFalse(direct(hasDrm = true))
+        assertFalse(direct(isDash = true))
+        assertFalse(direct(hasExternalSubtitle = true))
+    }
+
+    /** Proved-native generic channel straight native on re-zap; changed form / box / switch-off re-earn it. */
+    @Test
+    fun provenNativeDirectNeedsSameFormAndPrivateRoute() {
+        fun proven(
+            route: Avs2Route = Avs2Route.PRIVATE_FIRST, on: Boolean = true,
+            url: String = "rtsp://example.test/live", picturedForm: LinkForm? = LinkForm.RTSP,
+            picturedThisRun: Boolean = false,
+        ) = provenNativeDirect(
+            route, on, true, DecoderMode.HARDWARE, true,
+            hasDrm = false, isDash = false, hasExternalSubtitle = false,
+            url = url, picturedForm = picturedForm, picturedThisRun = picturedThisRun,
+        )
+        assertTrue("persisted engine+line verdict, same form", proven())
+        assertTrue("pictured this run", proven(picturedForm = null, picturedThisRun = true))
+        assertFalse("no proof yet: codec-first Media3", proven(picturedForm = null))
+        assertFalse("line changed form: re-earns it", proven(url = "https://example.test/list.m3u8"))
+        assertFalse("box keeps public library first", proven(route = Avs2Route.PUBLIC_FIRST))
+        assertFalse("phone never", proven(route = Avs2Route.NONE))
+        assertFalse("switch off", proven(on = false))
     }
 
     /** Silent rounds are capped per channel across zaps, then cool down; picture/Try again clears. */

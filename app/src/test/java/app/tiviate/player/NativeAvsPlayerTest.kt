@@ -129,4 +129,28 @@ class NativeAvsPlayerTest {
         assertEquals(true, nativeIsRawMulticast("udp://239.0.0.1:1234"))
         assertEquals(false, nativeIsRawMulticast(unicast))
     }
+
+    @Test
+    fun rawMulticastGroupFirstOnDirectRoute() {
+        val group = "rtp://239.0.0.1:1234"
+        val proxied = "http://192.168.31.1:5140/rtp/239.0.0.1:1234"
+        // Direct route: firmware joins the group, proxy form is fallback.
+        assertEquals(listOf(group, proxied), nativeMulticastAttempts(group, proxied, directFirst = true))
+        assertEquals(listOf(group), nativeMulticastAttempts(group, null, directFirst = true))
+        assertEquals(listOf(group), nativeMulticastAttempts(group, group, directFirst = true))
+        // Off the direct route the settled proxied-first order stands.
+        assertEquals(listOf(proxied, group), nativeMulticastAttempts(group, proxied, directFirst = false))
+    }
+
+    @Test
+    fun failureRetainsInstanceExceptNoPictureAndServerDied() {
+        // Alternate form / silent re-tune / next zap reuse the instance.
+        assertTrue(nativeFailureRetainsInstance(NativeFailure.NETWORK, noPicture = false))
+        assertTrue(nativeFailureRetainsInstance(NativeFailure.FORMAT, noPicture = false))
+        // No-picture keeps its genuinely fresh player; a dead mediaserver
+        // instance is never reused.
+        assertFalse(nativeFailureRetainsInstance(NativeFailure.FORMAT, noPicture = true))
+        assertFalse(nativeFailureRetainsInstance(NativeFailure.SERVER_DIED, noPicture = false))
+        assertFalse(nativeFailureRetainsInstance(NativeFailure.SERVER_DIED, noPicture = true))
+    }
 }
