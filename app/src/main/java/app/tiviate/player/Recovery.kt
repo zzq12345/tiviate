@@ -614,6 +614,16 @@ object StreamType {
         return name.substringAfterLast('.', "").lowercase() !in FILE_CONTAINERS
     }
 
+    /** True for a link naming a film container (.mp4/.mkv/.webm/...), however it is served. */
+    fun isFileContainer(url: String): Boolean {
+        val name = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
+        return name.substringAfterLast('.', "").lowercase() in FILE_CONTAINERS
+    }
+
+    /** True for a link read from this device or the network folder (smb://), not a provider stream. */
+    fun isLocalLink(url: String): Boolean =
+        url.substringBefore(':').lowercase() in LOCAL_SCHEMES || url.startsWith("smb://", ignoreCase = true)
+
     private val LOCAL_SCHEMES = setOf("file", "content", "asset", "android.resource")
     private val FILE_CONTAINERS = setOf("mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "3gp")
 

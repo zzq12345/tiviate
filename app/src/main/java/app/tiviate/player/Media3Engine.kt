@@ -467,12 +467,13 @@ class Media3Engine(
     @Volatile private var hlsFastStartMs = 0
     @Volatile private var hlsFastRestartMs = 0
     /**
-     * Connection pool for live HLS only, kept across zaps: the shared pool's five
+     * Connection pool for playback only, kept across zaps: the shared pool's five
      * idle slots are evicted by EPG/logo/playlist traffic between zaps, so the
      * next tune paid a fresh TCP (and TLS) handshake before the first playlist
      * byte. This pool holds only stream connections (playlist + segments of the
-     * channels zapped between), so a zap back reuses them. MPD/DRM/archive/VOD
-     * keep the shared pool exactly.
+     * channels zapped between, a non-DRM MPD's manifest/init/segments, a film's
+     * Range reopens), so a zap back reuses them. DRM keeps the shared pool
+     * exactly. (Name kept from the live-HLS-first version.)
      */
     private val liveHlsPool = okhttp3.ConnectionPool(8, 5, java.util.concurrent.TimeUnit.MINUTES)
     private val multicastProxy = MulticastProxy(context)
@@ -1014,14 +1015,18 @@ class Media3Engine(
             if (!tracks.isEmpty) startupMetrics.tracks(SystemClock.elapsedRealtime())
             // A track switch is asynchronous: the pickers redraw when the list they chose from finally changed.
             _state.update { it.copy(tracksVersion = it.tracksVersion + 1) }
-            if (!audioChecked && restoreAudio()) Unit else if (settings.preferSurround && !surroundChecked) preferSurround(tracks)
-            guardAudioSelection(tracks)
-            if (!subtitlesChecked && !restoreSubtitles()) englishChannelSubtitles(tracks)
-            keepPicks()
-            if (!tracks.isEmpty) describeTracks(tracks).takeIf { it != tracksNoted }?.let { tracksNoted = it; app.tiviate.data.EventLog.note("Player", "Tracks: $it") }
-            noteUnsupportedAudio(tracks)
             val video = tracks.selectedFormat(C.TRACK_TYPE_VIDEO)
             val audio = tracks.selectedFormat(C.TRACK_TYPE_AUDIO)
+            val r = request
+            // Codec first, before any sound/subtitle pick is applied: an
+            // AVS2/AVS3 picture that cuts to the system player must not
+            // first pay restoreAudio/preferSurround/guardAudioSelection/
+            // englishChannelSubtitles/keepPicks -- each assigns track
+            // parameters and reselects (initialising decoders for a
+            // picture that will not show; the Android 7 sound guard could
+            // even rebuild the whole player) only for the cut to throw
+            // it away. Ordinary codecs fall through to the picks below
+            // exactly as before.
             // Demux checked the codec FIRST, before the no-sound restart below: an
             // identified AVS2/AVS3 that must go straight to TvNativePlayer (MStar's
             // crashing HAL, or the force-system-player switch on the TV private
@@ -1054,26 +1059,6 @@ class Media3Engine(
                     return
                 }
             }
-            // Raima (TOX3, reports #152 #153): HD channels played without sound, no audio track at all. Their HLS playlist names only
-            // the video codec, and Media3's quick start believes it: start again, reading the stream itself. A channel
-            // proved to need that starts reading the stream itself at once next zap (learned, kept across restarts),
-            // and one still silent after reading itself is genuinely silent -- never restarted for sound again this run.
-            val r = request
-            if (r != null && player.currentMediaItem?.localConfiguration?.mimeType == androidx.media3.common.MimeTypes.APPLICATION_M3U8 &&
-                tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }
-            ) {
-                if (tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }) {
-                    hlsSilentChannels.remove(r.channelKey)
-                    if (hlsReadStream == r.url) learnHlsReadStream(r.channelKey)
-                } else if (hlsReadStream == r.url || r.channelKey in hlsReadStreamChannels) {
-                    hlsSilentChannels += r.channelKey
-                } else if (r.channelKey !in hlsSilentChannels) {
-                    hlsReadStream = r.url
-                    app.tiviate.data.EventLog.note("Player", "No sound track listed: reading the stream itself")
-                    main.post { startCurrent(keepPlace = true) }
-                    return
-                }
-            }
             // An AVS2/AVS3 picture no MediaCodec component claims (firmware never
             // registered it for third-party apps): sound plays, picture never
             // will through Media3. The system player may still reach the chip.
@@ -1086,7 +1071,7 @@ class Media3Engine(
                     .firstOrNull { TvAvs.kindForFormat(it.label, it.sampleMimeType, it.codecs).let { k -> k == TvAvs.Kind.AVS2 || k == TvAvs.Kind.AVS3 } }
                 if (unsupportedAvs != null && r != null && !nativeActive) {
                     val kind = TvAvs.kindForFormat(unsupportedAvs.label, unsupportedAvs.sampleMimeType, unsupportedAvs.codecs)
-                    when {
+                    val tookRoute = when {
                         // An AVS2 that must not open MediaCodec (MStar's
                         // HAL crashes mediaserver, or the switch is on):
                         // straight to the system player, never through
@@ -1104,14 +1089,46 @@ class Media3Engine(
                                 // never a card and never into the HAL.
                                 scheduleSilentNativeRetry(kind, "system player refused the link on zap")
                             }
+                            true
                         }
                         // Already fell back from the system player this tune and
                         // Media3 has no decoder either: back to the private
                         // route silently instead of the error card.
-                        r.channelKey in media3AfterNativeKeys ->
+                        r.channelKey in media3AfterNativeKeys -> {
                             scheduleSilentNativeRetry(kind, "Media3 has no decoder for this picture either")
+                            true
+                        }
                         else -> nativeFallback(unsupportedAvs, "no MediaCodec decoder registered for this picture")
                     }
+                    // A route took the channel (or a silent retry is owed): the
+                    // sound/subtitle picks below belong to a Media3 picture that
+                    // will not show. Only a refused fallback falls through.
+                    if (tookRoute) return
+                }
+            }
+            if (!audioChecked && restoreAudio()) Unit else if (settings.preferSurround && !surroundChecked) preferSurround(tracks)
+            guardAudioSelection(tracks)
+            if (!subtitlesChecked && !restoreSubtitles()) englishChannelSubtitles(tracks)
+            keepPicks()
+            if (!tracks.isEmpty) describeTracks(tracks).takeIf { it != tracksNoted }?.let { tracksNoted = it; app.tiviate.data.EventLog.note("Player", "Tracks: $it") }
+            noteUnsupportedAudio(tracks)
+            // Raima (TOX3, reports #152 #153): HD channels played without sound, no audio track at all. Their HLS playlist names only
+            // the video codec, and Media3's quick start believes it: start again, reading the stream itself. A channel
+            // proved to need that starts reading the stream itself at once next zap (learned, kept across restarts),
+            // and one still silent after reading itself is genuinely silent -- never restarted for sound again this run.
+            if (r != null && player.currentMediaItem?.localConfiguration?.mimeType == androidx.media3.common.MimeTypes.APPLICATION_M3U8 &&
+                tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }
+            ) {
+                if (tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }) {
+                    hlsSilentChannels.remove(r.channelKey)
+                    if (hlsReadStream == r.url) learnHlsReadStream(r.channelKey)
+                } else if (hlsReadStream == r.url || r.channelKey in hlsReadStreamChannels) {
+                    hlsSilentChannels += r.channelKey
+                } else if (r.channelKey !in hlsSilentChannels) {
+                    hlsReadStream = r.url
+                    app.tiviate.data.EventLog.note("Player", "No sound track listed: reading the stream itself")
+                    main.post { startCurrent(keepPlace = true) }
+                    return
                 }
             }
             // TV HDR (incl. HDR Vivid): the metadata only works if the box/display pipeline does;
@@ -1631,9 +1648,9 @@ class Media3Engine(
         }
 
         val preset = s.bufferPreset
-        // Wrapped only for the live-HLS fast-start threshold (see
-        // HlsFastStartLoadControl): every other decision, and every non-HLS
-        // source (MPD/DRM included), is the preset's DefaultLoadControl as before.
+        // Wrapped only for the fast-start threshold (see
+        // HlsFastStartLoadControl): every other decision, and DASH/DRM
+        // sources, are the preset's DefaultLoadControl as before.
         val loadControl = HlsFastStartLoadControl(DefaultLoadControl.Builder()
             .setBufferDurationsMs(preset.minMs, preset.maxMs, preset.startMs, preset.restartMs)
             // At most a quarter of the heap, and that limit wins over time: a film downloads faster than it plays, and the
@@ -2004,7 +2021,7 @@ class Media3Engine(
 
     /** Force the system player for an MStar AVS2 picture (or the switch's AVS2); false keeps the ordinary path. */
     private fun forceMStarAvs2Native(format: Format?, reason: String): Boolean {
-        val kind = TvAvs.kindForFormat(format?.label, format?.sampleMimeType) ?: return false
+        val kind = TvAvs.kindForFormat(format?.label, format?.sampleMimeType, format?.codecs) ?: return false
         if (!avs2NativeFirst(kind)) return false
         return startNative(kind, reason, force = true)
     }
@@ -2075,15 +2092,28 @@ class Media3Engine(
                 if (liveFastFail) {
                     connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
                     readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                    // Live HLS on its own pool (see liveHlsPool): playlist and
-                    // segment connections survive EPG/logo traffic between zaps.
+                    // All live formats on their own pool (see liveHlsPool): HLS
+                    // playlist/segment connections, and a TS/FLV dispatcher's
+                    // redirect/retry connection to the same host, survive
+                    // EPG/logo traffic between zaps instead of paying a fresh
+                    // TCP/TLS handshake before the first stream byte.
                     // Synchronous Media3 loads never counted against the shared
                     // dispatcher's per-host cap, so no dispatcher change helps.
-                    if (hlsLink) connectionPool(liveHlsPool)
+                    connectionPool(liveHlsPool)
                     // A trickling manifest never trips the read timeout: bound the
                     // manifest call itself (12 s). No blanket callTimeout -- a
                     // progressive TS/FLV stream is one long call.
                     addInterceptor(app.tiviate.data.sync.HttpClients.manifestCallTimeout())
+                } else if (r.drm == null) {
+                    // Non-DRM DASH/VOD/archive on the same playback pool:
+                    // manifest/init/segment and Range-reopen connections
+                    // survive EPG/logo traffic and a zap away and back,
+                    // instead of a fresh TCP/TLS handshake in front of the
+                    // first byte. Nothing else changes -- DASH keeps its
+                    // timeouts, load retries, live offset and quality
+                    // exactly (the N1 MPD boundary), and DRM keeps the
+                    // shared pool untouched.
+                    connectionPool(liveHlsPool)
                 }
             }
             .addInterceptor { chain ->
@@ -2102,7 +2132,8 @@ class Media3Engine(
             .setDefaultRequestProperties(r.headers)
         // Links go over the network; recordings (file://) and picked files (content://) are read locally, recordings on the
         // network folder (smb://) from there.
-        // Stalker portal channels are stored as stalker:// links: each connect (and reconnect) asks the portal for a fresh one.
+        // Stalker portal channels are stored as stalker:// links: each tune (and reconnect) asks the portal for a fresh
+        // one; an extractor reopen past 0 (MP4 moov / MKV cues seek) reuses this tune's link (StalkerLinks.resolveForOpen).
         val dataSource = androidx.media3.datasource.ResolvingDataSource.Factory(androidx.media3.datasource.DefaultDataSource.Factory(context) { SmbOrOther(network.createDataSource()) { app.tiviate.data.record.NasConfig.from(settings) } }) { spec ->
             val proxied = playableUrl(spec.uri.toString())
             if (proxied != spec.uri.toString()) spec.withUri(android.net.Uri.parse(proxied))
@@ -2110,8 +2141,8 @@ class Media3Engine(
                 val own = withOwnPlutoSession(spec.uri.toString(), plutoSid)
                 if (own == spec.uri.toString()) spec else spec.withUri(android.net.Uri.parse(own))
             }
-            else spec.withUri(android.net.Uri.parse(app.tiviate.data.stalker.StalkerLinks.resolve(spec.uri.toString()) ?: throw java.io.IOException("The portal gave no link for this channel")))
-                .withAdditionalHeaders(app.tiviate.data.stalker.StalkerLinks.headers(spec.uri.toString()))
+            else spec.withUri(android.net.Uri.parse(app.tiviate.data.stalker.StalkerLinks.resolveForOpen(spec.uri.toString(), spec.position) ?: throw java.io.IOException("The portal gave no link for this channel")))
+                .withAdditionalHeaders(app.tiviate.data.stalker.StalkerLinks.headersCached(spec.uri.toString()))
         }
         // Rewind live TV: an ordinary live link plays from the buffer once it has a few seconds (else as usual).
         val tv = BuildConfig.FORM_FACTOR == "tv"
@@ -2130,7 +2161,24 @@ class Media3Engine(
         // ahead once it downloads. Speed stays pinned at 1x, so nothing
         // chases the edge afterwards.
         val hlsLive = liveFastFail && local == null && hlsLink
-        val fastThresholds = if (hlsLive) hlsFastStartThresholds(settings.bufferPreset) else 0 to 0
+        // The 400/800 ms start/resume thresholds are not HLS-specific: a paced
+        // live TS/FLV/RTSP stream (or RTP/UDP through the local proxy) delivers
+        // media in real time, so the preset's 800/1500 ms Medium threshold was
+        // literal spinner on every zap, exactly as on HLS. Same gate as the
+        // other live fast paths (no DASH/DRM/archive/VOD, not the rewind
+        // buffer's local list). Large/Very large stay untouched inside
+        // hlsFastStartThresholds.
+        val liveFastStart = liveFastFail && local == null && StreamType.lengthIsMadeUp(r.url)
+        // The same thresholds for a film/archive/file container (Xtream VOD
+        // .mp4/.mkv/.webm, catch-up, a local or SMB recording): the preset's
+        // 800/1500 ms Medium gate is spinner in front of a file whose first
+        // bytes are already arriving, and on a paced archive it is literal
+        // waiting. DASH keeps the preset exactly (live offset, quality and
+        // recovery are the settled N1 MPD behaviour) and DRM likewise.
+        val fileFastStart = r.drm == null && !isDashRequest(r) && local == null &&
+            (archiveSpan != null || r.channelKey.startsWith(VOD_KEY) ||
+                StreamType.isFileContainer(r.url) || StreamType.isLocalLink(r.url))
+        val fastThresholds = if (liveFastStart || fileFastStart) hlsFastStartThresholds(settings.bufferPreset) else 0 to 0
         hlsFastStartMs = fastThresholds.first
         hlsFastRestartMs = fastThresholds.second
         val item = MediaItem.Builder()
@@ -2224,6 +2272,19 @@ class Media3Engine(
                     .apply { if (r.drm == null) setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(if (liveFastFail) 1 else 2)) }
                     .setExtractorFactory(SubtitleClockHlsExtractorFactory(tvAvs = true, guardSubtitles = syncSubtitleClock))
                     .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network, r.drmRetries); setDrmSessionManagerProvider { manager } } }
+                    .createMediaSource(item)
+            } else if (liveFastFail && r.subtitle == null && r.url.startsWith("rtsp://", ignoreCase = true)) {
+                // Live RTSP explicitly, not DefaultMediaSourceFactory's reflective
+                // default: that waits DEFAULT_TIMEOUT_MS (8 s) of UDP silence
+                // before retrying RTP-over-TCP, so an rtsp link behind NAT (UDP
+                // blocked, the common provider case) spun 8 s before a byte.
+                // 4 s halves that serial wait; the same timeout is also the
+                // end-of-stream detector, and a live stream silent 4 s is
+                // reconnected by the engine either way. UDP stays first (lower
+                // latency when it works); archive/VOD RTSP keeps the default.
+                androidx.media3.exoplayer.rtsp.RtspMediaSource.Factory()
+                    .setTimeoutMs(RTSP_UDP_FALLBACK_TIMEOUT_MS)
+                    .setUserAgent(r.userAgent)
                     .createMediaSource(item)
             } else factory.createMediaSource(item)
         } catch (e: IllegalStateException) {
@@ -2497,7 +2558,7 @@ class Media3Engine(
     private fun avsSoftwareFallback(format: Format?, reason: String): Boolean {
         if (settings.tvDecoderMode == DecoderMode.SOFTWARE || settings.tvDecoderMode == DecoderMode.EXTERNAL) return false
         if (BuildConfig.FORM_FACTOR != "tv" && settings.alwaysExternalPlayer) return false
-        val kind = TvAvs.kindForFormat(format?.label, format?.sampleMimeType) ?: return false
+        val kind = TvAvs.kindForFormat(format?.label, format?.sampleMimeType, format?.codecs) ?: return false
         if (!TvAvsSoft.availableFor(kind)) {
             // AVS2/AVS3 (or AVS+ in a build without the FFmpeg prefix):
             // no software route; say so once in the event log.
@@ -2531,7 +2592,7 @@ class Media3Engine(
 
     private fun nativeFallback(format: Format?, reason: String): Boolean {
         if (nativeActive) return true
-        val kind = TvAvs.kindForFormat(format?.label, format?.sampleMimeType) ?: return false
+        val kind = TvAvs.kindForFormat(format?.label, format?.sampleMimeType, format?.codecs) ?: return false
         // Phone build carries no AVS2 at all (owner, 27 Dec): no renderer
         // claim above and no system-player fallback here.
         if (kind == TvAvs.Kind.AVS2 && BuildConfig.AVS2_ROUTE == "none") return false
@@ -4548,8 +4609,13 @@ private class LengthUnknown(private val upstream: androidx.media3.datasource.Dat
 /** Live HLS target offset: see startCurrent. 6 s, snapped by Media3 to a segment start. */
 internal const val HLS_LIVE_TARGET_OFFSET_MS = 6_000L
 
+/** Live RTSP UDP-silence before RTP-over-TCP retry (Media3 default 8 s): see startCurrent. */
+internal const val RTSP_UDP_FALLBACK_TIMEOUT_MS = 4_000L
+
 /**
- * Live-HLS start/restart buffered-media thresholds (ms) for [preset]: Small/Medium
+ * Start/restart buffered-media thresholds (ms) for [preset] (live HLS, paced
+ * progressive TS/FLV/RTSP, and film/archive/file containers alike; name kept
+ * from the HLS-first version): Small/Medium
  * picture on 400 ms and resume on 800 ms instead of the preset's 500/1000 and
  * 800/1500 -- the segment download itself is the wait on a pacing local proxy, so
  * every 100 ms of threshold is 100 ms of spinner. Large/Very large are the
@@ -4562,9 +4628,9 @@ internal fun hlsFastStartThresholds(preset: app.tiviate.data.BufferPreset): Pair
 }
 
 /**
- * The preset's [DefaultLoadControl], except live HLS may start/resume once
- * [thresholdMs] of media is buffered (0 disables, and every other source --
- * MPD/DRM/archive/VOD included -- always sees the delegate's own decision).
+ * The preset's [DefaultLoadControl], except a fast-start source may start/resume
+ * once [thresholdMs] of media is buffered (0 disables, and DASH/DRM always see
+ * the delegate's own decision).
  * Loading itself (how much to fetch ahead, back buffer, allocator) is the
  * delegate's unchanged, so no extra segment connection is ever opened.
  */

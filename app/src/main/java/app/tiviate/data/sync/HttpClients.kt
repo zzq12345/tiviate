@@ -46,13 +46,29 @@ object HttpClients {
         }
         .addInterceptor { chain ->
             val original = chain.request()
-            val req = withUrlLogin(original).let { if (it.header("User-Agent") == null) it.newBuilder().header("User-Agent", userAgent).build() else it }
+            // A remembered Digest challenge (Tvheadend) is answered at once
+            // instead of Basic-then-401 (see digestChallenges); the login
+            // still leaves the address, and no other header changes.
+            val preemptive = preemptiveDigest(original)
+            val req = (if (preemptive != null) original.newBuilder()
+                .url(original.url.newBuilder().username("").password("").build())
+                .header("Authorization", preemptive).build()
+            else withUrlLogin(original))
+                .let { if (it.header("User-Agent") == null) it.newBuilder().header("User-Agent", userAgent).build() else it }
             fun proceed(request: Request): Response {
                 val response = chain.proceed(request)
                 // Discussion #208 (SileC): Tvheadend asks for Digest by default, not Basic: answered once with the address's login.
                 val challenge = response.headers("WWW-Authenticate").firstOrNull { it.startsWith("Digest", ignoreCase = true) }
                 val url = original.url
+                if (response.code == 401 && challenge == null && preemptive != null && url.username.isNotEmpty()) {
+                    // The server stopped asking Digest: forget the challenge
+                    // and answer Basic, as before it was ever remembered.
+                    digestChallenges.remove(digestKey(url))
+                    response.close()
+                    return chain.proceed(request.newBuilder().header("Authorization", okhttp3.Credentials.basic(url.username, url.password)).build())
+                }
                 if (response.code != 401 || challenge == null || url.username.isEmpty() || original.header("Authorization") != null) return response
+                rememberDigestChallenge(url, challenge)
                 response.close()
                 val path = request.url.encodedPath + (request.url.encodedQuery?.let { "?$it" } ?: "")
                 return chain.proceed(request.newBuilder().header("Authorization", digestLogin(challenge, request.method, path, url.username, url.password)).build())
@@ -134,6 +150,42 @@ object HttpClients {
      * was never sent, as OkHttp doesn't, and the server answered 401. It goes as HTTP Basic login, as browsers send it, and
      * leaves the address. A request that already carries its own login keeps it.
      */
+    // Tvheadend asks Digest by default: every request used to pay
+    // Basic -> 401 -> Digest, a serial round trip in front of each zap,
+    // playlist, guide and Range reopen (an MP4 moov seek reopens twice
+    // more). The challenge a server last gave for an origin and login is
+    // remembered and answered preemptively, nc counting up per nonce as
+    // RFC 7616 asks; a 401 anyway (a stale nonce) falls through to the
+    // challenge retry in the interceptor, which refreshes the memory. It
+    // is only ever sent to the origin that issued the challenge, for the
+    // login in that request's own address -- the Basic header it replaces
+    // was already sent there preemptively.
+    private class DigestChallenge(val challenge: String, val nc: java.util.concurrent.atomic.AtomicInteger)
+    private val digestChallenges = java.util.concurrent.ConcurrentHashMap<String, DigestChallenge>()
+
+    private fun digestKey(url: okhttp3.HttpUrl) = "${url.scheme}://${url.host}:${url.port}|${url.username}"
+
+    /** The preemptive Digest header for [req]'s login, or null when no challenge is remembered for it. */
+    internal fun preemptiveDigest(req: Request): String? {
+        val url = req.url
+        if (url.username.isEmpty() || req.header("Authorization") != null) return null
+        val remembered = digestChallenges[digestKey(url)] ?: return null
+        val path = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "")
+        val nc = "%08x".format(remembered.nc.incrementAndGet())
+        return digestLogin(remembered.challenge, req.method, path, url.username, url.password, nc = nc)
+    }
+
+    internal fun rememberDigestChallenge(url: okhttp3.HttpUrl, challenge: String) {
+        if (url.username.isEmpty()) return
+        // The retry answering this challenge uses nc=00000001; preemptive
+        // answers count on from there. The same challenge again keeps its
+        // counter: nc must not go backwards for one nonce.
+        digestChallenges.compute(digestKey(url)) { _, old ->
+            if (old?.challenge == challenge) old
+            else DigestChallenge(challenge, java.util.concurrent.atomic.AtomicInteger(1))
+        }
+    }
+
     internal fun withUrlLogin(req: Request): Request {
         val url = req.url
         if (url.username.isEmpty() || req.header("Authorization") != null) return req

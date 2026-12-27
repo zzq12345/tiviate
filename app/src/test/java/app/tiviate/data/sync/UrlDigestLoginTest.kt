@@ -47,4 +47,32 @@ class UrlDigestLoginTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun theNextRequestAnswersTheRememberedChallengeAtOnce() {
+        val server = MockWebServer()
+        val seen = java.util.Collections.synchronizedList(mutableListOf<String>())
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val auth = request.getHeader("Authorization").orEmpty()
+                seen += auth.substringBefore(' ')
+                if (!auth.startsWith("Digest ")) return MockResponse().setResponseCode(401)
+                    .addHeader("WWW-Authenticate", "Digest realm=\"tvheadend\", qop=\"auth\", nonce=\"abc123\"")
+                return MockResponse().setBody("ok")
+            }
+        }
+        server.start()
+        try {
+            val client = HttpClients.create()
+            val url = server.url("/stream/channel/1").newBuilder().username("tv").password("p@ss").build()
+            // First tune: Basic, 401, Digest. The next (a zap back, a Range
+            // reopen) answers Digest preemptively: no 401 round trip.
+            client.newCall(Request.Builder().url(url).build()).execute().use { assertEquals(200, it.code) }
+            client.newCall(Request.Builder().url(url).build()).execute().use { assertEquals(200, it.code) }
+            assertEquals(listOf("Basic", "Digest", "Digest"), seen)
+            assertEquals(3, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
 }

@@ -220,6 +220,90 @@ class TuneBudgetTest {
     }
 }
 
+class LearnedRouteTest {
+    @Test
+    fun linkFormsClassify() {
+        assertEquals(LinkForm.HTTP, linkForm("https://host/live.m3u8"))
+        assertEquals(LinkForm.HTTP, linkForm("http://host/live.ts"))
+        assertEquals(LinkForm.MULTICAST, linkForm("rtp://239.0.0.1:1234"))
+        assertEquals(LinkForm.MULTICAST, linkForm("udp://239.0.0.1:1234"))
+        assertEquals(LinkForm.RTSP, linkForm("rtsp://host/live"))
+        assertEquals(LinkForm.OTHER, linkForm("stalker://portal/1"))
+    }
+
+    @Test
+    fun learnedRoutesRoundTripBothHalves() {
+        val routes = mapOf(
+            "pl:chan|1" to LearnedRoute(LinkForm.MULTICAST, RouteEngine.NATIVE),
+            "chan2" to LearnedRoute(LinkForm.HTTP, RouteEngine.MEDIA3),
+            "chan3" to LearnedRoute(LinkForm.HTTP, RouteEngine.MEDIA3, pictured = false),
+        )
+        val encoded = encodeLearnedRoutes(routes)
+        assertEquals(routes - "chan3", decodeLearnedRoutes(encoded))
+        assertEquals(mapOf("chan3" to routes["chan3"]), decodeFailedRoutes(encoded))
+        assertTrue(decodeLearnedRoutes(setOf("junk", "http|bogus|1|chan")).isEmpty())
+        assertTrue(decodeFailedRoutes(setOf("junk", "http|bogus|0|chan")).isEmpty())
+    }
+
+    @Test
+    fun bidirectionalVerdictsLatestSameComboWins() {
+        val pictured = LearnedRoute(LinkForm.HTTP, RouteEngine.MEDIA3)
+        val dead = LearnedRoute(LinkForm.HTTP, RouteEngine.MEDIA3, pictured = false)
+        val deadNative = LearnedRoute(LinkForm.MULTICAST, RouteEngine.NATIVE, pictured = false)
+        var v = RouteVerdicts().withVerdict("c", pictured)
+        v = v.withVerdict("c", deadNative) // other combo: success stands
+        assertEquals(pictured, v.success["c"]); assertEquals(deadNative, v.failed["c"])
+        v = v.withVerdict("c", dead) // same combo dies: success cleared
+        assertNull(v.success["c"]); assertEquals(dead, v.failed["c"])
+        v = v.withVerdict("c", pictured) // same combo pictures again: failure cleared
+        assertEquals(pictured, v.success["c"]); assertNull(v.failed["c"])
+        // Ordering: pictured form first, neutral next, dead form last.
+        assertEquals(0, routeScore(LinkForm.HTTP, pictured, deadNative))
+        assertEquals(1, routeScore(LinkForm.RTSP, pictured, deadNative))
+        assertEquals(2, routeScore(LinkForm.MULTICAST, pictured, deadNative))
+        // Busy/denied/DRM never demote a combination.
+        assertFalse(failureWorthLearning(PlaybackIssue.ACCOUNT_BUSY))
+        assertFalse(failureWorthLearning(PlaybackIssue.ACCESS_DENIED))
+        assertFalse(failureWorthLearning(PlaybackIssue.DRM_REFUSED))
+        assertTrue(failureWorthLearning(PlaybackIssue.NO_CONNECTION))
+        assertTrue(failureWorthLearning(PlaybackIssue.CHANNEL_UNAVAILABLE))
+    }
+
+    @Test
+    fun silentBudgetIsFiniteAndResets() {
+        val b = SilentBudget(maxRounds = 3)
+        assertTrue(b.trySpend()); assertTrue(b.trySpend()); assertTrue(b.trySpend())
+        assertFalse(b.trySpend())
+        b.reset()
+        assertTrue(b.trySpend())
+    }
+
+    @Test
+    fun shortProbeOnlyUnlearnedWithNextLine() {
+        // Unlearned + next line waiting: 5 s probe, then switch lines.
+        assertEquals(5_000L, firstFrameLimitMs(20, fastStart = true, hasNextLine = true, learnedPictured = false))
+        // Learned pictured combination: full staged 8 s, no probe.
+        assertEquals(8_000L, firstFrameLimitMs(20, fastStart = true, hasNextLine = true, learnedPictured = true))
+        // No next line: staged 8 s (same-line reconnect schedule follows).
+        assertEquals(8_000L, firstFrameLimitMs(20, fastStart = true, hasNextLine = false, learnedPictured = false))
+        // Played/DASH/DRM/archive/VOD (fastStart false): viewer's setting, rebuffer watchdog.
+        assertEquals(20_000L, firstFrameLimitMs(20, fastStart = false, hasNextLine = true, learnedPictured = false))
+        // A viewer setting under the probe cap still wins.
+        assertEquals(3_000L, firstFrameLimitMs(3, fastStart = true, hasNextLine = true, learnedPictured = false))
+    }
+
+    @Test
+    fun switchLineOnlyLiveFirstTuneWithCandidate() {
+        assertTrue(switchLineOnStall(played = false, isDash = false, hasDrm = false, isArchive = false, isVod = false, hasNextLine = true))
+        assertFalse(switchLineOnStall(played = true, isDash = false, hasDrm = false, isArchive = false, isVod = false, hasNextLine = true))
+        assertFalse(switchLineOnStall(played = false, isDash = true, hasDrm = false, isArchive = false, isVod = false, hasNextLine = true))
+        assertFalse(switchLineOnStall(played = false, isDash = false, hasDrm = true, isArchive = false, isVod = false, hasNextLine = true))
+        assertFalse(switchLineOnStall(played = false, isDash = false, hasDrm = false, isArchive = true, isVod = false, hasNextLine = true))
+        assertFalse(switchLineOnStall(played = false, isDash = false, hasDrm = false, isArchive = false, isVod = true, hasNextLine = true))
+        assertFalse(switchLineOnStall(played = false, isDash = false, hasDrm = false, isArchive = false, isVod = false, hasNextLine = false))
+    }
+}
+
 class StallWatchdogTest {
 
     @Test
@@ -336,6 +420,21 @@ class StreamTypeTest {
         assertFalse(StreamType.lengthIsMadeUp("https://h/films/a.mp4?sig=1"))
         assertFalse(StreamType.lengthIsMadeUp("file:///data/user/0/app.tiviate/files/rec/1.ts"))
         assertFalse(StreamType.lengthIsMadeUp("content://media/external/video/5"))
+    }
+
+    /** Film containers and local links take the fast-start thresholds; live/DASH links do not. */
+    @Test
+    fun fileContainersAndLocalLinks() {
+        assertTrue(StreamType.isFileContainer("http://h/movie/u/p/77.MKV"))
+        assertTrue(StreamType.isFileContainer("https://h/films/a.mp4?sig=1"))
+        assertTrue(StreamType.isFileContainer("smb://nas/share/film.webm"))
+        assertFalse(StreamType.isFileContainer("http://h/live/u/p/1.ts"))
+        assertFalse(StreamType.isFileContainer("https://h/manifest.mpd"))
+        assertFalse(StreamType.isFileContainer("stalker://5/vod?cmd=ffmpeg%20http://x/film"))
+        assertTrue(StreamType.isLocalLink("file:///data/rec/1.ts"))
+        assertTrue(StreamType.isLocalLink("content://media/external/video/5"))
+        assertTrue(StreamType.isLocalLink("smb://nas/share/rec.mkv"))
+        assertFalse(StreamType.isLocalLink("http://h/movie/u/p/77.mkv"))
     }
 
     /** A .php resolver names no container; FLV stated in the query or mid-path still counts (TV). */
