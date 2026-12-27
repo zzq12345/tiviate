@@ -203,6 +203,10 @@ class Media3Engine(
     private val fallbackBudget = TuneFallbackBudget()
     /** This tune's total silent-round budget: finite, then switch lines or the card. */
     private val silentBudget = SilentBudget()
+    /** Per-channel silent-round cap + cooldown across zaps (NativeRouteGate):
+     *  SilentBudget resets per tune, this does not, so A->B->A cannot
+     *  hand a black channel fresh silent rounds on every return. */
+    private val nativeRouteGate = NativeRouteGate()
     /** Host:port the current stream actually landed on after redirects (the real CDN), for neighbour warm-up. */
     @Volatile private var finalEndpoint: Pair<String, Int>? = null
     internal fun finalStreamEndpoint(): Pair<String, Int>? = finalEndpoint
@@ -501,6 +505,16 @@ class Media3Engine(
         val r = request ?: return
         if (!silentBudget.trySpend()) {
             exhaustSilent(why)
+            return
+        }
+        // Cross-zap cap: this channel already spent its silent rounds and
+        // is cooling down -- switch lines / error card, no more silent
+        // re-tunes into the firmware player until the cooldown serves or
+        // the viewer explicitly retries.
+        if (!nativeRouteGate.tryRound(r.channelKey, SystemClock.elapsedRealtime())) {
+            exhaustSilent(
+                "native route cooldown (${nativeRouteGate.remainingCooldownMs(r.channelKey, SystemClock.elapsedRealtime()) / 1_000} s left): $why",
+            )
             return
         }
         pendingNativeKind = kind
@@ -1045,6 +1059,7 @@ class Media3Engine(
             app.tiviate.data.PlaybackGate.tuningFinished()
             // Pictured, not merely playing: sound-only/black never learns a route.
             silentBudget.reset()
+            request?.let { nativeRouteGate.clear(it.channelKey) }
             request?.let { recordLearnedRoute(it.channelKey, it.url, RouteEngine.MEDIA3) }
         }
 
@@ -1606,6 +1621,7 @@ class Media3Engine(
             nativeTriedKeys.clear()
             nativeUnavailable.clear()
             media3AfterNativeKeys.clear()
+            nativeRouteGate.clearAll()
             persistNativeAvs2()
         }
         audioOffsetUs = newSettings.audioOffsetMs * 1_000L
@@ -2475,6 +2491,7 @@ class Media3Engine(
                     _state.update { it.copy(isPlaying = true, isBuffering = false, issue = null, issueDetail = null, error = null, retrying = 0, notice = null) }
                     if (k != null) nativeChannels[req.channelKey] = k else nativeLiveChannels.add(req.channelKey)
                     silentBudget.reset()
+                    nativeRouteGate.clear(req.channelKey)
                     nativeLastUrl?.let { recordLearnedRoute(req.channelKey, it, RouteEngine.NATIVE) }
                     nativeLastUrl?.let { nativePictureUrls[req.channelKey] = it }
                     nativeUnavailable.remove(req.channelKey)
@@ -3366,7 +3383,7 @@ class Media3Engine(
         pendingNativeKind = null
         pendingNativeGeneric = false
         main.removeCallbacks(nativeSilentRetry)
-        request?.channelKey?.let { nativeTriedKeys.remove(it); nativeUnavailable.remove(it); media3AfterNativeKeys.remove(it); scrambleFilteredKeys.remove(it) }
+        request?.channelKey?.let { nativeTriedKeys.remove(it); nativeUnavailable.remove(it); media3AfterNativeKeys.remove(it); scrambleFilteredKeys.remove(it); nativeRouteGate.clear(it) }
         val learnedNative = request?.channelKey?.let { nativeChannels[it] ?: mStarNativeChannels[it] }
         if (learnedNative != null) {
             stopNative()
