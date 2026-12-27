@@ -551,18 +551,33 @@ internal object TvAvs {
      * [selectedDecoderName] is null and the decoder-name gate alone never
      * opens. Recognised from the Build identity fields instead: MT9653
      * (鹏7 2025, Build.HARDWARE=mt9653, board platform mt5879), MT9652,
-     * MT9679, MT5895 and kin. Pure over the four fields, for tests. */
+     * MT9679, MT5895 and kin. Export firmware (e.g. TCL C3Q) often leaves
+     * Build.BOARD generic and writes the real platform only in
+     * ro.board.platform=mt5879, so the property values join the Build
+     * fields. Pure over the fields plus [properties], for tests. */
     internal fun isMtkMStarSoc(
         hardware: String?, device: String?, board: String?, product: String?,
+        properties: List<String?> = emptyList(),
     ): Boolean {
-        val fields = listOfNotNull(hardware, device, board, product)
-            .map { it.lowercase() }
+        val fields = (listOfNotNull(hardware, device, board, product) +
+            properties.filterNotNull()).map { it.lowercase() }
         return MTK_MSTAR_SOC_TOKENS.any { token -> fields.any { token in it } }
     }
 
-    /** [isMtkMStarSoc] for this device. */
-    internal fun isMtkMStarSoc(): Boolean =
-        isMtkMStarSoc(Build.HARDWARE, Build.DEVICE, Build.BOARD, Build.PRODUCT)
+    /** [isMtkMStarSoc] for this device: Build fields plus the platform
+     * system properties, read reflectively (android.os.SystemProperties is
+     * hidden API); any failure just leaves that property out. */
+    internal fun isMtkMStarSoc(): Boolean = isMtkMStarSoc(
+        Build.HARDWARE, Build.DEVICE, Build.BOARD, Build.PRODUCT,
+        listOf("ro.board.platform", "ro.hardware", "ro.product.board")
+            .map { systemProperty(it) },
+    )
+
+    private fun systemProperty(key: String): String? = runCatching {
+        Class.forName("android.os.SystemProperties")
+            .getMethod("get", String::class.java, String::class.java)
+            .invoke(null, key, "") as? String
+    }.getOrNull()?.takeIf { it.isNotBlank() }
 
     private val MTK_MSTAR_SOC_TOKENS = listOf(
         "mt9653", "mt9652", "mt9679", "mt5895", "mt5879", "mt5876", "mt9618",

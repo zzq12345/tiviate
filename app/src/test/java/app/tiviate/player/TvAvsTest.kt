@@ -390,6 +390,18 @@ class TvAvsTest {
         assertTrue(TvAvs.isMtkMStarSoc(null, null, "mt5895", null))
         assertEquals(false, TvAvs.isMtkMStarSoc("amlogic", "n1", "s905", "n1"))
         assertEquals(false, TvAvs.isMtkMStarSoc(null, null, null, null))
+        // Export firmware (TCL C3Q): Build fields generic, real platform
+        // only in ro.board.platform=mt5879 — properties must still hit.
+        assertTrue(
+            TvAvs.isMtkMStarSoc(
+                "generic", "c3q", "generic", "c3q",
+                listOf("mt5879", null, ""),
+            ),
+        )
+        assertEquals(
+            false,
+            TvAvs.isMtkMStarSoc("amlogic", "n1", "s905", "n1", listOf("s905x", null)),
+        )
         // MStar AVS2 only: system player before MediaCodec (HAL crashes
         // mediaserver in configure/start). Amlogic and other kinds unchanged.
         assertTrue(TvAvs.mStarAvs2NativeOnly(TvAvs.Kind.AVS2, "OMX.MS.AVS2.Decoder"))

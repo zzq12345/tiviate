@@ -4,6 +4,14 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 TCL C3Q 外貿版 SoC 屬性保險（未推送）
+
+C3Q 與雷鳥鵬7 2025 同為 MT9653，上一輪 MT9653 規則本來適用；但外貿固件 Build.BOARD 常是通用值，真實平台只寫在 ro.board.platform=mt5879，只看 Build 四欄位可能漏判、首調又先試慢 http 單播等判定（3 秒以上出圖）。修正：isMtkMStarSoc 除 Build.HARDWARE/DEVICE/BOARD/PRODUCT 外，反射讀 ro.board.platform／ro.hardware／ro.product.board 一併判定；純函數支援追加屬性參數。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvAvs.kt`：isMtkMStarSoc 純函數加 properties 參數（預設空，舊呼叫相容）；裝置版反射讀三個系統屬性（失敗該項略過），連同 Build 四欄位判定。
+- `app/src/test/java/app/tiviate/player/TvAvsTest.kt`：新增 C3Q 場景斷言（Build 通用值＋ro.board.platform=mt5879 命中）與非 MTK 屬性否定例。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-27 MT9653（雷鳥鵬7 2025）AVS2 組播直達修正（未推送）
 
 鵬7 2025（75S386C Pro-J）用 MT9653＝聯發科 Pentonic 700，屬 MStar 被聯發科收購後的同一條 TV 晶片線，但固件元件命名是 c2.mtk.*／OMX.MTK.*，且往往不給第三方 App 註冊獨立 AVS2 MediaCodec 元件，selectedDecoderName(AVS2) 為 null。舊 isMStarDecoder 只認 omx.ms.*／c2.ms.*／mstar，startNative 的 mStarAvs2Firmware 判定恒為 false，首調 kind==null 時原始組播優先閘門不打開，仍先試慢 http 單播／本地代理、等判定才切組播（3 秒以上出圖）。修正：isMStarDecoder 擴展覆蓋 MTK 命名，新增 isMtkMStarSoc 按 Build.HARDWARE/DEVICE/BOARD/PRODUCT 識別 MT9653/9652/9679/5895 等 SoC，multicastFirst 閘門改「解碼器名命中或 SoC 命中」，全局原生（電視預設開）下首調未知編碼的局域網台也直接把原始 rtp/udp 組播交系統 MediaPlayer。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
