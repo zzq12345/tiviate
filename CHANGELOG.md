@@ -4,6 +4,19 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 加載慢 P0/P1：超時/重試疊加封頂、回退總預算、真 CDN 預熱
+
+用戶貼外部分析（超時與重試層層疊加、單一 OkHttpClient 搶槽、回看緩衝白等、預熱沒命中真 CDN 等），要求照修。審計後只修真缺口、不照貼：blanket callTimeout 不做——progressive TS/FLV 直播是一條長連接 call，12-15s callTimeout 會把正常播放中的畫面切斷，改只給 HLS manifest 本身 12s 上限（滴流 manifest 不觸發 read 不活動超時）；直播專用 Dispatcher 不做——Media3/LiveBuffer/多畫面串流載入是同步 execute，OkHttp Dispatcher 的 per-host 上限只管 async 呼叫，拆了沒有效果，改放寬共用客戶端 async 上限（清單/EPG 同 host 排隊才是真問題）；LiveBuffer 先直連出畫＋背景並行緩衝不做——回看緩衝本就是對服務商的唯一連接，並行直連是第二條連接，單連接帳號會被踢，只縮短等待並避開未寫完的最後分片；AVS2 已學頻道無限靜默重試不封頂——那是 TCL 顯示面競態的定案行為（換台不彈錯誤卡），未學頻道本已有輪數上限；最高畫質優先（forceHighestSupportedBitrate）與 live offset 維持定案不動，快啟低碼率開關未加（需實機 A/B）。DASH/DRM/回看/點播所有等待與重試維持原樣。已本地修改兩樹（main＋無翻譯分支）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/Recovery.kt`：RetryPolicy 預設退避 1/2/4/8/16s→0.5/1/2/4s（帳號忙碌長排程不變）；新增 stuckLimitMs（首次直播起播卡住判定上限 8s、已播/DASH/DRM/回看/點播用設定值）與 TuneFallbackBudget（一輪換台格式/連結串行回退最多 3 條路徑且只在起播 12s 內）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：直播快速失敗路徑 LoadErrorHandlingPolicy 重試 2→1（HLS 兩路徑＋全音軌＋預設工廠；回看/點播 HLS 維持 2、DASH/DRM 預設不動）；串流客戶端加 manifest 12s call 上限攔截器（僅 liveFastFail）並記錄重定向最終落點 host:port（finalStreamEndpoint）；tick 看門狗改分階段（首次起播 ≤8s，log 顯示實際上限）；handleError 的格式/連結回退（https→http、stated-mpd→HLS、容器→HLS、HLS→FLV、plain UA、FLV→HLS、alternatives、換形）全走 fallbackBudget，play/retryNow 重置，解碼/音軌/DRM 恢復不花預算。
+- `app/src/main/java/app/tiviate/data/sync/HttpClients.kt`：共用客戶端 Dispatcher maxRequests 64/maxRequestsPerHost 10（原預設 64/5，async 清單/EPG 同 host 不再排在 5 條後）；新增 manifestCallTimeout 攔截器（.m3u8/.m3u 路徑 12s call 上限，其餘不動）。
+- `app/src/main/java/app/tiviate/ui/player/MultiViewScreen.kt`：小窗非 DASH/DRM 客戶端加 manifest 12s 上限；小窗來源工廠與 HLS 工廠 LoadErrorHandlingPolicy 重試改 1（DASH/DRM 小窗維持預設）。
+- `app/src/main/java/app/tiviate/player/LiveBuffer.kt`：回看緩衝起播等待上限 10s→4s（超時退回直連）；HLS 首次取分片避開可能未寫完的最後一個分片（取其前 READY 個，下一輪輪詢完整取回）。
+- `app/src/main/java/app/tiviate/ui/player/PlayerViewModel.kt`：鄰台預熱 endpoints 加入當前頻道重定向實際落點（真 CDN host:port），不只清單原始 dispatcher host；仍只 DNS＋裸 TCP、不開串流連接。
+- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：backoff 斷言同步 0.5/1/2/4s；新增 TuneBudgetTest（回退 3 路徑/12s 上限、stuckLimitMs 分階段）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 全部加載慢全面優化：起播超時疊加、換台全表掃描、多畫面預設緩衝、點播排隊
 
 用戶回報加載轉圈十多圈，要求啟動、清單、EPG、圖片、換台、點播全面查。審計結論（只修真缺陷）：主播放器 LoadControl 本已激進（預設 Medium 起播 800ms／重啟 1500ms、Small 500/1000ms），轉圈主因不在門檻而在等待疊加——直播串流共用共用 HTTP 客戶端（連接 8s＋讀 20s），再疊 Media3 預設 3 次載入重試、20s 卡住看門狗與引擎重連退避，死台/卡台一輪可轉一分鐘以上；換台每次 CH+/− 都向資料庫要整個分類全部頻道 id（大清單十萬行全掃，鄰台預熱再掃兩次），調台還沒開始就先等查詢；多畫面小窗沒設 LoadControl，吃 Media3 預設（起播 2.5s、卡住重啟 5s、緩衝往 50s 下載），四窗互相搶頻寬；啟動更新的點播庫（電影/劇集）排在 EPG 下載＋解析之後才開始，大指南要等幾分鐘；直播回看（LiveBuffer）開 HLS 時從清單最舊分片逐個下載整個窗口，既搶頻寬又讓畫面落後直播一個窗口，起不來還要等 20s 才退回直連。查過未改：live offset（未設 targetLiveOffset，HLS 預設約 3 個分片；改小只增卡頓不減轉圈）、ABR 初始碼率（電視版 forceHighestSupportedBitrate 為用戶定案「最高畫質優先」，不動）、HLS 分片/chunkless preparation（預設開、第二試關，維持）、AVS2 先檢查編碼（未知直達 Media3、識別 AVS2/AVS3 才切原生，維持）、MPD/DRM（本次所有超時/重試改動都以非 DASH、無 DRM 為閘，MPD/DRM/回看/點播維持原等待與預設重試）、啟動即時自動加載 M3U+EPG 與 EPG 6 線程下載/串行解析/寫入管線（用戶定案，維持）、圖片 TV 2 線程背景解碼與 logo 預取延遲（低端盒防遙控卡，維持；只放寬同 host 並發上限）、換台 120ms 合併與頻道面板預覽停留 600ms（定案手感，維持）、清單/EPG/點播分頁與批次寫入（已分頁/分批，維持）。已本地修改兩樹、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：

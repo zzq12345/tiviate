@@ -13,8 +13,8 @@ class RetryPolicyTest {
     @Test
     fun backoffThenGivesUp() {
         val p = RetryPolicy()
-        assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L), (0..4).map { p.nextDelay(it) })
-        assertNull(p.nextDelay(5))
+        assertEquals(listOf(500L, 1_000L, 2_000L, 4_000L), (0..3).map { p.nextDelay(it) })
+        assertNull(p.nextDelay(4))
     }
 }
 
@@ -197,6 +197,26 @@ class LowFrameRateWatchTest {
         assertTrue(interlacedBroadcast(1080, 59.94f))
         assertFalse(interlacedBroadcast(1080, 25f))
         assertFalse(interlacedBroadcast(720, 50f))
+    }
+}
+
+class TuneBudgetTest {
+    @Test
+    fun fallbackPathsAndTimeAreBounded() {
+        val b = TuneFallbackBudget()
+        b.reset(1_000)
+        assertTrue(b.trySpend(2_000)); assertTrue(b.trySpend(3_000)); assertTrue(b.trySpend(4_000))
+        assertFalse(b.trySpend(5_000)) // fourth serial path: over budget
+        b.reset(10_000)
+        assertFalse(b.trySpend(22_001)) // past the 12 s tune budget
+        assertTrue(b.trySpend(22_000))
+    }
+
+    @Test
+    fun firstTuneStuckLimitIsStaged() {
+        assertEquals(8_000L, stuckLimitMs(20, fastStart = true))
+        assertEquals(5_000L, stuckLimitMs(5, fastStart = true))
+        assertEquals(20_000L, stuckLimitMs(20, fastStart = false))
     }
 }
 

@@ -26,6 +26,9 @@ object HttpClients {
      * Follows http↔https redirects, which IPTV providers and CDNs use heavily.
      */
     fun create(userAgent: String = defaultUserAgent): OkHttpClient = OkHttpClient.Builder()
+        // Async calls (playlist/EPG sync) to one provider host queued behind OkHttp's
+        // default 5-per-host; streams load synchronously and never counted there.
+        .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 64; maxRequestsPerHost = 10 })
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -67,6 +70,20 @@ object HttpClients {
             }
         }
         .build()
+
+    /**
+     * Bounds a trickling HLS manifest: a playlist that drips bytes never trips the
+     * read (inactivity) timeout, so the whole manifest call gets 12 s. Deliberately
+     * NOT a blanket callTimeout on the stream client -- a progressive TS/FLV live
+     * stream is one long call and would be cut mid-picture; segments and progressive
+     * streams keep only connect/read (inactivity) timeouts.
+     */
+    fun manifestCallTimeout(): okhttp3.Interceptor = okhttp3.Interceptor { chain ->
+        val path = chain.request().url.encodedPath.lowercase()
+        if (path.endsWith(".m3u8") || path.endsWith(".m3u")) {
+            chain.withCallTimeout(12, TimeUnit.SECONDS).proceed(chain.request())
+        } else chain.proceed(chain.request())
+    }
 
     /** The answer to a Digest challenge (RFC 7616: MD5 or SHA-256, qop "auth" or none). */
     internal fun digestLogin(
