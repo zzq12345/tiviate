@@ -37,7 +37,7 @@ class PlayerExtrasTest {
         runBlocking {
             playlistId = graph.playlists.addM3uUrl("Fixture", fixtures.url("/list.m3u"), null, null)
             graph.playlists.sync(playlistId).first { it is SyncProgress.Done || it is SyncProgress.Failed }
-            graph.settings.update { it.copy(activePlaylistId = playlistId, startFullscreen = true, language = language) }
+            graph.settings.update { it.copy(activePlaylistId = playlistId, startFullscreen = true, appearance = it.appearance.copy(language = language)) }
         }
         scenario = ActivityScenario.launch(MainActivity::class.java)
         rule.waitUntil(15_000) { graph.player.engine.state.value.isPlaying }
@@ -115,7 +115,7 @@ class PlayerExtrasTest {
         launch()
         Remote.press(KeyEvent.KEYCODE_INFO)
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("zap_banner") && rule.onAllNodesWithTagExists("stream_badges") }
-        runBlocking { graph.settings.update { it.copy(showStreamBadges = false) } }
+        runBlocking { graph.settings.update { it.copy(appearance = it.appearance.copy(showStreamBadges = false)) } }
         rule.waitUntil(3_000) { !rule.onAllNodesWithTagExists("stream_badges") }
         assertTrue("the info bar stays", rule.onAllNodesWithTagExists("zap_banner"))
     }
@@ -124,7 +124,7 @@ class PlayerExtrasTest {
     @Test
     fun theInfoBarCanBeSolidBlack() {
         launch()
-        runBlocking { graph.settings.update { it.copy(solidInfoBar = true) } }
+        runBlocking { graph.settings.update { it.copy(appearance = it.appearance.copy(solidInfoBar = true)) } }
         rule.waitUntil(3_000) { app.tiviate.ui.theme.ThemeState.solidInfoBar }
         Remote.press(KeyEvent.KEYCODE_INFO)
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("zap_banner") }

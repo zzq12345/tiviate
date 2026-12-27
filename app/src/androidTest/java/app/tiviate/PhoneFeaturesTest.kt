@@ -760,7 +760,7 @@ class PhoneFeaturesTest {
     /** Report #151: Groups (before Favorites) lists every group one under the other, with a search; picking one opens it. */
     @Test
     fun theGroupsButtonListsThemOneUnderTheOther() {
-        start(xtream = false) { it.copy(groupCounts = false) }
+        start(xtream = false) { it.copy(appearance = it.appearance.copy(groupCounts = false)) }
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("phone_groups_list") }
         rule.onNodeWithTag("phone_groups_list").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("phone_groups_dialog") && rule.onAllNodesWithTagExists("choice_Entertainment") }

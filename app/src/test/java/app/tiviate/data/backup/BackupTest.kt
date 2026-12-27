@@ -100,7 +100,7 @@ class BackupTest {
     fun backupsAndSyncedSetupsLeaveOutThisDevicesSyncSettings() = runBlocking {
         val pid = source.playlists().insert(PlaylistEntity(name = "P", type = PlaylistType.M3U_URL, url = "http://x/list.m3u", lastSyncAt = 77))
         val settings = newSettings()
-        settings.update { it.copy(activePlaylistId = pid, syncMode = "webdav", syncWebdavPass = "secret", zoomPercent = 110) }
+        settings.update { it.copy(activePlaylistId = pid, sync = it.sync.copy(syncMode = "webdav", syncWebdavPass = "secret"), zoomPercent = 110) }
         val backup = Backup(source, settings, "1").toJson()
         val snapshot = Backup(source, settings, "1").snapshot()
         for (json in listOf(backup, snapshot)) {
@@ -121,7 +121,7 @@ class BackupTest {
         source.channels().setHidden(1, listOf("A"), true)
         source.favorites().toggle(1, "B", nowMs = 5)
         val theirs = newSettings().also { it.update { s -> s.copy(activePlaylistId = 1, zoomPercent = 130) } }
-        val mine = newSettings().also { it.update { s -> s.copy(activePlaylistId = 1, syncMode = "webdav", syncWebdavUrl = "https://dav/x") } }
+        val mine = newSettings().also { it.update { s -> s.copy(activePlaylistId = 1, sync = s.sync.copy(syncMode = "webdav", syncWebdavUrl = "https://dav/x")) } }
 
         var reloaded = 0
         Backup(target, mine, "1").applySync(Backup(source, theirs, "1").snapshot()) { reloaded++ }

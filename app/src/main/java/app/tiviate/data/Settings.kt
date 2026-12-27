@@ -338,6 +338,97 @@ data class AiPrefs(
     val aiLiveSubtitlePack: String = "zh-en",
 )
 
+/**
+ * Sync between devices (Settings → Sync). Kept on this device only: never in
+ * backups or synced setups ("sync_" keys). A nested class keeps [AppSettings]'
+ * constructor, copy() and their synthetic default-argument forms well under
+ * the JVM's 255-parameter limit (234 flat fields still overflowed copy$default's
+ * mask slots, which surfaced as inference errors at copy() call sites, e.g.
+ * SyncingScreen). Reads stay flat via the computed properties on [AppSettings];
+ * writes go through sync.copy(...).
+ */
+data class SyncPrefs(
+    /** off, cloud (a sync code), wifi, drive, webdav or folder. */
+    val syncMode: String = "off",
+    val syncAuto: Boolean = true,
+    val syncWebdavUrl: String? = null,
+    val syncWebdavUser: String? = null,
+    val syncWebdavPass: String? = null,
+    /** The viewer's own Google Cloud OAuth client ("TVs and Limited Input devices"), and the sign-in it gave. */
+    val syncDriveClientId: String? = null,
+    val syncDriveClientSecret: String? = null,
+    val syncDriveRefresh: String? = null,
+    /** A folder the viewer picked (a content:// tree): Syncthing, Dropbox, OneDrive, a USB drive… */
+    val syncFolder: String? = null,
+    /** "Sync code" (data/backup/CloudSync.kt): the code, and this device's id in the code's device list. */
+    val syncCloudCode: String? = null,
+    val syncCloudDevice: String? = null,
+    /** Playlist logins travel with a sync code too; off: each device keeps its own. Synced, so all devices of a code agree. */
+    val cloudSyncLogins: Boolean = false,
+    /** Per store: the fingerprints of this device's setup and the store's after the last sync (JSON). */
+    val syncBases: String? = null,
+    val syncLastAt: Long = 0,
+    val syncLastResult: String? = null,
+)
+
+/**
+ * Appearance (Settings → Appearance: accent, background, font, panels, clock,
+ * info bar, groups list, guide look and UI language). Nested for the same
+ * reason as [SyncPrefs]; reads stay flat via the computed properties on
+ * [AppSettings], writes go through appearance.copy(...).
+ */
+data class AppearancePrefs(
+    /** The number of channels beside each group (Reddit, flchamp89: some want them gone); off on TV by default (owner, 25 Dec). */
+    val groupCounts: Boolean = BuildConfig.FORM_FACTOR != "tv",
+    /** Several playlists: "All playlists" and each playlist as a section in the groups (owner 11 Dec, LAUNCHdano); off = one list. */
+    val playlistSections: Boolean = true,
+    val accent: AccentColor = if (BuildConfig.FORM_FACTOR == "tv") AccentColor.AMBER else AccentColor.CYAN,
+    val backgroundTheme: BackgroundTheme = if (BuildConfig.FORM_FACTOR == "tv") BackgroundTheme.BLUE_GREY else BackgroundTheme.DARK,
+    /** Medium by default, TV included (owner, 25 Dec); the TV type scale still multiplies on top. */
+    val fontSize: FontSize = FontSize.MEDIUM,
+    /** Panel transparency, 0 (solid) to 60 %. */
+    val panelTransparency: Int = 0,
+    val clockSize: ClockSize = ClockSize.MEDIUM,
+    val clockShowDate: Boolean = false,
+    val clockFormat: ClockFormat = ClockFormat.H24,
+    val clockBackground: ClockBackground = ClockBackground.OPAQUE,
+    /** The resolution, frame rate and sound format beside the channel's name in the info bar (Reddit, Fickle_Orange_1787). */
+    val showStreamBadges: Boolean = true,
+    /** The info bar on solid black instead of a fade over the picture (Reddit, Academic-Chance4660). */
+    val solidInfoBar: Boolean = false,
+    /** Discussion #183: the info bar's own see-through, 0 (dark) to 60 %. "Panel transparency" thinned it with the guide's. */
+    val infoBarTransparency: Int = 0,
+    val clockCorner: ClockCorner = ClockCorner.OFF,
+    val logoStyle: LogoStyle = LogoStyle.ROUNDED,
+    val twoLineNames: Boolean = false,
+    val twoLineTitles: Boolean = false,
+    /** TV guide: a coloured edge on each show by genre (movies, sport, news…). */
+    val genreColours: Boolean = false,
+    val showPlaylistAndGroup: Boolean = false,
+    // TV: the groups list starts without All/Favorites/Recent (owner 24 Dec); each is a
+    // switch under Appearance -> Groups list. Phone keeps them shown by default.
+    val showAllChannels: Boolean = BuildConfig.FORM_FACTOR != "tv",
+    val showFavoritesGroup: Boolean = BuildConfig.FORM_FACTOR != "tv",
+    /** GitHub #139: one group with every enabled playlist's channels; off by default, as big playlists make it very long. */
+    val allPlaylistsChannels: Boolean = false,
+    val showRecentGroup: Boolean = BuildConfig.FORM_FACTOR != "tv",
+    /** A Catch-up group with every channel that has an archive (an imd-tv idea). */
+    val showCatchupGroup: Boolean = true,
+    /** Tidier channel names (an imd-tv idea): plain letters for styled ones, separator rows hidden. */
+    val plainChannelNames: Boolean = true,
+    /** Guide matching that finds more (an imd-tv idea): "&" = "and", one letter apart, a copy's guide. */
+    val looseGuideMatch: Boolean = true,
+    /** Guides only by `tvg-id`, never by name (GitHub discussion #19). */
+    val guideIdOnly: Boolean = false,
+    /** Films and episodes not finished in the Android TV home screen's Watch Next row (an imd-tv idea). */
+    val homeWatchNext: Boolean = true,
+    /** Guide time per guide channel (an imd-tv idea): "sourceId:xmltvId␟minutes" (␟ = ). */
+    val guideOffsets: Set<String> = emptySet(),
+    val animations: Boolean = true,
+    /** UI language tag, null = the TV's language. */
+    val language: String? = null,
+)
+
 data class AppSettings(
     val activePlaylistId: Long? = null,
     val bufferPreset: BufferPreset = BufferPreset.MEDIUM,
@@ -538,28 +629,8 @@ data class AppSettings(
     /** [AvsPrefs]: the AVS2 system-player switch and its learned channels (one constructor slot). */
     val avs: AvsPrefs = AvsPrefs(),
     val lastUpdateCheck: Long = 0,
-    // Sync between devices (Settings → Sync). Kept on this device only: never in backups or synced setups ("sync_" keys).
-    /** off, cloud (a sync code), wifi, drive, webdav or folder. */
-    val syncMode: String = "off",
-    val syncAuto: Boolean = true,
-    val syncWebdavUrl: String? = null,
-    val syncWebdavUser: String? = null,
-    val syncWebdavPass: String? = null,
-    /** The viewer's own Google Cloud OAuth client ("TVs and Limited Input devices"), and the sign-in it gave. */
-    val syncDriveClientId: String? = null,
-    val syncDriveClientSecret: String? = null,
-    val syncDriveRefresh: String? = null,
-    /** A folder the viewer picked (a content:// tree): Syncthing, Dropbox, OneDrive, a USB drive… */
-    val syncFolder: String? = null,
-    /** "Sync code" (data/backup/CloudSync.kt): the code, and this device's id in the code's device list. */
-    val syncCloudCode: String? = null,
-    val syncCloudDevice: String? = null,
-    /** Playlist logins travel with a sync code too; off: each device keeps its own. Synced, so all devices of a code agree. */
-    val cloudSyncLogins: Boolean = false,
-    /** Per store: the fingerprints of this device's setup and the store's after the last sync (JSON). */
-    val syncBases: String? = null,
-    val syncLastAt: Long = 0,
-    val syncLastResult: String? = null,
+    /** [SyncPrefs]: sync between devices (one constructor slot; see [SyncPrefs]). */
+    val sync: SyncPrefs = SyncPrefs(),
     /** The version the viewer said "Later" to (not offered again; a newer one is). */
     val skippedUpdate: String? = null,
     val preferSurround: Boolean = false,
@@ -702,58 +773,10 @@ data class AppSettings(
     val skillServerEnabled: Boolean = false,
     /** Port for the local MCP / Skill server (default 8787, outside PhoneLink's 8765–8775 range). */
     val mcpPort: Int = McpServer.DEFAULT_PORT,
-    /** The number of channels beside each group (Reddit, flchamp89: some want them gone); off on TV by default (owner, 25 Dec). */
-    val groupCounts: Boolean = BuildConfig.FORM_FACTOR != "tv",
-    /** Several playlists: "All playlists" and each playlist as a section in the groups (owner 11 Dec, LAUNCHdano); off = one list. */
-    val playlistSections: Boolean = true,
+    /** [AppearancePrefs]: appearance, groups list, info bar, clock and language (one constructor slot; see [SyncPrefs]). */
+    val appearance: AppearancePrefs = AppearancePrefs(),
     /** A goal of a followed team (football, hockey) pops up over any screen while Tiviate is open. */
     val goalAlerts: Boolean = true,
-    // --- B2: appearance
-    val accent: AccentColor = if (BuildConfig.FORM_FACTOR == "tv") AccentColor.AMBER else AccentColor.CYAN,
-    val backgroundTheme: BackgroundTheme = if (BuildConfig.FORM_FACTOR == "tv") BackgroundTheme.BLUE_GREY else BackgroundTheme.DARK,
-    /** Medium by default, TV included (owner, 25 Dec); the TV type scale still multiplies on top. */
-    val fontSize: FontSize = FontSize.MEDIUM,
-    /** Panel transparency, 0 (solid) to 60 %. */
-    val panelTransparency: Int = 0,
-    val clockSize: ClockSize = ClockSize.MEDIUM,
-    val clockShowDate: Boolean = false,
-    val clockFormat: ClockFormat = ClockFormat.H24,
-    val clockBackground: ClockBackground = ClockBackground.OPAQUE,
-    /** The resolution, frame rate and sound format beside the channel's name in the info bar (Reddit, Fickle_Orange_1787). */
-    val showStreamBadges: Boolean = true,
-    /** The info bar on solid black instead of a fade over the picture (Reddit, Academic-Chance4660). */
-    val solidInfoBar: Boolean = false,
-    /** Discussion #183: the info bar's own see-through, 0 (dark) to 60 %. "Panel transparency" thinned it with the guide's. */
-    val infoBarTransparency: Int = 0,
-    val clockCorner: ClockCorner = ClockCorner.OFF,
-    val logoStyle: LogoStyle = LogoStyle.ROUNDED,
-    val twoLineNames: Boolean = false,
-    val twoLineTitles: Boolean = false,
-    /** TV guide: a coloured edge on each show by genre (movies, sport, news…). */
-    val genreColours: Boolean = false,
-    val showPlaylistAndGroup: Boolean = false,
-    // TV: the groups list starts without All/Favorites/Recent (owner 24 Dec); each is a
-    // switch under Appearance -> Groups list. Phone keeps them shown by default.
-    val showAllChannels: Boolean = BuildConfig.FORM_FACTOR != "tv",
-    val showFavoritesGroup: Boolean = BuildConfig.FORM_FACTOR != "tv",
-    /** GitHub #139: one group with every enabled playlist's channels; off by default, as big playlists make it very long. */
-    val allPlaylistsChannels: Boolean = false,
-    val showRecentGroup: Boolean = BuildConfig.FORM_FACTOR != "tv",
-    /** A Catch-up group with every channel that has an archive (an imd-tv idea). */
-    val showCatchupGroup: Boolean = true,
-    /** Tidier channel names (an imd-tv idea): plain letters for styled ones, separator rows hidden. */
-    val plainChannelNames: Boolean = true,
-    /** Guide matching that finds more (an imd-tv idea): "&" = "and", one letter apart, a copy's guide. */
-    val looseGuideMatch: Boolean = true,
-    /** Guides only by `tvg-id`, never by name (GitHub discussion #19). */
-    val guideIdOnly: Boolean = false,
-    /** Films and episodes not finished in the Android TV home screen's Watch Next row (an imd-tv idea). */
-    val homeWatchNext: Boolean = true,
-    /** Guide time per guide channel (an imd-tv idea): "sourceId:xmltvId␟minutes" (␟ = ). */
-    val guideOffsets: Set<String> = emptySet(),
-    val animations: Boolean = true,
-    /** UI language tag, null = the TV's language. */
-    val language: String? = null,
     val stereoUpmixMode: StereoUpmixMode = StereoUpmixMode.OFF,
     val rearSpeakerPercent: Int = DEFAULT_REAR_PERCENT,
     /** Volume boost in dB (0 = off), for decoded sound (Reddit, iAm_Dhillon). */
@@ -778,6 +801,52 @@ data class AppSettings(
     val aiSpeechModel get() = ai.aiSpeechModel
     val aiLiveSubtitleSource get() = ai.aiLiveSubtitleSource
     val aiLiveSubtitlePack get() = ai.aiLiveSubtitlePack
+    val syncMode get() = sync.syncMode
+    val syncAuto get() = sync.syncAuto
+    val syncWebdavUrl get() = sync.syncWebdavUrl
+    val syncWebdavUser get() = sync.syncWebdavUser
+    val syncWebdavPass get() = sync.syncWebdavPass
+    val syncDriveClientId get() = sync.syncDriveClientId
+    val syncDriveClientSecret get() = sync.syncDriveClientSecret
+    val syncDriveRefresh get() = sync.syncDriveRefresh
+    val syncFolder get() = sync.syncFolder
+    val syncCloudCode get() = sync.syncCloudCode
+    val syncCloudDevice get() = sync.syncCloudDevice
+    val cloudSyncLogins get() = sync.cloudSyncLogins
+    val syncBases get() = sync.syncBases
+    val syncLastAt get() = sync.syncLastAt
+    val syncLastResult get() = sync.syncLastResult
+    val groupCounts get() = appearance.groupCounts
+    val playlistSections get() = appearance.playlistSections
+    val accent get() = appearance.accent
+    val backgroundTheme get() = appearance.backgroundTheme
+    val fontSize get() = appearance.fontSize
+    val panelTransparency get() = appearance.panelTransparency
+    val clockSize get() = appearance.clockSize
+    val clockShowDate get() = appearance.clockShowDate
+    val clockFormat get() = appearance.clockFormat
+    val clockBackground get() = appearance.clockBackground
+    val showStreamBadges get() = appearance.showStreamBadges
+    val solidInfoBar get() = appearance.solidInfoBar
+    val infoBarTransparency get() = appearance.infoBarTransparency
+    val clockCorner get() = appearance.clockCorner
+    val logoStyle get() = appearance.logoStyle
+    val twoLineNames get() = appearance.twoLineNames
+    val twoLineTitles get() = appearance.twoLineTitles
+    val genreColours get() = appearance.genreColours
+    val showPlaylistAndGroup get() = appearance.showPlaylistAndGroup
+    val showAllChannels get() = appearance.showAllChannels
+    val showFavoritesGroup get() = appearance.showFavoritesGroup
+    val allPlaylistsChannels get() = appearance.allPlaylistsChannels
+    val showRecentGroup get() = appearance.showRecentGroup
+    val showCatchupGroup get() = appearance.showCatchupGroup
+    val plainChannelNames get() = appearance.plainChannelNames
+    val looseGuideMatch get() = appearance.looseGuideMatch
+    val guideIdOnly get() = appearance.guideIdOnly
+    val homeWatchNext get() = appearance.homeWatchNext
+    val guideOffsets get() = appearance.guideOffsets
+    val animations get() = appearance.animations
+    val language get() = appearance.language
 
     fun displayModeFor(channelKey: String?): DisplayMode = channelKey?.let { channelDisplayModes[it] } ?: displayMode
 
@@ -1030,21 +1099,21 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p.setOrRemove(NAS_USER, next.nas.nasUser)
             p.setOrRemove(NAS_PASS, next.nas.nasPass)
             p[LAST_UPDATE_CHECK] = next.lastUpdateCheck
-            p[SYNC_MODE] = next.syncMode
-            p[SYNC_AUTO] = next.syncAuto
-            p.setOrRemove(SYNC_WEBDAV_URL, next.syncWebdavUrl)
-            p.setOrRemove(SYNC_WEBDAV_USER, next.syncWebdavUser)
-            p.setOrRemove(SYNC_WEBDAV_PASS, next.syncWebdavPass)
-            p.setOrRemove(SYNC_DRIVE_CLIENT_ID, next.syncDriveClientId)
-            p.setOrRemove(SYNC_DRIVE_CLIENT_SECRET, next.syncDriveClientSecret)
-            p.setOrRemove(SYNC_DRIVE_REFRESH, next.syncDriveRefresh)
-            p.setOrRemove(SYNC_FOLDER, next.syncFolder)
-            p.setOrRemove(SYNC_CLOUD_CODE, next.syncCloudCode)
-            p.setOrRemove(SYNC_CLOUD_DEVICE, next.syncCloudDevice)
-            p[CLOUD_SYNC_LOGINS] = next.cloudSyncLogins
-            p.setOrRemove(SYNC_BASES, next.syncBases)
-            p[SYNC_LAST_AT] = next.syncLastAt
-            p.setOrRemove(SYNC_LAST_RESULT, next.syncLastResult)
+            p[SYNC_MODE] = next.sync.syncMode
+            p[SYNC_AUTO] = next.sync.syncAuto
+            p.setOrRemove(SYNC_WEBDAV_URL, next.sync.syncWebdavUrl)
+            p.setOrRemove(SYNC_WEBDAV_USER, next.sync.syncWebdavUser)
+            p.setOrRemove(SYNC_WEBDAV_PASS, next.sync.syncWebdavPass)
+            p.setOrRemove(SYNC_DRIVE_CLIENT_ID, next.sync.syncDriveClientId)
+            p.setOrRemove(SYNC_DRIVE_CLIENT_SECRET, next.sync.syncDriveClientSecret)
+            p.setOrRemove(SYNC_DRIVE_REFRESH, next.sync.syncDriveRefresh)
+            p.setOrRemove(SYNC_FOLDER, next.sync.syncFolder)
+            p.setOrRemove(SYNC_CLOUD_CODE, next.sync.syncCloudCode)
+            p.setOrRemove(SYNC_CLOUD_DEVICE, next.sync.syncCloudDevice)
+            p[CLOUD_SYNC_LOGINS] = next.sync.cloudSyncLogins
+            p.setOrRemove(SYNC_BASES, next.sync.syncBases)
+            p[SYNC_LAST_AT] = next.sync.syncLastAt
+            p.setOrRemove(SYNC_LAST_RESULT, next.sync.syncLastResult)
             p.setOrRemove(SKIPPED_UPDATE, next.skippedUpdate)
             p[AUDIO_OFFSET] = next.audioOffsetMs
             p[SUBTITLE_OFFSET] = next.subtitleOffsetMs
@@ -1141,8 +1210,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[MCP_ENABLED] = next.mcpEnabled
             p[SKILL_SERVER_ENABLED] = next.skillServerEnabled
             p[MCP_PORT] = next.mcpPort.coerceIn(McpServer.MIN_PORT, McpServer.MAX_PORT)
-            p[GROUP_COUNTS] = next.groupCounts
-            p[PLAYLIST_SECTIONS] = next.playlistSections
+            p[GROUP_COUNTS] = next.appearance.groupCounts
+            p[PLAYLIST_SECTIONS] = next.appearance.playlistSections
             p.setOrRemove(SPORTS_LEAGUES, next.sports.sportsLeagues)
             p[SPORTS_LEAGUE_ORDER] = next.sports.sportsLeagueOrder.joinToString(",")
             p[SPORTS_TEAMS] = next.sports.sportsTeams
@@ -1158,42 +1227,42 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[SPORTS_MODE] = next.sports.sportsMode
             p[SPORTS_ALERTS_CLOSED] = next.sports.sportsAlertsClosed
             p[SPORTS_ALERT_STATE] = next.sports.sportsAlertState
-            p[ACCENT] = next.accent.name
-            p[BACKGROUND] = next.backgroundTheme.name
-            p[FONT_SIZE] = next.fontSize.name
-            p[TRANSPARENCY] = next.panelTransparency
-            p[CLOCK_SIZE] = next.clockSize.name
-            p[CLOCK_DATE] = next.clockShowDate
-            p[CLOCK_FORMAT] = next.clockFormat.name
-            p[CLOCK_BACKGROUND] = next.clockBackground.name
-            p[STREAM_BADGES] = next.showStreamBadges
-            p[SOLID_INFO_BAR] = next.solidInfoBar
-            p[INFO_BAR_TRANSPARENCY] = next.infoBarTransparency
-            p[CLOCK_CORNER] = next.clockCorner.name
-            p[LOGO_STYLE] = next.logoStyle.name
-            p[TWO_LINE_NAMES] = next.twoLineNames
-            p[TWO_LINE_TITLES] = next.twoLineTitles
-            p[GENRE_COLOURS] = next.genreColours
-            p[SHOW_PLAYLIST_GROUP] = next.showPlaylistAndGroup
-            p[SHOW_ALL] = next.showAllChannels
-            p[SHOW_FAVORITES] = next.showFavoritesGroup
-            p[ALL_PLAYLISTS_CHANNELS] = next.allPlaylistsChannels
-            p[SHOW_RECENT] = next.showRecentGroup
+            p[ACCENT] = next.appearance.accent.name
+            p[BACKGROUND] = next.appearance.backgroundTheme.name
+            p[FONT_SIZE] = next.appearance.fontSize.name
+            p[TRANSPARENCY] = next.appearance.panelTransparency
+            p[CLOCK_SIZE] = next.appearance.clockSize.name
+            p[CLOCK_DATE] = next.appearance.clockShowDate
+            p[CLOCK_FORMAT] = next.appearance.clockFormat.name
+            p[CLOCK_BACKGROUND] = next.appearance.clockBackground.name
+            p[STREAM_BADGES] = next.appearance.showStreamBadges
+            p[SOLID_INFO_BAR] = next.appearance.solidInfoBar
+            p[INFO_BAR_TRANSPARENCY] = next.appearance.infoBarTransparency
+            p[CLOCK_CORNER] = next.appearance.clockCorner.name
+            p[LOGO_STYLE] = next.appearance.logoStyle.name
+            p[TWO_LINE_NAMES] = next.appearance.twoLineNames
+            p[TWO_LINE_TITLES] = next.appearance.twoLineTitles
+            p[GENRE_COLOURS] = next.appearance.genreColours
+            p[SHOW_PLAYLIST_GROUP] = next.appearance.showPlaylistAndGroup
+            p[SHOW_ALL] = next.appearance.showAllChannels
+            p[SHOW_FAVORITES] = next.appearance.showFavoritesGroup
+            p[ALL_PLAYLISTS_CHANNELS] = next.appearance.allPlaylistsChannels
+            p[SHOW_RECENT] = next.appearance.showRecentGroup
             // TV reads its own keys (below), so an older install's stored "shown" does not
             // override the new TV default of hidden; the plain keys above stay for backups.
             if (BuildConfig.FORM_FACTOR == "tv") {
-                p[SHOW_ALL_TV] = next.showAllChannels
-                p[SHOW_FAVORITES_TV] = next.showFavoritesGroup
-                p[SHOW_RECENT_TV] = next.showRecentGroup
+                p[SHOW_ALL_TV] = next.appearance.showAllChannels
+                p[SHOW_FAVORITES_TV] = next.appearance.showFavoritesGroup
+                p[SHOW_RECENT_TV] = next.appearance.showRecentGroup
             }
-            p[SHOW_CATCHUP] = next.showCatchupGroup
-            p[PLAIN_NAMES] = next.plainChannelNames
-            p[LOOSE_GUIDE] = next.looseGuideMatch
-            p[GUIDE_ID_ONLY] = next.guideIdOnly
-            p[HOME_WATCH_NEXT] = next.homeWatchNext
-            p[GUIDE_OFFSETS] = next.guideOffsets
-            p[ANIMATIONS] = next.animations
-            p.setOrRemove(LANGUAGE, next.language)
+            p[SHOW_CATCHUP] = next.appearance.showCatchupGroup
+            p[PLAIN_NAMES] = next.appearance.plainChannelNames
+            p[LOOSE_GUIDE] = next.appearance.looseGuideMatch
+            p[GUIDE_ID_ONLY] = next.appearance.guideIdOnly
+            p[HOME_WATCH_NEXT] = next.appearance.homeWatchNext
+            p[GUIDE_OFFSETS] = next.appearance.guideOffsets
+            p[ANIMATIONS] = next.appearance.animations
+            p.setOrRemove(LANGUAGE, next.appearance.language)
         }
     }
 
@@ -1332,21 +1401,23 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         followedSeries = p[FOLLOWED_SERIES],
         recordingFolder = p[RECORDING_FOLDER],
         lastUpdateCheck = p[LAST_UPDATE_CHECK] ?: 0L,
-        syncMode = p[SYNC_MODE] ?: "off",
-        syncAuto = p[SYNC_AUTO] ?: true,
-        syncWebdavUrl = p[SYNC_WEBDAV_URL],
-        syncWebdavUser = p[SYNC_WEBDAV_USER],
-        syncWebdavPass = p[SYNC_WEBDAV_PASS],
-        syncDriveClientId = p[SYNC_DRIVE_CLIENT_ID],
-        syncDriveClientSecret = p[SYNC_DRIVE_CLIENT_SECRET],
-        syncDriveRefresh = p[SYNC_DRIVE_REFRESH],
-        syncFolder = p[SYNC_FOLDER],
-        syncCloudCode = p[SYNC_CLOUD_CODE],
-        syncCloudDevice = p[SYNC_CLOUD_DEVICE],
-        cloudSyncLogins = p[CLOUD_SYNC_LOGINS] ?: false,
-        syncBases = p[SYNC_BASES],
-        syncLastAt = p[SYNC_LAST_AT] ?: 0L,
-        syncLastResult = p[SYNC_LAST_RESULT],
+        sync = SyncPrefs(
+            syncMode = p[SYNC_MODE] ?: "off",
+            syncAuto = p[SYNC_AUTO] ?: true,
+            syncWebdavUrl = p[SYNC_WEBDAV_URL],
+            syncWebdavUser = p[SYNC_WEBDAV_USER],
+            syncWebdavPass = p[SYNC_WEBDAV_PASS],
+            syncDriveClientId = p[SYNC_DRIVE_CLIENT_ID],
+            syncDriveClientSecret = p[SYNC_DRIVE_CLIENT_SECRET],
+            syncDriveRefresh = p[SYNC_DRIVE_REFRESH],
+            syncFolder = p[SYNC_FOLDER],
+            syncCloudCode = p[SYNC_CLOUD_CODE],
+            syncCloudDevice = p[SYNC_CLOUD_DEVICE],
+            cloudSyncLogins = p[CLOUD_SYNC_LOGINS] ?: false,
+            syncBases = p[SYNC_BASES],
+            syncLastAt = p[SYNC_LAST_AT] ?: 0L,
+            syncLastResult = p[SYNC_LAST_RESULT],
+        ),
         skippedUpdate = p[SKIPPED_UPDATE],
         audioOffsetMs = p[AUDIO_OFFSET] ?: 0,
         subtitleOffsetMs = p[SUBTITLE_OFFSET] ?: 0,
@@ -1445,38 +1516,40 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         mcpEnabled = p[MCP_ENABLED] ?: false,
         skillServerEnabled = p[SKILL_SERVER_ENABLED] ?: false,
         mcpPort = (p[MCP_PORT] ?: McpServer.DEFAULT_PORT).coerceIn(McpServer.MIN_PORT, McpServer.MAX_PORT),
-        groupCounts = p[GROUP_COUNTS] ?: (BuildConfig.FORM_FACTOR != "tv"),
-        playlistSections = p[PLAYLIST_SECTIONS] ?: true,
         goalAlerts = p[GOAL_ALERTS] ?: true,
-        accent = enumOr(p[ACCENT], if (BuildConfig.FORM_FACTOR == "tv") AccentColor.AMBER else AccentColor.CYAN),
-        backgroundTheme = enumOr(p[BACKGROUND], if (BuildConfig.FORM_FACTOR == "tv") BackgroundTheme.BLUE_GREY else BackgroundTheme.DARK),
-        fontSize = enumOr(p[FONT_SIZE], FontSize.MEDIUM),
-        panelTransparency = p[TRANSPARENCY] ?: 0,
-        clockSize = enumOr(p[CLOCK_SIZE], ClockSize.MEDIUM),
-        clockShowDate = p[CLOCK_DATE] ?: false,
-        clockFormat = enumOr(p[CLOCK_FORMAT], ClockFormat.H24),
-        clockBackground = enumOr(p[CLOCK_BACKGROUND], ClockBackground.OPAQUE),
-        showStreamBadges = p[STREAM_BADGES] ?: true,
-        solidInfoBar = p[SOLID_INFO_BAR] ?: false,
-        infoBarTransparency = p[INFO_BAR_TRANSPARENCY] ?: 0,
-        clockCorner = enumOr(p[CLOCK_CORNER], ClockCorner.OFF),
-        logoStyle = enumOr(p[LOGO_STYLE], LogoStyle.ROUNDED),
-        twoLineNames = p[TWO_LINE_NAMES] ?: false,
-        twoLineTitles = p[TWO_LINE_TITLES] ?: false,
-        genreColours = p[GENRE_COLOURS] ?: false,
-        showPlaylistAndGroup = p[SHOW_PLAYLIST_GROUP] ?: false,
-        showAllChannels = if (BuildConfig.FORM_FACTOR == "tv") p[SHOW_ALL_TV] ?: false else p[SHOW_ALL] ?: true,
-        showFavoritesGroup = if (BuildConfig.FORM_FACTOR == "tv") p[SHOW_FAVORITES_TV] ?: false else p[SHOW_FAVORITES] ?: true,
-        allPlaylistsChannels = p[ALL_PLAYLISTS_CHANNELS] ?: false,
-        showRecentGroup = if (BuildConfig.FORM_FACTOR == "tv") p[SHOW_RECENT_TV] ?: false else p[SHOW_RECENT] ?: true,
-        showCatchupGroup = p[SHOW_CATCHUP] ?: true,
-        plainChannelNames = p[PLAIN_NAMES] ?: true,
-        looseGuideMatch = p[LOOSE_GUIDE] ?: true,
-        guideIdOnly = p[GUIDE_ID_ONLY] ?: false,
-        homeWatchNext = p[HOME_WATCH_NEXT] ?: true,
-        guideOffsets = p[GUIDE_OFFSETS] ?: emptySet(),
-        animations = p[ANIMATIONS] ?: true,
-        language = p[LANGUAGE]?.let { app.tiviate.ui.I18n.normalize(it) },
+        appearance = AppearancePrefs(
+            groupCounts = p[GROUP_COUNTS] ?: (BuildConfig.FORM_FACTOR != "tv"),
+            playlistSections = p[PLAYLIST_SECTIONS] ?: true,
+            accent = enumOr(p[ACCENT], if (BuildConfig.FORM_FACTOR == "tv") AccentColor.AMBER else AccentColor.CYAN),
+            backgroundTheme = enumOr(p[BACKGROUND], if (BuildConfig.FORM_FACTOR == "tv") BackgroundTheme.BLUE_GREY else BackgroundTheme.DARK),
+            fontSize = enumOr(p[FONT_SIZE], FontSize.MEDIUM),
+            panelTransparency = p[TRANSPARENCY] ?: 0,
+            clockSize = enumOr(p[CLOCK_SIZE], ClockSize.MEDIUM),
+            clockShowDate = p[CLOCK_DATE] ?: false,
+            clockFormat = enumOr(p[CLOCK_FORMAT], ClockFormat.H24),
+            clockBackground = enumOr(p[CLOCK_BACKGROUND], ClockBackground.OPAQUE),
+            showStreamBadges = p[STREAM_BADGES] ?: true,
+            solidInfoBar = p[SOLID_INFO_BAR] ?: false,
+            infoBarTransparency = p[INFO_BAR_TRANSPARENCY] ?: 0,
+            clockCorner = enumOr(p[CLOCK_CORNER], ClockCorner.OFF),
+            logoStyle = enumOr(p[LOGO_STYLE], LogoStyle.ROUNDED),
+            twoLineNames = p[TWO_LINE_NAMES] ?: false,
+            twoLineTitles = p[TWO_LINE_TITLES] ?: false,
+            genreColours = p[GENRE_COLOURS] ?: false,
+            showPlaylistAndGroup = p[SHOW_PLAYLIST_GROUP] ?: false,
+            showAllChannels = if (BuildConfig.FORM_FACTOR == "tv") p[SHOW_ALL_TV] ?: false else p[SHOW_ALL] ?: true,
+            showFavoritesGroup = if (BuildConfig.FORM_FACTOR == "tv") p[SHOW_FAVORITES_TV] ?: false else p[SHOW_FAVORITES] ?: true,
+            allPlaylistsChannels = p[ALL_PLAYLISTS_CHANNELS] ?: false,
+            showRecentGroup = if (BuildConfig.FORM_FACTOR == "tv") p[SHOW_RECENT_TV] ?: false else p[SHOW_RECENT] ?: true,
+            showCatchupGroup = p[SHOW_CATCHUP] ?: true,
+            plainChannelNames = p[PLAIN_NAMES] ?: true,
+            looseGuideMatch = p[LOOSE_GUIDE] ?: true,
+            guideIdOnly = p[GUIDE_ID_ONLY] ?: false,
+            homeWatchNext = p[HOME_WATCH_NEXT] ?: true,
+            guideOffsets = p[GUIDE_OFFSETS] ?: emptySet(),
+            animations = p[ANIMATIONS] ?: true,
+            language = p[LANGUAGE]?.let { app.tiviate.ui.I18n.normalize(it) },
+        ),
         sports = SportsPrefs(
             sportsScores = p[SPORTS_SCORES] ?: false,
             sportsLeagues = p[SPORTS_LEAGUES],
@@ -1843,7 +1916,7 @@ fun AppSettings.withPhoneKeys(fields: Map<String, String>): AppSettings {
     fun given(name: String) = fields[name]?.trim()?.ifEmpty { null }
     return copy(
         tmdbKey = given("tmdb") ?: tmdbKey, omdbKey = given("omdb") ?: omdbKey, openSubtitlesKey = given("opensubtitles") ?: openSubtitlesKey,
-        ai = ai.copy(aiKey = given("ai") ?: aiKey), syncDriveClientId = given("drive_id") ?: syncDriveClientId, syncDriveClientSecret = given("drive_secret") ?: syncDriveClientSecret,
+        ai = ai.copy(aiKey = given("ai") ?: aiKey), sync = sync.copy(syncDriveClientId = given("drive_id") ?: syncDriveClientId, syncDriveClientSecret = given("drive_secret") ?: syncDriveClientSecret),
         watchSync = watchSync.copy(traktClientId = given("trakt_id") ?: watchSync.traktClientId, simklClientId = given("simkl_id") ?: watchSync.simklClientId),
     )
 }

@@ -4,6 +4,30 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 編譯修復續：AppSettings 再分組 SyncPrefs＋AppearancePrefs（234→190 參數）
+
+AiPrefs 分組後 CI 仍同錯（SyncingScreen.kt:79 copy() Cannot infer K/V、ExperimentalStdlibApi opt-in），234 參數的 copy/copy$default 合成形式推測仍超 JVM 255 槽。照 SportsPrefs/NasPrefs/AvsPrefs/AiPrefs 模式再移兩組：同步 15 欄入 SyncPrefs、外觀 31 欄入 AppearancePrefs，AppSettings 降至 190 參數留足餘裕；讀取維持平坦 computed property（全樹讀取點不改）、寫入改 sync.copy(...)/appearance.copy(...)（混合平坦欄的 copy 正確拆分）、DataStore 鍵名與存值不變（舊設定照讀）、界面行為不變，本樹無即時翻譯未引入翻譯欄位。已本地修改、未推送、未編譯（本機無完整 Gradle 依賴快取，只做參數計數/grep/括號平衡靜態核對）、未實機驗證；推送後 Run build-tiviate-no-translation.yml 驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：新增 SyncPrefs（15 欄：syncMode/syncAuto/WebDAV/Drive/資料夾/同步碼/cloudSyncLogins/syncBases/syncLastAt/syncLastResult，保留原型別/預設/註解）與 AppearancePrefs（31 欄：groupCounts/playlistSections/accent/backgroundTheme/fontSize/面板與資訊欄透明度/時鐘五項/showStreamBadges/solidInfoBar/logoStyle/兩行名稱與標題/genreColours/showPlaylistAndGroup/群組清單五開關/plainChannelNames/looseGuideMatch/guideIdOnly/homeWatchNext/guideOffsets/animations/language，保留原型別/預設/註解）；AppSettings 改單一 `sync`＋`appearance` 槽（234→190 參數）＋46 個同名 computed property 平坦讀取；read() 改組裝 SyncPrefs/AppearancePrefs、edit() 改讀 next.sync.*/next.appearance.*（鍵名不變）、withPhoneKeys 改 sync.copy。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：24 處外觀設定 copy 改 appearance.copy。
+- `app/src/main/java/app/tiviate/data/ai/SettingsExtras.kt`：4 處 copy（language/plainChannelNames/looseGuideMatch/guideIdOnly）改 appearance.copy。
+- `app/src/main/java/app/tiviate/data/backup/DeviceSyncManager.kt`：8 處同步狀態 copy 改 sync.copy。
+- `app/src/main/java/app/tiviate/ui/organise/ContextSheet.kt`：1 處 guideOffsets copy 改 appearance.copy。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：43 處外觀/時鐘/語言 copy 改 appearance.copy（TextStyle 的 BigTitle.copy(fontSize=34.sp) 非設定、未動）。
+- `app/src/main/java/app/tiviate/ui/settings/SyncSection.kt`：8 處同步設定 copy 改 sync.copy。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：2 處 fontSize/groupCounts copy 改 appearance.copy；1 處 AppSettings 建構的 syncDriveClientId 改 sync = SyncPrefs(...)。
+- `app/src/test/java/app/tiviate/data/backup/BackupTest.kt`：2 處混合 copy（activePlaylistId/zoomPercent 平坦保留）同步欄改 sync.copy。
+- `app/src/test/java/app/tiviate/ui/UiLogicTest.kt`：2 處 AppSettings 建構的 fontSize 改 appearance = AppearancePrefs(...)。
+- `app/src/androidTest/java/app/tiviate/PhoneFeaturesTest.kt`：1 處 groupCounts copy 改 appearance.copy。
+- `app/src/androidTest/java/app/tiviate/PlayerExtrasTest.kt`：3 處 copy（language 混合 activePlaylistId/startFullscreen、showStreamBadges、solidInfoBar）改 appearance.copy。
+- `app/src/androidTest/java/app/tiviate/Release087Test.kt`：2 處 copy（groupCounts、syncMode/syncWebdavUrl）改 appearance.copy/sync.copy。
+- `app/src/androidTest/java/app/tiviate/Release090Test.kt`：1 處 fontSize copy 改 appearance.copy。
+- `app/src/androidTest/java/app/tiviate/Release091Test.kt`：1 處混合 copy 的 fontSize 改 appearance.copy。
+- `app/src/androidTest/java/app/tiviate/Release0925Test.kt`：1 處 syncMode copy 改 sync.copy。
+- `app/src/androidTest/java/app/tiviate/Release0926Test.kt`：3 處同步 copy（cloudSyncLogins 混合 activePlaylistId 等）改 sync.copy。
+- `app/src/androidTest/java/app/tiviate/Release0928Test.kt`：2 處同步 copy（一處混合 activePlaylistId/lastChannelKey）改 sync.copy。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 編譯修復：AppSettings 參數超 JVM 上限，AI 設定分組 AiPrefs
 
 同 main：AppSettings 平坦欄位 250 個使 data class copy() 合成形式超過 JVM 255 參數上限，copy() 呼叫點推論錯誤（SyncingScreen.kt:79）。AI 16 欄位移入巢狀 AiPrefs（無翻譯分支維持 String 型後端/來源/語言包、無自定義大模型欄位，翻譯差異未帶入），AppSettings 降至 234 參數；讀取維持平坦 computed property、寫入改 ai.copy(...)、DataStore 鍵名不變。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；推送後 Run build-tiviate-no-translation.yml 驗證。逐檔：
