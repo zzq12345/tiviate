@@ -23,23 +23,44 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun readsTheApkFromTheLatestRelease() {
+    fun readsThisBuildsApkFromTheLatestRelease() {
+        val sha = "a".repeat(64)
         val json = """
-            {"tag_name":"v0.2.0","name":"Tiviate 0.2.0","body":"What's new\n- Backup","draft":false,"prerelease":false,
-             "assets":[{"name":"notes.txt","browser_download_url":"https://x/notes.txt","size":10},
-                       {"name":"Tiviate-0.2.0.apk","browser_download_url":"https://x/Tiviate-0.2.0.apk","size":9500000}]}
+            {"tag_name":"v0.2.0","name":"Xivimate 0.2.0","body":"What's new\n- Backup","draft":false,"prerelease":false,
+             "assets":[{"name":"xivimate-tv-arm64-v8a.apk","browser_download_url":"https://x/tv.apk","size":10,"digest":"sha256:$sha"},
+                       {"name":"xivimate-box-armeabi-v7a.apk","browser_download_url":"https://x/box.apk","size":9500000,"digest":"sha256:$sha"}]}
         """.trimIndent()
-        val r = UpdateChecker.parseLatest(json)!!
+        val r = UpdateChecker.parseLatest(json, "xivimate-box-armeabi-v7a.apk")!!
         assertEquals("0.2.0", r.version)
-        assertEquals("https://x/Tiviate-0.2.0.apk", r.apkUrl)
+        assertEquals("https://x/box.apk", r.apkUrl)
         assertEquals(9_500_000L, r.apkSize)
+        assertEquals(sha, r.apkSha256)
         assertEquals("What's new\n- Backup", r.notes)
+        // Another flavor's asset alone is not an update for this build, and neither is one with
+        // no digest to verify against or an implausible size.
+        assertNull(UpdateChecker.parseLatest(json, "xivimate-phone-arm64-v8a.apk"))
+        assertNull(UpdateChecker.parseLatest(json.replace(",\"digest\":\"sha256:$sha\"", ""), "xivimate-box-armeabi-v7a.apk"))
+        assertNull(UpdateChecker.parseLatest(json.replace("9500000", "9999999999"), "xivimate-box-armeabi-v7a.apk"))
+        assertNull(UpdateChecker.parseLatest(json, null))
+    }
+
+    @Test
+    fun assetNameFollowsFormAndAbi() {
+        assertEquals("xivimate-phone-arm64-v8a.apk", UpdateChecker.expectedAssetName("none", arrayOf("arm64-v8a", "armeabi-v7a")))
+        assertEquals("xivimate-tv-armeabi-v7a.apk", UpdateChecker.expectedAssetName("private", arrayOf("armeabi-v7a")))
+        assertEquals("xivimate-box-arm64-v8a.apk", UpdateChecker.expectedAssetName("public", arrayOf("x86_64", "arm64-v8a")))
+        assertNull(UpdateChecker.expectedAssetName("public", arrayOf("x86_64")))
+        assertNull(UpdateChecker.expectedAssetName("?", arrayOf("arm64-v8a")))
+        assertEquals("b".repeat(64), UpdateChecker.sha256Digest("sha256:" + "B".repeat(64)))
+        assertNull(UpdateChecker.sha256Digest("sha256:xyz"))
+        assertNull(UpdateChecker.sha256Digest(null))
+        assertTrue(UpdateChecker.LATEST_URL.contains("zzq12345/tiviate"))
     }
 
     @Test
     fun releasesWithoutAnApkOrDraftsAreIgnored() {
-        assertNull(UpdateChecker.parseLatest("""{"tag_name":"v0.2.0","assets":[]}"""))
-        assertNull(UpdateChecker.parseLatest("""{"tag_name":"v0.2.0","draft":true,"assets":[{"name":"a.apk","browser_download_url":"u","size":1}]}"""))
+        assertNull(UpdateChecker.parseLatest("""{"tag_name":"v0.2.0","assets":[]}""", "xivimate-box-armeabi-v7a.apk"))
+        assertNull(UpdateChecker.parseLatest("""{"tag_name":"v0.2.0","draft":true,"assets":[{"name":"xivimate-box-armeabi-v7a.apk","browser_download_url":"u","size":1,"digest":"sha256:${"a".repeat(64)}"}]}""", "xivimate-box-armeabi-v7a.apk"))
         assertNull(UpdateChecker.parseLatest("not json"))
     }
 
@@ -63,12 +84,13 @@ class UpdateCheckerTest {
         assertTrue("the release beats its test builds", UpdateChecker.isNewer("0.9.0", "0.9.0-test.2"))
         assertFalse("a test build isn't newer than its release", UpdateChecker.isNewer("0.9.0-test.3", "0.9.0", testBuilds = true))
         assertFalse(UpdateChecker.isNewer("0.9.0-beta", "0.8.9", testBuilds = true))
+        val sha = "a".repeat(64)
         val list = """[
-            {"tag_name":"v0.9.0-test.1","draft":false,"prerelease":true,"body":"Test","assets":[{"name":"Tiviate.apk","browser_download_url":"https://x/t.apk","size":5}]},
-            {"tag_name":"v0.8.9","draft":false,"prerelease":false,"body":"Rel","assets":[{"name":"Tiviate.apk","browser_download_url":"https://x/r.apk","size":6}]}
+            {"tag_name":"v0.9.0-test.1","draft":false,"prerelease":true,"body":"Test","assets":[{"name":"xivimate-tv-arm64-v8a.apk","browser_download_url":"https://x/t.apk","size":5,"digest":"sha256:$sha"}]},
+            {"tag_name":"v0.8.9","draft":false,"prerelease":false,"body":"Rel","assets":[{"name":"xivimate-tv-arm64-v8a.apk","browser_download_url":"https://x/r.apk","size":6,"digest":"sha256:$sha"}]}
         ]"""
-        assertEquals("0.9.0-test.1", UpdateChecker.parseNewest(list, testBuilds = true)!!.version)
-        assertEquals("0.8.9", UpdateChecker.parseNewest(list, testBuilds = false)!!.version)
+        assertEquals("0.9.0-test.1", UpdateChecker.parseNewest(list, testBuilds = true, "xivimate-tv-arm64-v8a.apk")!!.version)
+        assertEquals("0.8.9", UpdateChecker.parseNewest(list, testBuilds = false, "xivimate-tv-arm64-v8a.apk")!!.version)
     }
 
     @Test
