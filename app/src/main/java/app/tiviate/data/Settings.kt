@@ -317,6 +317,20 @@ data class AppSettings(
      */
     val avoidedDecoders: Set<String> = emptySet(),
     val tunnelingChannels: Set<String> = emptySet(),
+    /**
+     * Learned routes (channel -> link form -> engine -> pictured, Recovery.kt), kept on this
+     * box across restarts like the sets above: the next tune goes straight to the verified
+     * combination and only an unlearned channel is short-probed before switching lines.
+     * Device-only, excluded from screen settings so saving it redraws nothing.
+     */
+    val learnedRoutes: Set<String> = emptySet(),
+    /**
+     * Channels whose HLS playlist hides the sound track (Media3's quick start lists
+     * none): proved by a read-the-stream restart finding it, kept on this box so
+     * they start reading the stream itself at once instead of paying a first start
+     * plus a full restart on every zap. Device-only, like [learnedRoutes].
+     */
+    val hlsReadStreamChannels: Set<String> = emptySet(),
     /** Always play the best quality the TV supports; off = automatic (adapts to the connection). */
     val highestQuality: Boolean = true,
     val matchRefreshRate: Boolean = false,
@@ -764,7 +778,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
      */
     val screenSettings: Flow<AppSettings> = settings
         // The learned decoder/tunneling sets are left out too: saving them must not redraw every screen.
-        .map { it.copy(lastChannelKey = null, lastChannelPlaylistId = null, lastGroup = null, lastUpdateCheck = 0L, avoidedDecoders = emptySet(), tunnelingChannels = emptySet(), avs = it.avs.copy(nativeAvs2Channels = emptySet())) }
+        .map { it.copy(lastChannelKey = null, lastChannelPlaylistId = null, lastGroup = null, lastUpdateCheck = 0L, avoidedDecoders = emptySet(), tunnelingChannels = emptySet(), learnedRoutes = emptySet(), hlsReadStreamChannels = emptySet(), avs = it.avs.copy(nativeAvs2Channels = emptySet())) }
         .distinctUntilChanged()
 
     /** Every stored setting, by key name (for backups). */
@@ -886,6 +900,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[TUNNELING] = next.tunneling
             p[AVOIDED_DECODERS] = next.avoidedDecoders
             p[TUNNELING_CHANNELS] = next.tunnelingChannels
+            p[LEARNED_ROUTES] = next.learnedRoutes
+            p[HLS_READ_STREAM_CHANNELS] = next.hlsReadStreamChannels
             p[FORCE_NATIVE_AVS2] = next.avs.forceNativeAvs2
             p[TRY_NAMED_AVS2_DECODER] = next.avs.tryNamedAvs2Decoder
             p[NATIVE_AVS2_CHANNELS] = next.avs.nativeAvs2Channels
@@ -1178,6 +1194,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         tunneling = p[TUNNELING] ?: false,
         avoidedDecoders = p[AVOIDED_DECODERS] ?: emptySet(),
         tunnelingChannels = p[TUNNELING_CHANNELS] ?: emptySet(),
+        learnedRoutes = p[LEARNED_ROUTES] ?: emptySet(),
+        hlsReadStreamChannels = p[HLS_READ_STREAM_CHANNELS] ?: emptySet(),
         avs = AvsPrefs(
             // No stored choice yet: TV defaults to the system player first for AVS2, phone stays off.
             forceNativeAvs2 = p[FORCE_NATIVE_AVS2] ?: (BuildConfig.AVS2_ROUTE == "private"),
@@ -1485,6 +1503,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val TUNNELING = booleanPreferencesKey("tunneling")
         private val AVOIDED_DECODERS = stringSetPreferencesKey("avoided_decoders")
         private val TUNNELING_CHANNELS = stringSetPreferencesKey("tunneling_channels")
+        private val LEARNED_ROUTES = stringSetPreferencesKey("learned_routes")
+        private val HLS_READ_STREAM_CHANNELS = stringSetPreferencesKey("hls_read_stream_channels")
         private val FORCE_NATIVE_AVS2 = booleanPreferencesKey("force_native_avs2")
         private val TRY_NAMED_AVS2_DECODER = booleanPreferencesKey("try_named_avs2_decoder")
         private val NATIVE_AVS2_CHANNELS = stringSetPreferencesKey("native_avs2_channels")

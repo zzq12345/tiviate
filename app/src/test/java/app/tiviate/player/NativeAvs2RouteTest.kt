@@ -179,4 +179,14 @@ class NativeAvs2RouteTest {
         assertTrue(avs2SystemPlayerFirst(Avs2Route.PUBLIC_FIRST, forceSwitchOn = false, mStarNativeOnly = true))
         assertTrue(avs2SystemPlayerFirst(Avs2Route.PUBLIC_FIRST, forceSwitchOn = true, mStarNativeOnly = false))
     }
+
+    /** Box public-first failure cut: AVS2/AVS3 buffered-with-data-no-frame judges in 3 s on TV/box, AVS+ and phone keep 6 s. */
+    @Test
+    fun avsStuckVerdictIsFasterOnlyWhereNativeWaits() {
+        assertEquals(3_000L, avsStuckLimitMs(TvAvs.Kind.AVS2, tvBuild = true))
+        assertEquals(3_000L, avsStuckLimitMs(TvAvs.Kind.AVS3, tvBuild = true))
+        assertEquals(6_000L, avsStuckLimitMs(TvAvs.Kind.AVS_PLUS, tvBuild = true))
+        assertEquals(6_000L, avsStuckLimitMs(TvAvs.Kind.AVS2, tvBuild = false))
+        assertEquals(6_000L, avsStuckLimitMs(null, tvBuild = true))
+    }
 }
