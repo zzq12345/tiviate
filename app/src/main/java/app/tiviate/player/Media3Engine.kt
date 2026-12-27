@@ -199,6 +199,16 @@ class Media3Engine(
     @Volatile private var audioDecoderName: String? = null
     /** Tune to first playing picture of the current request, for the Stats overlay; null until it plays. */
     @Volatile private var tuneMs: Long? = null
+    /** Per-tune startup breakdown (StartupMetrics.kt), logged at first picture. */
+    private val startupMetrics = StartupMetrics()
+    /**
+     * Bumped on every tune and stop: async work started for an older tune
+     * (the rewind-buffer start) must not land on the channel that replaced
+     * it. The old guard compared URLs, which a zap away and back to the
+     * same link (A->B->A, or a same-URL retry) defeated.
+     */
+    private var tuneGeneration = 0L
+    private var bufferJob: kotlinx.coroutines.Job? = null
     /** This tune's serial format/link fallback budget (Recovery.kt). */
     private val fallbackBudget = TuneFallbackBudget()
     /** This tune's total silent-round budget: finite, then switch lines or the card. */
@@ -940,6 +950,7 @@ class Media3Engine(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            if (!tracks.isEmpty) startupMetrics.tracks(SystemClock.elapsedRealtime())
             // A track switch is asynchronous: the pickers redraw when the list they chose from finally changed.
             _state.update { it.copy(tracksVersion = it.tracksVersion + 1) }
             if (!audioChecked && restoreAudio()) Unit else if (settings.preferSurround && !surroundChecked) preferSurround(tracks)
@@ -1057,6 +1068,9 @@ class Media3Engine(
 
         override fun onRenderedFirstFrame() {
             app.tiviate.data.PlaybackGate.tuningFinished()
+            if (tuneMs == null && requestedAtMs > 0) tuneMs = SystemClock.elapsedRealtime() - requestedAtMs
+            startupMetrics.finish(SystemClock.elapsedRealtime(), "Media3")
+                ?.let { app.tiviate.data.EventLog.note("Player", it) }
             // Pictured, not merely playing: sound-only/black never learns a route.
             silentBudget.reset()
             request?.let { nativeRouteGate.clear(it.channelKey) }
@@ -1072,6 +1086,7 @@ class Media3Engine(
         override fun onVideoDecoderInitialized(
             eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long,
         ) {
+            startupMetrics.decoder(SystemClock.elapsedRealtime())
             videoDecoderName = decoderName
             // The Stats overlay names the decoding path on every form factor, not only TV:
             // "is it on the chip's decoder?" is the first question on any box.
@@ -1272,8 +1287,8 @@ class Media3Engine(
                     eventHandler, eventListener, allowedVideoJoiningTimeMs,
                     allowHardwareAvs = s.tvDecoderMode != DecoderMode.SOFTWARE,
                     avoidedDecoders = { avoidedDecoders },
-                    mStarAvs2NativeOnly = { mStarAvs2NativeRoute(s) },
                     avs2Supported = BuildConfig.AVS2_ROUTE != "none",
+                    tvBuild = BuildConfig.FORM_FACTOR == "tv",
                 )
                 // Phone and TV: FFmpeg AVS+ software (Actions-built) only; AVS2/AVS3 have
                 // no software renderer. Normally behind the MediaCodec renderer, so the
@@ -1433,7 +1448,15 @@ class Media3Engine(
                 // answers empty here, the renderer claims no tunneling, and
                 // the plain query below offers the plain video/avs2 decoder.
                 // MStar components are filtered out even if listed.
-                val pool = if (tunneling) all.filterNot { TvAvs.isMStarDecoder(it.name) } else all
+                // MStar AVS2 never opens through MediaCodec (HAL crashes
+                // mediaserver): filter it from the AVS2 pool in every mode,
+                // not only tunneling queries. AVS+/AVS3 MStar components and
+                // other vendors keep their paths; an AVS2 track labelled
+                // under a unified/alias MIME is refused in the renderer,
+                // which sees the label.
+                val pool = if (tunneling || TvAvs.kindForFormat(null, mimeType) == TvAvs.Kind.AVS2) {
+                    all.filterNot { TvAvs.isMStarDecoder(it.name) }
+                } else all
                 val chip = pool.filter { it.hardwareAccelerated || TvAvs.isVendorDecoder(it.name) }
                 val inMode = when {
                     tvMode == DecoderMode.SOFTWARE -> pool.filterNot { it in chip }
@@ -1658,6 +1681,8 @@ class Media3Engine(
         alternatives: List<String>, subtitle: ExternalSubtitle?, quick: Boolean,
     ) {
         main.removeCallbacks(retryRunnable)
+        tuneGeneration++
+        bufferJob?.cancel(); bufferJob = null
         nativeNoPictureRetries = 0
         nativeSilentRounds = 0
         pendingNativeKind = null
@@ -1687,6 +1712,7 @@ class Media3Engine(
             app.tiviate.data.EventLog.note("Player", "Left after ${waited / 1000} s without starting (${player.totalBufferedDuration} ms loaded); ${decoderCounts(player)}")
         }
         requestedAtMs = SystemClock.elapsedRealtime()
+        startupMetrics.begin(requestedAtMs)
         // Background guide downloads hold new starts until this tune pictures (PlaybackGate).
         app.tiviate.data.PlaybackGate.tuningStarted()
         fallbackBudget.reset(requestedAtMs)
@@ -2077,6 +2103,7 @@ class Media3Engine(
         if (liveFastFail && player.playbackState != Player.STATE_IDLE) player.stop()
         if (place != null) player.setMediaSource(source, place) else player.setMediaSource(source, /* resetPosition = */ true)
         player.prepare()
+        startupMetrics.start(SystemClock.elapsedRealtime())
         if (pausedAtMs == null) player.play() else player.pause()
     }
 
@@ -2089,6 +2116,7 @@ class Media3Engine(
 
     /** The rewind buffer stops downloading and forgets what it kept: one-connection accounts need the connection back. */
     private fun dropBuffer() {
+        bufferJob?.cancel(); bufferJob = null
         if (bufferedLink == null && liveBuffer?.alive != true) return
         liveBuffer?.clear()
         bufferedLink = null
@@ -2100,9 +2128,13 @@ class Media3Engine(
         val buffer = liveBuffer?.takeIf { it.windowMs == window } ?: LiveBuffer(java.io.File(context.cacheDir, "live"), http, window).also { liveBuffer?.clear(); liveBuffer = it }
         bufferedLink = r.url
         bufferedLocal = null
-        bufferScope.launch {
+        bufferJob?.cancel()
+        val generation = tuneGeneration
+        bufferJob = bufferScope.launch {
             val local = buffer.start(r.url, r.userAgent, r.headers)
-            if (request?.url != r.url) return@launch // another channel meanwhile
+            // A newer tune (or stop) owns the player now -- even if it came
+            // back to this same URL, this completion is the old tune's.
+            if (generation != tuneGeneration) return@launch
             if (local == null) unbufferable = r.url else bufferedLocal = local
             startCurrent()
         }
@@ -2485,6 +2517,8 @@ class Media3Engine(
                     // Picture is up: no error card may sit over it, whatever
                     // a stale route scheduled before the zap landed.
                     app.tiviate.data.PlaybackGate.tuningFinished()
+                    startupMetrics.finish(SystemClock.elapsedRealtime(), "native")
+                        ?.let { app.tiviate.data.EventLog.note("Player", it) }
                     _state.update { it.copy(isPlaying = true, isBuffering = false, issue = null, issueDetail = null, error = null, retrying = 0, notice = null) }
                     if (k != null) nativeChannels[req.channelKey] = k else nativeLiveChannels.add(req.channelKey)
                     silentBudget.reset()
@@ -2565,6 +2599,7 @@ class Media3Engine(
         // the last channel must see the count move and stand down, or its
         // error card lands on the new channel (Liaoning -> Guizhou report).
         startCount++
+        startupMetrics.start(SystemClock.elapsedRealtime())
         return true
     }
 
@@ -2578,6 +2613,7 @@ class Media3Engine(
         val film = durationMs > 0 && (scheme == "file" || scheme == "content" || r.startAtMs > 0)
         request = r.copy(played = true, film = film)
         reconnector.onPlaying()
+        startupMetrics.nativePrepared(SystemClock.elapsedRealtime())
         if (tuneMs == null && requestedAtMs > 0) tuneMs = SystemClock.elapsedRealtime() - requestedAtMs
         app.tiviate.data.EventLog.note("Player", "${kind?.label ?: "Live"}: system native player prepared ${width}x$height")
         _state.update {
@@ -3673,6 +3709,8 @@ class Media3Engine(
     override val subtitleOffsetMs: Int get() = (subtitleOffsetUs / 1_000L).toInt()
 
     override fun stop() {
+        tuneGeneration++
+        bufferJob?.cancel(); bufferJob = null
         app.tiviate.data.PlaybackGate.tuningFinished()
         // Callers may arrive from a background coroutine (e.g. after a playlist sync): the player only runs on its own thread.
         if (Looper.myLooper() != player.applicationLooper) { main.post { stop() }; return }

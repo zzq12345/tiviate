@@ -4,6 +4,27 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 AVS 硬解要點核對：MStar AVS2 永不開 MediaCodec、機頂盒電視身份
+
+照 AVS 硬解要點逐項核對現行代碼，只補真缺口、不重做已落地。已在碼核對（不重做）：所有設備硬解優先/原生系統硬解先行不行換 Media3 公共庫（selector 硬解排序、extension 軟解在後）、電視私有庫優先/機頂盒公共庫+晶片硬解/手機無 AVS2（三 flavor AVS2_ROUTE private/public/none、forceNativeAvs2 預設電視開盒子關、命名解碼器第二級開關預設關且 SERVER_DIED 不進）、掃描註冊解碼器不寫死 OMX.amlogic.avs2.decoder（ALL_CODECS+alias、廠商=晶片、事件日誌列名與 max 尺寸、探測優先非 secure/非 tunnel 且 4K@50/60/10bit 評分）、TS 0x42/0xD2/0xD4＋registration AVSV/CAVS/AVS2/AVS3、PMT tag 0x40 只在私有 stream_type 且全欄位驗證才信任、填充 extension 剝除、序列頭按 kind 解析（AVS2 field_coded+profile 0x22 encoding_precision、AVS3 library/reserved 位、TS/FLV 傳 kind、3840x2160/50fps/10bit）、廠商解碼器 FORMAT_HANDLED 不看能力表、maxInputSize=寬×高/2（TS/FLV）、硬解 open 失敗/黑屏凍結切 AVS+ 社區補丁軟解、AVS2/AVS3 無軟解走系統原生（davs2/uavs3d 已取消不重編、TvAvs3Soft 未安裝且永不 claim）、花屏/綠屏有幀不觸發（凍結判定看幀不動、格式不變不重發避免綠閃）、DRA 硬解優先失敗切 libdra、AV3A 硬解優先無軟解關音軌保畫面、加擾 AV3A 本地代理剝包+PMT 移除、decodersFor/decoderNames/DV/decoderInfo/tunneled/capabilities 快取。tunneling 現行規則比要點更嚴且不回退：只認固件自報 tunneled AVS 清單、MStar 永不 tunnel、主動 tunnel 只在 3840 寬 AVS 且解碼器自報可 tunnel 時（1080 以下 AVS 不主動 tunnel；香港 1080i 非 AVS 去隔行 tunnel 為既有定案不動）。MPD/DRM、最高畫質、codec-first、NativeRouteGate 冷卻均未動。真缺口兩項已修：MStar AVS2 拒軌原受路由閘門限制（request 形狀/DASH/DRM/回看/字幕/解碼模式，多畫面 tile 根本未傳閘門），閘門外仍可能開 OMX.MS.AVS2.Decoder 崩 mediaserver；電視身份原只認 UiMode/Leanback，N1/E900 類盒子不報 Leanback 時通用廠商（晶片）解碼器兜底不啟用，且身份確定後只清空探測答案、衍生快取未清。已本地修改兩樹（main＋無翻譯分支，翻譯差異未帶入）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvAvs.kt`：installVideoRenderer 新增 tvBuild 參數（電視/機頂盒 build 即電視身份，不只靠固件 UiMode/Leanback 回報），身份由未知轉確定時清空探測答案並連帶清 decoderInfo/tunneled 衍生快取（decodersFor/capabilities 與身份無關保留）；TvAvsVideoRenderer 的 MStar AVS2 拒軌改無條件（移除路由閘門參數，supportsFormat/getDecoderInfos 任何模式/容器/tile 都不交 MediaCodec，系統播放器也接不了時軌道不支援而非崩 mediaserver；命名解碼器第二級為獨立直連播放器不受影響）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：installVideoRenderer 傳 tvBuild=FORM_FACTOR tv、移除舊閘門參數；AVS2 MIME 的 selector pool 在所有模式（不只 tunneling 查詢）濾除 MStar 元件作第二道防線（統一/alias MIME 下標籤 AVS2 由 renderer 拒軌覆蓋）。
+- `app/src/main/java/app/tiviate/ui/player/MultiViewScreen.kt`：tile installVideoRenderer 傳 tvBuild=tv；tile selector 對 AVS2 MIME 濾除 MStar 元件（tile 無系統播放器路線，該台 tile 無畫而非崩 mediaserver）。
+- `CHANGELOG.md`：本條逐檔說明。
+
+### 2026-12-27 最佳優化總審計：分項計時、換台 generation、緩衝競態、解碼器快取
+
+照全部建議逐項核對現行代碼，只補真缺口、不重做已落地、不照貼有害項。已在碼核對（不重做）：codec-first（未知編碼直達 Media3、識別 AVS2/AVS3 才切原生、電視私有/盒子公共庫/手機無 AVS2、MStar 守衛）、直播 load retry 1、重連退避 0.5/1/2/4s、回退預算 3 路徑/12s、manifest .m3u8 12s callTimeout（僅 manifest）、共用 Dispatcher 64/10、真 CDN endpoint 預熱、看門狗分階段（首幀 5s 短探測/8s、已播用設定）、LiveBuffer 首分片出畫＋背景續填＋stop 取消 call＋刪檔背景、AVS 首次降損（識別即學習/3s 判定）、無音軌 HLS 學習不重啟、EPG PlaybackGate 讓路、EventLog 非同步、NativeRouteGate 冷卻/上限、播放器重用（僅 rebuild 旗標時重建）、鄰台預熱/預取取消、圖片電視/盒子 2 條背景優先線程、AVS/DRA/AV3A 探測與 capabilities 快取。不照貼：blanket callTimeout（切斷 progressive TS/FLV 長連接）、直播專用 Dispatcher（同步 execute 不受 per-host 上限管、無效）、LiveBuffer 並行直連（單連接帳號被踢）、縮短原生 prepare/render（慢固件被切走不回頭、MStar 無回頭路）、手機圖片降優先（手機 UI/體驗不動、電視盒子已背景線程）。MPD/DRM/回看/點播等待與重試、最高畫質優先、live offset、啟動自動加載 M3U+EPG、EPG 全類預載均未動。真缺口四項已修：起播只有總 tuneMs 無分項、回看緩衝完成守衛只比 URL（A→B→A 同連結舊完成可落新台）、LiveBuffer 兩次 start 競態可留舊 fill 佔單連接、decodersFor/decoderNames/DV 清單每次重查註冊表。已本地修改兩樹（main＋無翻譯分支，翻譯差異未帶入）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/StartupMetrics.kt`：新增。分項計時（request→prepare→tracks 識別→decoder 初始化→首幀／原生 prepared→rendering-start），標記只取首次、重啟次數計入、每輪調台只報一次；純計時不做播放決策。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：接 StartupMetrics（play 開始、prepare/原生接手、tracks、decoder 初始化、首幀與原生 rendering-start 寫 EventLog 一行 `Startup (Media3/native): total=… prepare=+… tracks=+… decoder=+… starts=n`，首幀同時補 tuneMs）；新增 tuneGeneration（每次 play/stop 遞增）與 bufferJob，play/stop/dropBuffer 取消舊緩衝啟動，回看緩衝完成改以 generation 判定而非 URL 相等，舊台完成不再落到換回的同連結新台。
+- `app/src/main/java/app/tiviate/player/LiveBuffer.kt`：start 先在鎖內領新 generation 再清理（兩次 start 競態時後領者使先者 fill 失效，不再雙 fill 佔單連接），超時只停自己的 fill、不誤停新台緩衝；stop 改鎖內遞增＋取消；get 帶 gen 參數，開 call 前/發佈 currentCall 後/回應後三處查 generation，過期 fill 永不開新連接（原競態可留一條連接至讀超時）。
+- `app/src/main/java/app/tiviate/player/TvAvs.kt`：decodersFor 按 MIME 快取（含空結果，註冊表運行期不變），AV3A/DRA 探測不再逐 type 重查。
+- `app/src/main/java/app/tiviate/player/TvHdr.kt`：decoderNames 按 video/audio 快取（設定頁每次進不再掃註冊表）；dolbyVisionDecoders 按 (policy, secure, tunneling) 快取（每次建播放器/多畫面小窗不再重查），原邏輯移 dolbyVisionDecodersUncached 不變。
+- `app/src/test/java/app/tiviate/player/StartupMetricsTest.kt`：新增（首次標記、重啟計數、每輪只報一次、原生分項斷言）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 NativeRouteGate：原生靜默輪數跨換台上限＋冷卻
 
 補真缺口：SilentBudget 每輪調台重置，A→B→A 換回黑台就再給十輪靜默重試，換台迴圈可無限敲固件播放器（單連接帳號也反覆佔連接）。新增 NativeRouteGate 以頻道計靜默輪數、跨換台不重置：上限 10 輪（同已學靜默寬鬆上限，TCL 顯示面競態仍有多輪機會），花完冷卻 60 秒——冷卻期不再排靜默輪，改換線、無候選才錯誤卡；冷卻期滿恢復新額度、不是永久封殺；出畫（原生 rendering-start 或 Media3 首幀）與手動 Try again 立即清除該頻道計數，解碼模式變更全清。直接原生嘗試不閘（用戶換台的一次嘗試照走），只閘其後靜默重調；SERVER_DIED 靜默輪照計，不再反覆進已崩 mediaserver。定案不破：先檢查編碼、電視私有/盒子公共庫/手機無 AVS2、MStar 守衛、MPD/DRM 不動。已本地修改兩樹（main＋無翻譯分支）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：

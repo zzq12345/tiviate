@@ -685,6 +685,7 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
                     eventHandler, eventListener, allowedVideoJoiningTimeMs,
                     allowHardwareAvs = decoderMode != app.tiviate.data.DecoderMode.SOFTWARE,
                     avs2Supported = BuildConfig.AVS2_ROUTE != "none",
+                    tvBuild = tv,
                 )
             }
             if (tv) {
@@ -722,9 +723,16 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
         // AVS: the vendor decoder is the chip decoder even when the
         // hardwareAccelerated flag misses it (E900V22C, Android 9), and a
         // tunneling query that comes back empty falls back to it untunnelled.
-        val pool = if (tv && tunneling && all.isEmpty() && app.tiviate.player.TvAvs.isAvsMime(mimeType)) {
+        val pool = (if (tv && tunneling && all.isEmpty() && app.tiviate.player.TvAvs.isAvsMime(mimeType)) {
             runCatching { MediaCodecUtil.getDecoderInfos(mimeType, secure, false) }.getOrDefault(emptyList())
-        } else all
+        } else all).let { candidates ->
+            // MStar AVS2 never opens through MediaCodec in a tile either
+            // (HAL crashes mediaserver; tiles have no system-player route,
+            // so the tile stays without that picture instead of crashing).
+            if (app.tiviate.player.TvAvs.kindForFormat(null, mimeType) == app.tiviate.player.TvAvs.Kind.AVS2) {
+                candidates.filterNot { app.tiviate.player.TvAvs.isMStarDecoder(it.name) }
+            } else candidates
+        }
         val chipAvs = { info: androidx.media3.exoplayer.mediacodec.MediaCodecInfo ->
             info.hardwareAccelerated || app.tiviate.player.TvAvs.isVendorDecoder(info.name)
         }
