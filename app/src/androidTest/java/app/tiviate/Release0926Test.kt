@@ -133,7 +133,7 @@ class Release0926Test {
         runBlocking {
             val id = graph.playlists.addM3uUrl("Fixture", fixtures.url("/list.m3u"), null, null)
             graph.playlists.sync(id).first { it is SyncProgress.Done || it is SyncProgress.Failed }
-            graph.settings.update { it.copy(activePlaylistId = id, startFullscreen = true, assistantShown = false) }
+            graph.settings.update { it.copy(activePlaylistId = id, startFullscreen = true, ai = it.ai.copy(assistantShown = false)) }
         }
         scenario = ActivityScenario.launch(MainActivity::class.java)
         rule.waitUntil(15_000) { graph.player.engine.state.value.isPlaying }
@@ -156,7 +156,7 @@ class Release0926Test {
         assertTrue(rule.onAllNodesWithTagExists("rail_settings"))
         assertFalse(rule.onAllNodesWithTagExists("rail_assistant"))
         // On again: both come back.
-        runBlocking { graph.settings.update { it.copy(assistantShown = true) } }
+        runBlocking { graph.settings.update { it.copy(ai = it.ai.copy(assistantShown = true)) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("rail_assistant") }
     }
 

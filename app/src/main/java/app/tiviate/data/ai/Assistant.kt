@@ -223,8 +223,8 @@ class Assistant internal constructor(
         val pick = suggestedModel(e.detail)?.let { named -> left.firstOrNull { sameModel(it, named) } ?: named.takeIf { models.isEmpty() && tried.none { t -> sameModel(t, named) } } }
             ?: pickModel(left) ?: return null
         EventLog.note("Assistant", "${s.aiModel} unavailable: using $pick")
-        graph.settings.update { it.copy(aiModel = pick) }
-        return s.copy(aiModel = pick)
+        graph.settings.update { it.copy(ai = it.ai.copy(aiModel = pick)) }
+        return s.copy(ai = s.ai.copy(aiModel = pick))
     }
 
     private suspend fun withModel(s: AppSettings, avoid: String? = null): AppSettings {
@@ -234,8 +234,8 @@ class Assistant internal constructor(
         val models = runCatching { OpenAiChat.models(graph.http, s.aiKey, address) }.getOrDefault(emptyList())
         val pick = pickModel(models, avoid) ?: return s
         EventLog.note("Assistant", "${if (avoid == null) "no model chosen" else "$avoid unavailable"}: using $pick")
-        graph.settings.update { it.copy(aiModel = pick) }
-        return s.copy(aiModel = pick)
+        graph.settings.update { it.copy(ai = it.ai.copy(aiModel = pick)) }
+        return s.copy(ai = s.ai.copy(aiModel = pick))
     }
 
     private fun chatFor(s: AppSettings, device: String): AiChat {

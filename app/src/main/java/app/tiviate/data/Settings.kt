@@ -297,6 +297,52 @@ data class AvsPrefs(
     val nativeAvs2Channels: Set<String> = emptySet(),
 )
 
+/**
+ * AI assistant and live-translation settings. A nested class keeps [AppSettings]'
+ * constructor, copy() and their synthetic default-argument forms under the JVM's
+ * 255-parameter limit (252 flat fields overflowed copy$default's mask slots,
+ * which surfaced as inference errors at copy() call sites). Reads stay flat via
+ * the computed properties on [AppSettings]; writes go through ai.copy(...).
+ */
+data class AiPrefs(
+    /** The AI assistant (owner, 21 Dec 2026): the viewer's own AI service and key; off until the viewer picks one. */
+    val aiService: app.tiviate.data.ai.AiService = app.tiviate.data.ai.AiService.OFF,
+    /** GitHub #200 (trmdi): off hides every Ask Tiviate button (side menu, options, search, phone bar); the key stays. */
+    val assistantShown: Boolean = true,
+    val aiKey: String? = null,
+    /** null: the service's default ([app.tiviate.data.ai.AiService.defaultModel]); else the one picked from its list. */
+    val aiModel: String? = null,
+    /** null: the service's own address; set for Ollama, another service, or a service that moved. */
+    val aiAddress: String? = null,
+    /** The assistant may change settings (each change shows Undo); off: it only says where they are. */
+    val aiChangesSettings: Boolean = true,
+    /** AI subtitles (owner, 21 Dec): text subtitles translated by the AI service as they appear; off until turned on. */
+    val aiSubtitles: Boolean = false,
+    /** The language they're translated into; null = the app's language. */
+    val aiSubtitleLanguage: String? = null,
+    /** Translation backend: free key-less endpoints by default (Google), or the AI service. */
+    val aiTranslationBackend: app.tiviate.data.ai.TranslationBackend = app.tiviate.data.ai.TranslationBackend.GOOGLE,
+    /** Custom paid model for live translation only (owner, 27 Dec 2026): OpenAI-compatible address/model/key,
+     *  independent of the AI assistant's service, so a free backend that stops working can be swapped for this. */
+    val aiCustomTranslationAddress: String? = null,
+    val aiCustomTranslationModel: String? = null,
+    val aiCustomTranslationKey: String? = null,
+    /** The original line above the translation (discussion #175); kept in step with [aiSubtitleDisplayMode]. */
+    val aiSubtitlesBilingual: Boolean = true,
+    /** Subtitle display: bilingual (default, owner screenshot), translation only, or original only. */
+    val aiSubtitleDisplayMode: SubtitleDisplayMode = SubtitleDisplayMode.BILINGUAL,
+    /** Discussion #175: the translated line's colour, apart from the original's. */
+    val aiTranslationColor: SubtitleColor = SubtitleColor.TV,
+    /** Live subtitles from the sound (a test, off by default): the channel's sound goes to the service's speech-to-text. */
+    val aiLiveSubtitles: Boolean = false,
+    /** Its speech-to-text model; null = the service's well-known one (OpenAI, Groq). */
+    val aiSpeechModel: String? = null,
+    /** Where live subtitles are recognised: the AI service (default, original behaviour) or on this device (sherpa-onnx). */
+    val aiLiveSubtitleSource: app.tiviate.data.ai.LiveSubtitleSource = app.tiviate.data.ai.LiveSubtitleSource.LOCAL,
+    /** The on-device language pack's code ([app.tiviate.data.ai.SherpaLanguagePack]); unknown codes fall back to zh-en. */
+    val aiLiveSubtitlePack: String = app.tiviate.data.ai.SherpaLanguagePack.DEFAULT.code,
+)
+
 data class AppSettings(
     val activePlaylistId: Long? = null,
     val bufferPreset: BufferPreset = BufferPreset.MEDIUM,
@@ -653,42 +699,8 @@ data class AppSettings(
     /** GitHub #172: subtitles sent as pictures (DVB) moved down (+) or up (−), in % of the picture's height. */
     val pictureSubtitleShift: Int = 0,
     val subtitleBackground: SubtitleBackground = SubtitleBackground.TV,
-    /** The AI assistant (owner, 21 Dec 2026): the viewer's own AI service and key; off until the viewer picks one. */
-    val aiService: app.tiviate.data.ai.AiService = app.tiviate.data.ai.AiService.OFF,
-    /** GitHub #200 (trmdi): off hides every Ask Tiviate button (side menu, options, search, phone bar); the key stays. */
-    val assistantShown: Boolean = true,
-    val aiKey: String? = null,
-    /** null: the service's default ([app.tiviate.data.ai.AiService.defaultModel]); else the one picked from its list. */
-    val aiModel: String? = null,
-    /** null: the service's own address; set for Ollama, another service, or a service that moved. */
-    val aiAddress: String? = null,
-    /** The assistant may change settings (each change shows Undo); off: it only says where they are. */
-    val aiChangesSettings: Boolean = true,
-    /** AI subtitles (owner, 21 Dec): text subtitles translated by the AI service as they appear; off until turned on. */
-    val aiSubtitles: Boolean = false,
-    /** The language they're translated into; null = the app's language. */
-    val aiSubtitleLanguage: String? = null,
-    /** Translation backend: free key-less endpoints by default (Google), or the AI service. */
-    val aiTranslationBackend: app.tiviate.data.ai.TranslationBackend = app.tiviate.data.ai.TranslationBackend.GOOGLE,
-    /** Custom paid model for live translation only (owner, 27 Dec 2026): OpenAI-compatible address/model/key,
-     *  independent of the AI assistant's service, so a free backend that stops working can be swapped for this. */
-    val aiCustomTranslationAddress: String? = null,
-    val aiCustomTranslationModel: String? = null,
-    val aiCustomTranslationKey: String? = null,
-    /** The original line above the translation (discussion #175); kept in step with [aiSubtitleDisplayMode]. */
-    val aiSubtitlesBilingual: Boolean = true,
-    /** Subtitle display: bilingual (default, owner screenshot), translation only, or original only. */
-    val aiSubtitleDisplayMode: SubtitleDisplayMode = SubtitleDisplayMode.BILINGUAL,
-    /** Discussion #175: the translated line's colour, apart from the original's. */
-    val aiTranslationColor: SubtitleColor = SubtitleColor.TV,
-    /** Live subtitles from the sound (a test, off by default): the channel's sound goes to the service's speech-to-text. */
-    val aiLiveSubtitles: Boolean = false,
-    /** Its speech-to-text model; null = the service's well-known one (OpenAI, Groq). */
-    val aiSpeechModel: String? = null,
-    /** Where live subtitles are recognised: the AI service (default, original behaviour) or on this device (sherpa-onnx). */
-    val aiLiveSubtitleSource: app.tiviate.data.ai.LiveSubtitleSource = app.tiviate.data.ai.LiveSubtitleSource.LOCAL,
-    /** The on-device language pack's code ([app.tiviate.data.ai.SherpaLanguagePack]); unknown codes fall back to zh-en. */
-    val aiLiveSubtitlePack: String = app.tiviate.data.ai.SherpaLanguagePack.DEFAULT.code,
+    /** [AiPrefs]: AI assistant + live translation (one constructor slot; see AvsPrefs). */
+    val ai: AiPrefs = AiPrefs(),
     /** Optional local MCP server for external AI assistants (GitHub #140, off by default; requires [phoneFixedCode]). */
     val mcpEnabled: Boolean = false,
     /** Optional local Skill / REST API server exposing all tools and /skill.md (GitHub #140, off by default; requires [phoneFixedCode]). */
@@ -755,6 +767,25 @@ data class AppSettings(
     val nightMode: Boolean = false,
 ) {
     val stereoUpmix: Boolean get() = stereoUpmixMode != StereoUpmixMode.OFF
+    val aiService get() = ai.aiService
+    val assistantShown get() = ai.assistantShown
+    val aiKey get() = ai.aiKey
+    val aiModel get() = ai.aiModel
+    val aiAddress get() = ai.aiAddress
+    val aiChangesSettings get() = ai.aiChangesSettings
+    val aiSubtitles get() = ai.aiSubtitles
+    val aiSubtitleLanguage get() = ai.aiSubtitleLanguage
+    val aiTranslationBackend get() = ai.aiTranslationBackend
+    val aiCustomTranslationAddress get() = ai.aiCustomTranslationAddress
+    val aiCustomTranslationModel get() = ai.aiCustomTranslationModel
+    val aiCustomTranslationKey get() = ai.aiCustomTranslationKey
+    val aiSubtitlesBilingual get() = ai.aiSubtitlesBilingual
+    val aiSubtitleDisplayMode get() = ai.aiSubtitleDisplayMode
+    val aiTranslationColor get() = ai.aiTranslationColor
+    val aiLiveSubtitles get() = ai.aiLiveSubtitles
+    val aiSpeechModel get() = ai.aiSpeechModel
+    val aiLiveSubtitleSource get() = ai.aiLiveSubtitleSource
+    val aiLiveSubtitlePack get() = ai.aiLiveSubtitlePack
 
     fun displayModeFor(channelKey: String?): DisplayMode = channelKey?.let { channelDisplayModes[it] } ?: displayMode
 
@@ -1403,26 +1434,28 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         subtitlePosition = p[SUBTITLE_POSITION]?.let { runCatching { SubtitlePosition.valueOf(it) }.getOrNull() } ?: SubtitlePosition.BOTTOM,
         pictureSubtitleShift = p[PICTURE_SUBTITLE_SHIFT] ?: 0,
         subtitleBackground = p[SUBTITLE_BACKGROUND]?.let { runCatching { SubtitleBackground.valueOf(it) }.getOrNull() } ?: SubtitleBackground.TV,
-        aiService = enumOr(p[AI_SERVICE], app.tiviate.data.ai.AiService.OFF),
-        assistantShown = p[ASSISTANT_SHOWN] ?: true,
-        aiKey = p[AI_KEY],
-        aiModel = p[AI_MODEL],
-        aiAddress = p[AI_ADDRESS],
-        aiChangesSettings = p[AI_CHANGES] ?: true,
-        aiSubtitles = p[AI_SUBTITLES] ?: false,
-        aiSubtitleLanguage = p[AI_SUBTITLE_LANGUAGE],
-        aiTranslationBackend = enumOr(p[AI_TRANSLATION_BACKEND], app.tiviate.data.ai.TranslationBackend.GOOGLE),
-        aiCustomTranslationAddress = p[AI_CUSTOM_TRANSLATION_ADDRESS],
-        aiCustomTranslationModel = p[AI_CUSTOM_TRANSLATION_MODEL],
-        aiCustomTranslationKey = p[AI_CUSTOM_TRANSLATION_KEY],
-        aiSubtitlesBilingual = p[AI_SUBTITLES_BILINGUAL] ?: true,
-        // Older installs only saved the bilingual switch: on = bilingual, off = translation only.
-        aiSubtitleDisplayMode = enumOr(p[AI_SUBTITLE_DISPLAY_MODE], if (p[AI_SUBTITLES_BILINGUAL] == false) SubtitleDisplayMode.TRANSLATION_ONLY else SubtitleDisplayMode.BILINGUAL),
-        aiTranslationColor = enumOr(p[AI_TRANSLATION_COLOR], SubtitleColor.TV),
-        aiLiveSubtitles = p[AI_LIVE_SUBTITLES] ?: false,
-        aiSpeechModel = p[AI_SPEECH_MODEL],
-        aiLiveSubtitleSource = enumOr(p[AI_LIVE_SUBTITLE_SOURCE], app.tiviate.data.ai.LiveSubtitleSource.LOCAL),
-        aiLiveSubtitlePack = app.tiviate.data.ai.SherpaLanguagePack.fromCode(p[AI_LIVE_SUBTITLE_PACK]).code,
+        ai = AiPrefs(
+            aiService = enumOr(p[AI_SERVICE], app.tiviate.data.ai.AiService.OFF),
+            assistantShown = p[ASSISTANT_SHOWN] ?: true,
+            aiKey = p[AI_KEY],
+            aiModel = p[AI_MODEL],
+            aiAddress = p[AI_ADDRESS],
+            aiChangesSettings = p[AI_CHANGES] ?: true,
+            aiSubtitles = p[AI_SUBTITLES] ?: false,
+            aiSubtitleLanguage = p[AI_SUBTITLE_LANGUAGE],
+            aiTranslationBackend = enumOr(p[AI_TRANSLATION_BACKEND], app.tiviate.data.ai.TranslationBackend.GOOGLE),
+            aiCustomTranslationAddress = p[AI_CUSTOM_TRANSLATION_ADDRESS],
+            aiCustomTranslationModel = p[AI_CUSTOM_TRANSLATION_MODEL],
+            aiCustomTranslationKey = p[AI_CUSTOM_TRANSLATION_KEY],
+            aiSubtitlesBilingual = p[AI_SUBTITLES_BILINGUAL] ?: true,
+            // Older installs only saved the bilingual switch: on = bilingual, off = translation only.
+            aiSubtitleDisplayMode = enumOr(p[AI_SUBTITLE_DISPLAY_MODE], if (p[AI_SUBTITLES_BILINGUAL] == false) SubtitleDisplayMode.TRANSLATION_ONLY else SubtitleDisplayMode.BILINGUAL),
+            aiTranslationColor = enumOr(p[AI_TRANSLATION_COLOR], SubtitleColor.TV),
+            aiLiveSubtitles = p[AI_LIVE_SUBTITLES] ?: false,
+            aiSpeechModel = p[AI_SPEECH_MODEL],
+            aiLiveSubtitleSource = enumOr(p[AI_LIVE_SUBTITLE_SOURCE], app.tiviate.data.ai.LiveSubtitleSource.LOCAL),
+            aiLiveSubtitlePack = app.tiviate.data.ai.SherpaLanguagePack.fromCode(p[AI_LIVE_SUBTITLE_PACK]).code,
+        ),
         mcpEnabled = p[MCP_ENABLED] ?: false,
         skillServerEnabled = p[SKILL_SERVER_ENABLED] ?: false,
         mcpPort = (p[MCP_PORT] ?: McpServer.DEFAULT_PORT).coerceIn(McpServer.MIN_PORT, McpServer.MAX_PORT),
@@ -1827,7 +1860,7 @@ fun AppSettings.withPhoneKeys(fields: Map<String, String>): AppSettings {
     fun given(name: String) = fields[name]?.trim()?.ifEmpty { null }
     return copy(
         tmdbKey = given("tmdb") ?: tmdbKey, omdbKey = given("omdb") ?: omdbKey, openSubtitlesKey = given("opensubtitles") ?: openSubtitlesKey,
-        aiKey = given("ai") ?: aiKey, syncDriveClientId = given("drive_id") ?: syncDriveClientId, syncDriveClientSecret = given("drive_secret") ?: syncDriveClientSecret,
+        ai = ai.copy(aiKey = given("ai") ?: aiKey), syncDriveClientId = given("drive_id") ?: syncDriveClientId, syncDriveClientSecret = given("drive_secret") ?: syncDriveClientSecret,
         watchSync = watchSync.copy(traktClientId = given("trakt_id") ?: watchSync.traktClientId, simklClientId = given("simkl_id") ?: watchSync.simklClientId),
     )
 }

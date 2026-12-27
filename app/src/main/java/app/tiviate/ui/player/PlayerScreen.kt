@@ -441,7 +441,7 @@ fun PlayerScreen() {
             ) {
                 vm.lastOptionTag = "option_live_translation"
                 val turningOn = !settings.aiLiveSubtitles
-                graph.appScope.launch { graph.settings.update { it.copy(aiLiveSubtitles = turningOn) } }
+                graph.appScope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiLiveSubtitles = turningOn)) } }
                 if (turningOn) {
                     val pack = app.tiviate.data.ai.SherpaLanguagePack.fromCode(settings.aiLiveSubtitlePack)
                     when {

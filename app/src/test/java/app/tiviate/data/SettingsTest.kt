@@ -265,7 +265,7 @@ class SettingsTest {
         earlier.importRaw(mapOf("ai_live_subtitles" to true, "defaults_version" to 7))
         earlier.turnOnNewDefaults()
         assertFalse(earlier.settings.first().aiLiveSubtitles)
-        earlier.update { it.copy(aiLiveSubtitles = true) } // the viewer turns it on again
+        earlier.update { it.copy(ai = it.ai.copy(aiLiveSubtitles = true)) } // the viewer turns it on again
         earlier.turnOnNewDefaults()
         assertTrue("not set twice", earlier.settings.first().aiLiveSubtitles)
     }
@@ -528,7 +528,7 @@ class SettingsTest {
     /** GitHub #197: keys sent from a phone replace the ones given, the Drive key included; empty fields leave the rest. */
     @Test
     fun keysFromAPhoneReplaceOnlyTheOnesGiven() {
-        val before = AppSettings(tmdbKey = "old-tmdb", aiKey = "old-ai", syncDriveClientId = "old-id")
+        val before = AppSettings(tmdbKey = "old-tmdb", syncDriveClientId = "old-id", ai = app.tiviate.data.AiPrefs(aiKey = "old-ai"))
         val after = before.withPhoneKeys(mapOf("drive_id" to " new-id ", "drive_secret" to "new-secret", "tmdb" to "", "ai" to "new-ai", "trakt_id" to " own-trakt ", "simkl_id" to ""))
         assertEquals("own-trakt", after.watchSync.traktClientId)
         assertNull("an empty field leaves Tiviate's own", after.watchSync.simklClientId)

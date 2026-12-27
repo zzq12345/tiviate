@@ -1146,7 +1146,7 @@ private fun AiSection() {
     androidx.activity.compose.BackHandler(enabled = pickingService || pickingModel) { pickingService = false; pickingModel = false }
 
     suspend fun save() = graph.settings.update { s ->
-        s.copy(aiKey = key.trim().ifEmpty { null }, aiAddress = address.trim().takeIf { it.isNotEmpty() && it != service.address })
+        s.copy(ai = s.ai.copy(aiKey = key.trim().ifEmpty { null }, aiAddress = address.trim().takeIf { it.isNotEmpty() && it != service.address }))
     }
     // The key and address saved, then the service's model list: it proves the key works and gives the choices.
     suspend fun check(): List<String>? {
@@ -1189,7 +1189,7 @@ private fun AiSection() {
         // GitHub #200 (trmdi): the buttons go, the key and its other uses (subtitles) stay. Also without a service chosen.
         ToggleRow(
             t("Show Ask Tiviate"), settings.assistantShown,
-            { scope.launch { graph.settings.update { it.copy(assistantShown = !it.assistantShown) } } },
+            { scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(assistantShown = !it.assistantShown)) } } },
             tag = "setting_assistant_shown", caption = t("Off hides its buttons in the side menu, the options, Search and the phone's bar. Your key stays."),
         )
         if (service != app.tiviate.data.ai.AiService.OFF) {
@@ -1225,7 +1225,7 @@ private fun AiSection() {
             status?.let { (text, ok) -> InfoRow(text, color = if (ok) Tokens.Cyan else Tokens.Danger) }
             ToggleRow(
                 t("Let the assistant change settings"), settings.aiChangesSettings,
-                { scope.launch { graph.settings.update { it.copy(aiChangesSettings = !it.aiChangesSettings) } } },
+                { scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiChangesSettings = !it.aiChangesSettings)) } } },
                 tag = "setting_ai_changes", caption = t("Each change shows Undo. Off: it only says where a setting is."),
             )
             NavRow(t("Talk to Tiviate now"), { scope.launch { save(); nav.push(Screen.Assistant) } }, tag = "setting_ai_open")
@@ -1349,7 +1349,7 @@ private fun AiSection() {
                 app.tiviate.ui.player.Choice(s.label, s == service) {
                     pickingService = false
                     // A new service starts with its own address and default model.
-                    scope.launch { graph.settings.update { it.copy(aiService = s, aiModel = null, aiAddress = null) } }
+                    scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiService = s, aiModel = null, aiAddress = null)) } }
                 }
             },
             tag = "ai_service_dialog", onDismiss = { pickingService = false },
@@ -1361,7 +1361,7 @@ private fun AiSection() {
             filterModels(models.orEmpty(), modelFilter).map { m ->
                 app.tiviate.ui.player.Choice(m, m == (settings.aiModel ?: service.defaultModel)) {
                     pickingModel = false
-                    scope.launch { graph.settings.update { it.copy(aiModel = m) } }
+                    scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiModel = m)) } }
                 }
             },
             empty = t("No models found"), tag = "ai_model_dialog", onDismiss = { pickingModel = false },
@@ -1398,7 +1398,7 @@ private fun LiveTranslationSection() {
         Caption(t("Recognises the playing audio on this device and shows subtitles at once, translated into the chosen language. Live playback starts recognition automatically; the sound is taken from the player, so passthrough and tunnelling cannot provide it."))
         ToggleRow(
             t("Enable playback audio recognition"), settings.aiLiveSubtitles,
-            { scope.launch { graph.settings.update { it.copy(aiLiveSubtitles = !it.aiLiveSubtitles) } } },
+            { scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiLiveSubtitles = !it.aiLiveSubtitles)) } } },
             tag = "setting_ai_live_subtitles",
             caption = t("Turns what's said into subtitles. Cloud sends the channel's sound to the AI service's speech-to-text, a few seconds behind the speech; on this device the sound never leaves the box."),
         )
@@ -1406,7 +1406,7 @@ private fun LiveTranslationSection() {
             ValueRow(t("Live subtitle source"), t(settings.aiLiveSubtitleSource.english), "setting_ai_live_subtitle_source") {
                 scope.launch {
                     graph.settings.update {
-                        it.copy(aiLiveSubtitleSource = app.tiviate.data.ai.LiveSubtitleSource.entries.after(it.aiLiveSubtitleSource))
+                        it.copy(ai = it.ai.copy(aiLiveSubtitleSource = app.tiviate.data.ai.LiveSubtitleSource.entries.after(it.aiLiveSubtitleSource)))
                     }
                 }
             }
@@ -1458,8 +1458,8 @@ private fun LiveTranslationSection() {
             } else if (settings.aiLiveSubtitles) {
                 var speech by remember(settings.aiSpeechModel) { mutableStateOf(settings.aiSpeechModel.orEmpty()) }
                 TvTextField(
-                    t("Speech model"), speech, { v -> speech = v; scope.launch { graph.settings.update { it.copy(aiSpeechModel = v.trim().ifEmpty { null }) } } },
-                    Modifier.fillMaxWidth(), tag = "ai_speech_model", hint = app.tiviate.data.ai.speechModelFor(settings.copy(aiSpeechModel = null)) ?: "whisper-1",
+                    t("Speech model"), speech, { v -> speech = v; scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiSpeechModel = v.trim().ifEmpty { null })) } } },
+                    Modifier.fillMaxWidth(), tag = "ai_speech_model", hint = app.tiviate.data.ai.speechModelFor(settings.copy(ai = settings.ai.copy(aiSpeechModel = null))) ?: "whisper-1",
                 )
             }
         }
@@ -1467,13 +1467,13 @@ private fun LiveTranslationSection() {
         // AI subtitles: their own switch, off until turned on (owner: "give option to on off ai subtitle").
         ToggleRow(
             t("Translate subtitles"), settings.aiSubtitles,
-            { scope.launch { graph.settings.update { it.copy(aiSubtitles = !it.aiSubtitles) } } },
+            { scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiSubtitles = !it.aiSubtitles)) } } },
             tag = "setting_ai_subtitles",
             caption = t("Subtitles that are on are translated as they appear. Each new line is one short question to the AI service, so a quick, cheap model is best. Subtitles sent as pictures stay as they are."),
         )
         // Discussion #175: the translation in its own colour, so the two lines are easy to tell apart.
         if (settings.aiSubtitles) ValueRow(t("Translation colour"), t(settings.aiTranslationColor.english), "setting_ai_translation_color") {
-            scope.launch { graph.settings.update { it.copy(aiTranslationColor = app.tiviate.data.SubtitleColor.entries.after(it.aiTranslationColor)) } }
+            scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiTranslationColor = app.tiviate.data.SubtitleColor.entries.after(it.aiTranslationColor))) } }
         }
         run {
             ValueRow(
@@ -1490,19 +1490,19 @@ private fun LiveTranslationSection() {
             var customAddress by remember(settings.aiCustomTranslationAddress) { mutableStateOf(settings.aiCustomTranslationAddress.orEmpty()) }
             TvTextField(
                 t("API address"), customAddress,
-                { v -> customAddress = v; scope.launch { graph.settings.update { it.copy(aiCustomTranslationAddress = v.trim().ifEmpty { null }) } } },
+                { v -> customAddress = v; scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiCustomTranslationAddress = v.trim().ifEmpty { null })) } } },
                 Modifier.fillMaxWidth(), tag = "setting_ai_custom_translation_address", hint = "https://api.openai.com/v1",
             )
             var customModel by remember(settings.aiCustomTranslationModel) { mutableStateOf(settings.aiCustomTranslationModel.orEmpty()) }
             TvTextField(
                 t("Model"), customModel,
-                { v -> customModel = v; scope.launch { graph.settings.update { it.copy(aiCustomTranslationModel = v.trim().ifEmpty { null }) } } },
+                { v -> customModel = v; scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiCustomTranslationModel = v.trim().ifEmpty { null })) } } },
                 Modifier.fillMaxWidth(), tag = "setting_ai_custom_translation_model", hint = "gpt-4o-mini",
             )
             var customKey by remember(settings.aiCustomTranslationKey) { mutableStateOf(settings.aiCustomTranslationKey.orEmpty()) }
             TvTextField(
                 t("Key"), customKey,
-                { v -> customKey = v; scope.launch { graph.settings.update { it.copy(aiCustomTranslationKey = v.trim().ifEmpty { null }) } } },
+                { v -> customKey = v; scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiCustomTranslationKey = v.trim().ifEmpty { null })) } } },
                 Modifier.fillMaxWidth(), tag = "setting_ai_custom_translation_key", password = true,
                 keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
             )
@@ -1533,7 +1533,7 @@ private fun LiveTranslationSection() {
                     // Rows save as they change; this writes the whole section back in one go and
                     // applies it now: cached translations and any failure pause are dropped and
                     // recognition restarts, so playback picks the new setup up without a restart.
-                    graph.settings.update { it.copy(aiSubtitlesBilingual = it.aiSubtitleDisplayMode == app.tiviate.data.SubtitleDisplayMode.BILINGUAL) }
+                    graph.settings.update { it.copy(ai = it.ai.copy(aiSubtitlesBilingual = it.aiSubtitleDisplayMode == app.tiviate.data.SubtitleDisplayMode.BILINGUAL)) }
                     graph.subtitleTranslator.applySettings()
                     app.tiviate.data.ai.LiveCaptions.clear()
                     savedNote = t("Saved and applied")
@@ -1550,7 +1550,7 @@ private fun LiveTranslationSection() {
             app.tiviate.ui.I18n.LANGUAGES.map { (tag, name) ->
                 app.tiviate.ui.player.Choice(name, tag == (settings.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current)) {
                     pickingLanguage = false
-                    scope.launch { graph.settings.update { it.copy(aiSubtitleLanguage = tag) } }
+                    scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiSubtitleLanguage = tag)) } }
                 }
             },
             tag = "ai_language_dialog", onDismiss = { pickingLanguage = false },
@@ -1565,7 +1565,7 @@ private fun LiveTranslationSection() {
                     pack.code == settings.aiLiveSubtitlePack,
                 ) {
                     pickingPack = false
-                    scope.launch { graph.settings.update { it.copy(aiLiveSubtitlePack = pack.code) } }
+                    scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiLiveSubtitlePack = pack.code)) } }
                 }
             },
             tag = "ai_pack_dialog", onDismiss = { pickingPack = false },
@@ -1579,10 +1579,10 @@ private fun LiveTranslationSection() {
                     pickingDisplay = false
                     scope.launch {
                         graph.settings.update {
-                            it.copy(
+                            it.copy(ai = it.ai.copy(
                                 aiSubtitleDisplayMode = mode,
                                 aiSubtitlesBilingual = mode == app.tiviate.data.SubtitleDisplayMode.BILINGUAL,
-                            )
+                            ))
                         }
                     }
                 }
@@ -1596,7 +1596,7 @@ private fun LiveTranslationSection() {
             app.tiviate.data.ai.TranslationBackend.entries.map { backend ->
                 app.tiviate.ui.player.Choice(t(backend.english), backend == settings.aiTranslationBackend) {
                     pickingBackend = false
-                    scope.launch { graph.settings.update { it.copy(aiTranslationBackend = backend) } }
+                    scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiTranslationBackend = backend)) } }
                 }
             },
             tag = "ai_backend_dialog", onDismiss = { pickingBackend = false },

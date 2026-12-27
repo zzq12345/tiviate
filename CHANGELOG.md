@@ -4,6 +4,18 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 編譯修復：AppSettings 參數超 JVM 上限，AI 設定分組 AiPrefs
+
+Actions compileTvReleaseKotlin/compileBoxReleaseKotlin 失敗，錯誤落在 SyncingScreen.kt:79 的 `it.copy(activePlaylistId = playlistId, lastChannelKey = null, lastGroup = null)`（Cannot infer K, V / opt-in 類推論錯誤）。根因不在該行：AppSettings 平坦欄位累積到 252 個（2 個 Long 佔雙槽），data class 的 copy() 已達 255 槽上限，其合成 copy$default／合成建構子還要加 8 個 mask 參數與 marker，超過 JVM 255 參數上限，copy() 推論在呼叫點爆掉。修法照既有 AvsPrefs/SportsPrefs/NasPrefs 分組：AI 助理＋即時翻譯 19 欄位移入巢狀 AiPrefs，AppSettings 降至 234 參數（copy$default 246 槽，留有餘裕）；讀取維持平坦（AppSettings body computed property 轉 ai.*，全樹讀取點不改），寫入改 ai.copy(...)，DataStore 鍵名與存值不變（舊設定照讀）。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；推送後 Run build-tiviatev5.yml 驗證 compile gate。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：新增 AiPrefs（aiService/assistantShown/aiKey/aiModel/aiAddress/aiChangesSettings/aiSubtitles/aiSubtitleLanguage/aiTranslationBackend/aiCustomTranslationAddress/aiCustomTranslationModel/aiCustomTranslationKey/aiSubtitlesBilingual/aiSubtitleDisplayMode/aiTranslationColor/aiLiveSubtitles/aiSpeechModel/aiLiveSubtitleSource/aiLiveSubtitlePack，預設值不變）；AppSettings 以單一 `ai: AiPrefs` 取代 19 欄位並加同名 computed property；read() 改 ai = AiPrefs(...) 組裝、withPhoneKeys 改 ai.copy(aiKey = ...)；edit() 寫入仍走 computed 讀取、鍵名不變。
+- `app/src/main/java/app/tiviate/data/ai/Assistant.kt`：4 處 copy(aiModel = pick) 改 copy(ai = it/s.ai.copy(aiModel = pick))。
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：底部即時翻譯開關 copy(aiLiveSubtitles) 改 ai.copy。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：19 處 AI/即時翻譯設定 copy 改 ai.copy（服務/金鑰/模型/地址/助理開關/字幕/後端/自定義大模型/顯示模式/語言包等）。
+- `app/src/androidTest/java/app/tiviate/AssistantTest.kt`、`PhoneFeaturesTest.kt`、`PhoneRelease0918Test.kt`、`Release0926Test.kt`、`Release0928Test.kt`、`SubtitlesTest.kt`：測試 copy 改 ai.copy（混合非 AI 參數保留在外層）。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`、`ai/AiSubtitlesTest.kt`、`ai/RetiredModelTest.kt`、`ai/McpToolsTest.kt`：AppSettings 建構/copy 改 ai = AiPrefs(...)／ai.copy。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 安全審計 X-02..X-05：更新器綁定本 fork＋摘要/簽名驗證、TLS 不再無條件降級、PhoneLink 本地綁定＋6 位碼、EPG 下載上限
 
 照 2026-12-27 審計報告修 X-02..X-05；X-01（公開固定簽名）用戶定案不換、不動 signing/ 與 workflow。已本地修改兩樹（main＋無翻譯分支，翻譯差異未帶入無翻譯樹）、未推送、未編譯（本機無 JDK）、未實機驗證。注意：更新器改指本 fork 後，需本 fork 有 Release 且資產名為 `xivimate-<phone|tv|box>-<armeabi-v7a|arm64-v8a>.apk`（workflow 現行命名）並帶 GitHub digest 才會提供更新；在此之前手動檢查更新只會顯示無更新，不再下載上游 APK。SELF_UPDATE 維持關閉（不自動提示）。逐檔：

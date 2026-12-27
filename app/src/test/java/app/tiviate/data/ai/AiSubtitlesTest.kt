@@ -116,10 +116,10 @@ class AiSubtitlesTest {
 
     @Test
     fun speechModelsForTheServicesThatHaveOne() {
-        assertEquals("whisper-1", speechModelFor(app.tiviate.data.AppSettings(aiService = AiService.OPENAI)))
-        assertEquals("whisper-large-v3-turbo", speechModelFor(app.tiviate.data.AppSettings(aiService = AiService.GROQ)))
-        assertEquals(null, speechModelFor(app.tiviate.data.AppSettings(aiService = AiService.CLAUDE)))
-        assertEquals("mine", speechModelFor(app.tiviate.data.AppSettings(aiService = AiService.OTHER, aiSpeechModel = "mine")))
+        assertEquals("whisper-1", speechModelFor(app.tiviate.data.AppSettings(ai = app.tiviate.data.AiPrefs(aiService = AiService.OPENAI))))
+        assertEquals("whisper-large-v3-turbo", speechModelFor(app.tiviate.data.AppSettings(ai = app.tiviate.data.AiPrefs(aiService = AiService.GROQ))))
+        assertEquals(null, speechModelFor(app.tiviate.data.AppSettings(ai = app.tiviate.data.AiPrefs(aiService = AiService.CLAUDE))))
+        assertEquals("mine", speechModelFor(app.tiviate.data.AppSettings(ai = app.tiviate.data.AiPrefs(aiService = AiService.OTHER, aiSpeechModel = "mine"))))
     }
 
     @Test

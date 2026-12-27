@@ -192,7 +192,7 @@ class McpToolsTest {
                 tmdbKey = "secret-tmdb-key",
                 omdbKey = "secret-omdb-key",
                 openSubtitlesKey = "secret-opensub-key",
-                aiKey = "secret-ai-key",
+                ai = it.ai.copy(aiKey = "secret-ai-key"),
                 pinHash = pinHash,
                 pinRecoveryHash = recoveryHash,
                 lockSettings = false,
