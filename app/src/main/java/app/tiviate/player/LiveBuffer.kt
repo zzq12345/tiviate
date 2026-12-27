@@ -13,7 +13,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -40,51 +39,29 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
     // deliver a segment afterwards, and it must not land in the next channel's buffer
     // (or mark it dead in its finally).
     @Volatile private var generation = 0L
-    /** The provider call in flight now: stop() cancels it, so a timed-out or zapped-away
-     *  buffer does not keep holding the account's one connection while direct playback
-     *  opens its own (cancelling the coroutine alone cannot interrupt a socket read). */
-    @Volatile private var currentCall: okhttp3.Call? = null
 
     /** Still taking the stream in (false once it stopped for good: the engine then starts it again). */
     @Volatile var alive = false
         private set
 
-    /**
-     * Starts taking [url] in; the local list once the first segment is there, or null when
-     * it can't (the channel then plays as usual). One segment is enough to picture: waiting
-     * for two cost a whole extra segment of spinner on every zap (a plain TS needed two
-     * ~2 s cuts, so the 4 s cap expired and the wait was wasted before direct playback).
-     * The fill keeps running behind the picture and the rewind depth builds forward; this
-     * stays the one connection to the provider -- no parallel direct start.
-     * Setup (deleting the last channel's kept segments) runs on IO, not the caller's
-     * main thread, where it stalled the zap itself.
-     */
-    suspend fun start(url: String, userAgent: String, headers: Map<String, String>): String? = withContext(Dispatchers.IO) {
-        // Claim the new generation first, under the lock: two starts racing
-        // (a fast zap while the first is still setting up on IO) used to
-        // both read the post-stop generation, so the loser's fill was never
-        // cancelled and its call held the account's one connection beside
-        // the winner's. Now the later claim invalidates the earlier fill,
-        // and every get() below refuses to open a call for a stale gen.
-        val gen = synchronized(lock) {
-            ++generation
-            job?.cancel(); job = null
-            currentCall?.cancel(); currentCall = null
-            alive = false
+    /** Starts taking [url] in; the local list once [READY] segments are there, or null when it can't (the channel then plays as usual). */
+    suspend fun start(url: String, userAgent: String, headers: Map<String, String>): String? {
+        stop()
+        synchronized(lock) {
             segments.clear()
             nextSequence = 0
             droppedDiscontinuities = 0
             init = null
             newConnection = false
-            dir.deleteRecursively()
-            generation
         }
-        if (generation != gen) return@withContext null
-        if (!dir.mkdirs() || dir.usableSpace < MIN_FREE) return@withContext null
+        dir.deleteRecursively()
+        if (!dir.mkdirs() || dir.usableSpace < MIN_FREE) return null
         val ready = CompletableDeferred<Boolean>()
-        val fillJob = scope.launch {
+        val gen = generation
+        alive = true
+        job = scope.launch {
             try {
-                fill(url, userAgent, headers, gen) { if (synchronized(lock) { segments.size } >= START_READY) ready.complete(true) }
+                fill(url, userAgent, headers, gen) { if (synchronized(lock) { segments.size } >= READY) ready.complete(true) }
             } catch (e: IOException) {
                 // Can't be reached, or stopped for good.
             } finally {
@@ -92,43 +69,28 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
                 ready.complete(false)
             }
         }
-        synchronized(lock) {
-            if (generation == gen) { job = fillJob; alive = true } else fillJob.cancel()
-        }
-        if (generation != gen) return@withContext null
         if (withTimeoutOrNull(START_TIMEOUT_MS) { ready.await() } != true) {
-            // Only stop our own fill: a newer start may already own the buffer.
-            if (generation == gen) stop()
-            return@withContext null
+            stop()
+            return null
         }
-        File(dir, PLAYLIST).toURI().toString()
+        return File(dir, PLAYLIST).toURI().toString()
     }
 
     /** Stops taking the stream in; [clear] also deletes what was kept. */
     fun stop() {
-        synchronized(lock) {
-            generation++
-            job?.cancel()
-            job = null
-            alive = false
-            // Release the provider connection now, not when the blocked read times out.
-            currentCall?.cancel()
-            currentCall = null
-        }
+        generation++
+        job?.cancel()
+        job = null
+        alive = false
     }
 
     fun clear() {
         stop()
-        val gen = generation
-        // Deleting a window of segments is disk work: off the caller's (main) thread.
-        // Skipped if a new fill has since taken the directory over.
-        scope.launch {
-            synchronized(lock) { if (generation == gen) dir.deleteRecursively() }
-        }
+        dir.deleteRecursively()
     }
 
     private suspend fun fill(url: String, userAgent: String, headers: Map<String, String>, gen: Long, onAdded: () -> Unit) {
-        val first = get(url, userAgent, headers, gen)
+        val first = get(url, userAgent, headers)
         val source = first.body.source()
         source.request(16)
         val headBytes = source.buffer.snapshot(minOf(16L, source.buffer.size).toInt()).toByteArray()
@@ -139,15 +101,11 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         if (StreamType.looksLikeFlv(headBytes) || StreamType.responseIsFlv(first.header("Content-Type"), first.request.url.toString())) {
             first.close(); throw IOException("FLV isn't kept")
         }
-        // Where redirects landed: relative segment links resolve against
-        // this, not the resolver link that was asked for (a redirect to a
-        // CDN path made every relative segment 404 and the buffer never fill).
-        val finalUrl = first.request.url.toString()
-        val claimsHls = url.substringBefore('?').endsWith(".m3u8") || finalUrl.substringBefore('?').endsWith(".m3u8") || first.header("Content-Type").orEmpty().contains("mpegurl", ignoreCase = true)
+        val claimsHls = url.substringBefore('?').endsWith(".m3u8") || first.header("Content-Type").orEmpty().contains("mpegurl", ignoreCase = true)
         // Report #178: a ".m3u8" link that streams video (TS packets start with 'G', 0x47) isn't a list; read as one it
         // grew to 272 MB and ran out of memory. A list is also never read past 2 MB.
         val hls = Hls.isPlaylist(head) || (claimsHls && !head.startsWith("G"))
-        if (hls) fillHls(finalUrl, first.use { playlistText(it) }, userAgent, headers, gen, onAdded) else fillPlain(url, first, userAgent, headers, gen, onAdded)
+        if (hls) fillHls(url, first.use { playlistText(it) }, userAgent, headers, gen, onAdded) else fillPlain(url, first, userAgent, headers, gen, onAdded)
     }
 
     private fun playlistText(response: Response): String {
@@ -156,26 +114,19 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         return source.buffer.readUtf8()
     }
 
-    /** [response]'s body, refusing more than [limit] bytes instead of reading a stream whole. */
-    private fun boundedBytes(response: Response, limit: Long): ByteArray {
-        val source = response.body.source()
-        if (source.request(limit + 1)) throw IOException("Segment over ${limit / (1024 * 1024)} MB")
-        return source.buffer.readByteArray()
-    }
-
     private suspend fun fillPlain(url: String, first: Response, userAgent: String, headers: Map<String, String>, gen: Long, onAdded: () -> Unit) {
         var response: Response? = first
         var failures = 0
         val bytes = ByteArray(64 * 1024)
         while (true) {
             coroutineContext.ensureActive()
-            val r = response ?: runCatching { get(url, userAgent, headers, gen) }.getOrNull()
+            val r = response ?: runCatching { get(url, userAgent, headers) }.getOrNull()
             response = null
             var got = 0L
             if (r != null) {
                 // Each connection gets its own cutter: the stream's clock may start over, so the next segment says so.
                 synchronized(lock) { if (generation == gen) newConnection = segments.isNotEmpty() }
-                val segmenter = TsSegmenter(TARGET_US, tvAvs3 = true, firstTargetUs = FIRST_TARGET_US) { segment, us -> if (add("ts", us, gen) { out -> segment.writeTo(out) }) onAdded() }
+                val segmenter = TsSegmenter(TARGET_US, tvAvs3 = true) { segment, us -> if (add("ts", us, gen) { out -> segment.writeTo(out) }) onAdded() }
                 try {
                     val input = r.body.byteStream()
                     while (true) {
@@ -205,54 +156,25 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
             // to pick. Such a channel plays as usual, without Rewind.
             if (Hls.separateAudio(text)) throw IOException("Separate audio isn't kept")
             playlistUrl = Hls.bestVariant(text, url) ?: throw IOException("No variant")
-            // Capped like the first list (a variant link answering with a
-            // stream must not be read whole into memory), and relative
-            // segments resolve against where this fetch landed.
-            val variant = get(playlistUrl, userAgent, headers, gen).use { it.request.url.toString() to playlistText(it) }
-            playlistUrl = variant.first
-            text = variant.second
+            text = get(playlistUrl, userAgent, headers).use { it.body.string() }
         }
         var last = -1L
         var failures = 0
         while (true) {
             coroutineContext.ensureActive()
             val media = Hls.media(text, playlistUrl)
-            // Start at the live edge, not the playlist's oldest segment: downloading
-            // the whole window first (a minute or more of segments) competed with
-            // playback for bandwidth and left the picture that far behind live.
-            // Only the last READY segments are taken in; the rewind depth then
-            // builds forward as new segments arrive.
-            // The newest segment may still be being written; starting from the
-            // segment before it avoids a short/404 first fetch stalling the
-            // buffer (it is picked up complete on the next poll). Only that
-            // one segment is fetched before the picture; the rest of the
-            // window is not downloaded up front.
-            val initial = last == -1L && media.segments.size > START_READY
-            val take = if (initial) media.segments.dropLast(1) else media.segments
-            if (initial) {
-                // A two-segment list leaves one in take: index -1 crashed
-                // the fill and the buffer never started. Start before it.
-                last = take.getOrNull(take.size - START_READY - 1)?.sequence
-                    ?: (take.first().sequence - 1)
-            }
             if (media.encrypted) throw IOException("Encrypted streams aren't kept")
-            media.init?.let { uri -> if (init == null && generation == gen) { File(dir, "init.mp4").writeBytes(get(uri, userAgent, headers, gen).use { boundedBytes(it, MAX_INIT_BYTES) }); if (generation == gen) init = "init.mp4" } }
-            for (s in take) {
+            media.init?.let { uri -> if (init == null && generation == gen) { File(dir, "init.mp4").writeBytes(get(uri, userAgent, headers).use { it.body.bytes() }); if (generation == gen) init = "init.mp4" } }
+            for (s in media.segments) {
                 if (s.sequence <= last) continue
                 last = s.sequence
-                // Bounded by the segment's own length: a segment link that
-                // streams forever (or a wrong link) must not be read whole
-                // into memory on a low-end box.
-                val data = runCatching { get(s.uri, userAgent, headers, gen).use { boundedBytes(it, liveBufferSegmentLimitBytes(s.durationMs)) } }.getOrNull() ?: continue
+                val data = runCatching { get(s.uri, userAgent, headers).use { it.body.bytes() } }.getOrNull() ?: continue
                 if (add(if (media.init != null) "m4s" else "ts", s.durationMs * 1000, gen) { out -> out.write(data) }) onAdded()
             }
             if (media.ended) return
             delay((media.targetDurationMs / 2).coerceIn(1_000, 6_000))
             text = try {
-                get(playlistUrl, userAgent, headers, gen).use { r ->
-                    playlistUrl = r.request.url.toString()
-                    playlistText(r)
-                }.also { failures = 0 }
+                get(playlistUrl, userAgent, headers).use { it.body.string() }.also { failures = 0 }
             } catch (e: IOException) {
                 if (++failures > MAX_FAILURES) throw e
                 text
@@ -301,24 +223,9 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         if (!tmp.renameTo(list)) { list.delete(); tmp.renameTo(list) }
     }
 
-    private fun get(url: String, userAgent: String, headers: Map<String, String>, gen: Long): Response {
-        // A stale fill (zapped away, timed out) must never open a new call:
-        // it would hold the single-connection account beside the direct
-        // playback that replaced it, until a read timeout freed it. The
-        // assignment is under stop()'s lock, closing the race where
-        // stop() read currentCall just before this call was published.
+    private fun get(url: String, userAgent: String, headers: Map<String, String>): Response {
         val request = Request.Builder().url(url).header("User-Agent", userAgent).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
-        val call = http.newCall(request)
-        // Publish under the lock stop() takes: a stale fill must not
-        // overwrite the new channel's currentCall with its own (stop()
-        // would then cancel the dead call and leave the live one holding
-        // the account's one connection).
-        synchronized(lock) {
-            if (generation != gen) { call.cancel(); throw IOException("buffer superseded") }
-            currentCall = call
-        }
-        val response = call.execute()
-        if (generation != gen) { response.close(); throw IOException("buffer superseded") }
+        val response = http.newCall(request).execute()
         if (!response.isSuccessful) {
             response.close()
             throw IOException("HTTP ${response.code}")
@@ -328,17 +235,11 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
 
     companion object {
         private const val MAX_PLAYLIST_BYTES = 2L * 1024 * 1024
-        private const val MAX_INIT_BYTES = 16L * 1024 * 1024
         const val PLAYLIST = "live.m3u8"
-        /** Segments kept at minimum before the oldest may go (the rewind floor). */
+        /** Segments before the player starts. */
         private const val READY = 2
-        /** Segments before the player starts: the first one pictures, the fill runs on behind it. */
-        private const val START_READY = 1
         private const val TARGET_US = 2_000_000L
-        /** The first plain-TS cut comes at the first keyframe past 1 s, not 2 s: the picture
-         *  starts a GOP earlier; later segments keep the 2 s target. */
-        private const val FIRST_TARGET_US = 1_000_000L
-        private const val START_TIMEOUT_MS = 4_000L
+        private const val START_TIMEOUT_MS = 20_000L
         private const val MAX_FAILURES = 8
         private const val RETRY_MS = 3_000L
         private const val WORKING_BYTES = 1_000_000L
@@ -346,15 +247,4 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         private const val MIN_FREE = 300L * 1024 * 1024
         private const val RESERVE = 200L * 1024 * 1024
     }
-}
-
-/**
- * How many bytes one kept HLS segment may be: generous for its stated
- * length (16 MB/s is ~128 Mbit/s, above any broadcast segment), with a
- * floor for lists that state no length, and a ceiling so a bogus stated
- * length cannot license an unbounded read. Pure, for tests.
- */
-internal fun liveBufferSegmentLimitBytes(durationMs: Long): Long {
-    val seconds = (durationMs.coerceIn(0, 600_000) / 1_000) + 5
-    return maxOf(32L * 1024 * 1024, seconds * 16L * 1024 * 1024)
 }

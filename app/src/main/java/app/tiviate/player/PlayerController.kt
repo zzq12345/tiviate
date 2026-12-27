@@ -38,11 +38,7 @@ class PlayerController(
     private val channels: ChannelRepository,
     private val scope: CoroutineScope,
 ) {
-    @Volatile private var engineOrNull: Media3Engine? = null
-    private val _engineState = MutableStateFlow<PlaybackState?>(null)
-    /** Playback state without creating the engine (null until first play). */
-    val engineState: StateFlow<PlaybackState?> = _engineState
-    val bufferedMsOrNull: Long? get() = engineOrNull?.let { runCatching { it.stats().bufferedMs }.getOrNull() }
+    private var engineOrNull: Media3Engine? = null
     private var settings = AppSettings()
     /** The stored settings have been read at least once; before that [settings] is only the defaults. */
     @Volatile private var settingsLoaded = false
@@ -79,14 +75,6 @@ class PlayerController(
     private var copies = 0
     /** Channels whose own link failed, and the copy that took over: later tunes go straight to it (until Home or "Try again"). */
     private val movedTo = HashMap<Long, PlaylistChannel>()
-    /**
-     * The next line for the current channel, found in the database ahead of need (another
-     * playlist's copy): a first-frame stall can switch to it at once instead of spending
-     * the same-line reconnect schedule first. Database only -- prefetching opens no stream,
-     * so a single-connection account is never probed in parallel.
-     */
-    @Volatile private var pendingCopy: PlaylistChannel? = null
-    @Volatile private var pendingForId: Long? = null
     /** Each playlist's server and backup addresses (Xtream), read when one of its channels is tuned: a failing link needs them at once. */
     private val servers = java.util.concurrent.ConcurrentHashMap<Long, Pair<String, String>>()
 
@@ -226,31 +214,8 @@ class PlayerController(
         get() {
             engineOrNull?.let { return it }
             if (Looper.myLooper() == Looper.getMainLooper()) {
-                synchronized(this) {
-                engineOrNull?.let { return it }
                 return Media3Engine(context, http, settings, settingsAreLoaded = settingsLoaded).also {
-                    engineOrNull = it
-                    scope.launch { it.state.collect { s -> _engineState.value = s } } it.onEnded = ::archiveEnded; it.onGiveUp = ::failover; it.onArchiveIgnored = ::archiveIgnored; it.onNotice = { text -> notices.tryEmit(text) }
-                    it.nextLineAvailable = ::nextLineAvailable
-                    it.onSwitchLine = ::switchLine
-                    it.onLearnedRoutes = { routes ->
-                        val loaded = settingsLoaded
-                        scope.launch {
-                            settingsStore.update { s ->
-                                s.copy(learnedRoutes = if (loaded) routes else s.learnedRoutes + routes)
-                            }
-                        }
-                    }
-                    // Channels whose playlist hides the sound: kept so they start
-                    // reading the stream itself, no double start per zap.
-                    it.onLearnedHlsReadStream = { keys ->
-                        val loaded = settingsLoaded
-                        scope.launch {
-                            settingsStore.update { s ->
-                                s.copy(hlsReadStreamChannels = if (loaded) keys else s.hlsReadStreamChannels + keys)
-                            }
-                        }
-                    }
+                    engineOrNull = it; it.onEnded = ::archiveEnded; it.onGiveUp = ::failover; it.onArchiveIgnored = ::archiveIgnored; it.onNotice = { text -> notices.tryEmit(text) }
                     // What this box learned about its decoders/tunneling (#170) is kept across restarts.
                     // Saving it emits the settings again; reconfigure() ignores the learned sets, so no loop.
                     it.onLearnedPlayback = { avoided, tunneling ->
@@ -277,13 +242,10 @@ class PlayerController(
                     }
                     syncSubtitleOffset()
                 }
-                }
             }
             val created = java.util.concurrent.CompletableFuture<Media3Engine>()
-            Handler(Looper.getMainLooper()).post {
-                runCatching { engine }.fold({ created.complete(it) }, { created.completeExceptionally(it) })
-            }
-            return created.get(30, java.util.concurrent.TimeUnit.SECONDS)
+            Handler(Looper.getMainLooper()).post { created.complete(engine) }
+            return created.get()
         }
 
     init {
@@ -324,7 +286,6 @@ class PlayerController(
         }
         val copy = movedTo[channel.id]?.takeIf { settings.failoverToOtherPlaylists && allowed(it.channel) }
         if (copy != null) playCopy(copy) else playOwn(channel, playlistUserAgent)
-        prefetchNextLine(channel)
         scope.launch { settingsStore.update { it.copy(lastChannelKey = channel.stableKey, lastChannelPlaylistId = channel.playlistId) } }
         trackHistory(channel)
         followRow(channel)
@@ -333,71 +294,10 @@ class PlayerController(
     private fun playOwn(channel: ChannelEntity, playlistUserAgent: String?) {
         _playingFrom.value = null
         markTried(channel.streamUrl)
-        // The provider's backup addresses ride along as serial alternatives (capped with
-        // the tune's fallback budget): a first-frame stall or error switches to the next
-        // address instead of reconnecting the dead one, and only spent candidates reach
-        // the error card. Marked tried so failover never repeats an address the engine
-        // already had. DASH/DRM keep their settled route with no alternatives.
-        val manifestMime = DrmSupport.mime(channel.manifestType, BuildConfig.FORM_FACTOR == "tv")
-        val backups = if (DrmSupport.of(channel) == null && !StreamType.isDash(channel.streamUrl, null, manifestMime))
-            backupUrls(channel).take(3) else emptyList()
-        backups.forEach { markTried(it) }
         engine.play(
             channel.streamUrl, headers(channel), userAgent(channel, playlistUserAgent), channel.stableKey,
-            drm = DrmSupport.of(channel), manifestMime = manifestMime,
-            alternatives = backups,
+            drm = DrmSupport.of(channel), manifestMime = DrmSupport.mime(channel.manifestType, BuildConfig.FORM_FACTOR == "tv"),
         )
-    }
-
-    /** Untried backup addresses for [own] from the servers already read (sync, no stream opened). */
-    private fun backupUrls(own: ChannelEntity): List<String> =
-        servers[own.playlistId]?.let { (server, backups) ->
-            app.tiviate.core.xtream.XtreamServers.onBackups(own.streamUrl, server.ifEmpty { null }, app.tiviate.core.xtream.XtreamServers.parse(backups))
-        }?.filter { it !in tried }.orEmpty()
-
-    /** Find the next line in the database while this one starts; opens no stream connection. */
-    private fun prefetchNextLine(own: ChannelEntity) {
-        pendingCopy = null
-        pendingForId = own.id
-        if (!settings.failoverToOtherPlaylists) return
-        scope.launch {
-            val sibling = if ((settings.repeatsAsSources || settings.groupQualityVariants || settings.qualityCopiesAsOne) && settings.failoverWithinPlaylist)
-                runCatching { channels.siblingSources(own) }.getOrDefault(emptyList())
-                    .firstOrNull { it.channel.streamUrl !in tried && allowed(it.channel) } else null
-            val next = sibling ?: runCatching { channels.elsewhere(own) }.getOrDefault(emptyList())
-                .firstOrNull { it.channel.streamUrl !in tried && allowed(it.channel) }
-            if (pendingForId == own.id && _current.value?.id == own.id && next != null &&
-                next.channel.streamUrl !in tried
-            ) pendingCopy = next
-        }
-    }
-
-    /** A next line is known and waiting (engine short-probe / switch gate). Cheap and sync. */
-    private fun nextLineAvailable(): Boolean {
-        val own = _current.value ?: return false
-        if (vodActive || _catchup.value != null) return false
-        if (_playingFrom.value == null && backupUrls(own).isNotEmpty()) return true
-        val pending = pendingCopy
-        return pending != null && pendingForId == own.id && copies < MAX_COPIES &&
-            pending.channel.streamUrl !in tried
-    }
-
-    /**
-     * The engine's first tune stalled and it has already stopped that connection:
-     * open the next line serially (backup address, then the prefetched copy).
-     * False = nothing waiting, the engine resumes its same-line schedule.
-     */
-    private fun switchLine(): Boolean {
-        val own = _current.value ?: return false
-        if (vodActive || _catchup.value != null) return false
-        if (_playingFrom.value == null) backupUrls(own).firstOrNull()?.let { playBackup(own, it); return true }
-        val pending = pendingCopy?.takeIf {
-            pendingForId == own.id && copies < MAX_COPIES && it.channel.streamUrl !in tried
-        } ?: return false
-        pendingCopy = null
-        playCopy(pending)
-        prefetchNextLine(own)
-        return true
     }
 
     /** Its own engine key: stable keys repeat across playlists, and the viewer's row must never rewrite the copy's link. */
@@ -428,7 +328,6 @@ class PlayerController(
         if (vodActive || _catchup.value != null) return
         resetChain()
         if (source.channel.id == own.id) playOwn(own, lastUserAgent) else playCopy(source)
-        prefetchNextLine(own)
     }
 
     private fun markTried(url: String) {
@@ -437,8 +336,6 @@ class PlayerController(
     }
 
     private fun resetChain() {
-        pendingCopy = null
-        pendingForId = null
         tried.clear()
         attempts.clear()
         ownIssue = null
@@ -499,7 +396,6 @@ class PlayerController(
         } else {
             playOwn(own, lastUserAgent)
         }
-        prefetchNextLine(own)
     }
 
     private fun headers(channel: ChannelEntity) = channel.requestHeaders()
@@ -685,8 +581,6 @@ class PlayerController(
     }
 
     fun stop() {
-        pendingCopy = null
-        pendingForId = null
         historyJob?.cancel()
         rowJob?.cancel()
         engineOrNull?.stop()

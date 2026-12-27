@@ -9,9 +9,6 @@ import java.io.ByteArrayOutputStream
  */
 class TsSegmenter(
     private val targetUs: Long = 2_000_000,
-    /** The first segment may end at the first keyframe past this (shorter: the picture
-     *  starts sooner); every later segment uses [targetUs]. */
-    firstTargetUs: Long = targetUs,
     /** Past this a segment ends at the next picture, keyframe or not; at twice this with nowhere to cut, it is dropped. */
     private val maxBytes: Int = 16 * 1024 * 1024,
     /** TV build: AVS3 (stream type 0xD4) counts as the video stream to cut on, like AVS+/AVS2. */
@@ -27,7 +24,6 @@ class TsSegmenter(
     private var mainPid = -1
     private var current: ByteArrayOutputStream? = null
     private var startPts = -1L
-    private var target = firstTargetUs
     /** Seen at least once: then only keyframes start a segment. */
     private var keyframes = false
 
@@ -80,10 +76,9 @@ class TsSegmenter(
         val segment = current
         if (segment != null) {
             val elapsedUs = ((pts - startPts) and PTS_MASK) * 100 / 9
-            if (elapsedUs < target && !force) return
+            if (elapsedUs < targetUs && !force) return
             // A stalled or jumping clock says nothing useful about a forced cut's length.
             onSegment(segment, if (force && elapsedUs !in 1..MAX_SEGMENT_US) targetUs else elapsedUs)
-            target = targetUs
         }
         current = ByteArrayOutputStream().also { out -> tables.forEach { out.write(it, 0, PACKET) } }
         startPts = pts

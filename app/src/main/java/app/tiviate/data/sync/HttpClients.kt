@@ -26,9 +26,6 @@ object HttpClients {
      * Follows http↔https redirects, which IPTV providers and CDNs use heavily.
      */
     fun create(userAgent: String = defaultUserAgent): OkHttpClient = OkHttpClient.Builder()
-        // Async calls (playlist/EPG sync) to one provider host queued behind OkHttp's
-        // default 5-per-host; streams load synchronously and never counted there.
-        .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 64; maxRequestsPerHost = 10 })
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -46,29 +43,13 @@ object HttpClients {
         }
         .addInterceptor { chain ->
             val original = chain.request()
-            // A remembered Digest challenge (Tvheadend) is answered at once
-            // instead of Basic-then-401 (see digestChallenges); the login
-            // still leaves the address, and no other header changes.
-            val preemptive = preemptiveDigest(original)
-            val req = (if (preemptive != null) original.newBuilder()
-                .url(original.url.newBuilder().username("").password("").build())
-                .header("Authorization", preemptive).build()
-            else withUrlLogin(original))
-                .let { if (it.header("User-Agent") == null) it.newBuilder().header("User-Agent", userAgent).build() else it }
+            val req = withUrlLogin(original).let { if (it.header("User-Agent") == null) it.newBuilder().header("User-Agent", userAgent).build() else it }
             fun proceed(request: Request): Response {
                 val response = chain.proceed(request)
                 // Discussion #208 (SileC): Tvheadend asks for Digest by default, not Basic: answered once with the address's login.
                 val challenge = response.headers("WWW-Authenticate").firstOrNull { it.startsWith("Digest", ignoreCase = true) }
                 val url = original.url
-                if (response.code == 401 && challenge == null && preemptive != null && url.username.isNotEmpty()) {
-                    // The server stopped asking Digest: forget the challenge
-                    // and answer Basic, as before it was ever remembered.
-                    digestChallenges.remove(digestKey(url))
-                    response.close()
-                    return chain.proceed(request.newBuilder().header("Authorization", okhttp3.Credentials.basic(url.username, url.password)).build())
-                }
                 if (response.code != 401 || challenge == null || url.username.isEmpty() || original.header("Authorization") != null) return response
-                rememberDigestChallenge(url, challenge)
                 response.close()
                 val path = request.url.encodedPath + (request.url.encodedQuery?.let { "?$it" } ?: "")
                 return chain.proceed(request.newBuilder().header("Authorization", digestLogin(challenge, request.method, path, url.username, url.password)).build())
@@ -76,50 +57,16 @@ object HttpClients {
             try {
                 proceed(req)
             } catch (e: javax.net.ssl.SSLException) {
-                // TV only, and only the case this exists for: some live FLV dispatchers hand out an
-                // https:// link to a port that only speaks plain HTTP; the TLS handshake fails before
-                // any stream arrives, and the same link over http is the stream meant. Anything else
-                // must NOT silently downgrade -- an attacker who can break TLS could otherwise force
-                // playlists, guides or Tvheadend logins onto cleartext and inject the answer. So the
-                // retry is limited to a credential-free GET of an .flv stream: no Authorization (a
-                // login in the address was already turned into one by withUrlLogin), no Cookie header,
-                // no body. Playlists/EPG/API calls fail as TLS errors instead.
+                // TV: some live FLV dispatchers hand out an https:// link to a port that only
+                // speaks plain HTTP; the TLS handshake fails before any stream arrives. The
+                // same link over http is the stream meant (headers and cookies kept).
                 val url = req.url
-                if (!tlsDowngradeAllowed(req)) throw e
-                app.tiviate.data.EventLog.note("Player", "TLS failed on an https FLV link (${url.host}): retrying over plain http")
+                if (BuildConfig.FORM_FACTOR != "tv" || url.scheme != "https") throw e
+                app.tiviate.data.EventLog.note("Player", "TLS failed on an https link: retrying over plain http")
                 proceed(req.newBuilder().url(url.newBuilder().scheme("http").build()).build())
             }
         }
         .build()
-
-    /**
-     * Bounds a trickling HLS manifest: a playlist that drips bytes never trips the
-     * read (inactivity) timeout, so the whole manifest call gets 12 s. Deliberately
-     * NOT a blanket callTimeout on the stream client -- a progressive TS/FLV live
-     * stream is one long call and would be cut mid-picture; segments and progressive
-     * streams keep only connect/read (inactivity) timeouts.
-     */
-    fun manifestCallTimeout(): okhttp3.Interceptor = okhttp3.Interceptor { chain ->
-        val path = chain.request().url.encodedPath.lowercase()
-        if (path.endsWith(".m3u8") || path.endsWith(".m3u")) {
-            // Interceptor.Chain has no withCallTimeout in this OkHttp; bound the
-            // whole call through the call's own timeout instead (manifest only).
-            chain.call().timeout().timeout(12, TimeUnit.SECONDS)
-            chain.proceed(chain.request())
-        } else chain.proceed(chain.request())
-    }
-
-    /**
-     * Whether an https request that failed TLS may be retried over plain http (see the interceptor):
-     * TV builds only, a GET with no credentials and no body, and an .flv stream path -- the one
-     * dispatcher shape known to need it. Everything else keeps its TLS failure.
-     */
-    internal fun tlsDowngradeAllowed(req: Request): Boolean {
-        val url = req.url
-        return BuildConfig.FORM_FACTOR == "tv" && url.scheme == "https" && req.method == "GET" &&
-            req.body == null && req.header("Authorization") == null && req.header("Cookie") == null &&
-            url.username.isEmpty() && url.encodedPath.lowercase().endsWith(".flv")
-    }
 
     /** The answer to a Digest challenge (RFC 7616: MD5 or SHA-256, qop "auth" or none). */
     internal fun digestLogin(
@@ -150,42 +97,6 @@ object HttpClients {
      * was never sent, as OkHttp doesn't, and the server answered 401. It goes as HTTP Basic login, as browsers send it, and
      * leaves the address. A request that already carries its own login keeps it.
      */
-    // Tvheadend asks Digest by default: every request used to pay
-    // Basic -> 401 -> Digest, a serial round trip in front of each zap,
-    // playlist, guide and Range reopen (an MP4 moov seek reopens twice
-    // more). The challenge a server last gave for an origin and login is
-    // remembered and answered preemptively, nc counting up per nonce as
-    // RFC 7616 asks; a 401 anyway (a stale nonce) falls through to the
-    // challenge retry in the interceptor, which refreshes the memory. It
-    // is only ever sent to the origin that issued the challenge, for the
-    // login in that request's own address -- the Basic header it replaces
-    // was already sent there preemptively.
-    private class DigestChallenge(val challenge: String, val nc: java.util.concurrent.atomic.AtomicInteger)
-    private val digestChallenges = java.util.concurrent.ConcurrentHashMap<String, DigestChallenge>()
-
-    private fun digestKey(url: okhttp3.HttpUrl) = "${url.scheme}://${url.host}:${url.port}|${url.username}"
-
-    /** The preemptive Digest header for [req]'s login, or null when no challenge is remembered for it. */
-    internal fun preemptiveDigest(req: Request): String? {
-        val url = req.url
-        if (url.username.isEmpty() || req.header("Authorization") != null) return null
-        val remembered = digestChallenges[digestKey(url)] ?: return null
-        val path = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "")
-        val nc = "%08x".format(remembered.nc.incrementAndGet())
-        return digestLogin(remembered.challenge, req.method, path, url.username, url.password, nc = nc)
-    }
-
-    internal fun rememberDigestChallenge(url: okhttp3.HttpUrl, challenge: String) {
-        if (url.username.isEmpty()) return
-        // The retry answering this challenge uses nc=00000001; preemptive
-        // answers count on from there. The same challenge again keeps its
-        // counter: nc must not go backwards for one nonce.
-        digestChallenges.compute(digestKey(url)) { _, old ->
-            if (old?.challenge == challenge) old
-            else DigestChallenge(challenge, java.util.concurrent.atomic.AtomicInteger(1))
-        }
-    }
-
     internal fun withUrlLogin(req: Request): Request {
         val url = req.url
         if (url.username.isEmpty() || req.header("Authorization") != null) return req

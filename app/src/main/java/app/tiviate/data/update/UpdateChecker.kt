@@ -2,8 +2,6 @@ package app.tiviate.data.update
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInfo
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -14,43 +12,19 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
-import java.security.MessageDigest
 
-/** A newer Xivimate on this fork's GitHub Releases; [apkSha256] is the asset digest GitHub reports for it. */
-data class Release(val version: String, val apkUrl: String, val apkSize: Long, val notes: String, val apkSha256: String? = null)
+/** A newer Tiviate on GitHub Releases. */
+data class Release(val version: String, val apkUrl: String, val apkSize: Long, val notes: String)
 
 /**
- * Updates for sideloaded installs: asks THIS FORK's GitHub Releases for the latest version, downloads the
- * asset for this exact build (phone/tv/box + ABI), verifies its SHA-256 against the digest GitHub reports
- * for the asset and its signing certificate against the installed app's, and only then hands it to the
- * system installer. The upstream repo's APK is a different package with a different signature, so it is
- * never offered here. Nothing else is sent — just one request to GitHub.
+ * Updates for sideloaded installs: asks the project's GitHub Releases for the latest version, downloads
+ * its APK and hands it to the system installer. Nothing else is sent — just one request to GitHub.
  */
 object UpdateChecker {
-    const val LATEST_URL = "https://api.github.com/repos/zzq12345/tiviate/releases/latest"
+    const val LATEST_URL = "https://api.github.com/repos/Amitk2108/tiviate/releases/latest"
     private const val DAY_MS = 24 * 3_600_000L
-    /** No Xivimate APK is anywhere near this; a bigger "update" is not one. */
-    internal const val MAX_APK_BYTES = 512L * 1024 * 1024
 
-    const val RELEASES_URL = "https://api.github.com/repos/zzq12345/tiviate/releases?per_page=10"
-
-    /**
-     * The release asset for this build, e.g. "xivimate-box-armeabi-v7a.apk" (the workflow's names), or null
-     * when the form/ABI can't be told — then no asset matches and no update is offered, rather than
-     * downloading another flavor's APK that would install alongside instead of updating.
-     */
-    internal fun expectedAssetName(
-        route: String = app.tiviate.BuildConfig.AVS2_ROUTE,
-        abis: Array<String> = Build.SUPPORTED_ABIS ?: emptyArray(),
-    ): String? {
-        val form = when (route) { "none" -> "phone"; "private" -> "tv"; "public" -> "box"; else -> return null }
-        val abi = abis.firstOrNull { it == "armeabi-v7a" || it == "arm64-v8a" } ?: return null
-        return "xivimate-$form-$abi.apk"
-    }
-
-    /** GitHub's asset digest ("sha256:<hex>") as bare lowercase hex, or null when absent/malformed. */
-    internal fun sha256Digest(digest: String?): String? =
-        digest?.trim()?.lowercase()?.removePrefix("sha256:")?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+    const val RELEASES_URL = "https://api.github.com/repos/Amitk2108/tiviate/releases?per_page=10"
 
     /**
      * True when [remote] is newer than [current]. Releases are x.y.z; test builds x.y.z-test.N (GitHub pre-releases), offered
@@ -86,30 +60,23 @@ object UpdateChecker {
     fun shouldOffer(remote: String, current: String, skipped: String?, testBuilds: Boolean = false): Boolean =
         isNewer(remote, current, testBuilds) && remote.removePrefix("v") != skipped?.removePrefix("v")
 
-    /** The latest release from GitHub's JSON, or null for drafts, pre-releases or one without this build's APK. */
-    fun parseLatest(json: String, assetName: String? = expectedAssetName()): Release? =
-        runCatching { release(JSONObject(json), testBuilds = false, assetName) }.getOrNull()
+    /** The latest release from GitHub's JSON, or null for drafts, pre-releases or a release without an APK. */
+    fun parseLatest(json: String): Release? = runCatching { release(JSONObject(json), testBuilds = false) }.getOrNull()
 
     /** The newest release in GitHub's list (newest first); with [testBuilds], pre-releases count too. */
-    fun parseNewest(json: String, testBuilds: Boolean, assetName: String? = expectedAssetName()): Release? = runCatching {
+    fun parseNewest(json: String, testBuilds: Boolean): Release? = runCatching {
         val list = org.json.JSONArray(json)
-        (0 until list.length()).firstNotNullOfOrNull { release(list.getJSONObject(it), testBuilds, assetName) }
+        (0 until list.length()).firstNotNullOfOrNull { release(list.getJSONObject(it), testBuilds) }
     }.getOrNull()
 
-    private fun release(o: JSONObject, testBuilds: Boolean, assetName: String?): Release? {
-        if (assetName == null) return null
+    private fun release(o: JSONObject, testBuilds: Boolean): Release? {
         if (o.optBoolean("draft") || (o.optBoolean("prerelease") && !testBuilds)) return null
         val tag = o.getString("tag_name").removePrefix("v")
         val assets = o.optJSONArray("assets") ?: return null
         for (i in 0 until assets.length()) {
             val a = assets.getJSONObject(i)
-            // Only this build's own asset, and only with a digest to verify the download against:
-            // the first .apk in the list could be another flavor (or, upstream, another app entirely).
-            if (a.optString("name").equals(assetName, ignoreCase = true)) {
-                val sha = sha256Digest(a.optString("digest").takeIf { it.isNotEmpty() }) ?: return null
-                val size = a.optLong("size")
-                if (size !in 1..MAX_APK_BYTES) return null
-                return Release(tag, a.getString("browser_download_url"), size, o.optString("body"), sha)
+            if (a.optString("name").endsWith(".apk", ignoreCase = true)) {
+                return Release(tag, a.getString("browser_download_url"), a.optLong("size"), o.optString("body"))
             }
         }
         return null
@@ -124,82 +91,31 @@ object UpdateChecker {
         }.getOrNull()
     }
 
-    /**
-     * Downloads the APK into the app's cache; [onProgress] gets 0–100. The download is bounded by the
-     * asset's stated size (and [MAX_APK_BYTES]), then verified before it is returned: exact size,
-     * SHA-256 equal to the digest GitHub reported for the asset, same package name as this app, and
-     * signing certificate(s) identical to the installed app's. Any mismatch deletes the file and throws,
-     * so an unverified APK never reaches the installer.
-     */
+    /** Downloads the APK into the app's cache; [onProgress] gets 0–100. */
     suspend fun download(context: Context, http: OkHttpClient, release: Release, onProgress: (Int) -> Unit): File = withContext(Dispatchers.IO) {
-        check(release.apkSize in 1..MAX_APK_BYTES) { "Update size out of bounds" }
-        check(release.apkSha256 != null) { "Update has no digest to verify against" }
         val dir = File(context.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-        val file = File(dir, "Xivimate-${release.version}.apk")
-        try {
-            val digest = MessageDigest.getInstance("SHA-256")
-            http.newCall(Request.Builder().url(release.apkUrl).build()).execute().use { resp ->
-                check(resp.isSuccessful) { "HTTP ${resp.code}" }
-                val total = release.apkSize
-                resp.body.byteStream().use { input ->
-                    file.outputStream().use { out ->
-                        val buf = ByteArray(64 * 1024)
-                        var done = 0L
-                        var last = -1
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            done += n
-                            check(done <= total) { "Update is larger than stated" }
-                            digest.update(buf, 0, n)
-                            out.write(buf, 0, n)
-                            val pct = (done * 100 / total).toInt().coerceIn(0, 100)
-                            if (pct != last) { last = pct; onProgress(pct) }
-                        }
-                        check(done == total) { "Incomplete download" }
+        val file = File(dir, "Tiviate-${release.version}.apk")
+        http.newCall(Request.Builder().url(release.apkUrl).build()).execute().use { resp ->
+            check(resp.isSuccessful) { "HTTP ${resp.code}" }
+            val total = resp.body.contentLength().takeIf { it > 0 } ?: release.apkSize
+            resp.body.byteStream().use { input ->
+                file.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    var done = 0L
+                    var last = -1
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        val pct = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
+                        if (pct != last) { last = pct; onProgress(pct) }
                     }
                 }
             }
-            val got = digest.digest().joinToString("") { "%02x".format(it) }
-            check(MessageDigest.isEqual(got.toByteArray(), release.apkSha256!!.toByteArray())) { "Update digest mismatch" }
-            check(sameSigner(context, file)) { "Update is not signed like this app" }
-        } catch (e: Exception) {
-            file.delete()
-            throw e
+            if (release.apkSize > 0) check(file.length() == release.apkSize) { "Incomplete download" }
         }
         file
-    }
-
-    /** True when [apk] is this same package signed with exactly the installed app's certificate(s). */
-    internal fun sameSigner(context: Context, apk: File): Boolean = runCatching {
-        val pm = context.packageManager
-        val archive = packageInfo(pm, apk.absolutePath) ?: return false
-        if (archive.packageName != context.packageName) return false
-        val installed = packageInfo(pm, null, context.packageName) ?: return false
-        val a = signerDigests(archive)
-        a.isNotEmpty() && a == signerDigests(installed)
-    }.getOrDefault(false)
-
-    private fun packageInfo(pm: PackageManager, archivePath: String?, packageName: String? = null): PackageInfo? {
-        @Suppress("DEPRECATION")
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES
-            else PackageManager.GET_SIGNATURES
-        return if (archivePath != null) pm.getPackageArchiveInfo(archivePath, flags)
-            else pm.getPackageInfo(packageName!!, flags)
-    }
-
-    /** SHA-256 of each signing certificate, as a set (rotation history included on Android 9+). */
-    internal fun signerDigests(info: PackageInfo): Set<String> {
-        val certs: List<ByteArray> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.signingInfo?.let { si ->
-                (if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory)
-                    ?.map { it.toByteArray() }
-            }.orEmpty()
-        } else {
-            @Suppress("DEPRECATION") info.signatures?.map { it.toByteArray() }.orEmpty()
-        }
-        val md = MessageDigest.getInstance("SHA-256")
-        return certs.map { md.digest(it).joinToString("") { b -> "%02x".format(b) } }.toSet()
     }
 
     /**
