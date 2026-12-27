@@ -2087,9 +2087,13 @@ class Media3Engine(
             nativeIsRawMulticast(r.url) -> r.url
             else -> originalMulticastFromRtp2Http(r.url)
         }
+        // MT9653-class firmware registers no AVS2 component for apps, so
+        // the decoder name is null there; the SoC identity opens the same
+        // gate (decoder-name hit OR SoC hit).
         val multicastFirst = derived != null && nativeLanMulticastFirst(
             settings.avs.globalNativeDecoding, kind,
-            TvAvs.isMStarDecoder(TvAvs.selectedDecoderName(TvAvs.Kind.AVS2)),
+            TvAvs.isMStarDecoder(TvAvs.selectedDecoderName(TvAvs.Kind.AVS2)) ||
+                TvAvs.isMtkMStarSoc(),
         )
         val attempts = nativeAttemptOrder(
             nativeRtp2HttpAttempts(requestedUrl, derived, multicastFirst),
@@ -2238,7 +2242,10 @@ class Media3Engine(
         if (kind == TvAvs.Kind.AVS2) {
             app.tiviate.data.EventLog.note(
                 "Player",
-                nativeAvs2Diagnosis(TvAvs.selectedDecoderName(kind), url, settings.avs.globalNativeDecoding),
+                nativeAvs2Diagnosis(
+                    TvAvs.selectedDecoderName(kind), url,
+                    settings.avs.globalNativeDecoding, TvAvs.isMtkMStarSoc(),
+                ),
             )
         }
         val alternateFormWaiting =

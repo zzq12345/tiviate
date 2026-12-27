@@ -4,6 +4,17 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 MT9653（雷鳥鵬7 2025）AVS2 組播直達修正（未推送）
+
+鵬7 2025（75S386C Pro-J）用 MT9653＝聯發科 Pentonic 700，屬 MStar 被聯發科收購後的同一條 TV 晶片線，但固件元件命名是 c2.mtk.*／OMX.MTK.*，且往往不給第三方 App 註冊獨立 AVS2 MediaCodec 元件，selectedDecoderName(AVS2) 為 null。舊 isMStarDecoder 只認 omx.ms.*／c2.ms.*／mstar，startNative 的 mStarAvs2Firmware 判定恒為 false，首調 kind==null 時原始組播優先閘門不打開，仍先試慢 http 單播／本地代理、等判定才切組播（3 秒以上出圖）。修正：isMStarDecoder 擴展覆蓋 MTK 命名，新增 isMtkMStarSoc 按 Build.HARDWARE/DEVICE/BOARD/PRODUCT 識別 MT9653/9652/9679/5895 等 SoC，multicastFirst 閘門改「解碼器名命中或 SoC 命中」，全局原生（電視預設開）下首調未知編碼的局域網台也直接把原始 rtp/udp 組播交系統 MediaPlayer。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvAvs.kt`：isMStarDecoder 擴展 omx.mtk.*／c2.mtk.*／mediatek／mtk；新增 isMtkMStarSoc（四欄位純函數＋Build 讀取版，token 含 mt9653/mt9652/mt9679/mt5895/mt5879 等）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：multicastFirst 閘門改解碼器名命中或 TvAvs.isMtkMStarSoc()；診斷日誌傳入 SoC 結果。
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：nativeAvs2Diagnosis 新增 mtk-mstar-soc=yes/no。
+- `app/src/test/java/app/tiviate/player/TvAvsTest.kt`：新增 MTK 元件與 MT9653 SoC 斷言（含非 MTK／全 null 否定例）。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：診斷斷言加 mtk-mstar-soc=yes。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-27 頻道面板改左610／中680／右650（效果圖核准，未推送）
 
 用戶核准效果圖比例：左側頻道列 610、中間 EPG 時間表 680、右側視頻預覽 650（合計 1940，效果圖寬基準）。換算 960dp 電視設計畫布為左約 302dp／中約 336dp／右約 322dp（上一版 440/750/730 即 220/375/365）：左列大幅加寬（台名含台標可容約 10 個漢字）、中間收窄、右側預覽收窄，預覽高度維持右欄 60%（324dp）、ZOOM 填滿不變，PlayerScreen 預覽窗沿用同一組數字自動跟隨。分組顯示時同比例（分組／頻道／預覽），預覽欄寬兩級一致不跳動；無時間表時中間份額併入頻道列。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：

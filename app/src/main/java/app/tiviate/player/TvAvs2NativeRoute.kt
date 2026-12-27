@@ -48,8 +48,12 @@ internal fun avs2ViaGlobalNative(
     nativeAvsEligible(kind, tvBuild, mode, hasDrm, isDash, isArchive, hasExternalSubtitle, url, hasUdpProxy)
 
 /** One line for EventLog: proves the route really was the system player, and what the firmware exposed. */
-internal fun nativeAvs2Diagnosis(decoderName: String?, url: String, globalNativeOn: Boolean): String =
+internal fun nativeAvs2Diagnosis(
+    decoderName: String?, url: String, globalNativeOn: Boolean,
+    mtkMStarSoc: Boolean = false,
+): String =
     "AVS2 native route: global-native-decoding=${if (globalNativeOn) "on" else "off"}, " +
+        "mtk-mstar-soc=${if (mtkMStarSoc) "yes" else "no"}, " +
         "MediaCodec component=${decoderName ?: "none registered for apps"}, " +
         "link=${url.substringBefore("://", "").lowercase()}; " +
         if (decoderName == null) {

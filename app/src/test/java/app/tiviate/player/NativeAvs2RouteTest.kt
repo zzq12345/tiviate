@@ -128,8 +128,9 @@ class NativeAvs2RouteTest {
 
     @Test
     fun diagnosisNamesTheRoute() {
-        val none = nativeAvs2Diagnosis(null, "http://example.test/live.ts", true)
+        val none = nativeAvs2Diagnosis(null, "http://example.test/live.ts", true, mtkMStarSoc = true)
         assertTrue(none, "global-native-decoding=on" in none)
+        assertTrue(none, "mtk-mstar-soc=yes" in none)
         assertTrue(none, "none registered for apps" in none)
         assertTrue(none, "system MediaPlayer" in none)
         val named = nativeAvs2Diagnosis("OMX.MS.AVS2.Decoder", "rtp://239.0.0.1:1234", false)

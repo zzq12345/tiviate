@@ -378,6 +378,18 @@ class TvAvsTest {
         assertTrue(TvAvs.isMStarDecoder("OMX.MS.AVS2.Decoder"))
         assertEquals(false, TvAvs.isMStarDecoder("OMX.amlogic.avs2.decoder"))
         assertEquals(false, TvAvs.isMStarDecoder(null))
+        // MediaTek TV line (MStar absorbed): MT9653-class firmware names its
+        // components c2.mtk.* / OMX.MTK.* instead of OMX.MS.*.
+        assertTrue(TvAvs.isMStarDecoder("c2.mtk.avs2.decoder"))
+        assertTrue(TvAvs.isMStarDecoder("OMX.MTK.AVS2.Decoder"))
+        assertTrue(TvAvs.isMStarDecoder("c2.mediatek.avc.decoder"))
+        // SoC identity: MT9653 (鹏7 2025) often registers no AVS2 component
+        // for apps, so the gate must also open from Build fields alone.
+        assertTrue(TvAvs.isMtkMStarSoc("mt9653", "device", "mt5879", "product"))
+        assertTrue(TvAvs.isMtkMStarSoc("MT9679", null, null, null))
+        assertTrue(TvAvs.isMtkMStarSoc(null, null, "mt5895", null))
+        assertEquals(false, TvAvs.isMtkMStarSoc("amlogic", "n1", "s905", "n1"))
+        assertEquals(false, TvAvs.isMtkMStarSoc(null, null, null, null))
         // MStar AVS2 only: system player before MediaCodec (HAL crashes
         // mediaserver in configure/start). Amlogic and other kinds unchanged.
         assertTrue(TvAvs.mStarAvs2NativeOnly(TvAvs.Kind.AVS2, "OMX.MS.AVS2.Decoder"))

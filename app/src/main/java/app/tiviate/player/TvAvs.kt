@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.MediaCodecList
+import android.os.Build
 import android.os.Handler
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -529,16 +530,43 @@ internal object TvAvs {
         return null
     }
 
-    /** MStar (TCL) component: OMX.MS.* / c2.ms.*. Its AVS decoders declare
-     * requires-allocate-on-input/output-ports + requires-loaded-to-idle-after-allocation
-     * (media_codecs.xml, TCL 75V2: OMX.MS.AVS2.Decoder video/avs2) and no tunneled
-     * playback; forcing the tunnelled display-plane path on them is the suspected
-     * mediaserver crash (SIGSEGV) in the owner's log. Never tunnel an AVS picture
-     * whose selected decoder is MStar, at any size. */
+    /** MStar-lineage component: OMX.MS.* / c2.ms.* on older TCL firmware, and
+     * OMX.MTK.* / c2.mtk.* / mediatek on the MediaTek TV line that absorbed
+     * MStar (Pentonic, e.g. MT9653 in the Thunderbird 鹏7 2025). Its AVS
+     * decoders declare requires-allocate-on-input/output-ports +
+     * requires-loaded-to-idle-after-allocation (media_codecs.xml, TCL 75V2:
+     * OMX.MS.AVS2.Decoder video/avs2) and no tunneled playback; forcing the
+     * tunnelled display-plane path on them is the suspected mediaserver
+     * crash (SIGSEGV) in the owner's log. Never tunnel an AVS picture whose
+     * selected decoder is MStar-lineage, at any size. */
     internal fun isMStarDecoder(name: String?): Boolean {
         val n = name?.lowercase() ?: return false
-        return n.startsWith("omx.ms.") || n.startsWith("c2.ms.") || "mstar" in n
+        return n.startsWith("omx.ms.") || n.startsWith("c2.ms.") || "mstar" in n ||
+            n.startsWith("omx.mtk.") || n.startsWith("c2.mtk.") ||
+            "mediatek" in n || "mtk" in n
     }
+
+    /** MediaTek/MStar-lineage TV SoCs (Pentonic family) whose firmware often
+     * registers no AVS2 MediaCodec component for third-party apps at all, so
+     * [selectedDecoderName] is null and the decoder-name gate alone never
+     * opens. Recognised from the Build identity fields instead: MT9653
+     * (鹏7 2025, Build.HARDWARE=mt9653, board platform mt5879), MT9652,
+     * MT9679, MT5895 and kin. Pure over the four fields, for tests. */
+    internal fun isMtkMStarSoc(
+        hardware: String?, device: String?, board: String?, product: String?,
+    ): Boolean {
+        val fields = listOfNotNull(hardware, device, board, product)
+            .map { it.lowercase() }
+        return MTK_MSTAR_SOC_TOKENS.any { token -> fields.any { token in it } }
+    }
+
+    /** [isMtkMStarSoc] for this device. */
+    internal fun isMtkMStarSoc(): Boolean =
+        isMtkMStarSoc(Build.HARDWARE, Build.DEVICE, Build.BOARD, Build.PRODUCT)
+
+    private val MTK_MSTAR_SOC_TOKENS = listOf(
+        "mt9653", "mt9652", "mt9679", "mt5895", "mt5879", "mt5876", "mt9618",
+    )
 
     /**
      * TCL/MStar AVS2 must not open through MediaCodec at all: on the owner's
