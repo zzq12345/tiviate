@@ -168,12 +168,17 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
             // playback for bandwidth and left the picture that far behind live.
             // Only the last READY segments are taken in; the rewind depth then
             // builds forward as new segments arrive.
-            if (last == -1L && media.segments.size > READY) {
-                last = media.segments[media.segments.size - READY - 1].sequence
+            // The newest segment may still be being written; starting from the
+            // READY segments before it avoids a short/404 first fetch stalling
+            // the buffer (it is picked up complete on the next poll).
+            val initial = last == -1L && media.segments.size > READY
+            val take = if (initial) media.segments.dropLast(1) else media.segments
+            if (initial) {
+                last = take[take.size - READY - 1].sequence
             }
             if (media.encrypted) throw IOException("Encrypted streams aren't kept")
             media.init?.let { uri -> if (init == null && generation == gen) { File(dir, "init.mp4").writeBytes(get(uri, userAgent, headers).use { it.body.bytes() }); if (generation == gen) init = "init.mp4" } }
-            for (s in media.segments) {
+            for (s in take) {
                 if (s.sequence <= last) continue
                 last = s.sequence
                 val data = runCatching { get(s.uri, userAgent, headers).use { it.body.bytes() } }.getOrNull() ?: continue
@@ -247,7 +252,7 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         /** Segments before the player starts. */
         private const val READY = 2
         private const val TARGET_US = 2_000_000L
-        private const val START_TIMEOUT_MS = 10_000L
+        private const val START_TIMEOUT_MS = 4_000L
         private const val MAX_FAILURES = 8
         private const val RETRY_MS = 3_000L
         private const val WORKING_BYTES = 1_000_000L

@@ -250,7 +250,12 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
             if (neighbours.isEmpty()) return@launch
             loadNowNext(neighbours.mapNotNull { it.epgRef })
             val hosts = app.tiviate.player.NeighborWarm.hostsToWarm(channel.streamUrl, neighbours.map { it.streamUrl })
-            val endpoints = app.tiviate.player.NeighborWarm.endpointsToWarm(channel.streamUrl, neighbours.map { it.streamUrl })
+            // Plus where this channel's redirects actually landed (the real CDN
+            // host:port): neighbours from the same provider usually land there too,
+            // while their playlist links name only the dispatcher host.
+            val endpoints = (app.tiviate.player.NeighborWarm.endpointsToWarm(channel.streamUrl, neighbours.map { it.streamUrl }) +
+                listOfNotNull(controller.engine.finalStreamEndpoint()))
+                .filter { it != app.tiviate.player.NeighborWarm.endpointOf(channel.streamUrl) }.distinct()
             if (hosts.isNotEmpty() || endpoints.isNotEmpty()) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     app.tiviate.player.NeighborWarm.resolve(hosts)

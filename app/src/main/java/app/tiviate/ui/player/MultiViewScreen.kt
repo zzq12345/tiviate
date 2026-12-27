@@ -610,6 +610,8 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
         else http.newBuilder()
             .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            // Trickle-bound manifest only; no blanket callTimeout (progressive tiles).
+            .addInterceptor(HttpClients.manifestCallTimeout())
             .build()
     val network = OkHttpDataSource.Factory(tileHttp).setUserAgent(userAgent)
         .setDefaultRequestProperties(channel.requestHeaders())
@@ -636,6 +638,10 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
         DefaultExtractorsFactory()
     }
     val sources = if (tv) DefaultMediaSourceFactory(dataSource, tileExtractors) else DefaultMediaSourceFactory(dataSource)
+    // Live tiles: one load retry like the main player; DASH/DRM tiles keep defaults.
+    if (tileMime != MimeTypes.APPLICATION_MPD && app.tiviate.player.DrmSupport.of(channel) == null) {
+        sources.setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(1))
+    }
     app.tiviate.player.DrmSupport.of(channel)?.let { spec -> val manager = app.tiviate.player.DrmSupport.sessionManager(spec, network); sources.setDrmSessionManagerProvider { manager } }
     val renderers = object : DefaultRenderersFactory(context) {
         override fun buildAudioRenderers(
@@ -783,6 +789,11 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
                 // DRM HLS (incl. SAMPLE-AES) keeps the extractor factory, with its session manager.
                 setMediaSource(
                     HlsMediaSource.Factory(dataSource)
+                        .apply {
+                            if (app.tiviate.player.DrmSupport.of(channel) == null) {
+                                setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(1))
+                            }
+                        }
                         .setExtractorFactory(SubtitleClockHlsExtractorFactory(tvAvs = true, guardSubtitles = false))
                         .apply {
                             app.tiviate.player.DrmSupport.of(channel)?.let { spec ->

@@ -3,8 +3,8 @@ package app.tiviate.player
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 
-/** Exponential backoff for reconnecting a failed stream: 1, 2, 4, 8, 16 s, then give up. */
-class RetryPolicy(private val delaysMs: List<Long> = listOf(1_000, 2_000, 4_000, 8_000, 16_000)) {
+/** Backoff for reconnecting a failed stream: 0.5, 1, 2, 4 s, then give up (was 1..16 s: stacked under load retries and the stall watchdog it spun for minutes). Account-busy keeps its own long schedule below. */
+class RetryPolicy(private val delaysMs: List<Long> = listOf(500, 1_000, 2_000, 4_000)) {
     fun nextDelay(attempt: Int): Long? = delaysMs.getOrNull(attempt)
 
     companion object {
@@ -110,6 +110,34 @@ internal fun drmRetryStage(errorCode: Int, spent: Int): Int? {
  * Detects streams that are stuck: buffering for longer than [bufferingLimitMs], or "playing" while the
  * position hasn't moved for [frozenLimitMs] (a frozen picture). Fed once per second by the engine.
  */
+/**
+ * How long buffering may last before a restart: a first tune that never pictured
+ * ([fastStart]: live, not DASH/DRM/archive/VOD) is judged in at most 8 s instead of
+ * the full stuck-restart setting (20 s default) -- the load retries have already had
+ * their turn by then. A stream that played, and the settled DASH/DRM/archive/VOD
+ * routes, keep the viewer's setting exactly.
+ */
+internal fun stuckLimitMs(settingSec: Int, fastStart: Boolean): Long =
+    (if (fastStart) minOf(settingSec, 8) else settingSec) * 1_000L
+
+/**
+ * One tune's format/link fallback budget: at most [maxPaths] serial fallback paths
+ * (HLS->FLV, plain agent, next link form, ...) and only within [budgetMs] of the
+ * tune. Each path re-runs the load retries, so an unbounded chain on a dead channel
+ * spun for minutes; past the budget the error goes to the reconnect schedule / card.
+ * Decoder, audio and DRM recovery are not format guessing and never spend this.
+ */
+class TuneFallbackBudget(private val maxPaths: Int = 3, private val budgetMs: Long = 12_000) {
+    private var startedAtMs = 0L
+    private var spent = 0
+    fun reset(nowMs: Long) { startedAtMs = nowMs; spent = 0 }
+    fun trySpend(nowMs: Long): Boolean {
+        if (spent >= maxPaths || nowMs - startedAtMs > budgetMs) return false
+        spent++
+        return true
+    }
+}
+
 class StallWatchdog(var bufferingLimitMs: Long = 20_000, private val frozenLimitMs: Long = 10_000) {
     private var bufferingSince: Long? = null
     private var lastPosition: Long = Long.MIN_VALUE

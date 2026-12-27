@@ -164,6 +164,15 @@ class Media3Engine(
     @Volatile private var audioDecoderName: String? = null
     /** Tune to first playing picture of the current request, for the Stats overlay; null until it plays. */
     @Volatile private var tuneMs: Long? = null
+    /** This tune's serial format/link fallback budget (Recovery.kt). */
+    private val fallbackBudget = TuneFallbackBudget()
+    /** Host:port the current stream actually landed on after redirects (the real CDN), for neighbour warm-up. */
+    @Volatile private var finalEndpoint: Pair<String, Int>? = null
+    internal fun finalStreamEndpoint(): Pair<String, Int>? = finalEndpoint
+    /** Spend one format/link fallback path; settled routes (played/DASH/DRM/archive/VOD) are never budgeted. */
+    private fun fallbackAllows(r: Request): Boolean =
+        r.played || r.drm != null || isDashRequest(r) || archiveSpan != null ||
+            r.channelKey.startsWith(VOD_KEY) || fallbackBudget.trySpend(SystemClock.elapsedRealtime())
     private var stillHereAtMs = 0L
     /** A Pluto TV session of this playback's own (see [withOwnPlutoSession]). */
     @Volatile private var plutoSid = java.util.UUID.randomUUID().toString()
@@ -467,10 +476,18 @@ class Media3Engine(
             }
             if (request != null && pausedAtMs == null) {
                 val buffering = p.playbackState == Player.STATE_BUFFERING
+                // Staged: a first live tune that never pictured is judged in <=8 s,
+                // not the full stuck setting; played/DASH/DRM/archive/VOD keep it.
+                val rq = request
+                watchdog.bufferingLimitMs = stuckLimitMs(
+                    settings.stuckRestartSec,
+                    fastStart = rq != null && !rq.played && rq.drm == null && !isDashRequest(rq) &&
+                        archiveSpan == null && !rq.channelKey.startsWith(VOD_KEY),
+                )
                 // Logged: these restarts were silent, and a loop of them (report #234) left nothing to go on.
                 if (reconnector.onSample(SystemClock.elapsedRealtime(), p.isPlaying, buffering, p.currentPosition)) {
                     val r = request
-                    if (r != null && leaveAllAudioPath(r, "stuck loading for ${settings.stuckRestartSec} s")) Unit
+                    if (r != null && leaveAllAudioPath(r, "stuck loading for ${watchdog.bufferingLimitMs / 1_000} s")) Unit
                     else if (r != null && archiveSpan != null && !r.played && r.alternatives.isNotEmpty()) {
                         // GitHub #105 (iLook): archive-…m3u8 answered with a list that then never loaded, and only that link was
                         // tried again; timeshift_rel-… worked. An archive link that never started gives way to the next form.
@@ -482,7 +499,7 @@ class Media3Engine(
                         request = r.copy(url = next, originalUrl = next, forcedMime = null, alternatives = r.alternatives.drop(1))
                         startCurrent()
                     } else {
-                        app.tiviate.data.EventLog.note("Player", (if (buffering) "Stuck loading for ${settings.stuckRestartSec} s (retry ${reconnector.attempt}, ${p.totalBufferedDuration} ms buffered)" else "Picture stuck for 10 s (retry ${reconnector.attempt})") + "; " + decoderCounts(p))
+                        app.tiviate.data.EventLog.note("Player", (if (buffering) "Stuck loading for ${watchdog.bufferingLimitMs / 1_000} s (retry ${reconnector.attempt}, ${p.totalBufferedDuration} ms buffered)" else "Picture stuck for 10 s (retry ${reconnector.attempt})") + "; " + decoderCounts(p))
                         if (buffering && p.totalBufferedDuration >= 5_000 && stuckWithData(p)) {
                             main.removeCallbacks(retryRunnable)
                             reconnector.reset()
@@ -1479,6 +1496,7 @@ class Media3Engine(
             app.tiviate.data.EventLog.note("Player", "Left after ${waited / 1000} s without starting (${player.totalBufferedDuration} ms loaded); ${decoderCounts(player)}")
         }
         requestedAtMs = SystemClock.elapsedRealtime()
+        fallbackBudget.reset(requestedAtMs)
         tuneMs = null
         videoDecoderName = null; videoDecoderKind = null; audioDecoderName = null
         val wasDash = isDashRequest()
@@ -1701,7 +1719,21 @@ class Media3Engine(
                 if (liveFastFail) {
                     connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
                     readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    // A trickling manifest never trips the read timeout: bound the
+                    // manifest call itself (12 s). No blanket callTimeout -- a
+                    // progressive TS/FLV stream is one long call.
+                    addInterceptor(app.tiviate.data.sync.HttpClients.manifestCallTimeout())
                 }
+            }
+            .addInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                // Remember where redirects actually landed: neighbour warm-up then
+                // preconnects the real CDN endpoint, not the playlist's raw host.
+                if (response.isSuccessful) {
+                    val u = response.request.url
+                    finalEndpoint = u.host to u.port
+                }
+                response
             }
             .addInterceptor(SealCatchupInterceptor()).addInterceptor(ManifestTokenInterceptor()).build()
         val network = OkHttpDataSource.Factory(streamHttp)
@@ -1755,11 +1787,11 @@ class Media3Engine(
             tv = true,
         )
         val factory = DefaultMediaSourceFactory(if (live) androidx.media3.datasource.DataSource.Factory { LengthUnknown(dataSource.createDataSource()) } else dataSource, extractors)
-        // Live HLS/TS/FLV: two load retries, not Media3's three -- the engine's own
-        // reconnect (and format/other-link fallbacks) is the next step anyway, so a
-        // third silent retry only adds a read-timeout of spinner. DASH/DRM keep
-        // Media3's default policy exactly (the factory also builds plain DASH).
-        if (liveFastFail) factory.setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(2))
+        // Live HLS/TS/FLV: one load retry, not Media3's three -- the engine's own
+        // reconnect (and budgeted format/other-link fallbacks) is the next step
+        // anyway, so further silent retries only stack read-timeouts of spinner.
+        // DASH/DRM keep Media3's default policy exactly (the factory also builds plain DASH).
+        if (liveFastFail) factory.setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(1))
         r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network, r.drmRetries); factory.setDrmSessionManagerProvider { manager } }
         // A kind of link this build has no player part for (rtsp://, Smooth Streaming): the error card, not a crash (report #132).
         val isHls = item.localConfiguration?.mimeType == androidx.media3.common.MimeTypes.APPLICATION_M3U8
@@ -1786,13 +1818,13 @@ class Media3Engine(
                     .createMediaSource(item)
             } else if (allAudioPath) {
                 androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory({ HlsAsTsDataSource(dataSource.createDataSource()) }, extractors)
-                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(2))
+                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(1))
                     .createMediaSource(item.buildUpon().setMimeType(MimeTypes.VIDEO_MP2T).build())
             } else if (hlsReadStream == r.url && isHls && (r.drm == null || r.subtitle == null)) {
                 // Second try without trusting the playlist's CODECS; the subtitle clock guard when the setting is on.
                 // DRM (e.g. SAMPLE-AES) keeps its session manager on this factory too.
                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource).setAllowChunklessPreparation(false)
-                    .apply { if (r.drm == null) setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(2)) }
+                    .apply { if (r.drm == null) setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(if (liveFastFail) 1 else 2)) }
                     .setExtractorFactory(SubtitleClockHlsExtractorFactory(ignorePlaylistCodecs = true, tvAvs = true, guardSubtitles = syncSubtitleClock))
                     .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network, r.drmRetries); setDrmSessionManagerProvider { manager } } }
                     .createMediaSource(item)
@@ -1802,7 +1834,7 @@ class Media3Engine(
                 // ClearKey, SAMPLE-AES…) take this factory too, with their session manager,
                 // instead of losing the extractor factory on the default path.
                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource)
-                    .apply { if (r.drm == null) setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(2)) }
+                    .apply { if (r.drm == null) setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(if (liveFastFail) 1 else 2)) }
                     .setExtractorFactory(SubtitleClockHlsExtractorFactory(tvAvs = true, guardSubtitles = syncSubtitleClock))
                     .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network, r.drmRetries); setDrmSessionManagerProvider { manager } } }
                     .createMediaSource(item)
@@ -2815,7 +2847,7 @@ class Media3Engine(
             // handshake before any stream arrives; the same link over http plays. Once only: the
             // retried link is http, so this cannot loop.
             !r.played && StreamFallback.tlsFailed(error) &&
-                StreamFallback.plainHttp(r.url) != null -> {
+                StreamFallback.plainHttp(r.url) != null && fallbackAllows(r) -> {
                 val plain = StreamFallback.plainHttp(r.url)!!
                 app.tiviate.data.EventLog.note("Player", "TLS failed on an https link: retrying over plain http")
                 request = r.copy(url = plain, originalUrl = plain, forcedMime = null)
@@ -2837,7 +2869,7 @@ class Media3Engine(
             // retry below is unchanged.
             !r.played && r.drm == null &&
                 error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED &&
-                isDashRequest(r) && StreamType.mimeFromUrl(r.url) != MimeTypes.APPLICATION_MPD -> {
+                isDashRequest(r) && StreamType.mimeFromUrl(r.url) != MimeTypes.APPLICATION_MPD && fallbackAllows(r) -> {
                 app.tiviate.data.EventLog.note("Player", "Not a DASH manifest after all: retrying as HLS")
                 request = r.copy(forcedMime = MimeTypes.APPLICATION_M3U8)
                 startCurrent()
@@ -2899,7 +2931,7 @@ class Media3Engine(
                 return
             }
             error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED && r.forcedMime == null && !r.played &&
-                !StreamType.isFlvUrl(r.url) -> {
+                !StreamType.isFlvUrl(r.url) && fallbackAllows(r) -> {
                 // URL without an extension that is actually HLS: retry once as HLS. Logged: when the HLS try failed too, only
                 // "does not start with #EXTM3U" was left in the log, not why the stream itself wasn't read (GitHub #174).
                 app.tiviate.data.EventLog.note("Player", "${app.tiviate.data.Logs.archiveForm(r.url)}: not a stream the player reads (${generateSequence<Throwable>(error) { it.cause }.last().message?.take(160)}); trying it as an HLS list")
@@ -2915,7 +2947,7 @@ class Media3Engine(
             // playlist fails as container-unsupported instead of looping.
             !r.played && !r.triedFlv && r.drm == null &&
                 error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED &&
-                player.currentMediaItem?.localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8 -> {
+                player.currentMediaItem?.localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8 && fallbackAllows(r) -> {
                 app.tiviate.data.EventLog.note("Player", "Not an HLS playlist after all: retrying as FLV")
                 unbufferable = r.url // the rewind buffer only understands HLS/MPEG-TS
                 request = r.copy(forcedMime = StreamType.FLV_MIME, triedFlv = true)
@@ -2931,7 +2963,7 @@ class Media3Engine(
                 (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED) &&
                 (StreamFallback.plainAgent(r.userAgent) != null ||
-                    r.headers.any { (k, v) -> k.equals("User-Agent", ignoreCase = true) && StreamFallback.plainAgent(v) != null }) -> {
+                    r.headers.any { (k, v) -> k.equals("User-Agent", ignoreCase = true) && StreamFallback.plainAgent(v) != null }) && fallbackAllows(r) -> {
                 app.tiviate.data.EventLog.note("Player", "Not a stream under this User-Agent: retrying without ExoPlayerLib")
                 request = r.copy(
                     userAgent = StreamFallback.plainAgent(r.userAgent) ?: r.userAgent,
@@ -2951,7 +2983,7 @@ class Media3Engine(
             // leads when the agent carries ExoPlayerLib.
             !r.played && !r.triedFlv && r.drm == null &&
                 error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED &&
-                StreamType.resolveMime(r.url, r.forcedMime, r.manifestMime) == StreamType.FLV_MIME -> {
+                StreamType.resolveMime(r.url, r.forcedMime, r.manifestMime) == StreamType.FLV_MIME && fallbackAllows(r) -> {
                 app.tiviate.data.EventLog.note("Player", "Not an FLV stream after all: retrying as HLS")
                 request = r.copy(forcedMime = MimeTypes.APPLICATION_M3U8, triedFlv = true)
                 startCurrent()
@@ -2962,7 +2994,7 @@ class Media3Engine(
         val issue = PlaybackIssue.classify(status, error.errorCode)
         // The server doesn't know this link: the next form of it.
         val next = r.alternatives.firstOrNull()
-        if (next != null && !r.played && StreamFallback.nextFormWorthTrying(issue)) {
+        if (next != null && !r.played && StreamFallback.nextFormWorthTrying(issue) && fallbackAllows(r)) {
             app.tiviate.data.EventLog.note("Player", "${app.tiviate.data.Logs.archiveForm(r.url)} failed (${status?.let { "HTTP $it" } ?: error.errorCodeName}); next: ${app.tiviate.data.Logs.archiveForm(next)}")
             request = r.copy(url = next, originalUrl = next, forcedMime = null, alternatives = r.alternatives.drop(1))
             startCurrent()
@@ -2973,7 +3005,7 @@ class Media3Engine(
         // link 404s unconditionally, so when such a link hiccuped mid-playback the swap abandoned the
         // working stream for a dead one and the reconnect loop kept hitting 404.
         val other = if (r.url.contains("playseek=", ignoreCase = true)) null else StreamFallback.otherFormat(r.url)
-        if (other != null && !r.played && StreamFallback.worthTrying(issue, r.triedOtherFormat)) {
+        if (other != null && !r.played && StreamFallback.worthTrying(issue, r.triedOtherFormat) && fallbackAllows(r)) {
             // Logged here too: a report showed only the other form's failure, never why the channel's own link failed.
             app.tiviate.data.EventLog.note("Player", "${app.tiviate.data.Logs.archiveForm(r.url)} failed (${status?.let { "HTTP $it" } ?: error.errorCodeName}); trying ${app.tiviate.data.Logs.archiveForm(other)}")
             request = r.copy(url = other, forcedMime = null, triedOtherFormat = true)
@@ -3108,6 +3140,7 @@ class Media3Engine(
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build()
         }
         reconnector.reset()
+        fallbackBudget.reset(SystemClock.elapsedRealtime())
         _state.update { it.copy(error = null, issue = null, issueDetail = null, isBuffering = true) }
         // "Try again" may hand the picture to the system player again; a channel
         // learned to need it goes straight there.
