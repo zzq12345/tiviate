@@ -54,7 +54,7 @@ class PhoneRelease0918Test {
             val id = graph.playlists.addM3uUrl("Fixture", fixtures.url("/list.m3u"), null, null)
             graph.playlists.sync(id).first { it is SyncProgress.Done || it is SyncProgress.Failed }
             graph.settings.update {
-                it.copy(activePlaylistId = id).let { s -> if (ai) s.copy(aiService = app.tiviate.data.ai.AiService.GROQ, aiKey = "test-key") else s }
+                it.copy(activePlaylistId = id).let { s -> if (ai) s.copy(ai = s.ai.copy(aiService = app.tiviate.data.ai.AiService.GROQ, aiKey = "test-key")) else s }
             }
         }
         scenario = ActivityScenario.launch(MainActivity::class.java)

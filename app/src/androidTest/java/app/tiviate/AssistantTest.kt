@@ -36,7 +36,7 @@ class AssistantTest {
     @After
     fun tearDown() {
         scenario?.close()
-        runBlocking { graph.settings.update { it.copy(aiService = AiService.OFF, aiAddress = null, aiModel = null, aiKey = null, subtitleSize = app.tiviate.data.SubtitleSize.TV) } }
+        runBlocking { graph.settings.update { it.copy(subtitleSize = app.tiviate.data.SubtitleSize.TV, ai = it.ai.copy(aiService = AiService.OFF, aiAddress = null, aiModel = null, aiKey = null)) } }
         graph.assistant.newConversation()
         fixtures.shutdown()
     }
@@ -46,7 +46,7 @@ class AssistantTest {
             val id = graph.playlists.addM3uUrl("Fixture", fixtures.url("/list.m3u"), null, null)
             graph.playlists.sync(id).first { it is SyncProgress.Done || it is SyncProgress.Failed }
             graph.settings.update {
-                it.copy(activePlaylistId = id, startFullscreen = true, aiService = service, aiAddress = fixtures.url("/ai/v1"), aiModel = "fixture-small", aiChangesSettings = true)
+                it.copy(activePlaylistId = id, startFullscreen = true, ai = it.ai.copy(aiService = service, aiAddress = fixtures.url("/ai/v1"), aiModel = "fixture-small", aiChangesSettings = true))
             }
         }
         graph.assistant.newConversation()
@@ -124,7 +124,7 @@ class AssistantTest {
         org.junit.Assume.assumeTrue("no aiKey", !key.isNullOrBlank())
         val service = AiService.valueOf(args.getString("aiService") ?: "CLAUDE")
         start(service)
-        runBlocking { graph.settings.update { it.copy(aiKey = key, aiAddress = null, aiModel = args.getString("aiModel") ?: "claude-haiku-5-5") } }
+        runBlocking { graph.settings.update { it.copy(ai = it.ai.copy(aiKey = key, aiAddress = null, aiModel = args.getString("aiModel") ?: "claude-haiku-5-5")) } }
         rule.onNodeWithTag("assistant_field_input").performTextInput("make the subtitles bigger")
         rule.onNodeWithTag("assistant_send").performClick()
         rule.waitUntil(90_000) { rule.onAllNodesWithTag("assistant_answer").fetchSemanticsNodes().isNotEmpty() && !rule.onAllNodesWithTagExists("assistant_working") }

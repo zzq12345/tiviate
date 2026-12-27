@@ -174,7 +174,7 @@ class Release0928Test {
         val id = addM3u("Fixture")
         runBlocking {
             graph.settings.update {
-                it.copy(aiService = AiService.GEMINI, aiKey = "test-key", aiAddress = fixtures.url("/gemini/v1"), aiModel = "models/gemini-2.5-flash")
+                it.copy(ai = it.ai.copy(aiService = AiService.GEMINI, aiKey = "test-key", aiAddress = fixtures.url("/gemini/v1"), aiModel = "models/gemini-2.5-flash"))
             }
         }
         graph.assistant.newConversation()

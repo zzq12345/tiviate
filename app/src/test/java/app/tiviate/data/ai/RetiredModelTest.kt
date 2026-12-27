@@ -47,7 +47,7 @@ class RetiredModelTest {
         server.start()
         runBlocking {
             app.graph.settings.update {
-                AppSettings().copy(aiService = AiService.GEMINI, aiKey = "k", aiAddress = server.url("/v1").toString(), aiModel = "models/gemini-2.5-flash")
+                AppSettings().copy(ai = AppSettings().ai.copy(aiService = AiService.GEMINI, aiKey = "k", aiAddress = server.url("/v1").toString(), aiModel = "models/gemini-2.5-flash"))
             }
         }
     }

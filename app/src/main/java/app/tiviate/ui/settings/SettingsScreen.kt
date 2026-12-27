@@ -1142,7 +1142,7 @@ private fun AiSection() {
     androidx.activity.compose.BackHandler(enabled = pickingService || pickingModel) { pickingService = false; pickingModel = false }
 
     suspend fun save() = graph.settings.update { s ->
-        s.copy(aiKey = key.trim().ifEmpty { null }, aiAddress = address.trim().takeIf { it.isNotEmpty() && it != service.address })
+        s.copy(ai = s.ai.copy(aiKey = key.trim().ifEmpty { null }, aiAddress = address.trim().takeIf { it.isNotEmpty() && it != service.address }))
     }
     // The key and address saved, then the service's model list: it proves the key works and gives the choices.
     suspend fun check(): List<String>? {
@@ -1185,7 +1185,7 @@ private fun AiSection() {
         // GitHub #200 (trmdi): the buttons go, the key and its other uses (subtitles) stay. Also without a service chosen.
         ToggleRow(
             t("Show Ask Tiviate"), settings.assistantShown,
-            { scope.launch { graph.settings.update { it.copy(assistantShown = !it.assistantShown) } } },
+            { scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(assistantShown = !it.assistantShown)) } } },
             tag = "setting_assistant_shown", caption = t("Off hides its buttons in the side menu, the options, Search and the phone's bar. Your key stays."),
         )
         if (service != app.tiviate.data.ai.AiService.OFF) {
@@ -1221,7 +1221,7 @@ private fun AiSection() {
             status?.let { (text, ok) -> InfoRow(text, color = if (ok) Tokens.Cyan else Tokens.Danger) }
             ToggleRow(
                 t("Let the assistant change settings"), settings.aiChangesSettings,
-                { scope.launch { graph.settings.update { it.copy(aiChangesSettings = !it.aiChangesSettings) } } },
+                { scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiChangesSettings = !it.aiChangesSettings)) } } },
                 tag = "setting_ai_changes", caption = t("Each change shows Undo. Off: it only says where a setting is."),
             )
             NavRow(t("Talk to Tiviate now"), { scope.launch { save(); nav.push(Screen.Assistant) } }, tag = "setting_ai_open")
@@ -1345,7 +1345,7 @@ private fun AiSection() {
                 app.tiviate.ui.player.Choice(s.label, s == service) {
                     pickingService = false
                     // A new service starts with its own address and default model.
-                    scope.launch { graph.settings.update { it.copy(aiService = s, aiModel = null, aiAddress = null) } }
+                    scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiService = s, aiModel = null, aiAddress = null)) } }
                 }
             },
             tag = "ai_service_dialog", onDismiss = { pickingService = false },
@@ -1357,7 +1357,7 @@ private fun AiSection() {
             filterModels(models.orEmpty(), modelFilter).map { m ->
                 app.tiviate.ui.player.Choice(m, m == (settings.aiModel ?: service.defaultModel)) {
                     pickingModel = false
-                    scope.launch { graph.settings.update { it.copy(aiModel = m) } }
+                    scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiModel = m)) } }
                 }
             },
             empty = t("No models found"), tag = "ai_model_dialog", onDismiss = { pickingModel = false },

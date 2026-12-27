@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 編譯修復：AppSettings 參數超 JVM 上限，AI 設定分組 AiPrefs
+
+同 main：AppSettings 平坦欄位 250 個使 data class copy() 合成形式超過 JVM 255 參數上限，copy() 呼叫點推論錯誤（SyncingScreen.kt:79）。AI 16 欄位移入巢狀 AiPrefs（無翻譯分支維持 String 型後端/來源/語言包、無自定義大模型欄位，翻譯差異未帶入），AppSettings 降至 234 參數；讀取維持平坦 computed property、寫入改 ai.copy(...)、DataStore 鍵名不變。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；推送後 Run build-tiviate-no-translation.yml 驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：新增 AiPrefs（16 欄位）、AppSettings 單一 `ai` 槽＋computed property、read() 組裝、withPhoneKeys 改 ai.copy。
+- `app/src/main/java/app/tiviate/data/ai/Assistant.kt`、`app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：copy 改 ai.copy。
+- `app/src/androidTest/java/app/tiviate/AssistantTest.kt`、`PhoneFeaturesTest.kt`、`PhoneRelease0918Test.kt`、`Release0926Test.kt`、`Release0928Test.kt`、`SubtitlesTest.kt`、`app/src/test/java/app/tiviate/data/SettingsTest.kt`、`ai/RetiredModelTest.kt`、`ai/McpToolsTest.kt`：測試建構/copy 改 AiPrefs/ai.copy。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 安全審計 X-02..X-05：更新器綁定本 fork＋摘要/簽名驗證、TLS 不再無條件降級、PhoneLink 本地綁定＋6 位碼、EPG 下載上限
 
 照 2026-12-27 審計報告修 X-02..X-05；X-01（公開固定簽名）用戶定案不換、不動 signing/ 與 workflow。已本地修改兩樹（main＋無翻譯分支，翻譯差異未帶入無翻譯樹）、未推送、未編譯（本機無 JDK）、未實機驗證。注意：更新器改指本 fork 後，需本 fork 有 Release 且資產名為 `xivimate-<phone|tv|box>-<armeabi-v7a|arm64-v8a>.apk`（workflow 現行命名）並帶 GitHub digest 才會提供更新；在此之前手動檢查更新只會顯示無更新，不再下載上游 APK。SELF_UPDATE 維持關閉（不自動提示）。逐檔：
