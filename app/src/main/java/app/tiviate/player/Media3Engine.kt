@@ -163,6 +163,47 @@ class Media3Engine(
             onLearnedNativeAvs2?.invoke(encodeLearnedNative(nativeChannels).take(MAX_NATIVE_AVS2_CHANNELS).toSet())
         }
     }
+
+    /**
+     * Learn this channel native by key AND by stream fingerprint
+     * (TvAvs2NativeRoute): the fingerprint survives a playlist being
+     * deleted and re-added and matches the same source in another
+     * playlist or in its rtp2http/multicast twin form. Only an MStar
+     * AVS2 component enters the MStar table -- identification alone
+     * used to put every AVS2 channel there, which then bypassed the
+     * box build's public-library-first route and the no-bounce memory.
+     */
+    private fun learnNative(channelKey: String, url: String, kind: TvAvs.Kind) {
+        nativeChannels[channelKey] = kind
+        nativeStreamFingerprint(url)?.let { nativeChannels[it] = kind }
+        if (kind == TvAvs.Kind.AVS2 &&
+            TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))
+        ) mStarNativeChannels[channelKey] = TvAvs.Kind.AVS2
+    }
+
+    /** Forget the native learning for this request, fingerprint included. */
+    private fun unlearnNative(r: Request) {
+        nativeChannels.remove(r.channelKey)
+        mStarNativeChannels.remove(r.channelKey)
+        (listOf(r.url) + r.alternatives).forEach { url ->
+            nativeStreamFingerprint(url)?.let { nativeChannels.remove(it) }
+        }
+    }
+
+    /**
+     * The kind that may go straight native on this tune, before any
+     * demux: learned (by key or fingerprint), else the AVS2/AVS3
+     * whitelist in the link itself -- each only through its settled
+     * gates, and never for a channel the system player already failed
+     * this run (Media3 took it; a re-tune must not bounce back, and
+     * "Try again" is what clears that memory).
+     */
+    private fun directNativeKind(channelKey: String, url: String, alternatives: List<String>): TvAvs.Kind? {
+        if (channelKey in media3AfterNativeKeys) return null
+        learnedNativeKind(nativeChannels, channelKey, listOf(url) + alternatives)?.let { return it }
+        mStarNativeChannels[channelKey]?.let { return it }
+        return avsWhitelistKind(url)?.takeIf { avsNativeFirst(it) }
+    }
     /**
      * Learned routes (channel -> link form -> engine -> pictured, Recovery.kt), kept across
      * restarts ([AppSettings.learnedRoutes]): a pictured combination is not short-probed and
@@ -992,14 +1033,13 @@ class Media3Engine(
                 val nativeFirstKind = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
                     .flatMap { g -> (0 until g.length).map { g.getTrackFormat(it) } }
                     .firstNotNullOfOrNull { f ->
-                        TvAvs.kindForFormat(f.label, f.sampleMimeType)?.takeIf { avsNativeFirst(it) }
+                        TvAvs.kindForFormat(f.label, f.sampleMimeType, f.codecs)?.takeIf { avsNativeFirst(it) }
                     }
                 val req = request
                 if (nativeFirstKind != null && req != null) {
                     // Learn at identification, before any picture: the next
                     // zap (and next app start) goes straight native.
-                    nativeChannels[req.channelKey] = nativeFirstKind
-                    if (nativeFirstKind == TvAvs.Kind.AVS2) mStarNativeChannels[req.channelKey] = TvAvs.Kind.AVS2
+                    learnNative(req.channelKey, req.url, nativeFirstKind)
                     persistNativeAvs2()
                     // Cut now, on this callback: a main.post hop is a frame
                     // or more of spinner for nothing.
@@ -1043,15 +1083,17 @@ class Media3Engine(
             if (video == null && !nativeActive) {
                 val unsupportedAvs = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
                     .flatMap { g -> (0 until g.length).filter { !g.isTrackSupported(it, true) }.map { g.getTrackFormat(it) } }
-                    .firstOrNull { TvAvs.kindForFormat(it.label, it.sampleMimeType).let { k -> k == TvAvs.Kind.AVS2 || k == TvAvs.Kind.AVS3 } }
+                    .firstOrNull { TvAvs.kindForFormat(it.label, it.sampleMimeType, it.codecs).let { k -> k == TvAvs.Kind.AVS2 || k == TvAvs.Kind.AVS3 } }
                 if (unsupportedAvs != null && r != null && !nativeActive) {
-                    val kind = TvAvs.kindForFormat(unsupportedAvs.label, unsupportedAvs.sampleMimeType)
+                    val kind = TvAvs.kindForFormat(unsupportedAvs.label, unsupportedAvs.sampleMimeType, unsupportedAvs.codecs)
                     when {
                         // An AVS2 that must not open MediaCodec (MStar's
                         // HAL crashes mediaserver, or the switch is on):
                         // straight to the system player, never through
                         // a decoder error first.
                         kind != null && avs2NativeFirst(kind) -> {
+                            learnNative(r.channelKey, r.url, kind)
+                            persistNativeAvs2()
                             if (!startNative(
                                     kind,
                                     "MStar AVS2 MediaCodec HAL crashes mediaserver; system player before MediaCodec",
@@ -1874,8 +1916,8 @@ class Media3Engine(
         // to the private route in onTracksChanged / the unsupported-track
         // fallback, silently, never through an error card. DASH/DRM/
         // archive/VOD keep their settled Media3 route throughout.
-        val learned = nativeChannels[channelKey] ?: mStarNativeChannels[channelKey]
-        if (learned == null || !startNative(learned, "this channel only played through the system player", force = true)) {
+        val learned = request?.let { directNativeKind(channelKey, it.url, it.alternatives) }
+        if (learned == null || !startNative(learned, "learned/whitelisted AVS channel; system player before demux", force = true)) {
             startCurrent()
         }
     }
@@ -1976,9 +2018,9 @@ class Media3Engine(
         // (re)start, before Media3 demux -- and a channel the system player
         // proved it cannot show (incl. SERVER_DIED) fails fast instead of
         // re-entering either route. "Try again" clears unavailable first.
-        val learnedNative = nativeChannels[r.channelKey] ?: mStarNativeChannels[r.channelKey]
+        val learnedNative = directNativeKind(r.channelKey, r.url, r.alternatives)
         if (learnedNative != null &&
-            startNative(learnedNative, "AVS2 channel; system player before Media3 demux", force = true)
+            startNative(learnedNative, "learned/whitelisted AVS channel; system player before Media3 demux", force = true)
         ) return
         val unavailableNative = nativeUnavailable[r.channelKey]
         if (unavailableNative != null &&
@@ -2631,7 +2673,7 @@ class Media3Engine(
                     startupMetrics.finish(SystemClock.elapsedRealtime(), "native")
                         ?.let { app.tiviate.data.EventLog.note("Player", it) }
                     _state.update { it.copy(isPlaying = true, isBuffering = false, issue = null, issueDetail = null, error = null, retrying = 0, notice = null) }
-                    if (k != null) nativeChannels[req.channelKey] = k else nativeLiveChannels.add(req.channelKey)
+                    if (k != null) learnNative(req.channelKey, req.url, k) else nativeLiveChannels.add(req.channelKey)
                     silentBudget.reset()
                     nativeRouteGate.clear(req.channelKey)
                     nativeLastUrl?.let { recordLearnedRoute(req.channelKey, it, RouteEngine.NATIVE) }
@@ -2682,10 +2724,22 @@ class Media3Engine(
                 nativeAvs2Diagnosis(TvAvs.selectedDecoderName(kind), url, settings.avs.forceNativeAvs2),
             )
         }
-        // Generic unknown-codec tune (not learned native, not AVS2): the
-        // system player is a probe with Media3 waiting, so its verdict
-        // comes fast instead of holding the spinner for the full timeouts.
-        val fastFail = kind == null && r.channelKey !in nativeLiveChannels
+        // Short failure verdict: whenever another route waits behind the
+        // system player -- a generic unknown-codec probe, or an
+        // identified/whitelisted/learned AVS2/AVS3 with the silent Media3
+        // fallback behind it -- prepare/render judge in 4 s/2 s instead
+        // of holding the spinner for the settled timeouts. MStar AVS2
+        // (no fallback; MediaCodec crashes mediaserver) keeps the
+        // settled patience.
+        val fastFail = nativeVerdictFastFail(
+            kind,
+            genericProbe = kind == null && r.channelKey !in nativeLiveChannels,
+            media3FallbackWaiting = nativeMedia3FallbackAllowed(
+                kind, NativeFailure.FORMAT, settings.avs.forceNativeAvs2,
+                TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind)),
+                r.channelKey in media3AfterNativeKeys,
+            ),
+        )
         if (!native.start(url, r.headers, r.userAgent, place, playWhenReady = pausedAtMs == null, fastFail = fastFail)) {
             stopNative()
             // MStar AVS2 original multicast could not even be fed: fall
@@ -2830,7 +2884,7 @@ class Media3Engine(
             // channel unavailable so a re-tune fails fast instead of
             // triggering another SIGSEGV. Only an explicit "Try again"
             // (which clears nativeUnavailable) may attempt it again.
-            nativeChannels.remove(r.channelKey)
+            unlearnNative(r)
             persistNativeAvs2()
             kind?.let { nativeUnavailable[r.channelKey] = it }
             app.tiviate.data.EventLog.problem(
@@ -2845,7 +2899,7 @@ class Media3Engine(
             // channel (full sound and tracks) before the opt-in named-decoder
             // level, which stays for MStar, where Media3 must not open AVS2.
             if (startMedia3AfterNativeFailure(kind, failure, why)) return
-            nativeChannels.remove(r.channelKey)
+            unlearnNative(r)
             persistNativeAvs2()
             kind?.let { nativeUnavailable[r.channelKey] = it }
             // Second level, opt-in only: rtp retries above are spent, so the
@@ -4139,7 +4193,7 @@ class Media3Engine(
         /** Caps for the learned sets saved in the settings (#170): far above what a box learns, still bounded. */
         private const val MAX_AVOIDED_DECODERS = 128
         private const val MAX_TUNNELING_CHANNELS = 512
-        private const val MAX_NATIVE_AVS2_CHANNELS = 512
+        private const val MAX_NATIVE_AVS2_CHANNELS = 1024
         private const val MAX_LEARNED_ROUTES = 512
         private const val MAX_HLS_READ_STREAM_CHANNELS = 512
         private const val LIVE_REJOIN_MS = 30_000L

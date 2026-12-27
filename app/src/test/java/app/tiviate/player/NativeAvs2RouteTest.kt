@@ -161,6 +161,62 @@ class NativeAvs2RouteTest {
         )
     }
 
+    /** Whitelist: only a link that itself names AVS2/AVS3 goes straight native. */
+    @Test
+    fun avsWhitelistNamesTheCodec() {
+        assertEquals(TvAvs.Kind.AVS2, avsWhitelistKind("http://host/live/avs2/cctv4k.ts"))
+        assertEquals(TvAvs.Kind.AVS2, avsWhitelistKind("http://host/cctv4k-avs2.m3u8"))
+        assertEquals(TvAvs.Kind.AVS3, avsWhitelistKind("http://host/live_avs3.ts?token=abc"))
+        assertEquals(TvAvs.Kind.AVS2, avsWhitelistKind("rtp://239.0.0.1:1234/avs2"))
+        assertEquals(TvAvs.Kind.AVS2, avsWhitelistKind("http://host/live.ts?codec=avs2"))
+        assertEquals(TvAvs.Kind.AVS3, avsWhitelistKind("http://host/live.ts?vcodec=video%2favs3&x=1"))
+        assertEquals(TvAvs.Kind.AVS2, avsWhitelistKind("http://host/live.ts?avs2=1"))
+        // Ordinary links, hostnames and lookalike ids never whitelist.
+        assertEquals(null, avsWhitelistKind("http://host/live/cctv1.m3u8"))
+        assertEquals(null, avsWhitelistKind("http://avs2.example.test/live.ts"))
+        assertEquals(null, avsWhitelistKind("http://host/xavs2y/live.ts"))
+        assertEquals(null, avsWhitelistKind("http://host/live.ts?token=avs2secret"))
+        assertEquals(null, avsWhitelistKind("http://host/manifest.mpd"))
+    }
+
+    /** Fingerprint: same stream, re-issued token / twin form / re-added playlist still hits. */
+    @Test
+    fun nativeFingerprintIsTheStreamNotThePlaylist() {
+        val a = nativeStreamFingerprint("http://host:80/live/cctv4k.ts?token=AAA&quality=4k")
+        val b = nativeStreamFingerprint("http://user:pass@host/live/cctv4k.ts?quality=4k&token=BBB&expires=999")
+        assertEquals(a, b)
+        assertTrue(a!!.startsWith("fp:"))
+        // rtp2http unicast and its original multicast are one entry.
+        assertEquals(
+            nativeStreamFingerprint("rtp://239.77.1.16:5146"),
+            nativeStreamFingerprint("http://192.168.31.1:5140/rtp/239.77.1.16:5146"),
+        )
+        // A different stream is a different fingerprint; no scheme, none.
+        assertTrue(a != nativeStreamFingerprint("http://host/live/cctv1.ts?quality=4k"))
+        assertEquals(null, nativeStreamFingerprint("live/cctv4k.ts"))
+        // Lookup by fingerprint when the channel key is new (re-added playlist).
+        val learned = mapOf(a to TvAvs.Kind.AVS2)
+        assertEquals(
+            TvAvs.Kind.AVS2,
+            learnedNativeKind(learned, "9:new-key", listOf("http://host/live/cctv4k.ts?quality=4k&token=CCC")),
+        )
+        assertEquals(null, learnedNativeKind(learned, "9:new-key", listOf("http://host/live/other.ts")))
+        // Fingerprint entries survive the stored encode/decode round trip.
+        assertEquals(learned, decodeLearnedNative(encodeLearnedNative(learned)))
+    }
+
+    /** Short verdict only where another route waits behind the system player. */
+    @Test
+    fun shortVerdictOnlyWithFallbackWaiting() {
+        assertTrue(nativeVerdictFastFail(null, genericProbe = true, media3FallbackWaiting = false))
+        assertTrue(nativeVerdictFastFail(TvAvs.Kind.AVS2, genericProbe = false, media3FallbackWaiting = true))
+        assertTrue(nativeVerdictFastFail(TvAvs.Kind.AVS3, genericProbe = false, media3FallbackWaiting = true))
+        // MStar AVS2: no fallback, settled patience.
+        assertFalse(nativeVerdictFastFail(TvAvs.Kind.AVS2, genericProbe = false, media3FallbackWaiting = false))
+        assertFalse(nativeVerdictFastFail(TvAvs.Kind.AVS_PLUS, genericProbe = false, media3FallbackWaiting = true))
+        assertFalse(nativeVerdictFastFail(null, genericProbe = false, media3FallbackWaiting = true))
+    }
+
     /** Three builds (27 Dec): phone no AVS2, TV private first, box public first. */
     @Test
     fun threeBuildAvs2Routes() {

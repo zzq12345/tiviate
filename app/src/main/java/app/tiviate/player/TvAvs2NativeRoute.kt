@@ -195,6 +195,108 @@ internal fun decodeLearnedNative(stored: Set<String>): Map<String, TvAvs.Kind> =
     }
 
 /**
+ * AVS2/AVS3 whitelist (DIYP comparison, 27 Dec): a link that itself names
+ * the codec -- a bounded avs2/avs3 path token (`/avs2/`, `cctv4k-avs2.ts`,
+ * `live_avs3.m3u8`) or an explicit codec parameter (`?codec=avs2`,
+ * `?vcodec=video/avs3`, `?avs2=1`) -- goes straight to the system player
+ * on the private route, with no Media3 demux in front of it. This is the
+ * lightweight identification that costs no network: no probe fetch (a
+ * probe can spend a single-use token), no manifest, no decoder init.
+ * Deliberately narrow: a hostname containing "avs2", a random id that
+ * merely contains the letters (`xavs2y`), and a token parameter's value
+ * never whitelist a channel -- ordinary m3u8/MPD keep the codec-first
+ * Media3 start. A whitelist guess that pictures wrong is unlearned by
+ * the native failure path and Media3 takes over silently. Pure, for tests.
+ */
+internal fun avsWhitelistKind(url: String): TvAvs.Kind? {
+    val lower = url.lowercase().substringBefore('#')
+    val param = Regex("""[?&](?:codec|vcodec|video_codec|videocodec|format)=(?:video%2f|video/)?(c?avs[23])(?![a-z0-9])""")
+        .find(lower)?.groupValues?.get(1)
+    if (param != null) return if (param.endsWith("3")) TvAvs.Kind.AVS3 else TvAvs.Kind.AVS2
+    if (Regex("""[?&]avs3(?:=|&|$)""").containsMatchIn(lower)) return TvAvs.Kind.AVS3
+    if (Regex("""[?&]avs2(?:=|&|$)""").containsMatchIn(lower)) return TvAvs.Kind.AVS2
+    // Path only: the authority (host) naming avs2 says nothing about the stream.
+    val path = lower.substringBefore('?')
+        .replace(Regex("""^[a-z][a-z0-9+.-]*://[^/]*"""), "")
+    if (Regex("""(^|[^a-z0-9])c?avs3([^a-z0-9]|$)""").containsMatchIn(path)) return TvAvs.Kind.AVS3
+    if (Regex("""(^|[^a-z0-9])c?avs2([^a-z0-9]|$)""").containsMatchIn(path)) return TvAvs.Kind.AVS2
+    return null
+}
+
+/**
+ * Learned-table fingerprint: the stream's identity without the playlist.
+ * The channel key (playlistId:stableKey) dies when a playlist is deleted
+ * and re-added, and the same AVS2 source listed by two playlists learned
+ * twice; DIYP-style, the route is remembered by the stream itself.
+ * Canonical form: an rtp2http/udpxy unicast collapses to its original
+ * multicast group (the same channel in either form hits one entry),
+ * userinfo and default ports go, volatile query parameters (tokens,
+ * signatures, expiries, session ids) are stripped so a re-issued link
+ * still matches, and what remains is SHA-256 hashed -- the stored table
+ * never carries a raw URL or token into settings/backup. Null for a
+ * link with no scheme to canonicalise. Pure, for tests.
+ */
+internal fun nativeStreamFingerprint(url: String): String? {
+    val derived = originalMulticastFromRtp2Http(url)
+    val canonical = if (derived != null) {
+        derived
+    } else {
+        val scheme = url.substringBefore("://", "").lowercase()
+        if (scheme.isEmpty()) return null
+        val rest = url.substringAfter("://").substringBefore('#')
+        val authority = rest.substringBefore('/').substringBefore('?')
+            .substringAfterLast('@').lowercase()
+            .removeSuffix(if (scheme == "http") ":80" else if (scheme == "https") ":443" else "\u0000")
+        val pathAndQuery = rest.removePrefix(rest.substringBefore('/').substringBefore('?'))
+        val path = pathAndQuery.substringBefore('?').trimEnd('/').ifEmpty { "/" }
+        val volatile = setOf(
+            "token", "play_token", "access_token", "auth", "authkey", "key", "sign", "signature",
+            "expires", "expire", "exp", "ts", "timestamp", "time", "session", "sessionid", "sid",
+            "hdnea", "hmac", "nonce", "random", "rand", "uid", "user", "username", "account",
+            "password", "passwd", "secret", "st", "e", "t",
+        )
+        val query = pathAndQuery.substringAfter('?', "")
+            .split('&').filter { it.isNotEmpty() }
+            .filter { it.substringBefore('=').lowercase() !in volatile }
+            .sorted().joinToString("&")
+        "$scheme://$authority$path" + if (query.isEmpty()) "" else "?$query"
+    }
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(canonical.toByteArray(Charsets.UTF_8))
+    return "fp:" + digest.joinToString("") { "%02x".format(it) }.take(24)
+}
+
+/**
+ * The learned native kind for this tune: by channel key first, then by
+ * stream fingerprint of the link (and its alternatives), so a re-added
+ * playlist or a second listing of the same AVS2 source still goes
+ * straight native. Pure, for tests.
+ */
+internal fun learnedNativeKind(
+    channels: Map<String, TvAvs.Kind>,
+    channelKey: String,
+    urls: List<String>,
+): TvAvs.Kind? = channels[channelKey]
+    ?: urls.firstNotNullOfOrNull { url -> nativeStreamFingerprint(url)?.let { channels[it] } }
+
+/**
+ * Short failure verdict (DIYP comparison): the system player gets the
+ * fast prepare/render timeouts whenever another route is waiting behind
+ * it -- a generic unknown-codec probe, or an identified/whitelisted/
+ * learned AVS2/AVS3 whose silent Media3 fallback exists. Where no
+ * fallback exists (MStar AVS2, whose MediaCodec HAL crashes
+ * mediaserver) the settled patience stays: cutting that verdict short
+ * only cycles silent retries faster into the same firmware race.
+ * Pure, for tests.
+ */
+internal fun nativeVerdictFastFail(
+    kind: TvAvs.Kind?,
+    genericProbe: Boolean,
+    media3FallbackWaiting: Boolean,
+): Boolean = genericProbe ||
+    ((kind == TvAvs.Kind.AVS2 || kind == TvAvs.Kind.AVS3) && media3FallbackWaiting)
+
+/**
  * Per-channel cap on silent native re-tune rounds, with a cooldown once the
  * cap is spent. [SilentBudget] alone resets on every zap, so A->B->A handed
  * a black channel a fresh ten rounds each return and the zap loop could

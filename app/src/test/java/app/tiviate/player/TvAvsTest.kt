@@ -69,6 +69,13 @@ class TvAvsTest {
         assertEquals(TvAvs.Kind.AVS_PLUS, TvAvs.kindForFormat(null, "video/cavs"))
         assertEquals(null, TvAvs.kindForFormat(null, "video/avc"))
         assertEquals(null, TvAvs.kindForFormat("H.264", "video/avc"))
+        // Lightweight manifest identification: HLS CODECS names AVS2/AVS3
+        // before any segment demux; bounded tokens only.
+        assertEquals(TvAvs.Kind.AVS2, TvAvs.kindForFormat(null, "video/avc", "avs2.04.10.L153.90,mp4a.40.2"))
+        assertEquals(TvAvs.Kind.AVS3, TvAvs.kindForFormat(null, null, "cavs3.01.10"))
+        assertEquals(TvAvs.Kind.AVS_PLUS, TvAvs.kindForFormat(null, null, "cavs.01"))
+        assertEquals(null, TvAvs.kindForFormat(null, "video/avc", "xavs2y.01,mp4a.40.2"))
+        assertEquals(null, TvAvs.kindForFormat(null, "video/avc", "avc1.640028,mp4a.40.2"))
     }
 
     @Test

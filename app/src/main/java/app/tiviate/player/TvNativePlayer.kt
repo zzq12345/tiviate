@@ -140,7 +140,7 @@ internal enum class NativeFailure { NETWORK, FORMAT, SERVER_DIED }
  *  was sitting 7-8 s before anything reacted. A picture that will come on this
  *  firmware comes within a couple of seconds of sound; waiting longer only
  *  delays the fresh-player retry that actually fixes the display-plane race. */
-internal const val NATIVE_RENDER_TIMEOUT_MS = 3_000L
+internal const val NATIVE_RENDER_TIMEOUT_MS = 2_000L
 
 /** Fresh-player same-link retries after a no-picture verdict before giving up
  *  (learned channels then keep retrying silently instead of an error card). */
@@ -543,10 +543,13 @@ internal class NativeAvsPlayer(
     }
 
     private companion object {
-        // 8 s, not 20: a live link the firmware player will take prepares in
-        // a second or two; waiting longer only delays the silent retry /
-        // Media3 fallback that actually pictures.
-        const val PREPARE_TIMEOUT_MS = 8_000L
+        // 6 s, not 8 (and never 20): a live link the firmware player will
+        // take prepares in a second or two -- DIYP's native choice is
+        // picture in about that; waiting longer only delays the silent
+        // retry / Media3 fallback that actually pictures. The render
+        // verdict above is likewise 2 s: sound with no picture by then
+        // is the display-plane race, and the fresh player fixes it.
+        const val PREPARE_TIMEOUT_MS = 6_000L
         // Generic probe verdicts (Media3 waiting): half the learned-route
         // patience, so a channel the firmware player cannot take reaches
         // the public library in ~2-4 s instead of ~11 s of spinner.

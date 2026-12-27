@@ -159,13 +159,24 @@ internal object TvAvs {
      * registered one unified `video/avs` decoder for every kind: the MIME type
      * alone cannot say whether this picture is AVS+ or AVS2.
      */
-    fun kindForFormat(label: String?, mimeType: String?): Kind? {
+    fun kindForFormat(label: String?, mimeType: String?, codecs: String? = null): Kind? {
         val name = label?.trim()?.uppercase()
         if (name != null) {
             if (name.startsWith("AVS2")) return Kind.AVS2
             if (name.startsWith("AVS3")) return Kind.AVS3
             if (name.startsWith("AVS+") || name.startsWith("CAVS")) return Kind.AVS_PLUS
         }
+        // Lightweight manifest identification: an HLS master playlist's
+        // CODECS attribute (Media3 surfaces it as Format.codecs, e.g.
+        // "avs2.04.10.L153.90,mp4a.40.2") names the codec before any
+        // segment is demuxed, so an AVS2 variant can cut to the system
+        // player on the manifest alone instead of after a segment read
+        // and a decoder-init attempt. Bounded tokens only: "xavs2y" and
+        // an audio codec string never match.
+        val codecTokens = codecs?.lowercase()?.split(Regex("[^a-z0-9]+"))?.toSet().orEmpty()
+        if ("avs3" in codecTokens || "cavs3" in codecTokens) return Kind.AVS3
+        if ("avs2" in codecTokens || "cavs2" in codecTokens) return Kind.AVS2
+        if ("avs" in codecTokens || "cavs" in codecTokens) return Kind.AVS_PLUS
         val mime = mimeType?.lowercase() ?: return null
         if (!isAvsMime(mime)) return null
         return when {
