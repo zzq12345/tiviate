@@ -5,11 +5,13 @@ import app.tiviate.data.DecoderMode
 
 /**
  * The "Force system player first" switch (Settings → Playback → Decoder), on by default on TV:
- * every live channel change on TV is handed to the system player (the firmware's private
- * decoder, e.g. TCL/MStar) before Media3 reads the stream at all; only when it cannot show
- * the channel does Media3 (the public library) take over, silently, with no error card in
- * between. AVS2 is the case that forced this route (below); the owner asked for it on every
- * zap, so the codec no longer has to be identified first.
+ * a live channel demux has identified as AVS2/AVS3 is handed to the system player (the
+ * firmware's private decoder, e.g. TCL/MStar); anything else -- H.264/HEVC m3u8, MPD and
+ * every unknown codec -- goes straight to Media3 (the public library) with no native probe
+ * in front of it. Probing every zap through the system player first cost 4-8 spinner turns
+ * on ordinary m3u8 channels (owner, 27 Dec), so the codec is checked first: Media3 demux
+ * identifies it, and only AVS2/AVS3 cut over to the private route. A channel already
+ * learned AVS2/AVS3 still goes straight there without re-demuxing.
  *
  * AVS2 (GB/T 33475.2, TS stream_type 0xD2) is hardware-only: the FFmpeg build in this app
  * has no AVS2 decoder and Android registers no standard video/avs2 MIME. Some TV firmware
@@ -116,15 +118,18 @@ internal fun nativeNoPictureRetryLimit(media3FallbackWaiting: Boolean, generic: 
 }
 
 /**
- * Every TV live zap native-first (owner, 27 Dec): the system player gets the
- * link before Media3 demux, whatever the codec turns out to be. Same gates
- * as the AVS2 route minus the codec: TV build, switch on, a decoder mode
- * that did not forbid the chip or demand another player, live only (no
+ * Identified AVS2/AVS3 native-first (owner, 27 Dec): check the codec first --
+ * only AVS2/AVS3 take the system player (private route); an unknown or
+ * non-AVS codec (ordinary m3u8 H.264/HEVC, MPD) never probes it and goes
+ * straight to Media3, which is what makes those zaps picture fast. Same
+ * gates as the AVS2 route: TV build, switch on, a decoder mode that did
+ * not forbid the chip or demand another player, live only (no
  * archive/VOD), no DASH/DRM/external subtitle, a link shape the system
  * player can be handed. Pure, for tests.
  */
 internal fun nativeLiveFirst(
     settings: AppSettings,
+    kind: TvAvs.Kind?,
     tvBuild: Boolean,
     mode: DecoderMode?,
     isLive: Boolean,
@@ -133,13 +138,14 @@ internal fun nativeLiveFirst(
     hasExternalSubtitle: Boolean,
     url: String,
     hasUdpProxy: Boolean = false,
-): Boolean = settings.avs.forceNativeAvs2 && tvBuild && isLive &&
+): Boolean = (kind == TvAvs.Kind.AVS2 || kind == TvAvs.Kind.AVS3) &&
+    settings.avs.forceNativeAvs2 && tvBuild && isLive &&
     nativeLiveEligible(mode, hasDrm, isDash, hasExternalSubtitle, url, hasUdpProxy)
 
 /**
  * The system player could not show this channel: may Media3 (the public
  * library) take over silently instead of an error card? Yes for the
- * native-first live route (kind unknown yet, or AVS3) and the forced AVS2
+ * identified-AVS2/AVS3 native route and the forced AVS2
  * route, on FORMAT and NETWORK alike. Never for an MStar AVS2 component
  * (MediaCodec opening it crashes mediaserver), never after SERVER_DIED,
  * and only once per tune -- a re-zap tries the private route first again.
@@ -154,3 +160,23 @@ internal fun nativeMedia3FallbackAllowed(
 ): Boolean = failure != NativeFailure.SERVER_DIED &&
     forceSwitchOn && !mStarNativeOnly && !alreadyFellBackThisTune &&
     kind != TvAvs.Kind.AVS_PLUS
+
+/**
+ * Learned native channels persisted across restarts, AVS2 and AVS3 alike:
+ * a plain key is AVS2 (the stored form before AVS3 learning), an "avs3:"
+ * prefix is AVS3. Learning at demux identification (not only at first
+ * picture) means the next zap -- and the next app start -- goes straight
+ * to the system player with no Media3 demux in front of it: that is the
+ * fast AVS2/AVS3 picture. Pure, for tests.
+ */
+internal fun encodeLearnedNative(channels: Map<String, TvAvs.Kind>): Set<String> =
+    channels.entries
+        .filter { it.value == TvAvs.Kind.AVS2 || it.value == TvAvs.Kind.AVS3 }
+        .map { (key, kind) -> if (kind == TvAvs.Kind.AVS3) "avs3:$key" else key }
+        .toSet()
+
+internal fun decodeLearnedNative(stored: Set<String>): Map<String, TvAvs.Kind> =
+    stored.associate { entry ->
+        if (entry.startsWith("avs3:")) entry.removePrefix("avs3:") to TvAvs.Kind.AVS3
+        else entry to TvAvs.Kind.AVS2
+    }

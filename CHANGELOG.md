@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 先檢查編碼：非 AVS2/AVS3 不調原生解碼，m3u8/MPD 直達 Media3
+
+用戶回報 Xivimate 播 m3u8 要轉 4-8 圈才出圖、MPD 轉 4 圈，建議先檢查是不是 AVS2，不是 AVS2/AVS3 就不需要調原生解碼。根因：此前每次換台都先把連結交系統播放器（私有庫）通用探測，失敗/無畫判定後才換 Media3，普通 H.264/HEVC m3u8 也要白等這一輪。修後：未知編碼一律直達 Media3 公共庫起播（MPD 本來就不走原生，維持原路徑不變），Media3 解封識別編碼後只有 AVS2/AVS3 才切系統播放器原生解碼（電視私有優先；機頂盒維持公共庫優先、不支援才兜底；MStar AVS2 HAL 崩潰守衛不變）；已學會的 AVS2/AVS3 頻道換台仍直達原生、不重跑解封；「Try again」未知編碼也不再探測。AVS2/AVS3 本身也快速出圖：解封一識別就立即學習並持久化（AVS3 以 avs3: 前綴存、AVS2 沿用原存法），不必等出畫，下次換台與重開 app 都直達原生；識別後同回調立即切換、不再多跳一幀 main.post。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：nativeLiveFirst 新增 kind 參數，只認已識別的 AVS2/AVS3（未知/AVS+/非 AVS 一律 false）；新增 encodeLearnedNative/decodeLearnedNative（AVS3 學習持久化、AVS2 存法相容舊版）；檔頭與函數註解同步「先檢查編碼、非 AVS 不探測」。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：play() 移除未知頻道通用原生探測分支（只剩已學 AVS2/AVS3 直達原生、其餘 startCurrent 直達 Media3）；onTracksChanged 解封識別後 AVS2/AVS3 都可切原生（新增 avsNativeFirst：AVS2 沿用既有規則、AVS3 只在電視私有路線＋開關開時切、機頂盒/手機維持原兜底），識別即學習持久化並同回調立即切換；學習還原/持久化改走 encode/decodeLearnedNative；retryNow 移除未知編碼原生探測。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：everyLiveZapNativeFirst 改為 onlyIdentifiedAvs2Avs3NativeFirst，覆蓋 AVS2/AVS3 為真、未知編碼（含 m3u8）與 AVS+ 為假、其餘閘門不變；新增 learnedAvs2Avs3SurviveRestart（AVS2/AVS3 學習存取往返、AVS+ 不學習）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 即時翻譯加自定義收費大模型：API 地址／模型／key
 
 免費後端不能用時可切自定義大模型。翻譯後端新增「自定義大模型（收費）」，選了就在即時翻譯菜單裡直接填 API 地址、模型、key（OpenAI 兼容接口，如 OpenAI/DeepSeek/OpenRouter/Ollama 中轉），與 AI 助手那邊的服務設定互相獨立；一鍵檢測與保存並應用照常真執行。key 只存本機、不進備份/同步。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
