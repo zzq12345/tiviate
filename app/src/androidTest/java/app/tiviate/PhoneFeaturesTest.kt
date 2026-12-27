@@ -293,7 +293,7 @@ class PhoneFeaturesTest {
     /** Ask Tiviate on a phone: the sparkle in Search hands over what's typed, and the made-up AI's change shows with Undo. */
     @Test
     fun theAssistantOpensFromSearchAndAnswers() {
-        start(xtream = false) { it.copy(ai = it.ai.copy(aiService = app.tiviate.data.ai.AiService.OTHER, aiAddress = fixtures.url("/ai/v1"), aiModel = "fixture-small")) }
+        start(xtream = false) { it.copy(aiService = app.tiviate.data.ai.AiService.OTHER, aiAddress = fixtures.url("/ai/v1"), aiModel = "fixture-small") }
         graph.assistant.newConversation()
         try {
             rule.onNodeWithTag("tab_search").performClick()
@@ -306,7 +306,7 @@ class PhoneFeaturesTest {
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("screencap -p /sdcard/tiviate-phone/assistant_phone.png").close()
             Thread.sleep(800)
         } finally {
-            runBlocking { graph.settings.update { it.copy(subtitleSize = app.tiviate.data.SubtitleSize.TV, ai = it.ai.copy(aiService = app.tiviate.data.ai.AiService.OFF, aiAddress = null, aiModel = null)) } }
+            runBlocking { graph.settings.update { it.copy(aiService = app.tiviate.data.ai.AiService.OFF, aiAddress = null, aiModel = null, subtitleSize = app.tiviate.data.SubtitleSize.TV) } }
             graph.assistant.newConversation()
         }
     }
@@ -760,7 +760,7 @@ class PhoneFeaturesTest {
     /** Report #151: Groups (before Favorites) lists every group one under the other, with a search; picking one opens it. */
     @Test
     fun theGroupsButtonListsThemOneUnderTheOther() {
-        start(xtream = false) { it.copy(appearance = it.appearance.copy(groupCounts = false)) }
+        start(xtream = false) { it.copy(groupCounts = false) }
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("phone_groups_list") }
         rule.onNodeWithTag("phone_groups_list").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("phone_groups_dialog") && rule.onAllNodesWithTagExists("choice_Entertainment") }

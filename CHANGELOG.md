@@ -1,394 +1,107 @@
 # Changelog
 
-### 2026-12-27 安裝閃退修復（未實機驗證）
-- `app/src/main/java/app/tiviate/data/Settings.kt`：settings flow 加 catch（IOException 等退回預設不崩）、update 擴大 catch（Cancellation 除外）、edit 讀舊值 runCatching，舊值型別不符不再首屏寫入崩潰。
-- `app/src/main/java/app/tiviate/ui/AppRoot.kt`：啟動第一個 DB 查詢捕捉失敗落 Welcome 不再必崩循環；VideoHost 改 lambda 延遲建引擎；keepAwake/isPlaying 改讀不建引擎的 engineState。
-- `app/src/main/java/app/tiviate/ui/player/VideoHost.kt`：改收 `() -> PlaybackEngine`，Welcome/Loading 不建 ExoPlayer。
-- `app/src/main/java/app/tiviate/player/PlayerController.kt`：engineOrNull @Volatile＋synchronized 雙檢、背景取引擎 future 例外完成＋30 秒逾時、新增 engineState/bufferedMsOrNull 不建引擎讀法。
-- `app/src/main/java/app/tiviate/TiviateApp.kt`：記憶體監看不再為了看一眼就建引擎。
-- `app/src/main/java/app/tiviate/data/Logs.kt`：lastCrash runCatching，crash 檔損壞不再連環崩。
-- `app/src/main/java/app/tiviate/data/db/Migrations.kt`：14→15 先 DROP 殘留 temp 表、12→13 名稱 null 守衛＋statement use 關閉。
-
 All notable changes to Tiviate. Versions follow `versionName` in `app/build.gradle.kts`.
 
 ## Xivimate 自訂版更新說明
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：修 tunneling 更新 `it` 未解析（safe-call 鏈外無隱式 it），改 `let { selector -> ... }`。
 
-### 2026-12-27 隔行識別改 idet 式多證據投票：Undetermined 不開 tunneling、達閾值才硬解去隔行
-
-參考 FFmpeg idet 原理（逐幀場差/梳狀分析、多幀統計 TFF/BFF/Progressive/Undetermined）但直播不做軟解逐幀分析、不搶 CPU：把逐幀統計映射為多證據投票，決定仍交晶片硬解 tunneling 去隔行。審計現本地改動真缺口：單證據即觸發——標籤明示 1080i（弱證據）開播即 tunneling 並學習、標籤 1080p 即解除學習；救援監察（掉幀/半速/亂序場）任一單發即 tunneling 並學習，掉幀與網絡/解碼器故障同形；碼流 flag 與標籤矛盾時標籤被靜默丟棄；場率（1080 線 50/59.94）不作證據、UNKNOWN 不入事件日誌、無置信度；已作用判定被交替證據反轉無更高門檻（振盪只靠 progressive 解除/保留集合部分防）。已查不改：SPS/序列頭解析與 expectedShownFps 場率換算（半速監察以最強證據判定期望值、標籤隔行 25fps 仍以 50 判定故半速可累積）、凍結/卡住/4K AVS 能力 tunneling（解碼路徑救援非掃描判定，不受投票閘門）、MStar AVS2 守衛與 AVS tunneling 能力閘門、DASH/DRM/film 不進、手機版救援維持上游（投票閘門只電視版）、1080 線 25fps 無 SPS 時半速監察不武裝（25p 與 1080i25 無畫面分析不可分，屬 Undetermined 本義，靠掉幀+亂序累積）。本地兩樹（main＋無翻譯）同步、未推送、未編譯、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/Recovery.kt`：新增 `ScanEvidenceSource` 權重（bitstream/codec 70 單獨達閾、亂序場 60 單獨達閾、半速 50、標籤 35、掉幀 30、場率 25，閾值 60）、`ScanEvidence`、`scanEvidence`（碼流/codec 與標籤同時投票、矛盾不丟棄，AVS 無序列頭亦可標籤投票）、`fieldRateEvidence`（1080/576/480 線 48–62fps 弱投票，幀率報告不投票、720p 不投票）、`ScanVote`（每來源只投一次、靜態證據隨格式更換、救援證據本台累積、Undetermined 低於閾值、反轉已作用判定需 90 分且領先 20 防振盪、`describe` 輸出判定/雙分/證據占比/閾值/各來源投票供日誌）；`detectScanType` 改為最強證據包裝、語意不變。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：tick 改投票判定（靜態證據每秒重讀不灌分、判定變化才記一行 `Scan vote: undetermined/interlaced/progressive (interlaced X vs progressive Y, Z% of evidence, threshold 60): 來源=投票…`，Undetermined 亦記）；開播 tunneling 與逐行解除學習改以投票判定（標籤單獨不再觸發任一、標籤+場率達閾才 tunneling、弱逐行標籤不解除學習；解除學習亦可反轉本台投票 tunneling 並清單次嘗試鍵）；救援監察改傳證據來源（掉幀/半速/亂序場累積投票，Undetermined 不 tunneling 不避解碼器並記日誌等更多證據、證明逐行跳過 tunneling 但仍可避壞解碼器、軟體解碼幻燈片仍回硬解但 Undetermined 不帶 tunneling；DASH 不投票、手機版不閘門）；新增 `scanVote`/`scanActed`/`noteScanVote`，換台重置投票（重連同台累積保留），forceTunneling 日誌附投票置信度/證據並標記已作用判定（繼承學習不算 incumbent，舊規則學習仍可被逐行證據一次解除）。
-- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：新增 `scanVoteNeedsAccumulatedEvidenceBelowBitstreamStrength`（標籤單獨 Undetermined、標籤+場率達閾、場率單獨不觸、25fps/720p 不投票、掉幀等半速累積、亂序單獨達閾、重讀不灌分、碼流與矛盾標籤雙投與 describe 內容、弱逐行標籤不解除）與 `scanVoteReversalNeedsMoreThanTheFirstDecision`（行為證據推翻假逐行 flag 需反轉門檻、交替證據低於門檻保留 incumbent）。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 自動識別隔行/逐行掃描：SPS/序列頭正證據取代 1080 線+幀率猜測
-
-審計真缺陷：舊判定 `interlacedBroadcast(height 1000..1100, fps 48..62)` 把逐行 1080p50/60 誤判隔行、開播即強制 tunneling 並學習到頻道（之後每台都進晶片路徑、部分固件卡頓），同時漏判以幀率報告的 1080i（25/29.97fps，香港地面波形狀之一）與全部 576i/480i；50i 與 25p/50p 只看高度+幀率本就分不出。另 LowFrameRateWatch 以報告幀率 25 為期望值且有 40fps 下限，半速去隔行（嘴唇慢）永不觸發。已查不改：卡頓救援（掉幀/半速/亂序場）仍不分掃描觸發並學習 tunneling、4K AVS 能力閘門 tunneling（非隔行誤判）、原生路線 codec-first 邊界、MStar AVS2 守衛、軟解無 deinterlace 選項可開（FFmpeg 軟解只作兜底、隔行優先晶片）。本地兩樹（main＋無翻譯）同步、未推送、未編譯、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/Recovery.kt`：刪 `interlacedBroadcast`，新增 `ScanType`/`detectScanType`/`expectedShownFps` 與 H.264 SPS（frame_mbs_only_flag，含 scaling list 跳過、emulation prevention、Annex-B 前綴）、HEVC SPS（progressive/interlaced source flags，雙標/皆無=未知）、MPEG-2 sequence extension（progressive_sequence）解析；AVS+/AVS2/AVS3 複用既有序列頭解析的 progressive/field_coded；AV1/VP8/VP9 逐行；無碼流證據時只認標籤明示的 480/576/720/1080/2160 i/p，其餘 UNKNOWN 不猜（720p/1080p/4K 不誤觸、未知靠卡頓監察救援學習）；`expectedShownFps` 把隔行幀率報告（20–31）換算場率（×2）供半速監察。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：tick 以 `Format.initializationData`+mime/label/codecs 判定掃描並逐頻道記一行事件日誌（Scan: interlaced/progressive …）；只有正證據隔行才開播 tunneling（電視版直播、非 film、非 DASH、無 DRM，AVS 仍過 forceTunneling 能力/MStar 閘門，拒絕不消耗單次嘗試、臨時關閉 tunnelingAllowed 恢復後可再試）；證明逐行且 tunneling 僅來自開台學習集時解除學習回普通 surface（用戶全域 tunneling 開關不動、本台卡頓救援仍可再強制）；LowFrameRateWatch 改以 `expectedShownFps` 判定；新增 `tunnelingLearnedAtStart`/`scanNotedKey`/`lastScan` 欄位與逐行解除學習的防振盪集合（解除後本輪救援證明仍需 tunneling 者本次運行保留、不再反覆解除/凍結/重學），forceTunneling 成功時標記為本台證據強制。
-- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：`interlacedBroadcastShape` 換 `scanTypeComesFromTheBitstreamNotTheShape`（手工 SPS 1080i/1080p 向量、Annex-B 前綴、無 SPS=UNKNOWN、HEVC 旗標三態、AVS+ 序列頭、MPEG-2 擴展、AV1/VP9、標籤明示）與 `interlacedFrameRateReportsAreJudgedAtFieldRate`（25→50、29.97→59.94、逐行/未知不換算）。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 修編譯錯誤：setTunnelingEnabled unresolved（Media3Engine.kt:1356）
-
-CI compile gate 三 flavor 同錯：`setTunnelingEnabled` 只在 `DefaultTrackSelector.Parameters.Builder`，不在 `player.trackSelectionParameters.buildUpon()` 的基礎 `TrackSelectionParameters.Builder`。本地兩樹（main＋無翻譯）同步、未推送、未編譯、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：保留當前 player 的 `trackSelector` 實例（欄位宣告在 `player` 之前，buildPlayer 每次重建時更新）；applyPreferences 移除基礎 builder 上的錯誤呼叫，改在參數賦值後以 `trackSelector.buildUponParameters().setTunnelingEnabled(...)` 原地更新（僅真變化時，避免無謂 reselection）；effective tunneling 語意不變（DASH 永不、AVS 軟解強制時關），免重建換台保留。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 DIYP 全局原生原理（codec-first 邊界內）：組播/已證原生直達系統播放器、實例複用、短失敗、學習引擎+線路
-
-學習 DIYP 全局原生形狀但守用戶定案邊界：普通未知 m3u8/mpd 不全台原生探測（codec-first，MPD/DRM 不動），box 公共庫優先，phone 無 AVS2，MStar 守衛不變。審計現碼真缺口五項：(1) 電視版直播原始組播（rtp/udp）未知編碼仍先 Media3 本地代理 demux 辨識、且原生嘗試先經代理試錯；(2) 已證通用原生（組播/rtsp 等 codec 未知）只記本輪 nativeLiveChannels、重切台不直達、重啟後持久化引擎+線路判定不被用於直達，且出畫線路記成 127.0.0.1 代理形式；(3) learned AVS2/AVS3 直達繞過三產出閘門——box 公共庫優先、電視關開關、phone 都可能被學習帶回原生優先；(4) 原生失敗/切 Media3 頻道就釋放 MediaPlayer 實例，備選線路/靜默重調/下次原生切台都重建；(5) 已證通用原生失敗不短判（prepare 6 秒），且快速 render 判定與常規同為 2 秒。已查不改：白名單/指紋學習、MStar 原始組播優先、無畫 fresh player 重試、靜默輪次上限+冷卻、鄰台不預加入組播。只改本地兩樹（main＋無翻譯）同步、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：新增純函數 learnedNativeDirect（學習不拓寬路線：box 公共庫優先/關開關回 Media3/phone 永不，MStar AVS2 安全例外）、directMulticastNative（僅電視 private+開關+直播+原始 rtp/udp 直達，未知 m3u8/mpd/rtp2http/rtsp 不探測，DASH/DRM/外掛字幕/軟解/外部播放器閘門不變）、provenNativeDirect（已證原生同線路形式直達，換形式重新證明，box/phone/關開關不直達）；nativeVerdictFastFail 擴到已證通用原生（Media3 在後等待即短判，MStar 無後備維持耐心）。
-- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：新增純函數 nativeMulticastAttempts（直達路線原始組優先、代理形式備選；非直達維持代理優先）與 nativeFailureRetainsInstance（僅無畫判定與 SERVER_DIED 釋放實例，其餘失敗保留複用）；fail() 依此 park 保留/釋放、串流結束與拒收連結改 park 保留、park(detachSurface) 供 Media3 插播時交還顯示平面但保留實例與 holder 綁定；短失敗快速判定 prepare 4 秒→3 秒、render 2 秒→1.5 秒（MStar 常規 6 秒/2 秒不變）。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：directNativeKind 學習/mStar 表過 learnedNativeDirect 閘門；新增 directGenericNativeReason（已證原生或原始組播直達，play/startCurrent 共用、directNativeGuardKey 防同輪拒收後在 startCurrent 重試同一原生試錯、重連/Try again 仍可直達）；startNative 原始組播在原生優先路線（電視 private+開關、box 開開關、MStar 安全）原始組直投系統播放器、不先加入本地代理，udpxy 改寫作 http 備選、本地代理延後為失敗備選（startMulticastProxyFallback 一次，SERVER_DIED 不進）；出畫學習記錄頻道自身線路形式而非 127.0.0.1 代理/去擾形式、rtp2http 已證組播形式出畫者重啟後亦原始組優先；新增 parkNative（保留實例交還 surface，失敗備選/靜默重調/切 Media3/回直播/Try again/靜默耗盡改用，stop/release/軟解外部模式/film 結束仍釋放；park 不停組播代理供同台重試與 Media3 後備重用，靜默耗盡與切台負責離組）；Try again 學習直達同過閘門、靜默重調學習查詢補指紋；通用原生一律短判。
-- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：新增 learnedNativeDirectKeepsBuildGate、directMulticastOnlyOnTvPrivateLive、provenNativeDirectNeedsSameFormAndPrivateRoute 斷言；shortVerdictOnlyWithFallbackWaiting 更新已證通用短判斷言。
-- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：新增 rawMulticastGroupFirstOnDirectRoute、failureRetainsInstanceExceptNoPictureAndServerDied 斷言。
-- `CHANGELOG.md`：本條逐檔說明（含邊界與已查不改項目）。
-
-### 2026-12-27 所有格式秒開子任務B：非DRM DASH/點播/回看/檔案容器播放連接池與快起、Stalker 重開免 create_link、Tvheadend Digest 預先授權、SMB 連接重用
-
-審計 DASH/MPD、MP4/MKV/WebM、Xtream/Stalker/Tvheadend/SMB/本地檔起播串行等待，只改本地兩樹（main＋無翻譯）同步、未推送、未編譯（本機無 JDK）、未實機驗證。邊界：N1 MPD 不變動——非 DRM DASH 只換播放專用連接池（manifest/init/segment 連接不被 EPG/logo 擠掉、換台回跳免 TCP/TLS 握手），timeout、load 重試、live offset、最高畫質、LoadControl 門檻、DRM stage/Widevine 全不動，DRM 連共用池都維持原樣；DASH 載入計時（manifest/timeSync/init/mediaStart）前一輪已加。真串行點五項：(1) 點播/回看/檔案容器（Xtream VOD .mp4/.mkv/.webm、catch-up、本地/SMB 錄影）仍用 preset 起播門檻 Medium 800ms/重啟 1500ms 且走共用連接池，直播快起 400/800 未涵蓋；(2) Stalker 每個 extractor 重開（sniff→MP4 moov/MKV cues seek→seek 回首樣本）都重新 create_link＋查 playlist 列拿 headers，串行 RTT 擋在首幀前且 token 可能中途輪換；(3) Tvheadend Digest 每個請求都付 Basic→401→Digest 一趟串行 RTT（換台、清單、指南、Range 重開皆然）；(4) SMB 每個重開都重付完整握手（TCP/negotiate/session/tree），且首讀等滿 1MB 才交給 extractor；(5) 非 DRM DASH/點播/回看連接被共用池 5 個 idle 槽擠掉。已查不改：MP4 moov 在檔尾的 Range 重開本身（extractor 必須 seek，未讀完的回應關閉後 socket 多半不可重用，連接池只幫得上完整回應/換台回跳）、Stalker 首次調台 handshake＋get_profile＋create_link（profile 是 portal 接受 token 的前提，不搶跑）、Xtream 直播備援地址與 VOD 連結副檔名（已帶 container 副檔名，extractor sniff 順序已對齊）、本地 file/content 開檔（便宜，門檻才是等待）、extractor sniff peek（已緩衝 byte、無額外網路）。預估收益為推估非實測：點播/回看/檔案容器 Medium 起播省 400ms 媒體量、重啟省 700ms（配速下載時近等值牆鐘）；Stalker 檔案型點播/回看省 1–2 趟 create_link＋DB 查詢；Tvheadend 首次之後每請求省一趟 401 RTT；SMB 重開省完整握手（LAN 約數十至數百 ms、Wi-Fi 更多）、首讀 1MB→256KB。逐檔：
-
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：播放連接池（liveHlsPool，名稱保留）由直播擴到全部非 DRM 來源（DASH/VOD/回看，DRM 維持共用池、DASH 其餘語意不動）；快起門檻閘門新增 fileFastStart（非 DRM、非 DASH、非回看本機清單，且回看/VOD key/檔案容器/本地或 SMB 連結，Small/Medium 400/800、Large/Very large 不動）；Stalker resolver 改 resolveForOpen(link, spec.position)＋headersCached；相關註解同步（池/門檻不再只述直播）。
-- `app/src/main/java/app/tiviate/player/Recovery.kt`：StreamType 新增純函數 isFileContainer（.mp4/.mkv/.webm 等 film container 副檔名）與 isLocalLink（file/content/asset/android.resource/smb），供快起閘門用，lengthIsMadeUp 語意不變。
-- `app/src/main/java/app/tiviate/data/stalker/StalkerPortal.kt`：StalkerLinks 新增 resolveForOpen（position>0 的重開重用本台已鑄連結 60 秒、position=0 調台/重連永遠新鑄、失敗不回填快取）、headersCached（headers 查列快取 60 秒、空結果不快取）；failed() 同步清除兩快取。
-- `app/src/main/java/app/tiviate/data/sync/HttpClients.kt`：記住每 origin＋登入的 Digest challenge 並預先授權（nc 依 nonce 遞增、同 challenge 不倒退、只送回發出 challenge 的 origin 與該請求自身登入）；401 仍走原 challenge 重試並刷新記憶，伺服器改回 Basic 時忘記 challenge 並以 Basic 重試一次；TLS 降級守衛與 withUrlLogin 不變。
-- `app/src/main/java/app/tiviate/player/SmbDataSource.kt`：新增 IdleConnectionCache（單槽、key＋TTL）；SMB 連接 close 後保留 idle 30 秒供同 server/share/登入的下一個 open 重用（檔案 handle 照關），idle session 被 NAS 斷掉時自動新連一次；open 失敗清理連接（原先 openRead 拋錯會漏連接）；首讀 fetch 1MB→256KB、其後維持 1MB；cache key 只含 host/port/share/登入名與密碼 hash，不存明文密碼。
-- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：新增 fileContainersAndLocalLinks 斷言（mp4/mkv/webm/smb 命中、ts/mpd/stalker 不命中、本地連結判定）。
-- `app/src/test/java/app/tiviate/data/stalker/StalkerOwnLinkTest.kt`：新增 aReopenPastZeroReusesThisTunesLinkAndZeroAsksAfresh（重開重用、0 新鑄、過期新鑄、headers 快取、failed 清快取）。
-- `app/src/test/java/app/tiviate/data/sync/UrlDigestLoginTest.kt`：新增 theNextRequestAnswersTheRememberedChallengeAtOnce（首次 Basic→Digest、第二次直接 Digest、共 3 請求）。
-- `app/src/test/java/app/tiviate/player/SmbIdleCacheTest.kt`：新增（同 key 且未過期才取出、取出一次、offer 回傳須關閉者、過期替換）。
-- `CHANGELOG.md`：本條逐檔說明（含已查不改項目與邊界）。
-
-### 2026-12-27 所有格式秒開子任務C：AVS2/AVS3 原生切換提前到選軌之前、logo 背景讓路＋獨立連接池、鄰台預熱並行
-
-審計解碼器初始化/選軌/音軌字幕軌、換台重建、EPG/logo 背景競爭、連接池/DNS 預熱對所有編碼（H264/HEVC/AV1/VP9/AVS+/AVS2/AVS3/MPEG2）首幀影響，只修真串行點、不重做已落地（tunneling runtime 參數免重建、換台免 stop()、applyPreferences 參數去重＋音軌語言預置、字幕軌預設 disabled、解碼器清單快取、EPG PlaybackGate 讓路＋解析串行背景優先、直播專用連接池子任務A 已擴全部直播格式）；硬解優先與 MStar 守衛不變、MPD/DRM 不動。真串行點四項：(1) onTracksChanged 先 restoreAudio/preferSurround/guardAudioSelection/englishChannelSubtitles/keepPicks（逐項賦值 trackSelectionParameters 觸發 reselection、初始化將被丟棄的影音解碼器，Android 7 音軌守衛甚至 rebuildAndResume 整台重建）才檢查 AVS2/AVS3 原生切換與不支援軌切換；(2) forceMStarAvs2Native/avsSoftwareFallback/nativeFallback 重算 kind 時漏傳 Format.codecs，HLS CODECS 辨識出的 AVS2/AVS3 在這三處落空；(3) logo 預抓（prefetchLogos）無 PlaybackGate，延遲 10 秒後批次照樣在換台首幀秒數內開新下載，且圖片 client 與 app 共用連接池、logo 網格擠掉清單/EPG idle 連接；(4) 鄰台 DNS 解析與 bare TCP preconnect 逐台串行（死端點各等滿逾時、阻塞呼叫活過已取消的 warm job 進下一台），且 hostOf 對 IPv6 字面量剝出 "[" 永不預熱。已查不改：解碼器選擇器清單長度（首個支援者即用、能力查詢不逐個付）、forceHighest 選軌評估（最高畫質要求）、preferSurround/英文台字幕需 demux 後資訊（無安全預置 API 已驗證）、EPG 六線程已在飛下載不取消（浪費已抓部分）、bare TCP 預熱不開 HTTP（單連接帳號安全邊界）。預估收益為推估非實測：AVS2/AVS3 切原生台省一輪選軌 reselection＋解碼器初始化（Android 7 守衛觸發時省整台重建＋源重下載，秒級）；logo 批次不再與首幀搶頻寬/連接；鄰台預熱牆鐘由串行逾時和改並行上限 1.5 秒。已本地修改兩樹（main＋無翻譯分支）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：onTracksChanged 重排——AVS2/AVS3 已辨識原生切換與不支援軌切換（tookRoute 才 return、被拒 fallback 落回原流程）移到 restoreAudio/preferSurround/guardAudioSelection/englishChannelSubtitles/keepPicks/describeTracks 之前，普通編碼落回選軌流程不變；不支援軌切換亦在 HLS 無音軌 read-stream 重啟之前（同已辨識路徑的雙 demux 理由）；forceMStarAvs2Native/avsSoftwareFallback/nativeFallback 的 kindForFormat 補傳 format.codecs。
-- `app/src/main/java/app/tiviate/player/NeighborWarm.kt`：resolve/preconnect 改 inParallel 並行（daemon 線程、總等待上限 1.5 秒、單項直跑）；hostOf 支援 IPv6 括號字面量（保留冒號、剝埠）。
-- `app/src/main/java/app/tiviate/ui/components/ChannelLogo.kt`：prefetchLogos 每批次前 PlaybackGate.awaitTuningClear(4_000)，與 EPG 下載同一讓路規則（有界、logo 仍全載）。
-- `app/src/main/java/app/tiviate/ui/images/Images.kt`：imageHttpClient 改獨立 ConnectionPool(5 idle/5 分鐘)，logo 不再擠掉共用池的清單/EPG idle 連接（dispatcher 本已獨立）。
-- `app/src/test/java/app/tiviate/player/NeighborWarmTest.kt`：新增 IPv6 hostOf/endpointOf 斷言（帶埠/預設埠）。
-- `app/src/test/java/app/tiviate/ui/ImageClientTest.kt`：連接池斷言改 assertNotSame（獨立池），移除 assertSame import。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 所有格式秒開子任務A：直播快起門檻/連接池擴到 TS·FLV·RTSP·RTP/UDP、RTSP UDP→TCP 逾時減半、組播代理先加入群組
-
-審計 HLS/m3u8、TS、FLV、RTMP/RTSP/RTP/UDP 起播串行等待，只修真等待、不重做已落地（HLS target offset 6s、主 variant 對齊最高畫質、chunkless preparation、直播 load retry 1、connect 5s/read 10s、manifest 12s callTimeout、codec-first、鄰台預熱均已在碼）；MPD/DRM 語意不動、不恢復全台原生探測、最高畫質不降、單連接不平行探測。真等待三項：(1) 400/800ms 快起門檻與專用連接池原只給 HLS，配速直播 TS/FLV/RTSP（及 RTP/UDP 本機代理）每台仍付 Medium 800/1500ms 媒體量轉圈、TS/FLV dispatcher 重定向/重試連接被 EPG/logo 流量擠出共用池再付 TCP/TLS 握手；(2) RTSP 走 DefaultMediaSourceFactory 反射預設，UDP 被 NAT 擋時等 Media3 預設 8 秒無 RTP 才改 RTP-over-TCP；(3) 組播代理先讀完 HTTP 請求頭才 joinGroup，且逐 datagram 小寫入未關 Nagle。已查不改：extractor sniff 只 peek 已緩衝 byte 不多開網路（下載線程並行）、HLS 同 rendition 分片串行是 Media3 設計且平行預抓搶單連接、RTSP 維持 UDP 優先（通時延遲最低）。RTMP 未加 media3-datasource-rtmp：其 LibRtmp 原生庫上游未支援 16KB 頁面，DefaultDataSource 反射建構時載入失敗可能波及全部播放，待有 16KB 對齊版再評估（現況 rtmp 仍無 Media3 模組、原生路線亦不收 rtp/udp/rtsp/file/content 以外 scheme）。預估收益為推估非實測：TS/FLV/RTSP/RTP-UDP Medium 起播省 400ms 媒體量、重啟省 700ms（Small 省 100/200ms，配速時近等值牆鐘）；連接池換台回跳/重定向省 1–2 RTT 握手（連接已被擠掉時）；RTSP UDP 被擋時省 4 秒；組播 join 與 GET 重疊省請求頭往返量級、TCP_NODELAY 去 Nagle/延遲 ACK 抖動。已本地修改兩樹（main＋無翻譯分支）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：快起門檻閘門由 hlsLive 改 liveFastStart（liveFastFail＋非回看本機清單＋lengthIsMadeUp，涵蓋 HLS/TS/FLV/RTSP/RTP-UDP 代理/無副檔名直播，.mp4/.mkv 等影片容器與 MPD/DRM/回看/點播維持 preset，Large/Very large 仍不動，HLS target offset 與主 variant 仍只限 HLS）；直播專用 ConnectionPool 由只限 HLS 改全部 liveFastFail 格式；新增直播 RTSP 明確分支（RtspMediaSource.Factory、setTimeoutMs 4000、帶 r.userAgent、UDP 仍優先、回看/點播/帶外掛字幕維持原 factory 路徑）與常數 RTSP_UDP_FALLBACK_TIMEOUT_MS；hlsFastStartThresholds 註解改述直播通用（函數名保留）。
-- `app/src/main/java/app/tiviate/player/MulticastProxy.kt`：serve() 改先 joinGroup 再讀請求頭（join 與客戶端 GET 重疊，session 追蹤/停止語意不變）；客戶端 socket 設 tcpNoDelay，逐 datagram 寫入不再被 Nagle 扣住。
-- `app/src/test/java/app/tiviate/player/Media3EngineTest.kt`：liveHlsFastStartThresholdsRespectTheBufferPreset 補 RTSP_UDP_FALLBACK_TIMEOUT_MS=4000 斷言。
-- `CHANGELOG.md`：本條逐檔說明（含 RTMP 未加模組的理由）。
-
-### 2026-12-27 DIYP 對比：AVS2 白名單直達原生、學習表指紋、輕量辨識、短失敗判定
-
-照 DIYP（原生秒開）與 Xivimate 解碼方式對比落實四項，兩樹（main＋無翻譯）同步、本地未推送、未編譯、未實機驗證；MPD/DRM 不動、普通 m3u8 仍 codec-first 直達 Media3（不恢復全台原生探測）、機頂盒版仍公共庫優先（白名單不繞過，只有電視私有路線/開關開/MStar 安全守衛直達原生）、不做串流探測抓取（不花單次 token）。(1) 白名單直達原生：連結本身明示 codec（路徑有界 avs2/avs3 token 如 `/avs2/`、`cctv4k-avs2.ts`，或 `?codec=avs2`／`?vcodec=video/avs3`／`?avs2=1`）首次換台就直達系統播放器，不先 Media3 demux 雙啟動；主機名含 avs2、隨機 id 含字母、token 值含 avs2 都不算，猜錯由原生失敗路徑取消學習並靜默交 Media3。(2) 學習表指紋：學習同時存頻道鍵與串流指紋（rtp2http 單播折疊回原組播、剝 userinfo/預設埠/權杖簽名到期等易變參數、SHA-256 截斷，存表不帶原始網址/權杖），清單刪掉重加、同一源在另一清單、單播/組播雙形態都命中直達原生；失敗取消學習連指紋一起刪；上限 512→1024（雙鍵）。附帶修：辨識時所有 AVS2 都進 MStar 表（繞過機頂盒公共庫優先與不回彈記憶），改只有真 MStar 元件進；原生失敗交 Media3 後 startCurrent/play 仍可能因學習表彈回原生，改 directNativeKind 統一守衛 media3AfterNativeKeys。(3) 輕量辨識：HLS 主清單 CODECS 屬性（Format.codecs 如 `avs2.04.10...`）在清單階段就辨識 AVS2/AVS3 並切原生，不等分片 demux＋解碼器初始化嘗試；有界 token，`xavs2y`/音訊 codec 不誤判；不支援軌路徑辨識到 AVS2 直達原生時同步學習（鍵＋指紋）。(4) 短失敗判定：有後備路等待時（未知 codec 探測、或已辨識/白名單/已學 AVS2/AVS3 且靜默 Media3 後備存在）系統播放器 prepare/render 判定 4 秒/2 秒；無後備的 MStar AVS2 保留既定耐心但 prepare 8→6 秒、render 3→2 秒（有聲無畫到此即顯示平面競態，fresh player 才修得好）。逐檔：
-
-- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：新增純函數 `avsWhitelistKind`（白名單有界 token/codec 參數辨識）、`nativeStreamFingerprint`（串流指紋 canonical＋SHA-256）、`learnedNativeKind`（鍵→指紋查表）、`nativeVerdictFastFail`（短判定條件）。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：新增 `learnNative`（鍵＋指紋雙學習、只有真 MStar 進 MStar 表）、`unlearnNative`（含指紋取消）、`directNativeKind`（已學/指紋/白名單直達原生統一入口＋不回彈守衛）；`play()` 與 `startCurrent()` 改走 directNativeKind；onTracksChanged 辨識與不支援軌辨識傳入 `Format.codecs`、學習改 learnNative；原生出畫學習改 learnNative（以請求連結算指紋，不用本機代理形態）；原生失敗 SERVER_DIED/FORMAT 取消學習改 unlearnNative；startNative 的 fastFail 改 nativeVerdictFastFail（AVS2/AVS3 有 Media3 後備時也短判定）；學習表上限 512→1024。
-- `app/src/main/java/app/tiviate/player/TvAvs.kt`：`kindForFormat` 新增 `codecs` 參數（預設 null，舊呼叫不變），標籤之後、MIME 之前以有界 token 辨識 HLS CODECS 的 avs2/avs3/cavs。
-- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：既定判定 prepare 8→6 秒、render 3→2 秒（fast 判定維持 4 秒/2 秒）。
-- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：新增 `avsWhitelistNamesTheCodec`、`nativeFingerprintIsTheStreamNotThePlaylist`、`shortVerdictOnlyWithFallbackWaiting`。
-- `app/src/test/java/app/tiviate/player/TvAvsTest.kt`：kindForFormat 新增 CODECS 辨識斷言（avs2/cavs3/cavs 命中、xavs2y/avc1 不誤判）。
-- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：render 判定斷言 3000→2000ms。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 本機代理 m3u8 起播慢審計：live target offset、LoadControl 快起、主 variant 對齊最高畫質、HLS 專用連接池
-
-只看 HLS 路徑（startCurrent HLS source 建法、allowChunklessPreparation、live start offset/targetLiveOffset、segment 下載並行、extractor、LoadControl startMs、OkHttp），找真串行等待；MPD/DRM/回看/點播不動、不降畫質（forceHighestSupportedBitrate 維持）、不平行雙連接搶單連接帳號。審計結論：(1) 未設 targetOffsetMs，Media3 預設 3×targetDuration（6 秒分片代理清單起播點在直播邊緣後 18 秒、10 秒分片 30 秒，再往回 snap 到分片起點），首抓的是舊分片（本機代理未必還熱存）且畫面落後直播一大截；(2) 主 variant 清單由頻寬估計選（起播估計低，先載低碼率 variant 清單），電視版/最高畫質又強制選最高 variant，其清單再串行抓第二次才輪到分片；(3) LoadControl 起播門檻 Medium 800ms／重啟 1500ms，分片被代理即時配速時門檻就是轉圈；(4) 共用連接池只有 5 個 idle 槽，換台間被 EPG/logo/清單流量擠掉，下一台先付 TCP（https 再加 TLS）握手才拿到第一個清單 byte。已查不改：allowChunklessPreparation 本為 Media3 預設開（本次只寫明 true，防日後預設變；第二試讀串流本身維持 false，CODECS 不全仍自動 chunkful）、segment 同 rendition 串行下載是 Media3 設計且平行預抓會搶單連接（音/影 rendition 與清單刷新本就不同線程並行）、extractor sniff 只 peek 已緩衝 byte 不多開網路、OkHttp dispatcher 只管 async（Media3 同步 execute 不受 per-host 上限）、extractor/字幕時鐘守衛維持。預估收益為推估非實測：target offset 起播點前移 0–2 個分片（2 秒分片不變、4 秒省 1 片、6/10 秒省 2 片；舊片需回源/逐片產生時第一幀約省 1–2 個分片等待，否則主要縮短直播延遲）、主 variant 對齊省一次串行 variant 清單抓取（master 多 variant 且最高碼率大於起播估計時，約一個清單 RTT＋代理回源時間，單 variant 清單無差）、LoadControl 快起 Medium 起播省 400ms 媒體量／重啟省 700ms（Small 省 100/200ms，配速下載時近等值牆鐘，快速下載時趨近 0）、專用連接池換台回跳省 1–2 RTT 握手（連接已被擠掉時）。已本地修改兩樹（main＋無翻譯分支）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：直播 HLS 直連（liveFastFail＝非 DASH/無 DRM/非回看/非點播，且非回看緩衝本機清單）MediaItem LiveConfiguration 加 targetOffsetMs=6000（速度仍固定 1x、不追邊緣）；buildPlayer 的 DefaultLoadControl 外包 HlsFastStartLoadControl（只覆寫 shouldStartPlayback，loading/allocator/back buffer 全委派原 preset，非直播 HLS 含 MPD/DRM 永遠走原判定），startCurrent 依 preset 設門檻（Small/Medium 起播 400ms／重啟 800ms，Large/Very large 弱網選擇不動）；HLS 兩路徑（主路徑與無音軌第二試）在電視版或最高畫質開時 setPlaylistTrackerFactory(HighestPrimaryPlaylistTrackerFactory)——只對 tracker 報告高頻寬估計使主 variant＝最高碼率 variant，與 forceHighest 選軌對齊，播放器自身頻寬計量/ABR/畫質不動；主路徑明寫 setAllowChunklessPreparation(true)；直播 HLS 串流客戶端改用 engine 持有的專用 ConnectionPool(8 idle/5 分鐘) 跨換台保留，MPD/DRM/回看/點播維持共用池；新增純函數 hlsFastStartThresholds 與常數 HLS_LIVE_TARGET_OFFSET_MS。
-- `app/src/test/java/app/tiviate/player/Media3EngineTest.kt`：新增 liveHlsFastStartThresholdsRespectTheBufferPreset，斷言 Small/Medium=400/800、Large/Very large=0/0（不動）、target offset=6000。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 解碼首幀慢審計：tunneling 免整台重建、換台免 stop()、參數去重、音軌選擇預置
-
-換台到首幀逐項審計（decoder init／surface 綁定／rebuildBeforeStart 觸發頻率／tunneling／track selection／audio 等待／subtitle track／applyPreferences／EventLog／EPG 競爭），只修真缺陷，MPD/DRM 語意不動（DASH 永不 tunneling、DRM 路徑未碰）。真缺陷四項：(1) tunneling 本是 TrackSelectionParameters 的 runtime 參數，卻走整台 player release＋surface 重綁＋源重下載——已學 tunneling 台與普通台互換、或全域 tunneling 開時 MPD 與 m3u8 互換，每次換台都重建；1080 線規則剛出畫又 forceTunneling 重建重下載再轉圈。(2) live 換台每次 setMediaSource 前先 player.stop()，所有 renderer reset、影音 decoder 與 AudioTrack 全釋放，下一台首幀前付全額 decoder re-init；stop() 本只是 playback thread 佇列訊息，setMediaSource 同線程先釋放舊源連接再 prepare 新源，單連接串行保證不變。(3) applyPreferences 每台無條件賦值 trackSelectionParameters（參數未變也使還在播的舊台 selection 失效重選），且 soundOff 另一次賦值。(4) 已存音軌選擇要等 tracks 列出才 override 切換（audio decoder 先以預設軌初始化再切；tunneling 時更整源 restart）。已查無需改：surface 只在重建/原生切換時重綁、setFixedSize 只在尺寸真變時；字幕軌預設 disabled（subtitlesForAll/英文台/已存選擇才啟用）；EventLog 已非同步批次寫；EPG 新下載已有 PlaybackGate 讓路、解析串行背景優先、面板預載關閉即停；解碼器清單 MediaCodecUtil 內部快取＋TvAvs/TvHdr 快取。已本地修改兩樹（main＋無翻譯分支）、未推送、未編譯（本機無 JDK）、未實機驗證；預估收益為推估非實測：tunneling 相關換台省整台重建＋源重下載（約 0.5–2 秒級，1080 線台省第二次轉圈）、一般 live 換台省 decoder/AudioTrack 釋放重建（約 0.2–0.8 秒級，視晶片）、已存音軌台省 audio 切換/tunneling 整源 restart。逐檔：
-
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：applyPreferences 新增 setTunnelingEnabled(effectiveTunneling && !anySoftwareForced) runtime 參數（DASH 仍永不 tunneling）、已存音軌選擇語言作初始 preferredAudioLanguages 第一順位（restoreAudio 仍補精確選擇；engine 建構期 request 為 null 不碰 audioPicks）、enableAudio 參數併入 soundOff 重新啟用、參數與現行相等時不賦值（不失效舊台 selection）；play() 改先算 speed/software/escape/tunnelingForced 旗標再 applyPreferences，wantTunneling 變化與 DASH 跨界不再設 rebuildBeforeStart（rebuild 只剩 speedChanged／softwareVideo 台／decoderInitSoftwareEscape）；reconfigure 的 tunneling 開關移出 needsRebuild、改 prefsChanged 走 applyPreferences；startCurrent 移除 liveFastFail 的 player.stop()（DASH/DRM 本就未走此路，未變）；forceTunneling 與 tick 內 AVS tunneling unlearn 改 applyPreferences(keepOverrides=true) 原地 reselection，保留源/緩衝/音軌字幕選擇，不再 rebuildAndResume 重下載。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 審計：本機代理 MPD 起播慢（轉圈 8 圈、最快 3 圈）——無安全加速改動，只加 DASH 載入計時
-
-只看 DASH 路徑審計，結論是 app 側沒有不改變行為的加速點可做，未動 DRM stage／Widevine／既有能播路徑語意（N1 MPD 邊界）：DashMediaSource 建法與 DefaultMediaSourceFactory 一致（BundledChunkExtractor、maxSegmentsPerLoad=5、預設 load-error policy 3 次重試、fallback target live offset 30 秒），manifest 只抓一次（同頻道重進是 no-op、鄰台預熱只做裸 TCP 不抓串流），音/視訊 init segment 本來就各走自己的 Loader 並行載入，TvDashManifestParser 是整份讀入記憶體後解析（本機代理 manifest 小、非串行瓶頸，修復只在解析失敗時才跑）。起播串行鏈在 Media3 內部與代理側：manifest →（manifest 若帶 UTCTiming http/ntp 還多一趟串行校時，ntp 甚至可能等 SNTP 逾時）→ init segment → 第一段 media segment → LoadControl 起播緩衝（預設 Medium 800ms）→ 解碼器初始化；live offset 由 manifest 的 suggestedPresentationDelay／ServiceDescription 決定（MediaItem 只鎖播放速度），offset 太貼 live edge 時第一段可能還沒被代理產生完、被 hold 或 404 後走預設重試退避，forceHighest（電視版強制最高畫質）使第一段就是最高碼率段——這幾項要改都會改變延遲／畫質／失敗恢復語意，不在本次邊界內，未改。本次只加純觀測計時，讓下次實機事件日誌的 Startup 行能指出時間花在哪一步，再決定是否值得動上述語意。已本地修改兩樹、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/StartupMetrics.kt`：新增 `load(label, atMs, durationMs)` 首載標記（每 label 只記第一次、時間早於本頻道請求的舊回調丟棄、`begin()` 清空），`finish()` 在 starts 前依到達順序附上如 `manifest=+300ms(240ms) timeSync=+900ms(580ms) init=+1100ms(180ms) mediaStart=+1120ms`；無標記時輸出與舊版完全相同。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：analytics listener 新增 `onLoadStarted`／`onLoadCompleted`，只在當前請求是 DASH 時記錄 manifest／timeSync（UTCTiming）／init 完成與第一段 media 載入開始到 StartupMetrics；純觀測、不餵任何播放決策，DASH/DRM 路徑本身未動。
-- `app/src/test/java/app/tiviate/player/StartupMetricsTest.kt`：新增 `dashLoadMarksAreFirstOnlyAndStaleOnesDropped`，覆蓋首載只記一次、manifest refresh 不算起播、舊頻道時間戳丟棄、換台清空、無標記輸出不變。
-- `CHANGELOG.md`：本條逐檔說明（含審計結論與未改項目）。
-
-### 2026-12-27 編譯修復（續）：DeviceSyncManager smart cast／HttpClients withCallTimeout／Recovery 條件型別
-
-CI compilePhoneReleaseKotlin 三處錯誤，兩樹同修。未編譯、未實機驗證，推送後 Run 驗證 compile gate。逐檔：
-
-- `app/src/main/java/app/tiviate/data/backup/DeviceSyncManager.kt`：drive 分支先把 syncDriveClientId／syncDriveClientSecret／syncDriveRefresh 讀入 local val 再判空使用；平坦 sync* 是 computed property（custom getter），編譯器無法 smart-cast 到 String。
-- `app/src/main/java/app/tiviate/data/sync/HttpClients.kt`：manifestCallTimeout 改用 `chain.call().timeout().timeout(12, TimeUnit.SECONDS)` 後 proceed；本版 OkHttp 的 Interceptor.Chain 無 withCallTimeout，12 秒 HLS manifest 總逾時意圖不變，分段/TS/FLV 不受影響。
-- `app/src/main/java/app/tiviate/player/Recovery.kt`：decodeRoutes 條件加括號 `parts[2] != (if (pictured) "1" else "0")`；原寫法 else 分支吞入後續 `||` 造成 String 與 Boolean 型別不符。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 編譯修復（續）：補推 Recovery.kt／TvNativePlayer.kt 配套定義
-
-CI compilePhoneReleaseKotlin 報 Unresolved reference 'failureWorthLearning'／'RouteEngine'（Media3Engine.kt:3266）與 'NATIVE_LEARNED_SILENT_ROUNDS'（TvAvs2NativeRoute.kt:210）。本地兩樹定義都在且同 package（app.tiviate.player）：RouteEngine／failureWorthLearning 在 Recovery.kt、NATIVE_LEARNED_SILENT_ROUNDS 在 TvNativePlayer.kt，屬先前推送漏了配套檔、遠端仍是舊版。補推這兩檔（兩樹內容一致）即應消除；Media3Engine.kt／TvAvs2NativeRoute.kt 不用再推。未編譯、未實機驗證，推送後 Run 驗證 compile gate。逐檔：
-
-- `app/src/main/java/app/tiviate/player/Recovery.kt`：補推現行版，含 RouteEngine、LearnedRoute／RouteVerdicts、encode/decodeLearnedRoutes／decodeFailedRoutes、routeScore、failureWorthLearning、SilentBudget 等 Media3Engine 已呼叫的定義。
-- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：補推現行版，含 NATIVE_LEARNED_SILENT_ROUNDS／NATIVE_UNLEARNED_SILENT_ROUNDS 與 nativeSilentRetryAllowed 等 TvAvs2NativeRoute／Media3Engine 已呼叫的定義。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 編譯修復（續）：AppSettings 再分組 SyncPrefs／AppearancePrefs，234 → 190 參數
-
-上一條 AiPrefs 分組後 AppSettings 234 參數，CI 仍在 SyncingScreen.kt:79 的 copy() 報同樣推論錯誤（Cannot infer K, V／ExperimentalStdlibApi opt-in），即 234 仍太接近上限。照既有 SportsPrefs／NasPrefs／AvsPrefs／AiPrefs 模式再分兩組，大幅留餘裕：同步 15 欄移入 SyncPrefs、外觀 31 欄移入 AppearancePrefs，AppSettings 234 − 46 + 2 = 190 參數（4 個 Long 共 194 槽，copy$default 約 201 槽，離 255 上限尚有約 54 槽）。讀取維持平坦（AppSettings body 同名 computed property 轉 sync.*／appearance.*，全樹讀取點不改），寫入改 sync.copy(...)／appearance.copy(...)（混合平坦欄的 copy 正確拆分，接收者皆為 it／s 簡單變數、無重複求值問題），DataStore 鍵名與存值不變（舊設定照讀）。另修一處既有真缺陷：turnOnNewDefaults 的 runCatching 防護多一個 `}`（括號平衡檢查發現，會提前關閉 SettingsStore），移除後恢復原意。已本地修改、未推送、未編譯（本機無 JDK／完整 Gradle 快取）、未實機驗證；靜態核對：參數計數、全樹 copy／建構子掃描無殘留平坦寫入（剩餘同名 copy 皆為巢狀 sync.copy／appearance.copy，及 3 處 TextStyle.copy(fontSize) 與設定無關）、變更檔括號平衡。推送後 Run 驗證 compile gate。逐檔：
-
-- `app/src/main/java/app/tiviate/data/Settings.kt`：新增 SyncPrefs（syncMode／syncAuto／syncWebdavUrl／syncWebdavUser／syncWebdavPass／syncDriveClientId／syncDriveClientSecret／syncDriveRefresh／syncFolder／syncCloudCode／syncCloudDevice／cloudSyncLogins／syncBases／syncLastAt／syncLastResult）與 AppearancePrefs（groupCounts／playlistSections／accent／backgroundTheme／fontSize／panelTransparency／clockSize／clockShowDate／clockFormat／clockBackground／showStreamBadges／solidInfoBar／infoBarTransparency／clockCorner／logoStyle／twoLineNames／twoLineTitles／genreColours／showPlaylistAndGroup／showAllChannels／showFavoritesGroup／allPlaylistsChannels／showRecentGroup／showCatchupGroup／plainChannelNames／looseGuideMatch／guideIdOnly／homeWatchNext／guideOffsets／animations／language），型別／預設／註解原樣搬移；AppSettings 以單一 `sync: SyncPrefs`、`appearance: AppearancePrefs` 取代 46 欄位並加 46 個同名 computed property；read() 改 sync = SyncPrefs(...)／appearance = AppearancePrefs(...) 組裝，edit() 寫入改讀 next.sync.*／next.appearance.*（49 處，鍵名不變），withPhoneKeys 改 sync.copy(syncDriveClientId／syncDriveClientSecret)；turnOnNewDefaults 移除多餘的 `}`。
-- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：24 處外觀設定 copy 改 s.copy(appearance = s.appearance.copy(...))。
-- `app/src/main/java/app/tiviate/data/ai/SettingsExtras.kt`：4 處（language／plainChannelNames／looseGuideMatch／guideIdOnly）改 appearance.copy。
-- `app/src/main/java/app/tiviate/data/backup/DeviceSyncManager.kt`：8 處同步狀態 copy 改 it.copy(sync = it.sync.copy(...))。
-- `app/src/main/java/app/tiviate/ui/organise/ContextSheet.kt`：1 處 guideOffsets 改 appearance.copy。
-- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：43 處外觀／語言／時鐘／群組清單 copy 改 appearance.copy（BigTitle 的 TextStyle.copy(fontSize) 未動）。
-- `app/src/main/java/app/tiviate/ui/settings/SyncSection.kt`：8 處同步設定 copy 改 sync.copy。
-- `app/src/androidTest/java/app/tiviate/PhoneFeaturesTest.kt`（1 處）、`PlayerExtrasTest.kt`（3 處，含混合 activePlaylistId／startFullscreen＋language 拆分）、`Release087Test.kt`（2 處）、`Release090Test.kt`（1 處）、`Release091Test.kt`（1 處混合拆分）、`Release0925Test.kt`（1 處）、`Release0926Test.kt`（3 處，含混合 activePlaylistId 拆分）、`Release0928Test.kt`（2 處，含混合 activePlaylistId／lastChannelKey 拆分）：測試 copy 改 sync.copy／appearance.copy。
-- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：2 處 copy 改 appearance.copy，1 處 AppSettings 建構改 sync = SyncPrefs(syncDriveClientId = ...)。
-- `app/src/test/java/app/tiviate/data/backup/BackupTest.kt`：2 處混合 copy（activePlaylistId／zoomPercent 留外層）改 sync.copy。
-- `app/src/test/java/app/tiviate/ui/UiLogicTest.kt`：2 處 AppSettings 建構改 appearance = app.tiviate.data.AppearancePrefs(fontSize = ...)。
-- `tools/ai/settings_catalogue.py`：setter() 巢狀欄位讀取同時接受平坦 computed（it.accent）與巢狀（it.appearance.accent）寫法，重跑產生器不再丟失外觀設定的 setter（未重跑產生器、未改產出）。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 編譯修復：AppSettings 參數超 JVM 上限，AI 設定分組 AiPrefs
-
-Actions compileTvReleaseKotlin/compileBoxReleaseKotlin 失敗，錯誤落在 SyncingScreen.kt:79 的 `it.copy(activePlaylistId = playlistId, lastChannelKey = null, lastGroup = null)`（Cannot infer K, V / opt-in 類推論錯誤）。根因不在該行：AppSettings 平坦欄位累積到 252 個（2 個 Long 佔雙槽），data class 的 copy() 已達 255 槽上限，其合成 copy$default／合成建構子還要加 8 個 mask 參數與 marker，超過 JVM 255 參數上限，copy() 推論在呼叫點爆掉。修法照既有 AvsPrefs/SportsPrefs/NasPrefs 分組：AI 助理＋即時翻譯 19 欄位移入巢狀 AiPrefs，AppSettings 降至 234 參數（copy$default 246 槽，留有餘裕）；讀取維持平坦（AppSettings body computed property 轉 ai.*，全樹讀取點不改），寫入改 ai.copy(...)，DataStore 鍵名與存值不變（舊設定照讀）。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；推送後 Run build-tiviatev5.yml 驗證 compile gate。逐檔：
-
-- `app/src/main/java/app/tiviate/data/Settings.kt`：新增 AiPrefs（aiService/assistantShown/aiKey/aiModel/aiAddress/aiChangesSettings/aiSubtitles/aiSubtitleLanguage/aiTranslationBackend/aiCustomTranslationAddress/aiCustomTranslationModel/aiCustomTranslationKey/aiSubtitlesBilingual/aiSubtitleDisplayMode/aiTranslationColor/aiLiveSubtitles/aiSpeechModel/aiLiveSubtitleSource/aiLiveSubtitlePack，預設值不變）；AppSettings 以單一 `ai: AiPrefs` 取代 19 欄位並加同名 computed property；read() 改 ai = AiPrefs(...) 組裝、withPhoneKeys 改 ai.copy(aiKey = ...)；edit() 寫入仍走 computed 讀取、鍵名不變。
-- `app/src/main/java/app/tiviate/data/ai/Assistant.kt`：4 處 copy(aiModel = pick) 改 copy(ai = it/s.ai.copy(aiModel = pick))。
-- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：底部即時翻譯開關 copy(aiLiveSubtitles) 改 ai.copy。
-- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：19 處 AI/即時翻譯設定 copy 改 ai.copy（服務/金鑰/模型/地址/助理開關/字幕/後端/自定義大模型/顯示模式/語言包等）。
-- `app/src/androidTest/java/app/tiviate/AssistantTest.kt`、`PhoneFeaturesTest.kt`、`PhoneRelease0918Test.kt`、`Release0926Test.kt`、`Release0928Test.kt`、`SubtitlesTest.kt`：測試 copy 改 ai.copy（混合非 AI 參數保留在外層）。
-- `app/src/test/java/app/tiviate/data/SettingsTest.kt`、`ai/AiSubtitlesTest.kt`、`ai/RetiredModelTest.kt`、`ai/McpToolsTest.kt`：AppSettings 建構/copy 改 ai = AiPrefs(...)／ai.copy。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 安全審計 X-02..X-05：更新器綁定本 fork＋摘要/簽名驗證、TLS 不再無條件降級、PhoneLink 本地綁定＋6 位碼、EPG 下載上限
-
-照 2026-12-27 審計報告修 X-02..X-05；X-01（公開固定簽名）用戶定案不換、不動 signing/ 與 workflow。已本地修改兩樹（main＋無翻譯分支，翻譯差異未帶入無翻譯樹）、未推送、未編譯（本機無 JDK）、未實機驗證。注意：更新器改指本 fork 後，需本 fork 有 Release 且資產名為 `xivimate-<phone|tv|box>-<armeabi-v7a|arm64-v8a>.apk`（workflow 現行命名）並帶 GitHub digest 才會提供更新；在此之前手動檢查更新只會顯示無更新，不再下載上游 APK。SELF_UPDATE 維持關閉（不自動提示）。逐檔：
-
-- `app/src/main/java/app/tiviate/data/update/UpdateChecker.kt`（X-02）：更新源由上游 `Amitk2108/tiviate` 改本 fork `zzq12345/tiviate`；只認本 build 資產名（依 AVS2_ROUTE 定 phone/tv/box、依 SUPPORTED_ABIS 定 ABI，認不出就不提供更新，不再取第一個 .apk）；資產須帶 GitHub `digest`（sha256）且大小在 1..512MB 才算更新；下載按 stated 大小封頂（超量即中止）、串流算 SHA-256 與 digest 常量時間比對、再以 PackageManager 驗封包名與簽名證書集合與已安裝 app 完全一致，任一不符刪檔拋錯，未驗證 APK 不進安裝器。
-- `app/src/main/java/app/tiviate/data/sync/HttpClients.kt`（X-03）：TLS 失敗自動降級明文收窄為唯一已知需要情形——電視/機頂盒 build、無 Authorization/Cookie、無 URL 登入、無 body 的 GET `.flv` 連結（鳳凰秀 dispatcher 型）；清單/EPG/Tvheadend 等一律保留 TLS 錯誤，不再被主動干擾握手逼成明文送登入或注入回應；降級事件日誌帶 host。
-- `app/src/main/java/app/tiviate/data/PhoneLink.kt`（X-04）：改綁 Wi-Fi/乙太網 site-local 地址（複用 McpServer.localBindAddress，無家庭網路不啟動，不再 0.0.0.0 全網卡）；對端非本地網段、Host 非本地、Origin 非本地一律 403 且在比對代碼前拒絕（不燒鎖定額度，防 DNS rebinding）；隨機碼 4 位→6 位（鎖定節奏不變，約 35 猜/首小時對 1,000,000 碼）；並發上限 8（超額 503）、請求頭上限 64；address() 用實際綁定地址；手機頁代碼欄加寬容 6 位。
-- `app/src/main/java/app/tiviate/data/sync/EpgSyncer.kt`（X-05）：每條指南連結下載上限 512MB（stated 長度先擋、串流計數再擋，超限刪臨時檔、舊指南保留）；指南專用 client 加 10 分鐘 callTimeout（慢速滴流不再無限佔下載槽，串流播放路徑不加）；解壓後 XML 上限 1GB（BoundedInputStream，防 gzip/xz/zip bomb）；進度百分比夾限 1.0。
-- `app/src/test/java/app/tiviate/data/update/UpdateCheckerTest.kt`：改測本 build 資產挑選（他 flavor/無 digest/超大/認不出 ABI 皆無更新）、資產名與 digest 解析、更新源為本 fork。
-- `app/src/test/java/app/tiviate/data/sync/UrlLoginTest.kt`：新增 tlsDowngradeAllowed 斷言（僅電視無憑證 .flv GET 可降級，清單/EPG/帶 Authorization/Cookie/URL 登入/http 皆不可）。
-- `app/src/test/java/app/tiviate/data/PhoneLinkTest.kt`：既有 start 改傳 loopback 綁定、原始 socket Host 改 127.0.0.1、錯碼改 6 位；新增綁定/6 位碼/Host/Origin 拒絕與同站 Origin 放行斷言。
-- `app/src/test/java/app/tiviate/data/ai/McpServerTest.kt`：PhoneLink start 改傳 loopback 綁定。
-- `app/src/test/java/app/tiviate/data/sync/BoundedGuideTest.kt`：新增（BoundedInputStream 超限拋錯、EPG 上限/超時常數合理範圍）。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 高優先執行審計：代理舊連接洩漏、回看緩衝重定向與無界讀取、HLS 忙迴圈、字幕舊行失敗誤暫停
-
-檢查啟動、換台起播、AVS2/AVS3 路由、字幕三模式、EPG/清單與競態/洩漏路徑，只修真缺陷、不重做已落地（codec-first、電視私有/盒子公共庫/手機無 AVS2、MStar 永不開 MediaCodec、MPD/DRM、最高畫質、live offset、啟動自動加載、字幕三模式、即時翻譯預設關均未動）。四項真缺陷（含僅 main 的字幕項）：(1) 兩個 localhost 代理（組播轉 http、加擾剝除）換客戶端/停止時只關客戶端 socket，舊 serve 線程卡在組播 receive/上游讀取不醒，舊組播加入/服務商連接與新客戶端並存（單連接帳號雙開、每次重連漏一線程）；(2) 回看緩衝 HLS 相對分片以重定向前的 resolver 連結解析（重定向到 CDN 路徑後分片全 404、緩衝永遠填不滿），且 variant/刷新清單與分片/init 讀取無上限（串流型回應整段讀入記憶體），currentCall 發佈不在 stop 的鎖內（舊 fill 可覆蓋新台的 currentCall，stop 取消錯的 call），且恰好 2 分片的清單 initial 索引 -1 崩 fill；(3) 清單 TARGETDURATION 為 0/負數時 HLS 跟隨者零等待緊迴圈重問清單（打爆服務器/CPU），HlsAsTs open 被拒/失敗時已開的分片連接不關（呼叫者可能永不 close open 失敗的 source，佔單連接）。(4) 字幕翻譯後端是阻塞 socket，換行取消 job 停不了請求，舊行稍後失敗會把新行翻譯暫停 60 秒（Save-and-apply 後同理），CancellationException 也被當後端失敗。 已本地修改兩樹（main＋無翻譯分支，翻譯差異未帶入無翻譯樹）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/MulticastProxy.kt`：新增 ProxySession 資源登記（追蹤後關閉一律拒絕、關閉時全部一起關）；組播代理換客戶端/停止改關整個 session（客戶端 socket＋組播 socket），session 交換與 stop 同鎖，請求頭行數上限 64。
-- `app/src/main/java/app/tiviate/player/TsScrambleFilter.kt`：加擾剝除代理同改 ProxySession（客戶端 socket＋上游串流一起關，換客戶端先關舊上游再開新連接），session 交換與 stop 同鎖，請求頭行數上限 64，上游回應無 body 時關閉回應不洩漏。
-- `app/src/main/java/app/tiviate/player/LiveBuffer.kt`：HLS 相對分片改以重定向落點 URL 解析（首清單/variant/刷新都更新落點）；variant/刷新清單改走 2MB 上限的 playlistText；分片改 boundedBytes 按其 stated 長度限額（liveBufferSegmentLimitBytes：下限 32MB、16MB/s、stated 上限 600s）、init 上限 16MB；currentCall 在 stop 的鎖內發佈且世代不符拒絕，舊 fill 不再覆蓋新台的 call；2 分片清單 initial last 改 getOrNull 兜底不再索引 -1。
-- `app/src/main/java/app/tiviate/data/record/StreamRecorder.kt`：Hls.media 的 TARGETDURATION 夾限 1–120 秒、分片 duration 夾限 0–3600 秒、HOLD-BACK 不為負，跟隨者不再零等待緊迴圈或被假大值卡死。
-- `app/src/main/java/app/tiviate/player/HlsAsTsDataSource.kt`：open 開分片/探測失敗或被拒時關閉上游連接再拋出；佇列空改 ParserException 拒絕而非 NoSuchElementException。
-- `app/src/test/java/app/tiviate/player/ProxySessionTest.kt`：新增（session 全關、關後追蹤拒絕、untrack 不關、重複 close 不重關）。
-- `app/src/test/java/app/tiviate/player/LiveBufferTest.kt`：新增重定向清單相對分片解析與分片限額斷言。
-- `app/src/test/java/app/tiviate/data/record/StreamRecorderTest.kt`：playlistParsing 補 TARGETDURATION 0/負/假大與負 duration 夾限斷言。
-- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：翻譯失敗只在失敗行仍是畫面上那行且 epoch 未變時才暫停 60 秒（translationFailurePauses）；CancellationException 直接上拋不當失敗；clear/applySettings 遞增 epoch，舊翻譯不再回寫快取（舊後端/語言）或顯示。僅 main，無翻譯分支無此檔。
-- `app/src/test/java/app/tiviate/data/ai/AiSubtitlesTest.kt`：新增 translationFailurePauses 斷言（當前行同 epoch 才暫停、舊行/已清/epoch 變不暫停）。僅 main。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 AVS 硬解要點核對：MStar AVS2 永不開 MediaCodec、機頂盒電視身份
-
-照 AVS 硬解要點逐項核對現行代碼，只補真缺口、不重做已落地。已在碼核對（不重做）：所有設備硬解優先/原生系統硬解先行不行換 Media3 公共庫（selector 硬解排序、extension 軟解在後）、電視私有庫優先/機頂盒公共庫+晶片硬解/手機無 AVS2（三 flavor AVS2_ROUTE private/public/none、forceNativeAvs2 預設電視開盒子關、命名解碼器第二級開關預設關且 SERVER_DIED 不進）、掃描註冊解碼器不寫死 OMX.amlogic.avs2.decoder（ALL_CODECS+alias、廠商=晶片、事件日誌列名與 max 尺寸、探測優先非 secure/非 tunnel 且 4K@50/60/10bit 評分）、TS 0x42/0xD2/0xD4＋registration AVSV/CAVS/AVS2/AVS3、PMT tag 0x40 只在私有 stream_type 且全欄位驗證才信任、填充 extension 剝除、序列頭按 kind 解析（AVS2 field_coded+profile 0x22 encoding_precision、AVS3 library/reserved 位、TS/FLV 傳 kind、3840x2160/50fps/10bit）、廠商解碼器 FORMAT_HANDLED 不看能力表、maxInputSize=寬×高/2（TS/FLV）、硬解 open 失敗/黑屏凍結切 AVS+ 社區補丁軟解、AVS2/AVS3 無軟解走系統原生（davs2/uavs3d 已取消不重編、TvAvs3Soft 未安裝且永不 claim）、花屏/綠屏有幀不觸發（凍結判定看幀不動、格式不變不重發避免綠閃）、DRA 硬解優先失敗切 libdra、AV3A 硬解優先無軟解關音軌保畫面、加擾 AV3A 本地代理剝包+PMT 移除、decodersFor/decoderNames/DV/decoderInfo/tunneled/capabilities 快取。tunneling 現行規則比要點更嚴且不回退：只認固件自報 tunneled AVS 清單、MStar 永不 tunnel、主動 tunnel 只在 3840 寬 AVS 且解碼器自報可 tunnel 時（1080 以下 AVS 不主動 tunnel；香港 1080i 非 AVS 去隔行 tunnel 為既有定案不動）。MPD/DRM、最高畫質、codec-first、NativeRouteGate 冷卻均未動。真缺口兩項已修：MStar AVS2 拒軌原受路由閘門限制（request 形狀/DASH/DRM/回看/字幕/解碼模式，多畫面 tile 根本未傳閘門），閘門外仍可能開 OMX.MS.AVS2.Decoder 崩 mediaserver；電視身份原只認 UiMode/Leanback，N1/E900 類盒子不報 Leanback 時通用廠商（晶片）解碼器兜底不啟用，且身份確定後只清空探測答案、衍生快取未清。已本地修改兩樹（main＋無翻譯分支，翻譯差異未帶入）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/TvAvs.kt`：installVideoRenderer 新增 tvBuild 參數（電視/機頂盒 build 即電視身份，不只靠固件 UiMode/Leanback 回報），身份由未知轉確定時清空探測答案並連帶清 decoderInfo/tunneled 衍生快取（decodersFor/capabilities 與身份無關保留）；TvAvsVideoRenderer 的 MStar AVS2 拒軌改無條件（移除路由閘門參數，supportsFormat/getDecoderInfos 任何模式/容器/tile 都不交 MediaCodec，系統播放器也接不了時軌道不支援而非崩 mediaserver；命名解碼器第二級為獨立直連播放器不受影響）。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：installVideoRenderer 傳 tvBuild=FORM_FACTOR tv、移除舊閘門參數；AVS2 MIME 的 selector pool 在所有模式（不只 tunneling 查詢）濾除 MStar 元件作第二道防線（統一/alias MIME 下標籤 AVS2 由 renderer 拒軌覆蓋）。
-- `app/src/main/java/app/tiviate/ui/player/MultiViewScreen.kt`：tile installVideoRenderer 傳 tvBuild=tv；tile selector 對 AVS2 MIME 濾除 MStar 元件（tile 無系統播放器路線，該台 tile 無畫而非崩 mediaserver）。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 最佳優化總審計：分項計時、換台 generation、緩衝競態、解碼器快取
-
-照全部建議逐項核對現行代碼，只補真缺口、不重做已落地、不照貼有害項。已在碼核對（不重做）：codec-first（未知編碼直達 Media3、識別 AVS2/AVS3 才切原生、電視私有/盒子公共庫/手機無 AVS2、MStar 守衛）、直播 load retry 1、重連退避 0.5/1/2/4s、回退預算 3 路徑/12s、manifest .m3u8 12s callTimeout（僅 manifest）、共用 Dispatcher 64/10、真 CDN endpoint 預熱、看門狗分階段（首幀 5s 短探測/8s、已播用設定）、LiveBuffer 首分片出畫＋背景續填＋stop 取消 call＋刪檔背景、AVS 首次降損（識別即學習/3s 判定）、無音軌 HLS 學習不重啟、EPG PlaybackGate 讓路、EventLog 非同步、NativeRouteGate 冷卻/上限、播放器重用（僅 rebuild 旗標時重建）、鄰台預熱/預取取消、圖片電視/盒子 2 條背景優先線程、AVS/DRA/AV3A 探測與 capabilities 快取。不照貼：blanket callTimeout（切斷 progressive TS/FLV 長連接）、直播專用 Dispatcher（同步 execute 不受 per-host 上限管、無效）、LiveBuffer 並行直連（單連接帳號被踢）、縮短原生 prepare/render（慢固件被切走不回頭、MStar 無回頭路）、手機圖片降優先（手機 UI/體驗不動、電視盒子已背景線程）。MPD/DRM/回看/點播等待與重試、最高畫質優先、live offset、啟動自動加載 M3U+EPG、EPG 全類預載均未動。真缺口四項已修：起播只有總 tuneMs 無分項、回看緩衝完成守衛只比 URL（A→B→A 同連結舊完成可落新台）、LiveBuffer 兩次 start 競態可留舊 fill 佔單連接、decodersFor/decoderNames/DV 清單每次重查註冊表。已本地修改兩樹（main＋無翻譯分支，翻譯差異未帶入）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/StartupMetrics.kt`：新增。分項計時（request→prepare→tracks 識別→decoder 初始化→首幀／原生 prepared→rendering-start），標記只取首次、重啟次數計入、每輪調台只報一次；純計時不做播放決策。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：接 StartupMetrics（play 開始、prepare/原生接手、tracks、decoder 初始化、首幀與原生 rendering-start 寫 EventLog 一行 `Startup (Media3/native): total=… prepare=+… tracks=+… decoder=+… starts=n`，首幀同時補 tuneMs）；新增 tuneGeneration（每次 play/stop 遞增）與 bufferJob，play/stop/dropBuffer 取消舊緩衝啟動，回看緩衝完成改以 generation 判定而非 URL 相等，舊台完成不再落到換回的同連結新台。
-- `app/src/main/java/app/tiviate/player/LiveBuffer.kt`：start 先在鎖內領新 generation 再清理（兩次 start 競態時後領者使先者 fill 失效，不再雙 fill 佔單連接），超時只停自己的 fill、不誤停新台緩衝；stop 改鎖內遞增＋取消；get 帶 gen 參數，開 call 前/發佈 currentCall 後/回應後三處查 generation，過期 fill 永不開新連接（原競態可留一條連接至讀超時）。
-- `app/src/main/java/app/tiviate/player/TvAvs.kt`：decodersFor 按 MIME 快取（含空結果，註冊表運行期不變），AV3A/DRA 探測不再逐 type 重查。
-- `app/src/main/java/app/tiviate/player/TvHdr.kt`：decoderNames 按 video/audio 快取（設定頁每次進不再掃註冊表）；dolbyVisionDecoders 按 (policy, secure, tunneling) 快取（每次建播放器/多畫面小窗不再重查），原邏輯移 dolbyVisionDecodersUncached 不變。
-- `app/src/test/java/app/tiviate/player/StartupMetricsTest.kt`：新增（首次標記、重啟計數、每輪只報一次、原生分項斷言）。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 NativeRouteGate：原生靜默輪數跨換台上限＋冷卻
-
-補真缺口：SilentBudget 每輪調台重置，A→B→A 換回黑台就再給十輪靜默重試，換台迴圈可無限敲固件播放器（單連接帳號也反覆佔連接）。新增 NativeRouteGate 以頻道計靜默輪數、跨換台不重置：上限 10 輪（同已學靜默寬鬆上限，TCL 顯示面競態仍有多輪機會），花完冷卻 60 秒——冷卻期不再排靜默輪，改換線、無候選才錯誤卡；冷卻期滿恢復新額度、不是永久封殺；出畫（原生 rendering-start 或 Media3 首幀）與手動 Try again 立即清除該頻道計數，解碼模式變更全清。直接原生嘗試不閘（用戶換台的一次嘗試照走），只閘其後靜默重調；SERVER_DIED 靜默輪照計，不再反覆進已崩 mediaserver。定案不破：先檢查編碼、電視私有/盒子公共庫/手機無 AVS2、MStar 守衛、MPD/DRM 不動。已本地修改兩樹（main＋無翻譯分支）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：新增 NativeRouteGate（每頻道靜默輪數上限 10＋冷卻 60 秒、冷卻期滿重置額度、clear/clearAll、上限 512 頻道淘汰最舊）與 NATIVE_ROUTE_COOLDOWN_MS。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：scheduleSilentNativeRetry 在 SilentBudget 之外再花 NativeRouteGate 輪數，冷卻中改 exhaustSilent（釋放後換線/錯誤卡，log 帶剩餘冷卻秒數）；原生 rendering-start、Media3 首幀、手動 Try again 清該頻道，解碼模式變更全清。
-- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：新增 nativeRouteGateCapsRoundsThenCoolsDown（上限/冷卻/期滿恢復/清除/各頻道獨立斷言）。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 起播慢新分析五點：回看緩衝首分片出畫、AVS 首次順序、無音軌學習、EPG 讓路、事件日誌非同步
-
-照新分析五點逐項審計，只修真缺口、不照貼：(A) 真缺口——回看緩衝開啟時換台在 prepare 前等滿 2 個分片（plain TS 兩個約 2s 切片，4s 上限常先到期、白等後才直連），且超時/換台時只取消協程、socket 讀取未中斷，緩衝連接與直連短暫並存（單連接帳號風險），刪舊分片還在主線程；改首分片出畫＋背景續填（仍是唯一連接，不做先直連並行緩衝）、stop 真取消 OkHttp call、設定/刪除移 IO/背景。(B) 部分真——codec-first、學習持久化（AVS2/AVS3、rtp/udp 經代理或原始組播、電視私有/盒子公共庫/MStar 守衛）核對已在碼；真缺口是無音軌重啟排在 AVS 識別之前（AVS2 HLS 無音軌先全重啟才切原生）、box 公共庫失敗判定要等 6s 卡住看門狗、不支援軌切原生多一跳 main.post、rtsp 無播放器部件還等 1.5s 靜默延遲才進原生；原生 prepare 8s/render 3s 不縮（慢但會出畫的固件被切去 Media3 後不再回頭，MStar 更無回頭路），box 已學原生不跨重啟持久化是公共庫優先定案、不改。(C) 真缺口——無音軌 HLS 全重啟只記單一 URL，另一台介入或重啟 app 就再雙起播，真靜音台每次換台也重啟；改學習頻道（重啟找到聲音才學、跨重啟直達讀串流本身，真靜音本輪不再重啟）。音軌解碼失敗換軌/降級的既有重啟（Now News 等已驗證路徑）不動。(D) 部分真——EPG 解析本已串行背景優先、寫入背景線程，但 6 條下載在起播秒數內照常開新連接搶頻寬/連接；改新下載在調台未出畫時有界延後（最多 4s、調台窗 8s 自動失效），已在飛的不丟棄，啟動自動加載 M3U+EPG 預設開、6 線程、全類預載定案不變。(E) 真缺口——EventLog 同步 append（每行開/寫/關、過半上限整檔讀寫、持鎖）在主線程/播放回呼上；改單背景線程批次非同步寫（有界佇列、滿了丟日誌行不擋呼叫者、logcat 仍同步、text() 等佇列排空才回，報告不缺行）。MPD/DRM/回看/點播等待、最高畫質優先、AVS2/AVS3 軟解取消均不動；手機版只受通用路徑影響（無音軌學習、EventLog、EPG 讓路、回看首分片），AVS 判定縮短只限電視/機頂盒。已本地修改兩樹（main＋無翻譯分支，翻譯差異未帶入）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/LiveBuffer.kt`：起播門檻 2 分片→首分片（START_READY=1，READY=2 只作保留下限），HLS 初始只抓倒數第二個分片、不再先下載整個窗口；stop() 取消在飛 OkHttp call 真釋放單連接；start() 設定與刪舊分片移 Dispatchers.IO，clear() 刪除移背景且有 generation 守衛不刪新頻道緩衝；4s 上限保留（GOP 長的台首分片本就慢，縮短只會每台放棄回看）。
-- `app/src/main/java/app/tiviate/player/TsSegmenter.kt`：新增 firstTargetUs，首段在 1s 後第一個關鍵幀切（其後維持 2s），plain TS 首畫早一個 GOP。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：onTracksChanged 改 AVS2/AVS3 識別切原生排在無音軌重啟之前；不支援 AVS 軌同步切原生（去掉 main.post 一跳）；AVS 卡住判定改 avsStuckLimitMs（電視/盒 AVS2/AVS3 3s）；rtsp 等無播放器部件連結立即進系統播放器（去 1.5s 靜默延遲，被拒才錯誤卡，閘門不變）；無音軌學習（hlsReadStreamChannels 持久、hlsSilentChannels 真靜音本輪不重啟、來源選擇與 tracks-mismatch 守衛同認學習表）；PlaybackGate 接線（play 調台開始、首幀/原生 rendering-start/stop 結束）。
-- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：新增 avsStuckLimitMs 純函數（電視/盒 AVS2/AVS3 3s、AVS+/手機 6s）。
-- `app/src/main/java/app/tiviate/data/Settings.kt`：AppSettings 新增 hlsReadStreamChannels（裝置本地、screenSettings 排除不重繪），DataStore `hls_read_stream_channels` 讀寫。
-- `app/src/main/java/app/tiviate/player/PlayerController.kt`：接 onLearnedHlsReadStream 落盤（未載入設定時合併不覆蓋，同學習路線作法）。
-- `app/src/main/java/app/tiviate/data/PlaybackGate.kt`：新增。調台未出畫窗（8s 上限）與 awaitTuningClear 有界等待，給背景下載讓路用。
-- `app/src/main/java/app/tiviate/data/sync/EpgSyncer.kt`：每條指南連結下載前 awaitTuningClear(4s)，只延後未開始的新下載；在飛下載、串行背景解析、6 線程與啟動自動加載不變。
-- `app/src/main/java/app/tiviate/data/EventLog.kt`：改單背景線程（最低優先）批次非同步寫入，有界佇列 2000 行、每批最多 256 行一次 append、輪替每批至多一次且大批不超上限，text() 以屏障等排空；note/problem/logcat 介面不變。
-- `app/src/test/java/app/tiviate/data/PlaybackGateTest.kt`：新增調台窗有界/結束清除/等待有界斷言。
-- `app/src/test/java/app/tiviate/data/EventLogTest.kt`：新增 500 行排隊後 text() 全數依序落地的斷言。
-- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：新增 avsStuckLimitMs 斷言（電視/盒 AVS2/AVS3 3s、AVS+/手機 6s）。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 直播起播增量（Qwen 要點）：雙向學習、釋放再回落、靜默上限
-
-併入 Qwen 四要點，審計後只補缺口：首幀看門狗上一條已做（首幀 5s 短探測/8s 分階段與重緩衝分開、原生 render 3s 判定），本次不重複；釋放再回落上一條已有換線先 stop＋dropBuffer，本次補 startCurrent 換源前顯式釋放；雙向學習與靜默總上限為真缺口（原學習只記成功、已學原生靜默重試無上限）。注意：已學 AVS2 靜默由「無限」改為寬鬆上限 10 輪（TCL 顯示面競態仍有多輪機會），花完先換線、候選耗盡才錯誤卡，不再無限靜默。定案其餘不破（先檢查編碼、電視私有/盒子公共庫/手機無 AVS2、MStar 守衛、MPD/DRM 不動、預算/封頂、單連接串行不並行探測）。已本地修改兩樹、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/Recovery.kt`：學習表改雙向（encode 帶出畫旗標 1/0、decodeLearnedRoutes 成功半邊＋decodeFailedRoutes 失敗半邊）；新增 RouteVerdicts（同形態＋引擎最新判定勝出、異組合互不清除）、routeScore（出畫形態 0／中性 1／死形態 2）、failureWorthLearning（帳號忙碌/拒絕存取/DRM 不學、不降優先）、SilentBudget（每輪調台靜默總上限 10 輪）。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：routeVerdicts 雙向記錄（成功首幀/rendering-start；失敗記於直播卡住換線、換下一條線、alternatives 錯誤換線、gaveUp、原生回落 Media3、靜默花完；回看/點播不記），play() 依 routeScore 排序且死形態原連結降到中性/出畫 alternative 之後直達；釋放再回落補 startCurrent 換源前 liveFastFail 先 player.stop() 釋放舊連接/surface（DASH/DRM/回看/點播原樣）；靜默上限接 scheduleSilentNativeRetry 與 surface 未就緒 repost（共用 SilentBudget，調台/Try again/出畫重置），花完 exhaustSilent 先釋放原生＋Media3＋緩衝再換線、無候選才錯誤卡；已學原生靜默輪數照計。
-- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：新增 NATIVE_LEARNED_SILENT_ROUNDS=10，nativeSilentRetryAllowed 已學改有限上限（未學 2 輪、SERVER_DIED 不重試不變）。
-- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：學習表往返改雙半邊；新增雙向判定/排序/不學清單與 SilentBudget 斷言。
-- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：已學靜默改斷言上限內允許、上限到拒絕（原 99 輪仍允許）。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 直播起播：換線優先、學習路線、串行短探測
-
-照直播起播分析審計真缺口（不照貼）：既有 alternatives 只在回看卡住與錯誤時換線，直播首幀卡住只重連同一條死線、其他清單副本要等重連排程花完才 failover；學習表只有頻道→AVS 種類，沒有線路形態/引擎/是否出畫；首幀判定一律分階段 8s，沒有「有下一條線就短探測換線」。本次補齊，定案不破：先檢查編碼非 AVS2/AVS3 不調原生、電視私有優先/盒子公共庫優先/手機無 AVS2、MStar AVS2 守衛、MPD/DRM 不動（備用地址不進 DASH/DRM、換線守衛排除 DASH/DRM/回看/點播）、最高畫質優先與 live offset 不動、鄰台預熱仍只 DNS＋裸 TCP（副本預取只查資料庫、不開串流）、回退預算 12s/3 路徑（直播 alternatives 卡住換線也花預算、備用地址最多 3 條）、看門狗分階段 8s（已播重緩衝用設定值、已學習出畫組合不短探測）、重試封頂不變。單連接帳號不並行探測：換線前先停當前連接再開下一條，串行短探測＋換線，候選耗盡才錯誤卡。已本地修改兩樹（main＋無翻譯分支）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/Recovery.kt`：新增 LinkForm（http/組播 rtp·udp/rtsp/其他）與 linkForm、RouteEngine（Media3 公共庫/系統播放器私有路線）、LearnedRoute（頻道→線路形態→引擎→出畫，只存出畫組合）與 encode/decodeLearnedRoutes（`form|engine|1|channelKey`）；新增 firstFrameLimitMs（未學習＋有下一條線才 5s 短探測、已學習出畫或無候選維持分階段 8s、已播/DASH/DRM/回看/點播用設定值）與 switchLineOnStall（只直播首幀未出畫＋有候選才換線）。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：tick 看門狗改 firstFrameLimitMs（起播與起播後重緩衝分開）；直播首幀卡住先換 alternatives 下一條（原只回看，現直播同走且花回退預算），無 alternatives 時經 onSwitchLine 串行換下一條線（先 stop＋dropBuffer 釋放單連接、無候選則恢復同線重連排程、不彈錯誤卡）；學習路線記錄（Media3 首幀渲染 onRenderedFirstFrame、原生 rendering-start 才記，prepared/有聲無畫不記，上限 512、回看/點播不記），play() 直達已驗證形態（已學習形態的 alternative 領先、形態不同時它先播且原連結留作下一候選，DASH/DRM/回看/點播不重排），reconfigure 還原學習表；新增 nextLineAvailable/onSwitchLine/onLearnedRoutes 回呼。
-- `app/src/main/java/app/tiviate/player/PlayerController.kt`：playOwn 把服務商備用地址（最多 3 條、非 DASH/DRM）作串行 alternatives 隨台下發並標 tried 防 failover 重複；調台/retry/手選來源時背景預取下一條線（同清單副本/其他清單副本，只查資料庫不開串流），nextLineAvailable 同步廉價判定、switchLine 依備用地址→預取副本串行切換並再預取下一候選（副本上限不變）；學習路線落盤（未載入設定時合併不覆蓋）；resetChain/stop 清預取。
-- `app/src/main/java/app/tiviate/data/Settings.kt`：AppSettings 新增 learnedRoutes（裝置本地、screenSettings 排除不重繪），DataStore `learned_routes` 讀寫。
-- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：新增 LearnedRouteTest（形態分類、學習表往返/未出畫丟棄/壞資料丟棄、短探測只未學習＋有候選、換線守衛排除已播/DASH/DRM/回看/點播/無候選）。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 加載慢 P0/P1：超時/重試疊加封頂、回退總預算、真 CDN 預熱
-
-用戶貼外部分析（超時與重試層層疊加、單一 OkHttpClient 搶槽、回看緩衝白等、預熱沒命中真 CDN 等），要求照修。審計後只修真缺口、不照貼：blanket callTimeout 不做——progressive TS/FLV 直播是一條長連接 call，12-15s callTimeout 會把正常播放中的畫面切斷，改只給 HLS manifest 本身 12s 上限（滴流 manifest 不觸發 read 不活動超時）；直播專用 Dispatcher 不做——Media3/LiveBuffer/多畫面串流載入是同步 execute，OkHttp Dispatcher 的 per-host 上限只管 async 呼叫，拆了沒有效果，改放寬共用客戶端 async 上限（清單/EPG 同 host 排隊才是真問題）；LiveBuffer 先直連出畫＋背景並行緩衝不做——回看緩衝本就是對服務商的唯一連接，並行直連是第二條連接，單連接帳號會被踢，只縮短等待並避開未寫完的最後分片；AVS2 已學頻道無限靜默重試不封頂——那是 TCL 顯示面競態的定案行為（換台不彈錯誤卡），未學頻道本已有輪數上限；最高畫質優先（forceHighestSupportedBitrate）與 live offset 維持定案不動，快啟低碼率開關未加（需實機 A/B）。DASH/DRM/回看/點播所有等待與重試維持原樣。已本地修改兩樹（main＋無翻譯分支）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/Recovery.kt`：RetryPolicy 預設退避 1/2/4/8/16s→0.5/1/2/4s（帳號忙碌長排程不變）；新增 stuckLimitMs（首次直播起播卡住判定上限 8s、已播/DASH/DRM/回看/點播用設定值）與 TuneFallbackBudget（一輪換台格式/連結串行回退最多 3 條路徑且只在起播 12s 內）。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：直播快速失敗路徑 LoadErrorHandlingPolicy 重試 2→1（HLS 兩路徑＋全音軌＋預設工廠；回看/點播 HLS 維持 2、DASH/DRM 預設不動）；串流客戶端加 manifest 12s call 上限攔截器（僅 liveFastFail）並記錄重定向最終落點 host:port（finalStreamEndpoint）；tick 看門狗改分階段（首次起播 ≤8s，log 顯示實際上限）；handleError 的格式/連結回退（https→http、stated-mpd→HLS、容器→HLS、HLS→FLV、plain UA、FLV→HLS、alternatives、換形）全走 fallbackBudget，play/retryNow 重置，解碼/音軌/DRM 恢復不花預算。
-- `app/src/main/java/app/tiviate/data/sync/HttpClients.kt`：共用客戶端 Dispatcher maxRequests 64/maxRequestsPerHost 10（原預設 64/5，async 清單/EPG 同 host 不再排在 5 條後）；新增 manifestCallTimeout 攔截器（.m3u8/.m3u 路徑 12s call 上限，其餘不動）。
-- `app/src/main/java/app/tiviate/ui/player/MultiViewScreen.kt`：小窗非 DASH/DRM 客戶端加 manifest 12s 上限；小窗來源工廠與 HLS 工廠 LoadErrorHandlingPolicy 重試改 1（DASH/DRM 小窗維持預設）。
-- `app/src/main/java/app/tiviate/player/LiveBuffer.kt`：回看緩衝起播等待上限 10s→4s（超時退回直連）；HLS 首次取分片避開可能未寫完的最後一個分片（取其前 READY 個，下一輪輪詢完整取回）。
-- `app/src/main/java/app/tiviate/ui/player/PlayerViewModel.kt`：鄰台預熱 endpoints 加入當前頻道重定向實際落點（真 CDN host:port），不只清單原始 dispatcher host；仍只 DNS＋裸 TCP、不開串流連接。
-- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：backoff 斷言同步 0.5/1/2/4s；新增 TuneBudgetTest（回退 3 路徑/12s 上限、stuckLimitMs 分階段）。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 全部加載慢全面優化：起播超時疊加、換台全表掃描、多畫面預設緩衝、點播排隊
-
-用戶回報加載轉圈十多圈，要求啟動、清單、EPG、圖片、換台、點播全面查。審計結論（只修真缺陷）：主播放器 LoadControl 本已激進（預設 Medium 起播 800ms／重啟 1500ms、Small 500/1000ms），轉圈主因不在門檻而在等待疊加——直播串流共用共用 HTTP 客戶端（連接 8s＋讀 20s），再疊 Media3 預設 3 次載入重試、20s 卡住看門狗與引擎重連退避，死台/卡台一輪可轉一分鐘以上；換台每次 CH+/− 都向資料庫要整個分類全部頻道 id（大清單十萬行全掃，鄰台預熱再掃兩次），調台還沒開始就先等查詢；多畫面小窗沒設 LoadControl，吃 Media3 預設（起播 2.5s、卡住重啟 5s、緩衝往 50s 下載），四窗互相搶頻寬；啟動更新的點播庫（電影/劇集）排在 EPG 下載＋解析之後才開始，大指南要等幾分鐘；直播回看（LiveBuffer）開 HLS 時從清單最舊分片逐個下載整個窗口，既搶頻寬又讓畫面落後直播一個窗口，起不來還要等 20s 才退回直連。查過未改：live offset（未設 targetLiveOffset，HLS 預設約 3 個分片；改小只增卡頓不減轉圈）、ABR 初始碼率（電視版 forceHighestSupportedBitrate 為用戶定案「最高畫質優先」，不動）、HLS 分片/chunkless preparation（預設開、第二試關，維持）、AVS2 先檢查編碼（未知直達 Media3、識別 AVS2/AVS3 才切原生，維持）、MPD/DRM（本次所有超時/重試改動都以非 DASH、無 DRM 為閘，MPD/DRM/回看/點播維持原等待與預設重試）、啟動即時自動加載 M3U+EPG 與 EPG 6 線程下載/串行解析/寫入管線（用戶定案，維持）、圖片 TV 2 線程背景解碼與 logo 預取延遲（低端盒防遙控卡，維持；只放寬同 host 並發上限）、換台 120ms 合併與頻道面板預覽停留 600ms（定案手感，維持）、清單/EPG/點播分頁與批次寫入（已分頁/分批，維持）。已本地修改兩樹、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：直播（非 DASH、無 DRM、非回看、非點播）串流客戶端連接超時 8s→5s、讀超時（無數據間隔，有數據流動不受影響）20s→10s；同閘門下 HLS（兩條路徑）、全音軌 progressive 與 DefaultMediaSourceFactory 的 LoadErrorHandlingPolicy 重試 3→2 次（引擎重連/換格式/換連結本就是下一步，第三次靜默重試只多一輪讀超時轉圈）；DASH/DRM/回看/點播維持共用客戶端 8s/20s 與 Media3 預設重試，不動。
-- `app/src/main/java/app/tiviate/data/ChannelRepository.kt`：orderedIds 加快取（最多 4 個分類），以 Room InvalidationTracker 版本失效（channel/favorite/custom_group_member/group_pref/playlist 寫入失效；history 只在 Recent/AllRecent/最多觀看排序時計入，每分鐘觀看歷史寫入不沖快取）；換台/鄰台預熱/位置查詢不再每次全掃分類 id。favoriteAt/channelAt 改走同序 id 快取＋byId，不再把整個分類頻道行載入記憶體（順序與原 list() 完全相同，不折疊）。
-- `app/src/main/java/app/tiviate/ui/player/MultiViewScreen.kt`：小窗播放器加 LoadControl（min 5s/max 15s/起播 500ms/重啟 1000ms/target 16MB，原 Media3 預設約 min/max 50s/起播 2500ms/重啟 5000ms）；小窗直播客戶端同主播放器快速失敗（連接 5s/讀 10s），DASH/DRM 小窗維持共用等待。
-- `app/src/main/java/app/tiviate/data/PlaylistRepository.kt`：scheduledUpdate 中點播庫改為清單重載後立即背景啟動（syncLibraryLater，與 EPG 並行），不再 await 在 EPG 階段之後；無 scope（測試）維持原串行位置。
-- `app/src/main/java/app/tiviate/player/LiveBuffer.kt`：HLS 回看只取清單最後 READY（2）個分片起播、不再下載整個窗口積壓，回看深度隨新分片向前累積；起播等待上限 20s→10s，超時退回直連不再多轉 10s。
-- `app/src/main/java/app/tiviate/data/sync/EpgSyncer.kt`：指南下載客戶端連接超時 8s→5s（死指南 host 不再多占 6 個下載槽之一 3s）；讀超時維持 20s（面板生成大指南首字節慢）。
-- `app/src/main/java/app/tiviate/data/sync/PlaylistSyncer.kt`：清單慢客戶端連接超時 15s→8s（與共用客戶端一致）；讀超時維持 90s（面板建大清單慢）。
-- `app/src/main/java/app/tiviate/ui/images/Images.kt`：圖片專用 dispatcher 並發上限 maxRequests 64→32、maxRequestsPerHost 5→10，同 host 海報/logo 網格不再排在前 5 張後面（TV 實際並發仍受 2 條背景抓取線程限制，手機受益）；連接 3s/讀 8s 不變。
-- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：BufferPreset 斷言同步現行數值（Small 起播/重啟 750/2000→500/1000、Medium 1500/3000→800/1500；程式數值此前已調、測試未跟上，本次只改測試）。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 盒子版裝後無法運行＋直播誤判：box manifest、連結副檔名優先於 manifest_type
-
-用戶回報機頂盒版安裝後無法運行、盒子版直播不行、YouTube 解析出的 m3u8 轉圈很久/直播播不了（截圖 Manifest Malformed：XmlPullParserException unterminated entity ref；另一張 HTTP 404）、鳳凰秀 FLV 出現 Manifest Malformed/404。靜態審計結論：box flavor 啟動路徑（TiviateApp/TiviateActivity/AppIcons）、applicationId（`app.xivimate.custom.box`）、FileProvider authority（`${applicationId}.files`）、圖標資源、ABI splits、native so（CMake＋workflow jniLibs）、固定簽名與 tv 版同構，無 flavor 專屬閃退點；真缺陷是 box 沒有自己的 manifest 來源集（`app/src/` 只有 tv/phone），tv 版的 sensorLandscape 宣告沒帶到 box。直播誤判根因：播放器選容器時清單 stated 的 `manifest_type` 蓋過連結本身的副檔名——YouTube live 的 .m3u8 若清單帶 `manifest_type=mpd` 就被送 DASH 解析器，死在 Manifest Malformed 永遠到不了 HLS；.flv 連結被 stated 成 hls/mpd 同理到不了 FLV extractor；無副檔名 resolver stated mpd 但實際回 HLS/FLV 時，舊路徑只會 plain DASH 重試一次（就是截圖那個 unterminated entity ref）再進重連迴圈。404 來源：簽名 manifest（googlevideo 的 expire/signature 在路徑裡）失敗後被 otherFormat 把 .m3u8 換成 .ts，這種連結沒有 .ts 分身，換形只製造一個 404 蓋掉真拒絕原因（過期 403）。修後：連結自帶容器（.m3u8/.mpd/.flv/查詢 type=flv）優先、清單 stated 只補無副檔名連結、重試 forced 最高；.mpd 連結照舊 DASH、MPD/DRM 已驗證路徑不動；stated-mpd 的無副檔名連結回非 MPD 時改 HLS 一次、再 malformed 走既有 FLV 重試；stated/連結 FLV 回非 FLV 時改 HLS 一次（鳳凰秀既有 UA 去 ExoPlayerLib 重試仍排在前面、https→http 與首幀歸零不動）；簽名/googlevideo 連結不再換形。box 普通直播台本就直達 Media3（公共庫優先、AVS2 識別才兜底原生，學習表只在開關開時還原、box 預設關），本次未改該路徑。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；workflow 校驗需重新上傳覆蓋後再 Run。逐檔：
-
-- `app/src/box/AndroidManifest.xml`：新增（與 tv 版相同，TiviateActivity sensorLandscape），box flavor 不再缺 manifest 來源集。
-- `app/src/main/java/app/tiviate/player/Recovery.kt`：StreamType 新增 resolveMime（forced＞連結副檔名＞manifest_type），isDash 改走 resolveMime；StreamFallback.otherFormat 對 googlevideo/expire/signature 簽名連結回 null 不換形。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：MediaItem mime 改 resolveMime；bufferable 改用 isDash 判定；handleError 新增兩條有界回退——stated-mpd 無副檔名連結 Manifest Malformed 改 HLS 一次（.mpd/DRM 不進此分支、plain 
-### 啟動閃退防護
-- `Settings.kt`：DataStore 損壞自動重置、讀取失敗回預設、遷移失敗不崩。
-- `TiviateDatabase.kt`：Room 身份/遷移不符時重建而非閃退循環。
-DASH 重試不變）、FLV 連結 container-unsupported 改 HLS 一次（排在 plain-agent 重試之後、triedFlv 花掉防回彈）。
-- `app/src/main/java/app/tiviate/ui/player/MultiViewScreen.kt`：多畫面 mime 同改 resolveMime，不再 manifest_type 蓋副檔名。
-- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：新增 resolveMime/isDash 優先序斷言（.m3u8＋stated mpd 為 HLS、.mpd＋stated hls 為 DASH、無副檔名取 stated、forced 最高）與 otherFormat 簽名連結不換形斷言。
-- workflow（不在 repo 推送清單）：`~/workspace/user/files/build-tiviate.yml` 與 `build-tiviate-no-translation.yml` 新增 Verify APK identity and ABI 步驟，逐 APK 用 aapt 校驗 applicationId 對 flavor、有 launchable-activity、且含檔名 ABI 的 lib/ 目錄，錯 ABI/錯包名在 Actions 就失敗、不再產出裝上打不開的 APK；需用戶重新上傳覆蓋 `.github/workflows/build-tiviatev4.yml`（無翻譯分支對應 workflow）後再 Run。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 僅譯文仍顯示原文譯文：封死殘留路徑
-
-用戶選「僅譯文」屏幕仍顯示一句原文一句譯文。徹底查殘留路徑，封死四處：翻譯未啟用/後端不可用時顯示判定兜底回辨識原文（僅譯文改空白、永不回原文）；頻道自帶字幕層只在 update 隱藏且翻譯判定為假時不隱藏（改第一幀就隱藏，僅譯文＋翻譯/辨識任一開就隱藏）；多畫面小窗 PlayerView 字幕層從未隱藏（翻譯/辨識開時隱藏）；後端回傳夾帶原文在譯文上方（剝除回聲原文，譯文行只剩譯文）。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：subtitleDisplayLines 翻譯未啟用/後端不可用時，僅譯文回空白不再兜底辨識原文（僅原文/雙語維持）；新增 stripEchoedOriginal 剝除後端夾帶的原文（整段或逐行回聲），快取與顯示都走清洗後譯文。
-- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：新增 hideChannelSubtitles（翻譯中/即時辨識中，或僅譯文＋翻譯/辨識任一開），頻道字幕層在 PlayerView 建立第一幀與 update 都隱藏，不再與譯文並排顯示原文。
-- `app/src/main/java/app/tiviate/ui/player/MultiViewScreen.kt`：多畫面小窗 PlayerView 字幕層在翻譯/辨識開時建立與 update 都隱藏，不在主譯文旁再畫頻道原文。
-- `app/src/test/java/app/tiviate/data/ai/AiSubtitlesTest.kt`：僅譯文未啟用翻譯改斷言空白、雙語維持辨識原文；新增 stripEchoedOriginal 夾帶原文剝除斷言。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 先檢查編碼：非 AVS2/AVS3 不調原生解碼，m3u8/MPD 直達 Media3
-
-用戶回報 Xivimate 播 m3u8 要轉 4-8 圈才出圖、MPD 轉 4 圈，建議先檢查是不是 AVS2，不是 AVS2/AVS3 就不需要調原生解碼。根因：此前每次換台都先把連結交系統播放器（私有庫）通用探測，失敗/無畫判定後才換 Media3，普通 H.264/HEVC m3u8 也要白等這一輪。修後：未知編碼一律直達 Media3 公共庫起播（MPD 本來就不走原生，維持原路徑不變），Media3 解封識別編碼後只有 AVS2/AVS3 才切系統播放器原生解碼（電視私有優先；機頂盒維持公共庫優先、不支援才兜底；MStar AVS2 HAL 崩潰守衛不變）；已學會的 AVS2/AVS3 頻道換台仍直達原生、不重跑解封；「Try again」未知編碼也不再探測。AVS2/AVS3 本身也快速出圖：解封一識別就立即學習並持久化（AVS3 以 avs3: 前綴存、AVS2 沿用原存法），不必等出畫，下次換台與重開 app 都直達原生；識別後同回調立即切換、不再多跳一幀 main.post。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：nativeLiveFirst 新增 kind 參數，只認已識別的 AVS2/AVS3（未知/AVS+/非 AVS 一律 false）；新增 encodeLearnedNative/decodeLearnedNative（AVS3 學習持久化、AVS2 存法相容舊版）；檔頭與函數註解同步「先檢查編碼、非 AVS 不探測」。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：play() 移除未知頻道通用原生探測分支（只剩已學 AVS2/AVS3 直達原生、其餘 startCurrent 直達 Media3）；onTracksChanged 解封識別後 AVS2/AVS3 都可切原生（新增 avsNativeFirst：AVS2 沿用既有規則、AVS3 只在電視私有路線＋開關開時切、機頂盒/手機維持原兜底），識別即學習持久化並同回調立即切換；學習還原/持久化改走 encode/decodeLearnedNative；retryNow 移除未知編碼原生探測。
-- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：everyLiveZapNativeFirst 改為 onlyIdentifiedAvs2Avs3NativeFirst，覆蓋 AVS2/AVS3 為真、未知編碼（含 m3u8）與 AVS+ 為假、其餘閘門不變；新增 learnedAvs2Avs3SurviveRestart（AVS2/AVS3 學習存取往返、AVS+ 不學習）。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 即時翻譯加自定義收費大模型：API 地址／模型／key
-
-免費後端不能用時可切自定義大模型。翻譯後端新增「自定義大模型（收費）」，選了就在即時翻譯菜單裡直接填 API 地址、模型、key（OpenAI 兼容接口，如 OpenAI/DeepSeek/OpenRouter/Ollama 中轉），與 AI 助手那邊的服務設定互相獨立；一鍵檢測與保存並應用照常真執行。key 只存本機、不進備份/同步。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/data/ai/FreeTranslation.kt`：TranslationBackend 新增 CUSTOM「Custom AI model (paid)」，免費端點入口對 CUSTOM 與 AI 一樣拒絕（不走免費接口）。
-- `app/src/main/java/app/tiviate/data/Settings.kt`：新增 aiCustomTranslationAddress/Model/Key 三欄與持久化鍵 ai_custom_translation_address/model/key；key 列入 deviceOnly，不進備份/同步。
-- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：後端選 CUSTOM 時用自定義地址/模型/key 建 OpenAiChat 翻譯（地址或模型未填直接報錯、一鍵檢測看得到），不依賴 AI 助手服務是否開啟。
-- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：即時翻譯選自定義大模型後顯示 API 地址（hint https://api.openai.com/v1）、模型（hint gpt-4o-mini）、key（密碼欄）三個輸入行，改了即存。
-- `app/src/main/java/app/tiviate/data/ai/McpTools.kt`：SECRET_SETTING_KEYS 補 ai_custom_translation_key，備份/同步快照剝除。
-- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：翻譯後端說明補自定義收費大模型。
-- `app/src/main/assets/i18n/zh.json`：新增自定義大模型/API 地址/說明簡體譯文。
-- `app/src/main/assets/i18n/zh-Hant.json`：新增自定義大模型/API 地址/說明繁體譯文。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 即時翻譯三種顯示模式修復：僅譯文不先閃原文、雙語原文上譯文下
-
-用戶選「僅保留譯文」卻先顯示一句原文、再顯示一句譯文。根因兩處：翻譯未回來時先把原文塞進譯文行等譯文回來再換；即時辨識 partial 也會頂進譯文行。修後三種模式嚴格分開：僅原文（即時 partial 照常即時顯示、頻道字幕顯示原文行，不顯示譯文）；僅譯文（只顯示真譯文，翻譯進行中/失敗/冷卻時該行空白，原文與 partial 永不先閃）；雙語（上面原文、下面譯文，原文是譯文所屬的 final 段落、不拿下一段 partial 配上一句譯文，譯文與原文相同不重複畫兩行）。翻譯未啟用/無後端時即時辨識原文照常顯示（無譯文可顯示，不受模式影響）。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：譯文行（text）只放真譯文——新行翻譯進行中、後端失敗、失敗冷卻、AI 回空白/工具回覆時一律留空，不再拿原文頂替；原文獨立放在 original 行；新增純判定 subtitleDisplayLines 與 SubtitleDisplayLines（original 上、translation 下），三種模式與即時 partial/頻道字幕/未啟用翻譯的顯示選擇集中一處。
-- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：移除舊的 line/source/main 拼湊（partial 頂譯文行、雙語拿 partial 配譯文），改用 subtitleDisplayLines 決定兩行；繪製順序維持原文行在上（較小較灰）、譯文行在下。
-- `app/src/main/java/app/tiviate/data/ai/FreeTranslation.kt`：註解同步失敗行為（譯文行留空，原文只在僅原文/雙語模式顯示）。
-- `app/src/test/java/app/tiviate/data/ai/AiSubtitlesTest.kt`：新增 subtitleDisplayModesShowOnlyTheirLines，覆蓋僅譯文進行中空白/譯文落地/partial 不顯示、僅原文 partial 即時、雙語原文上譯文下且不配下一段 partial、首段前 partial、譯文同原文不重複、頻道字幕三模式、未啟用翻譯顯示辨識原文。
-- `CHANGELOG.md`：本條逐檔說明。
-
-### 2026-12-27 三種建置：Xivimate手機／Xivimate電視／Xivimate機頂盒
-
-用戶要求改三種並分開命名、包名共存：手機端不需要 AVS2；電視端先調固件私有庫、用系統播放器原生解碼播 AVS2；機頂盒端先調 Media3 公共庫、用晶片原生硬解播 AVS2。新增 box flavor（界面與電視版相同，FORM_FACTOR 維持 tv，只差 AVS2 路線與預設），三種 app 名稱 Xivimate手機／Xivimate電視／Xivimate機頂盒，包名 `app.xivimate.custom.phone`／`.tv`／`.box` 可互相共存（機頂盒版是全新 app，清單/設定不自動帶過）。產出 6 個 APK：`xivimate-phone-armeabi-v7a.apk`、`xivimate-phone-arm64-v8a.apk`、`xivimate-tv-armeabi-v7a.apk`、`xivimate-tv-arm64-v8a.apk`、`xivimate-box-armeabi-v7a.apk`（N1/E900V22C）、`xivimate-box-arm64-v8a.apk`。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；workflow 需重新上傳覆蓋 `.github/workflows/build-tiviatev4.yml` 後再 Run。逐檔：
-
-- `app/build.gradle.kts`：新增 box flavor（包名後綴 `.box`、versionNameSuffix `-box`、FORM_FACTOR=tv 沿用電視界面/預設）；三 flavor 新增 BuildConfig `AVS2_ROUTE`（phone=`none`、tv=`private`、box=`public`）與 app 名稱 resValue（Xivimate手機／Xivimate電視／Xivimate機頂盒，Play 建置保留 TVphile）；KSP 串行清單補 box 各 variant 任務。
-- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：新增 Avs2Route（NONE/PRIVATE_FIRST/PUBLIC_FIRST）、avs2Route 解析與 avs2SystemPlayerFirst 純判定（手機永不系統播放器優先；電視開關預設開私有優先；機頂盒開關預設關公共庫優先，MStar HAL 崩潰守衛在兩種 AVS2 建置都仍先走系統播放器，機頂盒手動開開關可改私有優先）。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：avs2NativeFirst 改走 avs2SystemPlayerFirst（機頂盒 demux 識別 AVS2 不再切系統播放器，先由 Media3＋晶片硬解播，不支援/失敗才走既有 nativeFallback 靜默兜底；電視維持私有優先）；渲染器安裝傳 avs2Supported（手機 false）；nativeFallback 手機 AVS2 直接回 false 不兜底。
-- `app/src/main/java/app/tiviate/player/TvAvs.kt`：installVideoRenderer/TvAvsVideoRenderer 新增 avs2Supported，手機版 AVS2 軌道 supportsFormat 直接 FORMAT_UNSUPPORTED_SUBTYPE 不宣告（AVS+/AVS3 不受影響）。
-- `app/src/main/java/app/tiviate/ui/player/MultiViewScreen.kt`：多畫面渲染器安裝同步傳 avs2Supported。
-- `app/src/main/java/app/tiviate/data/Settings.kt`：forceNativeAvs2 預設與讀取 fallback 改只在 AVS2_ROUTE=private（電視）為開，機頂盒/手機預設關；defaults_version 5 遷移（一次性打開）只套電視版，機頂盒新裝不被打開。
-- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：「換台優先系統播放器」說明依路線顯示（機頂盒版寫預設關、公共庫先行；電視版原文不變）。
-- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：該開關說明同步三種建置差異。
-- `app/src/main/assets/i18n/zh.json`：新增機頂盒版開關說明簡體譯文。
-- `app/src/main/assets/i18n/zh-Hant.json`：新增機頂盒版開關說明繁體譯文。
-- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：預設斷言改 AVS2_ROUTE=private；新增 threeBuildAvs2Routes 三種路線判定測試。
-- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：AVS2 預設/遷移測試改以 AVS2_ROUTE=private 為準（機頂盒/手機不被遷移打開）。
-- `README.md`：下載表改三種×32/64 共 6 個 APK（名稱/包名/AVS2 路線/N1 改用 box 32 位），workflow 說明改 build-tiviatev4 三 flavor。
-- `CHANGELOG.md`：本條逐檔說明。
-- workflow（不在 repo 推送清單）：`~/workspace/user/files/build-tiviate.yml` 名稱改 phone/tv/box，Kotlin 快速閘門加 compileBoxReleaseKotlin，建置加 assembleBoxRelease，產出加 `xivimate-box-armeabi-v7a.apk`／`xivimate-box-arm64-v8a.apk`；需用戶重新上傳覆蓋 `.github/workflows/build-tiviatev4.yml` 後再 Run。
-
-### 2026-12-27 起播優化：少轉圈、快速失敗換路徑
-
-用戶回報播放要轉很多圈才出節目。根因：每台先走原生通用探測，失敗還要繞加擾剝除重試＋全新播放器重試＋8 秒 prepare／3 秒無畫判定才換 Media3，且 Media3 已學會的台換台又重跑原生判定。已本地修改、未推送、未編譯、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：已學 Media3 的台（media3AfterNativeKeys）換台直達 Media3 不再重跑原生探測（Try again 清記憶仍可原生領先）；加擾剝除重試只給 AVS2（通用台跳過，少一整輪原生嘗試）；通用探測傳 fastFail 給原生播放器。
-- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：start 新增 fastFail，通用探測 prepare 判定 8→4 秒、無畫判定 3→2 秒（已學原生/AVS2 維持原耐心）。
-- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：nativeNoPictureRetryLimit 通用探測＋Media3 等待時回 0，不做全新播放器重試直接換庫。
-- `app/src/main/java/app/tiviate/data/Settings.kt`：緩衝預設起播/重啟門檻降低（Small 750/2000→500/1000ms、Medium 1500/3000→800/1500ms），min/max 不變。
-- `app/src/main/java/app/tiviate/ui/player/PlayerViewModel.kt`：鄰台預熱改等出畫（最多約 6 秒輪詢）後立即 DNS＋裸 TCP 預連，原固定 1.5 秒檢查多半還在緩衝就放棄、從未預熱。
-- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：通用探測重試上限 0 斷言。
-- `CHANGELOG.md`：本條逐檔說明。
+### 2026-12-27 回退到 db542b4（v4 #10，用戶實測版）
+
+用戶要求 Xivimate 代碼回退到截圖 v4 #10（`db542b4`，phone/tv 32/64-bit）。回退其後 29 個提交：三產出 phone/tv/box、自定義大模型、codec-first/全格式秒開、DIYP 原生、安全 X-02..X-05、隔行/逐行識別、啟動閃退防護等一併退掉，回到 phone/tv。`.github/workflows/` 未動（推送工具不能改 workflow），回退後 Run v4。逐檔：
+
+- `CHANGELOG.md`：還原 db542b4 版並補本條回退逐檔說明。
+- `app/build.gradle.kts`：還原 db542b4 版。
+- `app/src/androidTest/java/app/tiviate/AssistantTest.kt`：還原 db542b4 版。
+- `app/src/androidTest/java/app/tiviate/PhoneFeaturesTest.kt`：還原 db542b4 版。
+- `app/src/androidTest/java/app/tiviate/PhoneRelease0918Test.kt`：還原 db542b4 版。
+- `app/src/androidTest/java/app/tiviate/PlayerExtrasTest.kt`：還原 db542b4 版。
+- `app/src/androidTest/java/app/tiviate/Release087Test.kt`：還原 db542b4 版。
+- `app/src/androidTest/java/app/tiviate/Release090Test.kt`：還原 db542b4 版。
+- `app/src/androidTest/java/app/tiviate/Release091Test.kt`：還原 db542b4 版。
+- `app/src/androidTest/java/app/tiviate/Release0925Test.kt`：還原 db542b4 版。
+- `app/src/androidTest/java/app/tiviate/Release0926Test.kt`：還原 db542b4 版。
+- `app/src/androidTest/java/app/tiviate/Release0928Test.kt`：還原 db542b4 版。
+- `app/src/androidTest/java/app/tiviate/SubtitlesTest.kt`：還原 db542b4 版。
+- `app/src/main/assets/i18n/zh-Hant.json`：還原 db542b4 版。
+- `app/src/main/assets/i18n/zh.json`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/TiviateApp.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/ChannelRepository.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/EventLog.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/Logs.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/PhoneLink.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/PlaylistRepository.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/ai/Assistant.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/ai/FreeTranslation.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/ai/McpTools.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/ai/SettingsExtras.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/backup/DeviceSyncManager.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/db/Migrations.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/db/TiviateDatabase.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/record/StreamRecorder.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/stalker/StalkerPortal.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/sync/EpgSyncer.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/sync/HttpClients.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/sync/PlaylistSyncer.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/data/update/UpdateChecker.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/player/HlsAsTsDataSource.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/player/LiveBuffer.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/player/MulticastProxy.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/player/NeighborWarm.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/player/PlayerController.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/player/Recovery.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/player/SmbDataSource.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/player/TsScrambleFilter.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/player/TsSegmenter.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/player/TvAvs.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/player/TvHdr.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/ui/AppRoot.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/ui/components/ChannelLogo.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/ui/images/Images.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/ui/organise/ContextSheet.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/ui/player/MultiViewScreen.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/ui/player/PlayerViewModel.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/ui/player/VideoHost.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：還原 db542b4 版。
+- `app/src/main/java/app/tiviate/ui/settings/SyncSection.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/data/EventLogTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/data/PhoneLinkTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/data/ai/AiSubtitlesTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/data/ai/McpServerTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/data/ai/McpToolsTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/data/ai/RetiredModelTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/data/backup/BackupTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/data/record/StreamRecorderTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/data/stalker/StalkerOwnLinkTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/data/sync/UrlDigestLoginTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/data/sync/UrlLoginTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/data/update/UpdateCheckerTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/player/LiveBufferTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/player/Media3EngineTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/player/NeighborWarmTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/player/TvAvsTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/ui/ImageClientTest.kt`：還原 db542b4 版。
+- `app/src/test/java/app/tiviate/ui/UiLogicTest.kt`：還原 db542b4 版。
+- `tools/ai/settings_catalogue.py`：還原 db542b4 版。
+- `README.md`：db542b4 之後新增，回退刪除。
+- `app/src/box/AndroidManifest.xml`：db542b4 之後新增，回退刪除。
+- `app/src/main/java/app/tiviate/data/PlaybackGate.kt`：db542b4 之後新增，回退刪除。
+- `app/src/main/java/app/tiviate/player/StartupMetrics.kt`：db542b4 之後新增，回退刪除。
+- `app/src/test/java/app/tiviate/data/PlaybackGateTest.kt`：db542b4 之後新增，回退刪除。
+- `app/src/test/java/app/tiviate/data/sync/BoundedGuideTest.kt`：db542b4 之後新增，回退刪除。
+- `app/src/test/java/app/tiviate/player/ProxySessionTest.kt`：db542b4 之後新增，回退刪除。
+- `app/src/test/java/app/tiviate/player/SmbIdleCacheTest.kt`：db542b4 之後新增，回退刪除。
+- `app/src/test/java/app/tiviate/player/StartupMetricsTest.kt`：db542b4 之後新增，回退刪除。
 
 ### 2026-12-27 上游新 issues #213/#214 修復
 

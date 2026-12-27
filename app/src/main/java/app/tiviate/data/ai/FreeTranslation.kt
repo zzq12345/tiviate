@@ -21,14 +21,12 @@ enum class TranslationBackend(override val english: String) : Labelled {
     TENCENT("Tencent free"),
     MYMEMORY("MyMemory free"),
     AI("AI service"),
-    CUSTOM("Custom AI model (paid)"),
 }
 
 /**
  * Key-free translation through unofficial public web endpoints (ported from the FongMi custom
  * build's FreeTextTranslation): no key, but they may rate-limit, challenge or stop working.
- * Every failure throws; the caller leaves the translation line empty (the original shows only in the
- * original/bilingual display modes). Blocking; call off-main.
+ * Every failure throws; the caller shows the recognised original. Blocking; call off-main.
  */
 object FreeTranslation {
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36 Edg/126.0"
@@ -45,7 +43,7 @@ object FreeTranslation {
             TranslationBackend.DEEPL -> deepl(client, text, targetTag)
             TranslationBackend.TENCENT -> tencent(client, text, targetTag)
             TranslationBackend.MYMEMORY -> myMemory(client, text, targetTag)
-            TranslationBackend.AI, TranslationBackend.CUSTOM -> throw IOException("AI backend is not a free endpoint")
+            TranslationBackend.AI -> throw IOException("AI backend is not a free endpoint")
         }.ifBlank { throw IOException("${backend.name} returned empty translation") }
     }
 

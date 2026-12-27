@@ -650,12 +650,6 @@ class PlaylistRepository(
                 }
             }
         }
-        // Movies & Series load beside the guide, not behind it: awaiting them after
-        // the EPG phase left the film/series lists stale for the whole guide
-        // download+parse (minutes on a big guide) at every start. They only need
-        // the playlists above to have reloaded, which they have. Without a scope
-        // (tests) they still run at the end, as before.
-        if (scope != null) reloaded.forEach { syncLibraryLater(it.id) }
         // TV start: the EPG updates too, even if no playlist reloaded or it was updated
         // recently — unless its own start switch is off. This is never throttled by how
         // recent the last success was; the only hold-back is failure backoff for a source
@@ -673,7 +667,7 @@ class PlaylistRepository(
             }
         }
         if (startUpdate) EventLog.note("Update", "Start update done: ${reloaded.size}/${due.size} source(s) updated")
-        if (scope == null) libraryLock.withLock { for (p in reloaded) runCatching { librarySyncer?.sync(p.id) } }
+        libraryLock.withLock { for (p in reloaded) runCatching { librarySyncer?.sync(p.id) } }
     }
 
     /** Is there anything for the start-up update to do? */

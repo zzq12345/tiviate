@@ -64,11 +64,11 @@ class Release0926Test {
         val sql = graph.db.openHelper.writableDatabase
         val key = sql.query("SELECT stableKey FROM channel WHERE playlistId = $id LIMIT 1").use { it.moveToFirst(); it.getString(0) }
         sql.execSQL("INSERT INTO favorite (playlistId, stableKey, addedAt, position) VALUES ($id, ?, 1, 0)", arrayOf(key))
-        graph.settings.update { it.copy(sync = it.sync.copy(cloudSyncLogins = logins), activePlaylistId = id) }
+        graph.settings.update { it.copy(cloudSyncLogins = logins, activePlaylistId = id) }
         val code = SyncCode.new()
         graph.deviceSync.cloudStore(code, "other-tv").create(graph.deviceSync.side.snapshot())
         graph.db.clearAllTables()
-        graph.settings.update { it.copy(sync = it.sync.copy(cloudSyncLogins = false, syncMode = "off", syncCloudCode = null, syncBases = null)) }
+        graph.settings.update { it.copy(cloudSyncLogins = false, syncMode = "off", syncCloudCode = null, syncBases = null) }
         code
     }
 
@@ -133,7 +133,7 @@ class Release0926Test {
         runBlocking {
             val id = graph.playlists.addM3uUrl("Fixture", fixtures.url("/list.m3u"), null, null)
             graph.playlists.sync(id).first { it is SyncProgress.Done || it is SyncProgress.Failed }
-            graph.settings.update { it.copy(activePlaylistId = id, startFullscreen = true, ai = it.ai.copy(assistantShown = false)) }
+            graph.settings.update { it.copy(activePlaylistId = id, startFullscreen = true, assistantShown = false) }
         }
         scenario = ActivityScenario.launch(MainActivity::class.java)
         rule.waitUntil(15_000) { graph.player.engine.state.value.isPlaying }
@@ -156,7 +156,7 @@ class Release0926Test {
         assertTrue(rule.onAllNodesWithTagExists("rail_settings"))
         assertFalse(rule.onAllNodesWithTagExists("rail_assistant"))
         // On again: both come back.
-        runBlocking { graph.settings.update { it.copy(ai = it.ai.copy(assistantShown = true)) } }
+        runBlocking { graph.settings.update { it.copy(assistantShown = true) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("rail_assistant") }
     }
 
@@ -166,7 +166,7 @@ class Release0926Test {
         runBlocking {
             val id = graph.playlists.addM3uUrl("Fixture", fixtures.url("/list.m3u"), null, null)
             graph.playlists.sync(id).first { it is SyncProgress.Done || it is SyncProgress.Failed }
-            graph.settings.update { it.copy(activePlaylistId = id, startFullscreen = true, sync = it.sync.copy(syncMode = "cloud")) }
+            graph.settings.update { it.copy(activePlaylistId = id, startFullscreen = true, syncMode = "cloud") }
         }
         scenario = ActivityScenario.launch(MainActivity::class.java)
         rule.waitUntil(15_000) { graph.player.engine.state.value.isPlaying }

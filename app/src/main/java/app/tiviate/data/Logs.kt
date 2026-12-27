@@ -49,7 +49,7 @@ object Logs {
     private const val MB = 1024L * 1024L
 
     // An empty file (its write cut off by a full disk or a kill) is no crash: it sent empty crash reports (0.8.0).
-    fun lastCrash(dir: File): String? = runCatching { File(dir, CRASH).takeIf { it.exists() }?.readText()?.takeIf { it.isNotBlank() } }.getOrNull()
+    fun lastCrash(dir: File): String? = File(dir, CRASH).takeIf { it.exists() }?.readText()?.takeIf { it.isNotBlank() }
 
     fun forgetCrash(dir: File) {
         File(dir, CRASH).delete()

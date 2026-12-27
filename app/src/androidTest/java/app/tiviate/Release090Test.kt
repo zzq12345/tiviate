@@ -83,7 +83,7 @@ class Release090Test {
     /** Discussion #20 (Skmlog): "Largest" text, with guide rows tall enough for it. */
     @Test
     fun theLargestTextGetsTallerGuideRows() {
-        runBlocking { graph.settings.update { it.copy(appearance = it.appearance.copy(fontSize = app.tiviate.data.FontSize.LARGEST)) } }
+        runBlocking { graph.settings.update { it.copy(fontSize = app.tiviate.data.FontSize.LARGEST) } }
         play("/list.m3u", "Fixture")
         Remote.right()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("guide_selected_row") }

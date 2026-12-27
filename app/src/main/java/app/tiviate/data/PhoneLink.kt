@@ -8,19 +8,17 @@ import java.io.BufferedInputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Inet4Address
-import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.concurrent.Semaphore
 import kotlin.concurrent.thread
 
 /**
  * "Easier with your phone": while a screen shows it, the TV serves a small page on the home network. The phone
- * opens it (QR code or address), and with the 6-digit code shown on the TV sends a playlist (login, link or M3U
+ * opens it (QR code or address), and with the 4-digit code shown on the TV sends a playlist (login, link or M3U
  * file) or API keys, or (ORGANISE) organises the channels through [onAsk], whose answer goes back as JSON.
  * Only the right code is accepted; after each [MAX_WRONG] wrong ones the TV shows a new code (or, with a fixed code,
  * keeps it) and refuses every code for a while, twice as long each time (see [checkCode]), so the codes can't simply
@@ -50,9 +48,6 @@ class PhoneLink(
     @Volatile var port = 0
         private set
     @Volatile private var server: ServerSocket? = null
-    @Volatile private var boundAddress: InetAddress? = null
-    /** At most this many requests at once; the rest are refused instead of spawning unbounded threads. */
-    private val inFlight = Semaphore(MAX_CONCURRENT)
     // Guessing: wrong codes since the last lock, locks so far, and when the current lock ends (by [clock]).
     private val lockout: FixedCodeLockout = when {
         fixedLockout != null -> fixedLockout
@@ -60,44 +55,19 @@ class PhoneLink(
         else -> FixedCodeLockout(clock)
     }
 
-    /** Starts listening (first free port of 8765–8775); false when none is free or no home-network address. */
+    /** Starts listening (first free port of 8765–8775); false when none is free. */
     fun start(): Boolean = start(8765..8775)
 
-    /**
-     * Tests use port 0 (any free port) bound to loopback, so another app on 8765 can't answer in this
-     * server's place. In use it binds ONLY the Wi-Fi/Ethernet site-local address (the same choice as
-     * McpServer, never the wildcard 0.0.0.0): with no home network there is nothing a phone could reach
-     * anyway, so it refuses to start instead of listening on every interface.
-     */
-    internal fun start(
-        ports: IntRange,
-        bindAddress: InetAddress? = app.tiviate.data.ai.McpServer.localBindAddress(),
-    ): Boolean {
+    /** Tests use port 0 (any free port), so another app on 8765 can't answer in this server's place. */
+    internal fun start(ports: IntRange): Boolean {
         if (server != null) return true
-        val addr = bindAddress ?: return false
-        val ss = ports.firstNotNullOfOrNull { p -> runCatching { ServerSocket(p, BACKLOG, addr) }.getOrNull() } ?: return false
+        val ss = ports.firstNotNullOfOrNull { p -> runCatching { ServerSocket(p) }.getOrNull() } ?: return false
         server = ss
-        boundAddress = ss.inetAddress
         port = ss.localPort
         thread(name = "phone-link", isDaemon = true) {
             while (!ss.isClosed) {
                 val socket = runCatching { ss.accept() }.getOrNull() ?: break
-                if (!inFlight.tryAcquire()) {
-                    runCatching {
-                        socket.use { s ->
-                            s.soTimeout = 2_000
-                            respond(s.getOutputStream(), 503, JSON, """{"ok":false,"error":"Server busy"}""")
-                        }
-                    }
-                    continue
-                }
-                thread(isDaemon = true) {
-                    try {
-                        runCatching { socket.use { handle(it) } }
-                    } finally {
-                        inFlight.release()
-                    }
-                }
+                thread(isDaemon = true) { runCatching { socket.use { handle(it) } } }
             }
         }
         return true
@@ -106,31 +76,23 @@ class PhoneLink(
     fun stop() {
         runCatching { server?.close() }
         server = null
-        boundAddress = null
     }
 
     /** "http://192.168.1.9:8765", or null when the TV isn't on a network. */
-    fun address(): String? =
-        (boundAddress?.takeIf { !it.isAnyLocalAddress }?.hostAddress ?: localAddress())?.let { "http://$it:$port" }
+    fun address(): String? = localAddress()?.let { "http://$it:$port" }
 
     /** The address with the code, for the QR code (scanning fills the code in). */
     fun link(): String? = address()?.let { "$it/?code=${code.value}" }
 
-    private fun newCode() = fixedCode ?: "%06d".format(random.nextInt(1_000_000))
+    private fun newCode() = fixedCode ?: "%04d".format(random.nextInt(10_000))
 
-    /** How many digits the code has: 6 when random, as many as the viewer chose when fixed. */
-    private val codeLength get() = fixedCode?.length ?: 6
+    /** How many digits the code has: 4 when random, as many as the viewer chose when fixed. */
+    private val codeLength get() = fixedCode?.length ?: 4
 
     private fun handle(socket: Socket) {
         socket.soTimeout = 20_000
         val input = BufferedInputStream(socket.getInputStream())
         val out = socket.getOutputStream()
-        // Same network rules as McpServer: home-network peers only, and Host/Origin must name a local
-        // address, so a web page on another domain (DNS rebinding) cannot reach the form or burn the
-        // code lockout. Checked before the code, so forged requests never count as wrong codes.
-        if (!app.tiviate.data.ai.McpServer.isLocalAddress(socket.inetAddress)) {
-            return respond(out, 403, JSON, """{"ok":false,"error":"Local network only"}""")
-        }
         val request = readLine(input)?.split(' ') ?: return
         val method = request.getOrNull(0).orEmpty()
         val target = request.getOrNull(1).orEmpty()
@@ -138,25 +100,15 @@ class PhoneLink(
         val query = parseForm(target.substringAfter('?', ""))
         var length = 0
         val headers = HashMap<String, String>()
-        var headerCount = 0
         while (true) {
             val line = readLine(input) ?: return
             if (line.isEmpty()) break
-            if (++headerCount > MAX_HEADERS) return respond(out, 400, JSON, """{"ok":false,"error":"Too many headers"}""")
             val colon = line.indexOf(':')
             if (colon > 0) {
                 val name = line.substring(0, colon).trim().lowercase()
                 val value = line.substring(colon + 1).trim()
                 if (name == "content-length") length = value.toIntOrNull() ?: 0 else headers[name] = value
             }
-        }
-        val host = headers["host"]
-        if (host == null || !app.tiviate.data.ai.McpServer.isAllowedHostHeader(host)) {
-            return respond(out, 403, JSON, """{"ok":false,"error":"Forbidden host"}""")
-        }
-        val origin = headers["origin"]
-        if (origin != null && !app.tiviate.data.ai.McpServer.isLocalOrigin(origin)) {
-            return respond(out, 403, JSON, """{"ok":false,"error":"Forbidden origin"}""")
         }
         when {
             method == "GET" && path == "/" -> respond(out, 200, "text/html; charset=utf-8", when (form) { Form.ORGANISE -> organiserPage(); Form.ASK -> askPage(); else -> page() })
@@ -203,7 +155,7 @@ class PhoneLink(
     /**
      * 0 for the right code, -1 for a wrong one, or the milliseconds left while every code is refused. Each
      * [MAX_WRONG] wrong codes start a lock of [FIRST_LOCK_MS], doubling up to [MAX_LOCK_MS]: about 35 guesses in the
-     * first hour, then 5 an hour, against 1,000,000 codes. A right code doesn't reset the count, or a guesser could
+     * first hour, then 5 an hour, against 10,000 codes. A right code doesn't reset the count, or a guesser could
      * slip 4 tries between each of the real phone's requests forever. Checked under a lock, so guesses sent at the
      * same moment can't all be compared before the first lock starts; nothing sleeps, so no thread is held.
      */
@@ -261,9 +213,8 @@ class PhoneLink(
     private fun respond(out: OutputStream, status: Int, type: String, body: String) {
         val bytes = body.toByteArray(Charsets.UTF_8)
         val reason = when (status) {
-            200 -> "OK"; 202 -> "Accepted"; 400 -> "Bad Request"; 403 -> "Forbidden"; 404 -> "Not Found"
-            405 -> "Method Not Allowed"; 413 -> "Payload Too Large"; 429 -> "Too Many Requests"
-            503 -> "Service Unavailable"; else -> "Error"
+            200 -> "OK"; 202 -> "Accepted"; 403 -> "Forbidden"; 404 -> "Not Found"
+            405 -> "Method Not Allowed"; 413 -> "Payload Too Large"; 429 -> "Too Many Requests"; else -> "Error"
         }
         out.write("HTTP/1.1 $status $reason\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".toByteArray())
         out.write(bytes)
@@ -312,7 +263,7 @@ class PhoneLink(
 main{max-width:520px;margin:0 auto;padding:28px 16px 48px}h1{font-size:24px;margin:0 0 6px}p{color:#9fb0c6;margin:0 0 18px;line-height:1.5}
 label{display:block;font-size:14px;color:#9fb0c6;margin:16px 0 6px}
 input{width:100%;box-sizing:border-box;padding:13px;border-radius:10px;border:1px solid #2a3a52;background:#121c2e;color:#e8eef7;font-size:16px}
-input:focus{outline:2px solid #3fd0e0;border-color:transparent}#code{font-size:24px;letter-spacing:6px;max-width:230px}
+input:focus{outline:2px solid #3fd0e0;border-color:transparent}#code{font-size:24px;letter-spacing:6px;max-width:160px}
 .tabs{display:flex;gap:8px;margin-top:20px;flex-wrap:wrap}.tabs label{margin:0;padding:10px 14px;border-radius:999px;background:#121c2e;border:1px solid #2a3a52;color:#e8eef7}
 .tabs input{position:absolute;opacity:0;width:1px}.tabs label:has(input:checked){border-color:#3fd0e0;color:#3fd0e0}
 button{margin-top:24px;width:100%;padding:15px;border:0;border-radius:12px;background:#3fd0e0;color:#08131f;font-size:17px;font-weight:600}
@@ -532,9 +483,6 @@ if (code) open();
 
     companion object {
         private const val JSON = "application/json"
-        private const val BACKLOG = 16
-        private const val MAX_CONCURRENT = 8
-        private const val MAX_HEADERS = 64
         /** Big enough for an M3U with tens of thousands of channels. */
         private const val MAX_BODY = 40 * 1024 * 1024
         private const val MAX_WRONG = 5
@@ -547,7 +495,7 @@ if (code) open();
         internal val sharedFixedCodeLockout = FixedCodeLockout(DEFAULT_CLOCK)
         /** A fixed code (Settings → Fixed code) is at least this long: 4 digits would be quick to guess. */
         const val MIN_FIXED_CODE = 6
-        /** The longest code the typing fields take (a random one is 6). */
+        /** The longest code the typing fields take (a random one is 4). */
         const val MAX_CODE = 12
 
         fun parseForm(body: String): Map<String, String> = body.split('&').filter { it.isNotEmpty() }.associate { pair ->

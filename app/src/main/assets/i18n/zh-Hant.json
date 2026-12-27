@@ -1737,9 +1737,5 @@
 "Works · %d ms · %s": "可用 · %d 毫秒 · %s",
 "Failed · %d ms · %s": "失敗 · %d 毫秒 · %s",
 "Save and apply": "保存並應用",
-"Saved and applied": "已保存並應用",
-"Off by default on the box build. Media3 (the public library) with the chip's native hardware decoder plays AVS2 first; only when it cannot show the channel does the system player take over silently. Turn this on to hand every channel change to the system player (the firmware's private decoder) first instead. DASH/DRM and catch-up keep the Media3 route.": "機頂盒版預設關閉。先由 Media3 公共庫調用晶片原生硬解播放 AVS2；它無法顯示時，再靜默換系統播放器接手。打開此開關則每次換台先直接交給系統播放器（韌體私有解碼器）。DASH/DRM 與回看保持 Media3 路線。",
-"Custom AI model (paid)": "自定義大模型（收費）",
-"API address": "API 地址",
-"Your own paid model, OpenAI-compatible: fill in the API address, model and key. The key stays on this device and isn't in backups. Use the test below to check it works.": "你自己的收費大模型，兼容 OpenAI 接口：填寫 API 地址、模型和金鑰。金鑰只儲存在本裝置上，不會進入備份。用下方的一鍵檢測確認能用。"
+"Saved and applied": "已保存並應用"
 }

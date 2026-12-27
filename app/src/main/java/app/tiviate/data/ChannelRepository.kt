@@ -133,12 +133,10 @@ class ChannelRepository(
     private suspend fun sortFor(category: Category) = if (isFavorites(category)) favoritesSort.first() else sort()
 
     /** The [position]th favourite (from 1) in the list's order: "Number favorites 1, 2, 3…" picks it with the number keys. */
-    suspend fun favoriteAt(playlistId: Long, position: Int): ChannelEntity? =
-        listedIds(playlistId, Category.Favorites).getOrNull(position - 1)?.let { db.channels().byId(it) }
+    suspend fun favoriteAt(playlistId: Long, position: Int): ChannelEntity? = list(playlistId, Category.Favorites).getOrNull(position - 1)
 
     /** The channel at [place] (from 1) in [category], as listed: what a number picks where groups count from 1. */
-    suspend fun channelAt(playlistId: Long, category: Category, place: Int): ChannelEntity? =
-        listedIds(playlistId, category).getOrNull(place - 1)?.let { db.channels().byId(it) }
+    suspend fun channelAt(playlistId: Long, category: Category, place: Int): ChannelEntity? = list(playlistId, category).getOrNull(place - 1)
 
     /** [channel]'s place (from 1) in [category]; null when it isn't listed there (opened from search, say). */
     suspend fun placeOf(playlistId: Long, category: Category, channel: ChannelEntity): Int? =
@@ -186,75 +184,19 @@ class ChannelRepository(
     suspend fun restoreGroup(playlistId: Long, saved: String?): Category =
         Category.restore(saved).let { if (it == Category.CatchUp && !db.channels().hasCatchup(playlistId).first()) Category.All else it }
 
-    // Zapping asked the database for every id in the category on every press
-    // (and the neighbour warm-up asked twice more): on a 100,000-channel list
-    // that full scan sat in front of every tune. The ids are cached until a
-    // table that can change the list or its order is written; history only
-    // counts where it can move a row (Recent, most-watched), so the minute
-    // watch-history write does not throw the cache away.
-    @Volatile private var listVersion = 0L
-    @Volatile private var historyVersion = 0L
-    private val idsCache = LinkedHashMap<String, List<Long>>()
-
-    init {
-        db.invalidationTracker.addObserver(
-            object : androidx.room.InvalidationTracker.Observer(
-                "channel", "favorite", "custom_group_member", "group_pref", "playlist", "history",
-            ) {
-                override fun onInvalidated(tables: Set<String>) {
-                    if ("history" in tables) historyVersion++
-                    if (tables.any { it != "history" }) listVersion++
-                }
-            },
-        )
-    }
-
-    private suspend fun cachedIds(key: String, load: suspend () -> List<Long>): List<Long> {
-        synchronized(idsCache) { idsCache[key]?.let { return it } }
-        val ids = load()
-        synchronized(idsCache) {
-            idsCache[key] = ids
-            while (idsCache.size > 4) idsCache.remove(idsCache.keys.first())
-        }
-        return ids
-    }
-
-    private fun idsKey(
-        playlistId: Long, category: Category, sort: ChannelSort,
-        foldRepeats: Boolean, foldQuality: Boolean, quality: Int,
-    ): String {
-        val historyCounts = category == Category.Recent || category == Category.AllRecent ||
-            sort == ChannelSort.MOST_WATCHED
-        return "$playlistId|$category|$sort|$foldRepeats|$foldQuality|$quality|$listVersion|" +
-            if (historyCounts) "$historyVersion" else "-"
-    }
-
     /** Channels of [category] in list order (ids only), for zapping and positions. */
     // With the setting on, the browsing lists show one row per channel (repeats play as extra sources): zapping skips the repeats too.
     private suspend fun orderedIds(playlistId: Long, category: Category): List<Long> {
         val browsable = category == Category.All || category is Category.Group
         val quality = if (foldsQuality(category)) qualityFirst.first() else 0
         if (quality > 0) rankUnranked()
-        val sort = sortFor(category)
-        val foldRepeats = browsable && repeatsAsSources.first()
-        val foldQuality = browsable && groupQualityVariants.first()
-        return cachedIds(idsKey(playlistId, category, sort, foldRepeats, foldQuality, quality)) {
-            db.channels().idsRaw(
-                ChannelQuery.select(
-                    playlistId, category, sort, columns = "c.id",
-                    foldRepeats = foldRepeats, foldQuality = foldQuality,
-                    qualityFirst = quality,
-                ),
-            )
-        }
-    }
-
-    /** [list]'s ids in the same order, without materialising every channel row (number entry). */
-    private suspend fun listedIds(playlistId: Long, category: Category): List<Long> {
-        val sort = sortFor(category)
-        return cachedIds(idsKey(playlistId, category, sort, false, false, 0)) {
-            db.channels().idsRaw(ChannelQuery.select(playlistId, category, sort, columns = "c.id"))
-        }
+        return db.channels().idsRaw(
+            ChannelQuery.select(
+                playlistId, category, sortFor(category), columns = "c.id",
+                foldRepeats = browsable && repeatsAsSources.first(), foldQuality = browsable && groupQualityVariants.first(),
+                qualityFirst = quality,
+            ),
+        )
     }
 
     @Volatile private var ranked = false
