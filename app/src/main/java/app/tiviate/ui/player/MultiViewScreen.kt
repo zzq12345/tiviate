@@ -574,11 +574,18 @@ private fun Tile(choice: TileChoice?, index: Int, selected: Boolean, sound: Bool
                 factory = {
                     PlayerView(it).apply {
                         useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT; setShutterBackgroundColor(android.graphics.Color.BLACK)
+                        // Tiles never draw the channel's own subtitles while live translation is
+                        // on: beside the main translated line that is the original showing again
+                        // in translation-only mode.
+                        subtitleView?.visibility = if (latestSettings.aiSubtitles || latestSettings.aiLiveSubtitles) android.view.View.INVISIBLE else android.view.View.VISIBLE
                         // A picture over another: video surfaces that overlap draw in no set order unless the upper one says so.
                         if (overlay) (videoSurfaceView as? android.view.SurfaceView)?.setZOrderMediaOverlay(true)
                     }
                 },
-                update = { it.player = player },
+                update = {
+                    it.player = player
+                    it.subtitleView?.visibility = if (latestSettings.aiSubtitles || latestSettings.aiLiveSubtitles) android.view.View.INVISIBLE else android.view.View.VISIBLE
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         }

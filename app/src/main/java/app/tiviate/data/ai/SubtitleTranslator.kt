@@ -46,7 +46,7 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         _original.value = lines?.takeIf { it.isNotBlank() }
         job?.cancel()
         if (lines.isNullOrBlank()) { _text.value = null; return }
-        cache.get(lines)?.let { _text.value = it; return }
+        cache.get(lines)?.let { _text.value = stripEchoedOriginal(lines, it); return }
         // Nothing in the translation line until the translation is back: putting the original here made
         // "Translation only" show the original first and the translation second (owner, 27 Dec 2026).
         // The original is in [original] for the modes that show it; a failure likewise leaves this empty.
@@ -58,8 +58,9 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
                 EventLog.note("Assistant", "subtitle translation failed: ${(e as? AiException)?.kind ?: e.javaClass.simpleName}")
                 null
             }?.takeIf { it.isNotBlank() } ?: return@launch
-            cache.put(lines, translated)
-            if (current == lines) _text.value = translated
+            val clean = stripEchoedOriginal(lines, translated)
+            cache.put(lines, clean)
+            if (current == lines) _text.value = clean
         }
     }
 
@@ -148,8 +149,9 @@ data class SubtitleDisplayLines(val original: String?, val translation: String?)
  *   belongs to (partials of the next segment don't pair with the previous translation); before the first final
  *   segment, the partial words show alone. A translation identical to the original isn't drawn twice.
  *
- * [translating] off (translation not enabled / no backend) with live subtitles on keeps the recognised words,
- * whatever the mode: there is no translation to show instead.
+ * [translating] off (translation not enabled / no backend / backend unusable) never resurrects the original in
+ * translation-only mode (owner, 27 Dec 2026, still seeing original + translation): that mode shows nothing until a
+ * real translation exists. Original-only and bilingual keep the recognised words, as before.
  */
 internal fun subtitleDisplayLines(
     mode: app.tiviate.data.SubtitleDisplayMode,
@@ -159,7 +161,10 @@ internal fun subtitleDisplayLines(
     original: String?,
     translation: String?,
 ): SubtitleDisplayLines {
-    if (!translating) return SubtitleDisplayLines(if (live) heard else null, null)
+    if (!translating) {
+        return if (mode == app.tiviate.data.SubtitleDisplayMode.TRANSLATION_ONLY) SubtitleDisplayLines(null, null)
+        else SubtitleDisplayLines(if (live) heard else null, null)
+    }
     return when (mode) {
         app.tiviate.data.SubtitleDisplayMode.ORIGINAL_ONLY ->
             SubtitleDisplayLines(if (live) heard else original, null)
@@ -170,4 +175,31 @@ internal fun subtitleDisplayLines(
             SubtitleDisplayLines(above, translation?.takeIf { it != above })
         }
     }
+}
+
+/**
+ * Some backends echo the original above the translation ("original\ntranslation"), which made
+ * translation-only show one original line and one translation line even with the original line
+ * suppressed. Strip an echoed original (whole block, or its lines repeated at the top); a reply
+ * that is only the original (already in the target language) is kept as the translation.
+ */
+internal fun stripEchoedOriginal(original: String, translated: String): String {
+    val source = original.trim()
+    val result = translated.trim()
+    if (source.isEmpty() || result == source) return result
+    if (result.startsWith(source)) {
+        val rest = result.removePrefix(source).trimStart('\n', '\r', ' ', '\t')
+        if (rest.isNotEmpty()) return rest
+    }
+    val sourceLines = source.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    val resultLines = result.lines()
+    var drop = 0
+    while (drop < resultLines.size && drop < sourceLines.size &&
+        resultLines[drop].trim() == sourceLines[drop]
+    ) drop++
+    if (drop == sourceLines.size && drop < resultLines.size) {
+        val rest = resultLines.drop(drop).joinToString("\n").trim()
+        if (rest.isNotEmpty()) return rest
+    }
+    return result
 }

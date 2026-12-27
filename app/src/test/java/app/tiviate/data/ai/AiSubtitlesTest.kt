@@ -85,11 +85,23 @@ class AiSubtitlesTest {
             SubtitleDisplayLines("cue", null),
             subtitleDisplayLines(app.tiviate.data.SubtitleDisplayMode.ORIGINAL_ONLY, translating = true, live = false, heard = null, original = "cue", translation = "譯文"),
         )
-        // Translation not enabled: recognised words still show, whatever the mode.
+        // Translation not enabled / backend unusable: translation-only still never shows the
+        // original (owner, 27 Dec 2026, original + translation on screen); the other modes
+        // keep the recognised words.
+        assertEquals(
+            SubtitleDisplayLines(null, null),
+            subtitleDisplayLines(app.tiviate.data.SubtitleDisplayMode.TRANSLATION_ONLY, translating = false, live = true, heard = "heard words", original = "heard words", translation = "譯文"),
+        )
         assertEquals(
             SubtitleDisplayLines("heard words", null),
-            subtitleDisplayLines(app.tiviate.data.SubtitleDisplayMode.TRANSLATION_ONLY, translating = false, live = true, heard = "heard words", original = null, translation = null),
+            subtitleDisplayLines(app.tiviate.data.SubtitleDisplayMode.BILINGUAL, translating = false, live = true, heard = "heard words", original = null, translation = null),
         )
+        // A backend echoing the original above the translation is stripped, so the
+        // translation line itself never carries both lines.
+        assertEquals("譯文", stripEchoedOriginal("final words", "final words\n譯文"))
+        assertEquals("譯文", stripEchoedOriginal("line one\nline two", "line one\nline two\n譯文"))
+        assertEquals("譯文", stripEchoedOriginal("final words", "譯文"))
+        assertEquals("final words", stripEchoedOriginal("final words", "final words"))
     }
 
     @Test

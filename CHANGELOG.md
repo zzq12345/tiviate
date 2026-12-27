@@ -4,6 +4,16 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 僅譯文仍顯示原文譯文：封死殘留路徑
+
+用戶選「僅譯文」屏幕仍顯示一句原文一句譯文。徹底查殘留路徑，封死四處：翻譯未啟用/後端不可用時顯示判定兜底回辨識原文（僅譯文改空白、永不回原文）；頻道自帶字幕層只在 update 隱藏且翻譯判定為假時不隱藏（改第一幀就隱藏，僅譯文＋翻譯/辨識任一開就隱藏）；多畫面小窗 PlayerView 字幕層從未隱藏（翻譯/辨識開時隱藏）；後端回傳夾帶原文在譯文上方（剝除回聲原文，譯文行只剩譯文）。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：subtitleDisplayLines 翻譯未啟用/後端不可用時，僅譯文回空白不再兜底辨識原文（僅原文/雙語維持）；新增 stripEchoedOriginal 剝除後端夾帶的原文（整段或逐行回聲），快取與顯示都走清洗後譯文。
+- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：新增 hideChannelSubtitles（翻譯中/即時辨識中，或僅譯文＋翻譯/辨識任一開），頻道字幕層在 PlayerView 建立第一幀與 update 都隱藏，不再與譯文並排顯示原文。
+- `app/src/main/java/app/tiviate/ui/player/MultiViewScreen.kt`：多畫面小窗 PlayerView 字幕層在翻譯/辨識開時建立與 update 都隱藏，不在主譯文旁再畫頻道原文。
+- `app/src/test/java/app/tiviate/data/ai/AiSubtitlesTest.kt`：僅譯文未啟用翻譯改斷言空白、雙語維持辨識原文；新增 stripEchoedOriginal 夾帶原文剝除斷言。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 先檢查編碼：非 AVS2/AVS3 不調原生解碼，m3u8/MPD 直達 Media3
 
 用戶回報 Xivimate 播 m3u8 要轉 4-8 圈才出圖、MPD 轉 4 圈，建議先檢查是不是 AVS2，不是 AVS2/AVS3 就不需要調原生解碼。根因：此前每次換台都先把連結交系統播放器（私有庫）通用探測，失敗/無畫判定後才換 Media3，普通 H.264/HEVC m3u8 也要白等這一輪。修後：未知編碼一律直達 Media3 公共庫起播（MPD 本來就不走原生，維持原路徑不變），Media3 解封識別編碼後只有 AVS2/AVS3 才切系統播放器原生解碼（電視私有優先；機頂盒維持公共庫優先、不支援才兜底；MStar AVS2 HAL 崩潰守衛不變）；已學會的 AVS2/AVS3 頻道換台仍直達原生、不重跑解封；「Try again」未知編碼也不再探測。AVS2/AVS3 本身也快速出圖：解封一識別就立即學習並持久化（AVS3 以 avs3: 前綴存、AVS2 沿用原存法），不必等出畫，下次換台與重開 app 都直達原生；識別後同回調立即切換、不再多跳一幀 main.post。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：

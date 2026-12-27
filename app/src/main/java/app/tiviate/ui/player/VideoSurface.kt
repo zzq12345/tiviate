@@ -63,6 +63,13 @@ private fun PlayerSurface(engine: PlaybackEngine, modifier: Modifier, blackOnSwi
     val pictures by androidx.compose.runtime.remember(engine) { engine.state.map { it.pictureSubtitles }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
     // Free backends need no AI service; only the AI backend does.
     val translating = settings.aiSubtitles && (settings.aiTranslationBackend != app.tiviate.data.ai.TranslationBackend.AI || ai)
+    // The channel's own subtitle layer must never accompany the translated overlay: in
+    // translation-only mode it is exactly the original line the viewer asked not to see,
+    // even when the backend is unusable (AI backend with no service) and [translating] is
+    // false while a translation from another path is on screen (owner, 27 Dec 2026).
+    val hideChannelSubtitles = translating || live ||
+        (settings.aiSubtitleDisplayMode == app.tiviate.data.SubtitleDisplayMode.TRANSLATION_ONLY &&
+            (settings.aiSubtitles || settings.aiLiveSubtitles))
     // With live subtitles on, the words come from the sound (and are translated there when that's on too), not the channel's lines.
     if (translating && !live) {
         androidx.compose.runtime.DisposableEffect(engine) {
@@ -89,6 +96,9 @@ private fun PlayerSurface(engine: PlaybackEngine, modifier: Modifier, blackOnSwi
                 setShutterBackgroundColor(Color.BLACK)
                 setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                 isFocusable = false
+                // Hidden from the first frame, not only in update: a visible channel line
+                // beside the translation is the original showing in translation-only mode.
+                subtitleView?.visibility = if (hideChannelSubtitles) android.view.View.INVISIBLE else android.view.View.VISIBLE
                 engine.bindView(this)
             }
         },
@@ -129,7 +139,7 @@ private fun PlayerSurface(engine: PlaybackEngine, modifier: Modifier, blackOnSwi
             it.setKeepContentOnPlayerReset(!blackOnSwitch)
             // Subtitles follow the TV's caption style (Settings → Accessibility → Captions) unless Tiviate's own is chosen (#165).
             it.subtitleView?.applyLook(settings.subtitleSize, settings.subtitlePosition, settings.subtitleBackground, if (pictures) settings.pictureSubtitleShift else null)
-            it.subtitleView?.visibility = if (translating || live) android.view.View.INVISIBLE else android.view.View.VISIBLE
+            it.subtitleView?.visibility = if (hideChannelSubtitles) android.view.View.INVISIBLE else android.view.View.VISIBLE
         },
         // Detach from the shared player when this view goes away (guide ⇄ fullscreen hand-over).
         onRelease = { it.player = null },
