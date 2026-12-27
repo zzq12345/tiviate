@@ -4,6 +4,21 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 全部加載慢全面優化：起播超時疊加、換台全表掃描、多畫面預設緩衝、點播排隊
+
+用戶回報加載轉圈十多圈，要求啟動、清單、EPG、圖片、換台、點播全面查。審計結論（只修真缺陷）：主播放器 LoadControl 本已激進（預設 Medium 起播 800ms／重啟 1500ms、Small 500/1000ms），轉圈主因不在門檻而在等待疊加——直播串流共用共用 HTTP 客戶端（連接 8s＋讀 20s），再疊 Media3 預設 3 次載入重試、20s 卡住看門狗與引擎重連退避，死台/卡台一輪可轉一分鐘以上；換台每次 CH+/− 都向資料庫要整個分類全部頻道 id（大清單十萬行全掃，鄰台預熱再掃兩次），調台還沒開始就先等查詢；多畫面小窗沒設 LoadControl，吃 Media3 預設（起播 2.5s、卡住重啟 5s、緩衝往 50s 下載），四窗互相搶頻寬；啟動更新的點播庫（電影/劇集）排在 EPG 下載＋解析之後才開始，大指南要等幾分鐘；直播回看（LiveBuffer）開 HLS 時從清單最舊分片逐個下載整個窗口，既搶頻寬又讓畫面落後直播一個窗口，起不來還要等 20s 才退回直連。查過未改：live offset（未設 targetLiveOffset，HLS 預設約 3 個分片；改小只增卡頓不減轉圈）、ABR 初始碼率（電視版 forceHighestSupportedBitrate 為用戶定案「最高畫質優先」，不動）、HLS 分片/chunkless preparation（預設開、第二試關，維持）、AVS2 先檢查編碼（未知直達 Media3、識別 AVS2/AVS3 才切原生，維持）、MPD/DRM（本次所有超時/重試改動都以非 DASH、無 DRM 為閘，MPD/DRM/回看/點播維持原等待與預設重試）、啟動即時自動加載 M3U+EPG 與 EPG 6 線程下載/串行解析/寫入管線（用戶定案，維持）、圖片 TV 2 線程背景解碼與 logo 預取延遲（低端盒防遙控卡，維持；只放寬同 host 並發上限）、換台 120ms 合併與頻道面板預覽停留 600ms（定案手感，維持）、清單/EPG/點播分頁與批次寫入（已分頁/分批，維持）。已本地修改兩樹、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：直播（非 DASH、無 DRM、非回看、非點播）串流客戶端連接超時 8s→5s、讀超時（無數據間隔，有數據流動不受影響）20s→10s；同閘門下 HLS（兩條路徑）、全音軌 progressive 與 DefaultMediaSourceFactory 的 LoadErrorHandlingPolicy 重試 3→2 次（引擎重連/換格式/換連結本就是下一步，第三次靜默重試只多一輪讀超時轉圈）；DASH/DRM/回看/點播維持共用客戶端 8s/20s 與 Media3 預設重試，不動。
+- `app/src/main/java/app/tiviate/data/ChannelRepository.kt`：orderedIds 加快取（最多 4 個分類），以 Room InvalidationTracker 版本失效（channel/favorite/custom_group_member/group_pref/playlist 寫入失效；history 只在 Recent/AllRecent/最多觀看排序時計入，每分鐘觀看歷史寫入不沖快取）；換台/鄰台預熱/位置查詢不再每次全掃分類 id。favoriteAt/channelAt 改走同序 id 快取＋byId，不再把整個分類頻道行載入記憶體（順序與原 list() 完全相同，不折疊）。
+- `app/src/main/java/app/tiviate/ui/player/MultiViewScreen.kt`：小窗播放器加 LoadControl（min 5s/max 15s/起播 500ms/重啟 1000ms/target 16MB，原 Media3 預設約 min/max 50s/起播 2500ms/重啟 5000ms）；小窗直播客戶端同主播放器快速失敗（連接 5s/讀 10s），DASH/DRM 小窗維持共用等待。
+- `app/src/main/java/app/tiviate/data/PlaylistRepository.kt`：scheduledUpdate 中點播庫改為清單重載後立即背景啟動（syncLibraryLater，與 EPG 並行），不再 await 在 EPG 階段之後；無 scope（測試）維持原串行位置。
+- `app/src/main/java/app/tiviate/player/LiveBuffer.kt`：HLS 回看只取清單最後 READY（2）個分片起播、不再下載整個窗口積壓，回看深度隨新分片向前累積；起播等待上限 20s→10s，超時退回直連不再多轉 10s。
+- `app/src/main/java/app/tiviate/data/sync/EpgSyncer.kt`：指南下載客戶端連接超時 8s→5s（死指南 host 不再多占 6 個下載槽之一 3s）；讀超時維持 20s（面板生成大指南首字節慢）。
+- `app/src/main/java/app/tiviate/data/sync/PlaylistSyncer.kt`：清單慢客戶端連接超時 15s→8s（與共用客戶端一致）；讀超時維持 90s（面板建大清單慢）。
+- `app/src/main/java/app/tiviate/ui/images/Images.kt`：圖片專用 dispatcher 並發上限 maxRequests 64→32、maxRequestsPerHost 5→10，同 host 海報/logo 網格不再排在前 5 張後面（TV 實際並發仍受 2 條背景抓取線程限制，手機受益）；連接 3s/讀 8s 不變。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：BufferPreset 斷言同步現行數值（Small 起播/重啟 750/2000→500/1000、Medium 1500/3000→800/1500；程式數值此前已調、測試未跟上，本次只改測試）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 盒子版裝後無法運行＋直播誤判：box manifest、連結副檔名優先於 manifest_type
 
 用戶回報機頂盒版安裝後無法運行、盒子版直播不行、YouTube 解析出的 m3u8 轉圈很久/直播播不了（截圖 Manifest Malformed：XmlPullParserException unterminated entity ref；另一張 HTTP 404）、鳳凰秀 FLV 出現 Manifest Malformed/404。靜態審計結論：box flavor 啟動路徑（TiviateApp/TiviateActivity/AppIcons）、applicationId（`app.xivimate.custom.box`）、FileProvider authority（`${applicationId}.files`）、圖標資源、ABI splits、native so（CMake＋workflow jniLibs）、固定簽名與 tv 版同構，無 flavor 專屬閃退點；真缺陷是 box 沒有自己的 manifest 來源集（`app/src/` 只有 tv/phone），tv 版的 sensorLandscape 宣告沒帶到 box。直播誤判根因：播放器選容器時清單 stated 的 `manifest_type` 蓋過連結本身的副檔名——YouTube live 的 .m3u8 若清單帶 `manifest_type=mpd` 就被送 DASH 解析器，死在 Manifest Malformed 永遠到不了 HLS；.flv 連結被 stated 成 hls/mpd 同理到不了 FLV extractor；無副檔名 resolver stated mpd 但實際回 HLS/FLV 時，舊路徑只會 plain DASH 重試一次（就是截圖那個 unterminated entity ref）再進重連迴圈。404 來源：簽名 manifest（googlevideo 的 expire/signature 在路徑裡）失敗後被 otherFormat 把 .m3u8 換成 .ts，這種連結沒有 .ts 分身，換形只製造一個 404 蓋掉真拒絕原因（過期 403）。修後：連結自帶容器（.m3u8/.mpd/.flv/查詢 type=flv）優先、清單 stated 只補無副檔名連結、重試 forced 最高；.mpd 連結照舊 DASH、MPD/DRM 已驗證路徑不動；stated-mpd 的無副檔名連結回非 MPD 時改 HLS 一次、再 malformed 走既有 FLV 重試；stated/連結 FLV 回非 FLV 時改 HLS 一次（鳳凰秀既有 UA 去 ExoPlayerLib 重試仍排在前面、https→http 與首幀歸零不動）；簽名/googlevideo 連結不再換形。box 普通直播台本就直達 Media3（公共庫優先、AVS2 識別才兜底原生，學習表只在開關開時還原、box 預設關），本次未改該路徑。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；workflow 校驗需重新上傳覆蓋後再 Run。逐檔：
