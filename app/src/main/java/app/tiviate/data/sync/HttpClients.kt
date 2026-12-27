@@ -86,7 +86,10 @@ object HttpClients {
     fun manifestCallTimeout(): okhttp3.Interceptor = okhttp3.Interceptor { chain ->
         val path = chain.request().url.encodedPath.lowercase()
         if (path.endsWith(".m3u8") || path.endsWith(".m3u")) {
-            chain.withCallTimeout(12, TimeUnit.SECONDS).proceed(chain.request())
+            // Interceptor.Chain has no withCallTimeout in this OkHttp; bound the
+            // whole call through the call's own timeout instead (manifest only).
+            chain.call().timeout().timeout(12, TimeUnit.SECONDS)
+            chain.proceed(chain.request())
         } else chain.proceed(chain.request())
     }
 

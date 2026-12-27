@@ -62,8 +62,15 @@ class DeviceSyncManager(private val graph: AppGraph, private val context: Contex
     /** The store the settings name; null for Wi-Fi (a device is picked each time) or when it isn't set up yet. */
     fun store(s: AppSettings): SyncStore? = when (s.syncMode) {
         "webdav" -> s.syncWebdavUrl?.takeIf { it.isNotBlank() }?.let { WebDavStore(graph.http, it, s.syncWebdavUser, s.syncWebdavPass) }
-        "drive" -> if (s.syncDriveClientId.isNullOrBlank() || s.syncDriveClientSecret.isNullOrBlank() || s.syncDriveRefresh.isNullOrBlank()) null
-            else DriveStore(graph.http, DriveAuth(graph.http, s.syncDriveClientId, s.syncDriveClientSecret), s.syncDriveRefresh)
+        "drive" -> {
+            // Locals first: the flat sync* reads are computed properties (custom getter),
+            // so the compiler cannot smart-cast s.syncDriveRefresh etc. to String.
+            val clientId = s.syncDriveClientId
+            val clientSecret = s.syncDriveClientSecret
+            val refresh = s.syncDriveRefresh
+            if (clientId.isNullOrBlank() || clientSecret.isNullOrBlank() || refresh.isNullOrBlank()) null
+            else DriveStore(graph.http, DriveAuth(graph.http, clientId, clientSecret), refresh)
+        }
         "folder" -> s.syncFolder?.let { FolderStore(context, Uri.parse(it)) }
         "cloud" -> s.syncCloudCode?.let { cloudStore(it, s.syncCloudDevice.orEmpty()) }
         else -> null

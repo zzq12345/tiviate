@@ -157,7 +157,7 @@ internal fun encodeLearnedRoutes(routes: Map<String, LearnedRoute>): Set<String>
 private fun decodeRoutes(stored: Set<String>, pictured: Boolean): Map<String, LearnedRoute> =
     stored.mapNotNull { entry ->
         val parts = entry.split("|", limit = 4)
-        if (parts.size < 4 || parts[2] != if (pictured) "1" else "0" || parts[3].isEmpty()) return@mapNotNull null
+        if (parts.size < 4 || parts[2] != (if (pictured) "1" else "0") || parts[3].isEmpty()) return@mapNotNull null
         val form = LinkForm.values().firstOrNull { it.name.equals(parts[0], ignoreCase = true) } ?: return@mapNotNull null
         val engine = RouteEngine.values().firstOrNull { it.name.equals(parts[1], ignoreCase = true) } ?: return@mapNotNull null
         parts[3] to LearnedRoute(form, engine, pictured = pictured)

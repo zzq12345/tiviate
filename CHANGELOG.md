@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 編譯修復（續）：DeviceSyncManager smart cast／HttpClients withCallTimeout／Recovery 條件型別
+
+CI compilePhoneReleaseKotlin 三處錯誤，兩樹同修。未編譯、未實機驗證，推送後 Run 驗證 compile gate。逐檔：
+
+- `app/src/main/java/app/tiviate/data/backup/DeviceSyncManager.kt`：drive 分支先把 syncDriveClientId／syncDriveClientSecret／syncDriveRefresh 讀入 local val 再判空使用；平坦 sync* 是 computed property（custom getter），編譯器無法 smart-cast 到 String。
+- `app/src/main/java/app/tiviate/data/sync/HttpClients.kt`：manifestCallTimeout 改用 `chain.call().timeout().timeout(12, TimeUnit.SECONDS)` 後 proceed；本版 OkHttp 的 Interceptor.Chain 無 withCallTimeout，12 秒 HLS manifest 總逾時意圖不變，分段/TS/FLV 不受影響。
+- `app/src/main/java/app/tiviate/player/Recovery.kt`：decodeRoutes 條件加括號 `parts[2] != (if (pictured) "1" else "0")`；原寫法 else 分支吞入後續 `||` 造成 String 與 Boolean 型別不符。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 編譯修復（續）：補推 Recovery.kt／TvNativePlayer.kt 配套定義
 
 CI compilePhoneReleaseKotlin 報 Unresolved reference 'failureWorthLearning'／'RouteEngine'（Media3Engine.kt:3266）與 'NATIVE_LEARNED_SILENT_ROUNDS'（TvAvs2NativeRoute.kt:210）。本地兩樹定義都在且同 package（app.tiviate.player）：RouteEngine／failureWorthLearning 在 Recovery.kt、NATIVE_LEARNED_SILENT_ROUNDS 在 TvNativePlayer.kt，屬先前推送漏了配套檔、遠端仍是舊版。補推這兩檔（兩樹內容一致）即應消除；Media3Engine.kt／TvAvs2NativeRoute.kt 不用再推。未編譯、未實機驗證，推送後 Run 驗證 compile gate。逐檔：
