@@ -4,6 +4,14 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 頻道面板改左610／中680／右650（效果圖核准，未推送）
+
+用戶核准效果圖比例：左側頻道列 610、中間 EPG 時間表 680、右側視頻預覽 650（合計 1940，效果圖寬基準）。換算 960dp 電視設計畫布為左約 302dp／中約 336dp／右約 322dp（上一版 440/750/730 即 220/375/365）：左列大幅加寬（台名含台標可容約 10 個漢字）、中間收窄、右側預覽收窄，預覽高度維持右欄 60%（324dp）、ZOOM 填滿不變，PlayerScreen 預覽窗沿用同一組數字自動跟隨。分組顯示時同比例（分組／頻道／預覽），預覽欄寬兩級一致不跳動；無時間表時中間份額併入頻道列。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/player/ChannelPanel.kt`：TvChannelPanelLayout 比例改 610/680/650（LEFT=610/1940、MIDDLE=680/1940，右欄取餘數），分組顯示／隱藏兩級與無時間表分支同步，檔頭註解更新；previewHeight 維持右欄高 60% 不變。
+- `app/src/test/java/app/tiviate/ui/player/ChannelPanelLayoutTest.kt`：斷言改約 301.86/336.49/321.65dp 與新比例說明，預覽高度斷言不變。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-27 AVS2 換台三處瓶頸修正（未推送）
 
 對照 70e314b 核查：①記憶形態架空原始組播優先（nativePictureUrls 把慢 http 排回組播前）②1.5 秒無畫判定短於 AVS2 GOP（1-2 秒）誤殺 ③MStar 兜底閘門誤放行已知非 AVS2/AVS3 編碼。修正：multicastFirst 時原始組播恒定優先；有兜底形態時 prepare/render 判定改 1.5s/2.5s；MStar 兜底限定 kind==null；onVideoSizeChanged 僅未 rendering 時重綁 surface；面板停留預覽 350ms→220ms。逐檔：
