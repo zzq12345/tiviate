@@ -175,6 +175,19 @@ internal fun encodeLearnedNative(channels: Map<String, TvAvs.Kind>): Set<String>
         .map { (key, kind) -> if (kind == TvAvs.Kind.AVS3) "avs3:$key" else key }
         .toSet()
 
+/**
+ * How long an AVS picture may buffer with data downloaded but no frame out before
+ * the next route takes it (tick watch). AVS2/AVS3 on a TV/box build: 3 s -- the
+ * system player is waiting as the fallback (the box build's public-library-first
+ * failure cut), and 3 s of downloaded stream with no frame is a decoder verdict,
+ * not a slow start; the old 6 s sat black that much longer on every such zap.
+ * AVS+ keeps 6 s: its next route is a software decoder starting up, and a slow
+ * hardware init must not be abandoned into it. Phone keeps 6 s (no native route
+ * to cut to). Pure, for tests.
+ */
+internal fun avsStuckLimitMs(kind: TvAvs.Kind?, tvBuild: Boolean): Long =
+    if (tvBuild && (kind == TvAvs.Kind.AVS2 || kind == TvAvs.Kind.AVS3)) 3_000L else 6_000L
+
 internal fun decodeLearnedNative(stored: Set<String>): Map<String, TvAvs.Kind> =
     stored.associate { entry ->
         if (entry.startsWith("avs3:")) entry.removePrefix("avs3:") to TvAvs.Kind.AVS3

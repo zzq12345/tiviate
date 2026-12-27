@@ -4,6 +4,46 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 起播慢新分析五點：回看緩衝首分片出畫、AVS 首次順序、無音軌學習、EPG 讓路、事件日誌非同步
+
+照新分析五點逐項審計，只修真缺口、不照貼：(A) 真缺口——回看緩衝開啟時換台在 prepare 前等滿 2 個分片（plain TS 兩個約 2s 切片，4s 上限常先到期、白等後才直連），且超時/換台時只取消協程、socket 讀取未中斷，緩衝連接與直連短暫並存（單連接帳號風險），刪舊分片還在主線程；改首分片出畫＋背景續填（仍是唯一連接，不做先直連並行緩衝）、stop 真取消 OkHttp call、設定/刪除移 IO/背景。(B) 部分真——codec-first、學習持久化（AVS2/AVS3、rtp/udp 經代理或原始組播、電視私有/盒子公共庫/MStar 守衛）核對已在碼；真缺口是無音軌重啟排在 AVS 識別之前（AVS2 HLS 無音軌先全重啟才切原生）、box 公共庫失敗判定要等 6s 卡住看門狗、不支援軌切原生多一跳 main.post、rtsp 無播放器部件還等 1.5s 靜默延遲才進原生；原生 prepare 8s/render 3s 不縮（慢但會出畫的固件被切去 Media3 後不再回頭，MStar 更無回頭路），box 已學原生不跨重啟持久化是公共庫優先定案、不改。(C) 真缺口——無音軌 HLS 全重啟只記單一 URL，另一台介入或重啟 app 就再雙起播，真靜音台每次換台也重啟；改學習頻道（重啟找到聲音才學、跨重啟直達讀串流本身，真靜音本輪不再重啟）。音軌解碼失敗換軌/降級的既有重啟（Now News 等已驗證路徑）不動。(D) 部分真——EPG 解析本已串行背景優先、寫入背景線程，但 6 條下載在起播秒數內照常開新連接搶頻寬/連接；改新下載在調台未出畫時有界延後（最多 4s、調台窗 8s 自動失效），已在飛的不丟棄，啟動自動加載 M3U+EPG 預設開、6 線程、全類預載定案不變。(E) 真缺口——EventLog 同步 append（每行開/寫/關、過半上限整檔讀寫、持鎖）在主線程/播放回呼上；改單背景線程批次非同步寫（有界佇列、滿了丟日誌行不擋呼叫者、logcat 仍同步、text() 等佇列排空才回，報告不缺行）。MPD/DRM/回看/點播等待、最高畫質優先、AVS2/AVS3 軟解取消均不動；手機版只受通用路徑影響（無音軌學習、EventLog、EPG 讓路、回看首分片），AVS 判定縮短只限電視/機頂盒。已本地修改兩樹（main＋無翻譯分支，翻譯差異未帶入）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/LiveBuffer.kt`：起播門檻 2 分片→首分片（START_READY=1，READY=2 只作保留下限），HLS 初始只抓倒數第二個分片、不再先下載整個窗口；stop() 取消在飛 OkHttp call 真釋放單連接；start() 設定與刪舊分片移 Dispatchers.IO，clear() 刪除移背景且有 generation 守衛不刪新頻道緩衝；4s 上限保留（GOP 長的台首分片本就慢，縮短只會每台放棄回看）。
+- `app/src/main/java/app/tiviate/player/TsSegmenter.kt`：新增 firstTargetUs，首段在 1s 後第一個關鍵幀切（其後維持 2s），plain TS 首畫早一個 GOP。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：onTracksChanged 改 AVS2/AVS3 識別切原生排在無音軌重啟之前；不支援 AVS 軌同步切原生（去掉 main.post 一跳）；AVS 卡住判定改 avsStuckLimitMs（電視/盒 AVS2/AVS3 3s）；rtsp 等無播放器部件連結立即進系統播放器（去 1.5s 靜默延遲，被拒才錯誤卡，閘門不變）；無音軌學習（hlsReadStreamChannels 持久、hlsSilentChannels 真靜音本輪不重啟、來源選擇與 tracks-mismatch 守衛同認學習表）；PlaybackGate 接線（play 調台開始、首幀/原生 rendering-start/stop 結束）。
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：新增 avsStuckLimitMs 純函數（電視/盒 AVS2/AVS3 3s、AVS+/手機 6s）。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：AppSettings 新增 hlsReadStreamChannels（裝置本地、screenSettings 排除不重繪），DataStore `hls_read_stream_channels` 讀寫。
+- `app/src/main/java/app/tiviate/player/PlayerController.kt`：接 onLearnedHlsReadStream 落盤（未載入設定時合併不覆蓋，同學習路線作法）。
+- `app/src/main/java/app/tiviate/data/PlaybackGate.kt`：新增。調台未出畫窗（8s 上限）與 awaitTuningClear 有界等待，給背景下載讓路用。
+- `app/src/main/java/app/tiviate/data/sync/EpgSyncer.kt`：每條指南連結下載前 awaitTuningClear(4s)，只延後未開始的新下載；在飛下載、串行背景解析、6 線程與啟動自動加載不變。
+- `app/src/main/java/app/tiviate/data/EventLog.kt`：改單背景線程（最低優先）批次非同步寫入，有界佇列 2000 行、每批最多 256 行一次 append、輪替每批至多一次且大批不超上限，text() 以屏障等排空；note/problem/logcat 介面不變。
+- `app/src/test/java/app/tiviate/data/PlaybackGateTest.kt`：新增調台窗有界/結束清除/等待有界斷言。
+- `app/src/test/java/app/tiviate/data/EventLogTest.kt`：新增 500 行排隊後 text() 全數依序落地的斷言。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：新增 avsStuckLimitMs 斷言（電視/盒 AVS2/AVS3 3s、AVS+/手機 6s）。
+- `CHANGELOG.md`：本條逐檔說明。
+
+### 2026-12-27 直播起播增量（Qwen 要點）：雙向學習、釋放再回落、靜默上限
+
+併入 Qwen 四要點，審計後只補缺口：首幀看門狗上一條已做（首幀 5s 短探測/8s 分階段與重緩衝分開、原生 render 3s 判定），本次不重複；釋放再回落上一條已有換線先 stop＋dropBuffer，本次補 startCurrent 換源前顯式釋放；雙向學習與靜默總上限為真缺口（原學習只記成功、已學原生靜默重試無上限）。注意：已學 AVS2 靜默由「無限」改為寬鬆上限 10 輪（TCL 顯示面競態仍有多輪機會），花完先換線、候選耗盡才錯誤卡，不再無限靜默。定案其餘不破（先檢查編碼、電視私有/盒子公共庫/手機無 AVS2、MStar 守衛、MPD/DRM 不動、預算/封頂、單連接串行不並行探測）。已本地修改兩樹、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/Recovery.kt`：學習表改雙向（encode 帶出畫旗標 1/0、decodeLearnedRoutes 成功半邊＋decodeFailedRoutes 失敗半邊）；新增 RouteVerdicts（同形態＋引擎最新判定勝出、異組合互不清除）、routeScore（出畫形態 0／中性 1／死形態 2）、failureWorthLearning（帳號忙碌/拒絕存取/DRM 不學、不降優先）、SilentBudget（每輪調台靜默總上限 10 輪）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：routeVerdicts 雙向記錄（成功首幀/rendering-start；失敗記於直播卡住換線、換下一條線、alternatives 錯誤換線、gaveUp、原生回落 Media3、靜默花完；回看/點播不記），play() 依 routeScore 排序且死形態原連結降到中性/出畫 alternative 之後直達；釋放再回落補 startCurrent 換源前 liveFastFail 先 player.stop() 釋放舊連接/surface（DASH/DRM/回看/點播原樣）；靜默上限接 scheduleSilentNativeRetry 與 surface 未就緒 repost（共用 SilentBudget，調台/Try again/出畫重置），花完 exhaustSilent 先釋放原生＋Media3＋緩衝再換線、無候選才錯誤卡；已學原生靜默輪數照計。
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：新增 NATIVE_LEARNED_SILENT_ROUNDS=10，nativeSilentRetryAllowed 已學改有限上限（未學 2 輪、SERVER_DIED 不重試不變）。
+- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：學習表往返改雙半邊；新增雙向判定/排序/不學清單與 SilentBudget 斷言。
+- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：已學靜默改斷言上限內允許、上限到拒絕（原 99 輪仍允許）。
+- `CHANGELOG.md`：本條逐檔說明。
+
+### 2026-12-27 直播起播：換線優先、學習路線、串行短探測
+
+照直播起播分析審計真缺口（不照貼）：既有 alternatives 只在回看卡住與錯誤時換線，直播首幀卡住只重連同一條死線、其他清單副本要等重連排程花完才 failover；學習表只有頻道→AVS 種類，沒有線路形態/引擎/是否出畫；首幀判定一律分階段 8s，沒有「有下一條線就短探測換線」。本次補齊，定案不破：先檢查編碼非 AVS2/AVS3 不調原生、電視私有優先/盒子公共庫優先/手機無 AVS2、MStar AVS2 守衛、MPD/DRM 不動（備用地址不進 DASH/DRM、換線守衛排除 DASH/DRM/回看/點播）、最高畫質優先與 live offset 不動、鄰台預熱仍只 DNS＋裸 TCP（副本預取只查資料庫、不開串流）、回退預算 12s/3 路徑（直播 alternatives 卡住換線也花預算、備用地址最多 3 條）、看門狗分階段 8s（已播重緩衝用設定值、已學習出畫組合不短探測）、重試封頂不變。單連接帳號不並行探測：換線前先停當前連接再開下一條，串行短探測＋換線，候選耗盡才錯誤卡。已本地修改兩樹（main＋無翻譯分支）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/Recovery.kt`：新增 LinkForm（http/組播 rtp·udp/rtsp/其他）與 linkForm、RouteEngine（Media3 公共庫/系統播放器私有路線）、LearnedRoute（頻道→線路形態→引擎→出畫，只存出畫組合）與 encode/decodeLearnedRoutes（`form|engine|1|channelKey`）；新增 firstFrameLimitMs（未學習＋有下一條線才 5s 短探測、已學習出畫或無候選維持分階段 8s、已播/DASH/DRM/回看/點播用設定值）與 switchLineOnStall（只直播首幀未出畫＋有候選才換線）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：tick 看門狗改 firstFrameLimitMs（起播與起播後重緩衝分開）；直播首幀卡住先換 alternatives 下一條（原只回看，現直播同走且花回退預算），無 alternatives 時經 onSwitchLine 串行換下一條線（先 stop＋dropBuffer 釋放單連接、無候選則恢復同線重連排程、不彈錯誤卡）；學習路線記錄（Media3 首幀渲染 onRenderedFirstFrame、原生 rendering-start 才記，prepared/有聲無畫不記，上限 512、回看/點播不記），play() 直達已驗證形態（已學習形態的 alternative 領先、形態不同時它先播且原連結留作下一候選，DASH/DRM/回看/點播不重排），reconfigure 還原學習表；新增 nextLineAvailable/onSwitchLine/onLearnedRoutes 回呼。
+- `app/src/main/java/app/tiviate/player/PlayerController.kt`：playOwn 把服務商備用地址（最多 3 條、非 DASH/DRM）作串行 alternatives 隨台下發並標 tried 防 failover 重複；調台/retry/手選來源時背景預取下一條線（同清單副本/其他清單副本，只查資料庫不開串流），nextLineAvailable 同步廉價判定、switchLine 依備用地址→預取副本串行切換並再預取下一候選（副本上限不變）；學習路線落盤（未載入設定時合併不覆蓋）；resetChain/stop 清預取。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：AppSettings 新增 learnedRoutes（裝置本地、screenSettings 排除不重繪），DataStore `learned_routes` 讀寫。
+- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：新增 LearnedRouteTest（形態分類、學習表往返/未出畫丟棄/壞資料丟棄、短探測只未學習＋有候選、換線守衛排除已播/DASH/DRM/回看/點播/無候選）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 加載慢 P0/P1：超時/重試疊加封頂、回退總預算、真 CDN 預熱
 
 用戶貼外部分析（超時與重試層層疊加、單一 OkHttpClient 搶槽、回看緩衝白等、預熱沒命中真 CDN 等），要求照修。審計後只修真缺口、不照貼：blanket callTimeout 不做——progressive TS/FLV 直播是一條長連接 call，12-15s callTimeout 會把正常播放中的畫面切斷，改只給 HLS manifest 本身 12s 上限（滴流 manifest 不觸發 read 不活動超時）；直播專用 Dispatcher 不做——Media3/LiveBuffer/多畫面串流載入是同步 execute，OkHttp Dispatcher 的 per-host 上限只管 async 呼叫，拆了沒有效果，改放寬共用客戶端 async 上限（清單/EPG 同 host 排隊才是真問題）；LiveBuffer 先直連出畫＋背景並行緩衝不做——回看緩衝本就是對服務商的唯一連接，並行直連是第二條連接，單連接帳號會被踢，只縮短等待並避開未寫完的最後分片；AVS2 已學頻道無限靜默重試不封頂——那是 TCL 顯示面競態的定案行為（換台不彈錯誤卡），未學頻道本已有輪數上限；最高畫質優先（forceHighestSupportedBitrate）與 live offset 維持定案不動，快啟低碼率開關未加（需實機 A/B）。DASH/DRM/回看/點播所有等待與重試維持原樣。已本地修改兩樹（main＋無翻譯分支）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：

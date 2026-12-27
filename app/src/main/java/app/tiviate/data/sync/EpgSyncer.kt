@@ -563,6 +563,12 @@ class EpgSyncer(
                             report(i, 1.0)
                             return@async sharedResult
                         }
+                        // A zap in its first seconds needs the network more than a guide
+                        // link that has not started: hold new downloads briefly (bounded,
+                        // in-flight ones finish, parsing stays serial background). The
+                        // guide still loads in full; it just does not open fresh
+                        // connections into the stream's first seconds.
+                        app.tiviate.data.PlaybackGate.awaitTuningClear(TUNING_HOLD_MS)
                         val result = try {
                             downloads.withPermit {
                                 var file: File? = null
@@ -990,6 +996,8 @@ class EpgSyncer(
         private const val PORTAL_GUIDE_HOURS = 48
         /** Guide links downloaded at once, across all sources; parsing/writing stays serial. */
         private const val DOWNLOAD_THREADS = 6
+        /** Longest a not-yet-started guide download waits for a tuning channel to picture. */
+        private const val TUNING_HOLD_MS = 4_000L
         /**
          * Programmes per insert transaction. Room binds rows one by one, so this
          * is not the 999-variable SQLite limit (that binds a whole IN list): 1,000

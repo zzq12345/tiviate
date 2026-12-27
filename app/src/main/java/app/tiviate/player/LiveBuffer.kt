@@ -13,6 +13,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -39,13 +40,26 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
     // deliver a segment afterwards, and it must not land in the next channel's buffer
     // (or mark it dead in its finally).
     @Volatile private var generation = 0L
+    /** The provider call in flight now: stop() cancels it, so a timed-out or zapped-away
+     *  buffer does not keep holding the account's one connection while direct playback
+     *  opens its own (cancelling the coroutine alone cannot interrupt a socket read). */
+    @Volatile private var currentCall: okhttp3.Call? = null
 
     /** Still taking the stream in (false once it stopped for good: the engine then starts it again). */
     @Volatile var alive = false
         private set
 
-    /** Starts taking [url] in; the local list once [READY] segments are there, or null when it can't (the channel then plays as usual). */
-    suspend fun start(url: String, userAgent: String, headers: Map<String, String>): String? {
+    /**
+     * Starts taking [url] in; the local list once the first segment is there, or null when
+     * it can't (the channel then plays as usual). One segment is enough to picture: waiting
+     * for two cost a whole extra segment of spinner on every zap (a plain TS needed two
+     * ~2 s cuts, so the 4 s cap expired and the wait was wasted before direct playback).
+     * The fill keeps running behind the picture and the rewind depth builds forward; this
+     * stays the one connection to the provider -- no parallel direct start.
+     * Setup (deleting the last channel's kept segments) runs on IO, not the caller's
+     * main thread, where it stalled the zap itself.
+     */
+    suspend fun start(url: String, userAgent: String, headers: Map<String, String>): String? = withContext(Dispatchers.IO) {
         stop()
         synchronized(lock) {
             segments.clear()
@@ -53,15 +67,15 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
             droppedDiscontinuities = 0
             init = null
             newConnection = false
+            dir.deleteRecursively()
         }
-        dir.deleteRecursively()
-        if (!dir.mkdirs() || dir.usableSpace < MIN_FREE) return null
+        if (!dir.mkdirs() || dir.usableSpace < MIN_FREE) return@withContext null
         val ready = CompletableDeferred<Boolean>()
         val gen = generation
         alive = true
         job = scope.launch {
             try {
-                fill(url, userAgent, headers, gen) { if (synchronized(lock) { segments.size } >= READY) ready.complete(true) }
+                fill(url, userAgent, headers, gen) { if (synchronized(lock) { segments.size } >= START_READY) ready.complete(true) }
             } catch (e: IOException) {
                 // Can't be reached, or stopped for good.
             } finally {
@@ -71,9 +85,9 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         }
         if (withTimeoutOrNull(START_TIMEOUT_MS) { ready.await() } != true) {
             stop()
-            return null
+            return@withContext null
         }
-        return File(dir, PLAYLIST).toURI().toString()
+        File(dir, PLAYLIST).toURI().toString()
     }
 
     /** Stops taking the stream in; [clear] also deletes what was kept. */
@@ -82,11 +96,19 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         job?.cancel()
         job = null
         alive = false
+        // Release the provider connection now, not when the blocked read times out.
+        currentCall?.cancel()
+        currentCall = null
     }
 
     fun clear() {
         stop()
-        dir.deleteRecursively()
+        val gen = generation
+        // Deleting a window of segments is disk work: off the caller's (main) thread.
+        // Skipped if a new fill has since taken the directory over.
+        scope.launch {
+            synchronized(lock) { if (generation == gen) dir.deleteRecursively() }
+        }
     }
 
     private suspend fun fill(url: String, userAgent: String, headers: Map<String, String>, gen: Long, onAdded: () -> Unit) {
@@ -126,7 +148,7 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
             if (r != null) {
                 // Each connection gets its own cutter: the stream's clock may start over, so the next segment says so.
                 synchronized(lock) { if (generation == gen) newConnection = segments.isNotEmpty() }
-                val segmenter = TsSegmenter(TARGET_US, tvAvs3 = true) { segment, us -> if (add("ts", us, gen) { out -> segment.writeTo(out) }) onAdded() }
+                val segmenter = TsSegmenter(TARGET_US, tvAvs3 = true, firstTargetUs = FIRST_TARGET_US) { segment, us -> if (add("ts", us, gen) { out -> segment.writeTo(out) }) onAdded() }
                 try {
                     val input = r.body.byteStream()
                     while (true) {
@@ -169,12 +191,14 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
             // Only the last READY segments are taken in; the rewind depth then
             // builds forward as new segments arrive.
             // The newest segment may still be being written; starting from the
-            // READY segments before it avoids a short/404 first fetch stalling
-            // the buffer (it is picked up complete on the next poll).
-            val initial = last == -1L && media.segments.size > READY
+            // segment before it avoids a short/404 first fetch stalling the
+            // buffer (it is picked up complete on the next poll). Only that
+            // one segment is fetched before the picture; the rest of the
+            // window is not downloaded up front.
+            val initial = last == -1L && media.segments.size > START_READY
             val take = if (initial) media.segments.dropLast(1) else media.segments
             if (initial) {
-                last = take[take.size - READY - 1].sequence
+                last = take[take.size - START_READY - 1].sequence
             }
             if (media.encrypted) throw IOException("Encrypted streams aren't kept")
             media.init?.let { uri -> if (init == null && generation == gen) { File(dir, "init.mp4").writeBytes(get(uri, userAgent, headers).use { it.body.bytes() }); if (generation == gen) init = "init.mp4" } }
@@ -238,7 +262,9 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
 
     private fun get(url: String, userAgent: String, headers: Map<String, String>): Response {
         val request = Request.Builder().url(url).header("User-Agent", userAgent).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
-        val response = http.newCall(request).execute()
+        val call = http.newCall(request)
+        currentCall = call
+        val response = call.execute()
         if (!response.isSuccessful) {
             response.close()
             throw IOException("HTTP ${response.code}")
@@ -249,9 +275,14 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
     companion object {
         private const val MAX_PLAYLIST_BYTES = 2L * 1024 * 1024
         const val PLAYLIST = "live.m3u8"
-        /** Segments before the player starts. */
+        /** Segments kept at minimum before the oldest may go (the rewind floor). */
         private const val READY = 2
+        /** Segments before the player starts: the first one pictures, the fill runs on behind it. */
+        private const val START_READY = 1
         private const val TARGET_US = 2_000_000L
+        /** The first plain-TS cut comes at the first keyframe past 1 s, not 2 s: the picture
+         *  starts a GOP earlier; later segments keep the 2 s target. */
+        private const val FIRST_TARGET_US = 1_000_000L
         private const val START_TIMEOUT_MS = 4_000L
         private const val MAX_FAILURES = 8
         private const val RETRY_MS = 3_000L
