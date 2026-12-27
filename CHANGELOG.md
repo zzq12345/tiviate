@@ -4,6 +4,14 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 頻道面板左360／中800／右760（效果圖核准，未推送）
+
+用戶核准效果圖比例：左側頻道列 360、中間 EPG 時間表加寬到 800、右側視頻預覽 760（1920 寬基準）。換算 960dp 電視設計畫布為左 180dp／中 400dp／右 380dp（原 30/30/40 即 288/288/384）：中間時間表明顯加寬、左列收窄、右側預覽寬度基本不變（384→380dp）、預覽高度維持右欄 60%（324dp）大預覽。分組顯示時同比例（分組／頻道／預覽），預覽欄寬兩級一致不跳動；無時間表時中間份額併入頻道列。注意：左列 180dp 扣 logo 與內距後實際約容 4–5 個漢字（原 288dp 約 8 字），長台名會省略，待實機確認是否接受。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/player/ChannelPanel.kt`：TvChannelPanelLayout 比例改 360/800/760（LEFT=360/1920、MIDDLE=800/1920，右欄取餘數），分組顯示／隱藏兩級與無時間表分支同步，檔頭註解更新；previewHeight 維持右欄高 60% 不變。
+- `app/src/test/java/app/tiviate/ui/player/ChannelPanelLayoutTest.kt`：斷言改 180/400/380dp 與新比例說明，預覽高度斷言不變。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-27 全局原生解碼（DIYP 模式）開關（回退版上，未推送）
 
 用戶要求學 DIYP：全局固定走系統原生鏈，一次 setDataSource 交給系統 NuPlayer／固件私有解碼鏈，換台不辨識編碼、不學習試錯。把既有「換台優先強制使用系統播放器」（forceNativeAvs2）升級改名為「全局原生解碼（DIYP 模式）」（設定→播放→解碼，僅電視版顯示；電視預設開、手機預設關，與回退版既有預設一致，不改變既有行為）：開啟時所有直播頻道不論編碼，換台直達系統播放器、不先經 Media3 demux 辨識，失敗靜默交 Media3、不彈錯誤卡；關閉時 Media3 優先，僅已學頻道與 MStar AVS2 走原生。既有閘門全保留：DASH/MPD、DRM、回看、點播、外掛字幕、軟解、外部播放器模式不走原生，MStar AVS2 守衛不變，手機版不啟用。舊存值 force_native_avs2 遷移沿用（新 key global_native_decoding 優先、舊 key 唯讀遷移、下次存檔移除），用戶已存的開關值不丟。只改 tiviate-custom 一棵樹；無翻譯分支未回退、這次不動。已本地修改、未推送、未編譯、未實機驗證。逐檔：

@@ -195,35 +195,38 @@ fun categoryLabel(c: Category) = when (c) {
  * shrink together on a 960 dp TV so all four columns stay on screen; PlayerScreen sizes the
  * preview window from the same numbers (including whether the groups are showing). Focus on
  * the channels (second level) or the timetable (third) hides the groups (first level), and
- * the three visible columns split the screen 30 / 30 / 40 at both levels (groups / channels /
- * preview, then channels / timetable / preview), so the channel column keeps room for about
- * eight Han characters of the name (logo included), the timetable gets the width the wider
- * channel column used to take, and the preview column on the right is narrower than before.
+ * the three visible columns split the screen 360 / 800 / 760 (the proportions the user
+ * approved on a 1920-wide mockup: narrow channel list on the left, a much wider EPG
+ * timetable in the middle, and the big preview on the right) at both levels
+ * (groups / channels / preview, then channels / timetable / preview).
  */
 internal object TvChannelPanelLayout {
     data class Widths(val groups: androidx.compose.ui.unit.Dp, val channels: androidx.compose.ui.unit.Dp, val programmes: androidx.compose.ui.unit.Dp, val right: androidx.compose.ui.unit.Dp)
 
+    // Approved proportions 360 / 800 / 760 of 1920 (left / middle / right), so on the
+    // 960 dp TV design canvas the three visible columns are 180 / 400 / 380 dp.
+    private const val LEFT = 360f / 1920f
+    private const val MIDDLE = 800f / 1920f
+
     fun widths(screenWidth: androidx.compose.ui.unit.Dp, programmes: Boolean, groupsVisible: Boolean = true): Widths {
         if (!programmes) {
-            val groups = if (groupsVisible) screenWidth * 0.30f else 0.dp
-            val channels = if (groupsVisible) screenWidth * 0.30f else screenWidth * 0.60f
+            // No timetable: the middle share goes to the channels, preview keeps its width.
+            val groups = if (groupsVisible) screenWidth * LEFT else 0.dp
+            val channels = screenWidth * (LEFT + MIDDLE) - groups
             return Widths(groups, channels, 0.dp, screenWidth - groups - channels)
         }
-        // Groups showing: groups / channels / preview = 30 / 30 / 40, timetable hidden.
-        // Groups hidden: channels / timetable / preview = 30 / 30 / 40. The channel
-        // column keeps the same width at both levels, wide enough for about eight Han
-        // characters of the name beside its logo; the timetable takes the width the
-        // wider (ten-character) channel column and preview used to hold, and the
-        // preview column on the right narrows. On a 960 dp TV both splits are
-        // 288 / 288 / 384.
+        // Groups showing: groups / channels / preview = 360 / 800 / 760, timetable hidden.
+        // Groups hidden: channels / timetable / preview = 360 / 800 / 760. The preview
+        // column keeps the same width at both levels; the timetable takes the wide
+        // middle share. On a 960 dp TV both splits are 180 / 400 / 380.
         if (groupsVisible) {
-            val groups = screenWidth * 0.30f
-            val channels = screenWidth * 0.30f
+            val groups = screenWidth * LEFT
+            val channels = screenWidth * MIDDLE
             // Remainder, so the three columns always add up to the full width (no rounding gap).
             return Widths(groups, channels, 0.dp, screenWidth - groups - channels)
         }
-        val channels = screenWidth * 0.30f
-        val timetable = screenWidth * 0.30f
+        val channels = screenWidth * LEFT
+        val timetable = screenWidth * MIDDLE
         return Widths(0.dp, channels, timetable, screenWidth - channels - timetable)
     }
 
