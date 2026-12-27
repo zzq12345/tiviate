@@ -193,3 +193,70 @@ internal fun decodeLearnedNative(stored: Set<String>): Map<String, TvAvs.Kind> =
         if (entry.startsWith("avs3:")) entry.removePrefix("avs3:") to TvAvs.Kind.AVS3
         else entry to TvAvs.Kind.AVS2
     }
+
+/**
+ * Per-channel cap on silent native re-tune rounds, with a cooldown once the
+ * cap is spent. [SilentBudget] alone resets on every zap, so A->B->A handed
+ * a black channel a fresh ten rounds each return and the zap loop could
+ * hammer the firmware player (and a single-connection account) forever.
+ * This gate survives zaps: at most [maxRounds] silent rounds per channel,
+ * then [cooldownMs] with no silent rounds at all -- the tune switches lines
+ * or shows the error card instead. A pictured frame clears the channel, as
+ * does an explicit "Try again"; a direct native attempt on a fresh zap is
+ * not gated (one user-chosen try), only the silent re-tunes behind it are.
+ * Pure apart from the caller-supplied clock, for tests.
+ */
+internal class NativeRouteGate(
+    private val maxRounds: Int = NATIVE_LEARNED_SILENT_ROUNDS,
+    private val cooldownMs: Long = NATIVE_ROUTE_COOLDOWN_MS,
+    private val maxKeys: Int = 512,
+) {
+    private class Entry(var rounds: Int = 0, var cooldownUntilMs: Long = 0L)
+
+    // Insertion-ordered so the eldest channel is pruned first past the cap.
+    private val entries = LinkedHashMap<String, Entry>()
+
+    /** Spend one silent round for [key] at [nowMs]; false = cap spent, cooling down. */
+    fun tryRound(key: String, nowMs: Long): Boolean {
+        val entry = entries.getOrPut(key) { Entry() }
+        if (entry.cooldownUntilMs > nowMs) return false
+        if (entry.cooldownUntilMs != 0L) {
+            // Cooldown served: a fresh allowance, not a permanent ban.
+            entry.cooldownUntilMs = 0L
+            entry.rounds = 0
+        }
+        if (entry.rounds >= maxRounds) {
+            entry.cooldownUntilMs = nowMs + cooldownMs
+            return false
+        }
+        entry.rounds++
+        if (entry.rounds >= maxRounds) entry.cooldownUntilMs = nowMs + cooldownMs
+        prune()
+        return true
+    }
+
+    fun coolingDown(key: String, nowMs: Long): Boolean =
+        (entries[key]?.cooldownUntilMs ?: 0L) > nowMs
+
+    fun remainingCooldownMs(key: String, nowMs: Long): Long =
+        ((entries[key]?.cooldownUntilMs ?: 0L) - nowMs).coerceAtLeast(0L)
+
+    /** Pictured on this channel, or the viewer explicitly retries: forget it. */
+    fun clear(key: String) {
+        entries.remove(key)
+    }
+
+    fun clearAll() {
+        entries.clear()
+    }
+
+    private fun prune() {
+        while (entries.size > maxKeys) {
+            val eldest = entries.keys.firstOrNull() ?: return
+            entries.remove(eldest)
+        }
+    }
+}
+
+/** No silent native rounds for a channel that spent its cap: one minute. */
+internal const val NATIVE_ROUTE_COOLDOWN_MS = 60_000L

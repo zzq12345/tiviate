@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 NativeRouteGate：原生靜默輪數跨換台上限＋冷卻
+
+補真缺口：SilentBudget 每輪調台重置，A→B→A 換回黑台就再給十輪靜默重試，換台迴圈可無限敲固件播放器（單連接帳號也反覆佔連接）。新增 NativeRouteGate 以頻道計靜默輪數、跨換台不重置：上限 10 輪（同已學靜默寬鬆上限，TCL 顯示面競態仍有多輪機會），花完冷卻 60 秒——冷卻期不再排靜默輪，改換線、無候選才錯誤卡；冷卻期滿恢復新額度、不是永久封殺；出畫（原生 rendering-start 或 Media3 首幀）與手動 Try again 立即清除該頻道計數，解碼模式變更全清。直接原生嘗試不閘（用戶換台的一次嘗試照走），只閘其後靜默重調；SERVER_DIED 靜默輪照計，不再反覆進已崩 mediaserver。定案不破：先檢查編碼、電視私有/盒子公共庫/手機無 AVS2、MStar 守衛、MPD/DRM 不動。已本地修改兩樹（main＋無翻譯分支）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：新增 NativeRouteGate（每頻道靜默輪數上限 10＋冷卻 60 秒、冷卻期滿重置額度、clear/clearAll、上限 512 頻道淘汰最舊）與 NATIVE_ROUTE_COOLDOWN_MS。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：scheduleSilentNativeRetry 在 SilentBudget 之外再花 NativeRouteGate 輪數，冷卻中改 exhaustSilent（釋放後換線/錯誤卡，log 帶剩餘冷卻秒數）；原生 rendering-start、Media3 首幀、手動 Try again 清該頻道，解碼模式變更全清。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：新增 nativeRouteGateCapsRoundsThenCoolsDown（上限/冷卻/期滿恢復/清除/各頻道獨立斷言）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 起播慢新分析五點：回看緩衝首分片出畫、AVS 首次順序、無音軌學習、EPG 讓路、事件日誌非同步
 
 照新分析五點逐項審計，只修真缺口、不照貼：(A) 真缺口——回看緩衝開啟時換台在 prepare 前等滿 2 個分片（plain TS 兩個約 2s 切片，4s 上限常先到期、白等後才直連），且超時/換台時只取消協程、socket 讀取未中斷，緩衝連接與直連短暫並存（單連接帳號風險），刪舊分片還在主線程；改首分片出畫＋背景續填（仍是唯一連接，不做先直連並行緩衝）、stop 真取消 OkHttp call、設定/刪除移 IO/背景。(B) 部分真——codec-first、學習持久化（AVS2/AVS3、rtp/udp 經代理或原始組播、電視私有/盒子公共庫/MStar 守衛）核對已在碼；真缺口是無音軌重啟排在 AVS 識別之前（AVS2 HLS 無音軌先全重啟才切原生）、box 公共庫失敗判定要等 6s 卡住看門狗、不支援軌切原生多一跳 main.post、rtsp 無播放器部件還等 1.5s 靜默延遲才進原生；原生 prepare 8s/render 3s 不縮（慢但會出畫的固件被切去 Media3 後不再回頭，MStar 更無回頭路），box 已學原生不跨重啟持久化是公共庫優先定案、不改。(C) 真缺口——無音軌 HLS 全重啟只記單一 URL，另一台介入或重啟 app 就再雙起播，真靜音台每次換台也重啟；改學習頻道（重啟找到聲音才學、跨重啟直達讀串流本身，真靜音本輪不再重啟）。音軌解碼失敗換軌/降級的既有重啟（Now News 等已驗證路徑）不動。(D) 部分真——EPG 解析本已串行背景優先、寫入背景線程，但 6 條下載在起播秒數內照常開新連接搶頻寬/連接；改新下載在調台未出畫時有界延後（最多 4s、調台窗 8s 自動失效），已在飛的不丟棄，啟動自動加載 M3U+EPG 預設開、6 線程、全類預載定案不變。(E) 真缺口——EventLog 同步 append（每行開/寫/關、過半上限整檔讀寫、持鎖）在主線程/播放回呼上；改單背景線程批次非同步寫（有界佇列、滿了丟日誌行不擋呼叫者、logcat 仍同步、text() 等佇列排空才回，報告不缺行）。MPD/DRM/回看/點播等待、最高畫質優先、AVS2/AVS3 軟解取消均不動；手機版只受通用路徑影響（無音軌學習、EventLog、EPG 讓路、回看首分片），AVS 判定縮短只限電視/機頂盒。已本地修改兩樹（main＋無翻譯分支，翻譯差異未帶入）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：

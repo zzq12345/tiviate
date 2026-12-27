@@ -189,4 +189,27 @@ class NativeAvs2RouteTest {
         assertEquals(6_000L, avsStuckLimitMs(TvAvs.Kind.AVS2, tvBuild = false))
         assertEquals(6_000L, avsStuckLimitMs(null, tvBuild = true))
     }
+
+    /** Silent rounds are capped per channel across zaps, then cool down; picture/Try again clears. */
+    @Test
+    fun nativeRouteGateCapsRoundsThenCoolsDown() {
+        val gate = NativeRouteGate(maxRounds = 3, cooldownMs = 60_000L)
+        assertTrue(gate.tryRound("chan-a", nowMs = 0L))
+        assertTrue(gate.tryRound("chan-a", nowMs = 1_000L))
+        // Another channel has its own allowance.
+        assertTrue(gate.tryRound("chan-b", nowMs = 1_000L))
+        assertTrue(gate.tryRound("chan-a", nowMs = 2_000L))
+        // Cap spent: cooling down, no silent rounds until it serves.
+        assertTrue(gate.coolingDown("chan-a", nowMs = 2_000L))
+        assertFalse(gate.tryRound("chan-a", nowMs = 30_000L))
+        assertEquals(32_000L, gate.remainingCooldownMs("chan-a", nowMs = 30_000L))
+        // Cooldown served: fresh allowance, not a permanent ban.
+        assertTrue(gate.tryRound("chan-a", nowMs = 62_000L))
+        // Pictured / explicit retry clears the count at once.
+        gate.clear("chan-a")
+        assertFalse(gate.coolingDown("chan-a", nowMs = 62_000L))
+        assertTrue(gate.tryRound("chan-a", nowMs = 62_000L))
+        gate.clearAll()
+        assertTrue(gate.tryRound("chan-b", nowMs = 62_000L))
+    }
 }
