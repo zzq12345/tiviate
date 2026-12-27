@@ -420,8 +420,21 @@ object StreamType {
      * others silent, where the same links played before.
      */
     fun isDash(url: String, forcedMime: String? = null, manifestMime: String? = null): Boolean =
-        forcedMime == MimeTypes.APPLICATION_MPD || manifestMime == MimeTypes.APPLICATION_MPD ||
-            mimeFromUrl(url) == MimeTypes.APPLICATION_MPD
+        resolveMime(url, forcedMime, manifestMime) == MimeTypes.APPLICATION_MPD
+
+    /**
+     * The container a link is actually read as. A retry's forced type wins, then the link's own
+     * stated container (.m3u8/.mpd/.flv in the path, FLV in the query), and only then the type
+     * the playlist stated (`manifest_type`). The playlist's word used to win over the link
+     * itself: a YouTube live .m3u8 listed with `manifest_type=mpd` (a common KODIPROP left
+     * over from another source) was handed to the DASH parser, which died on the playlist
+     * text as Manifest Malformed (XmlPullParserException, unterminated entity ref) and never
+     * reached HLS; an .flv link stated as hls/mpd likewise never reached the FLV extractor.
+     * An extensionless resolver link still takes the playlist's stated type, and a .mpd link
+     * is DASH whatever the playlist says, so the settled MPD path is unchanged.
+     */
+    fun resolveMime(url: String, forcedMime: String? = null, manifestMime: String? = null, tv: Boolean = false): String? =
+        forcedMime ?: mimeFromUrl(url, tv) ?: manifestMime
 
     /** True for a link that says FLV: a ".flv" path (also mid-path) or a type/format query. */
     fun isFlvUrl(url: String): Boolean {
@@ -558,6 +571,15 @@ object StreamFallback {
         generateSequence(error) { it.cause }.any { it is javax.net.ssl.SSLException }
 
     fun otherFormat(url: String): String? {
+        // A signed manifest (a resolved YouTube live .m3u8 on googlevideo, carrying its
+        // expire/signature in the path) has no .ts twin: swapping the extension only
+        // manufactures a 404 that then masks the real refusal (an expired link's 403)
+        // on the error card and in the log. The same holds for any signature= link,
+        // whose signature covers the path being swapped.
+        val lower = url.lowercase()
+        if ("googlevideo.com" in lower || "/expire/" in lower || "/signature/" in lower ||
+            "signature=" in lower
+        ) return null
         val q = url.indexOf('?').let { if (it < 0) url.length else it }
         val path = url.substring(0, q)
         val rest = url.substring(q)

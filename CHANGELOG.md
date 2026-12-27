@@ -4,6 +4,18 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 盒子版裝後無法運行＋直播誤判：box manifest、連結副檔名優先於 manifest_type
+
+用戶回報機頂盒版安裝後無法運行、盒子版直播不行、YouTube 解析出的 m3u8 轉圈很久/直播播不了（截圖 Manifest Malformed：XmlPullParserException unterminated entity ref；另一張 HTTP 404）、鳳凰秀 FLV 出現 Manifest Malformed/404。靜態審計結論：box flavor 啟動路徑（TiviateApp/TiviateActivity/AppIcons）、applicationId（`app.xivimate.custom.box`）、FileProvider authority（`${applicationId}.files`）、圖標資源、ABI splits、native so（CMake＋workflow jniLibs）、固定簽名與 tv 版同構，無 flavor 專屬閃退點；真缺陷是 box 沒有自己的 manifest 來源集（`app/src/` 只有 tv/phone），tv 版的 sensorLandscape 宣告沒帶到 box。直播誤判根因：播放器選容器時清單 stated 的 `manifest_type` 蓋過連結本身的副檔名——YouTube live 的 .m3u8 若清單帶 `manifest_type=mpd` 就被送 DASH 解析器，死在 Manifest Malformed 永遠到不了 HLS；.flv 連結被 stated 成 hls/mpd 同理到不了 FLV extractor；無副檔名 resolver stated mpd 但實際回 HLS/FLV 時，舊路徑只會 plain DASH 重試一次（就是截圖那個 unterminated entity ref）再進重連迴圈。404 來源：簽名 manifest（googlevideo 的 expire/signature 在路徑裡）失敗後被 otherFormat 把 .m3u8 換成 .ts，這種連結沒有 .ts 分身，換形只製造一個 404 蓋掉真拒絕原因（過期 403）。修後：連結自帶容器（.m3u8/.mpd/.flv/查詢 type=flv）優先、清單 stated 只補無副檔名連結、重試 forced 最高；.mpd 連結照舊 DASH、MPD/DRM 已驗證路徑不動；stated-mpd 的無副檔名連結回非 MPD 時改 HLS 一次、再 malformed 走既有 FLV 重試；stated/連結 FLV 回非 FLV 時改 HLS 一次（鳳凰秀既有 UA 去 ExoPlayerLib 重試仍排在前面、https→http 與首幀歸零不動）；簽名/googlevideo 連結不再換形。box 普通直播台本就直達 Media3（公共庫優先、AVS2 識別才兜底原生，學習表只在開關開時還原、box 預設關），本次未改該路徑。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；workflow 校驗需重新上傳覆蓋後再 Run。逐檔：
+
+- `app/src/box/AndroidManifest.xml`：新增（與 tv 版相同，TiviateActivity sensorLandscape），box flavor 不再缺 manifest 來源集。
+- `app/src/main/java/app/tiviate/player/Recovery.kt`：StreamType 新增 resolveMime（forced＞連結副檔名＞manifest_type），isDash 改走 resolveMime；StreamFallback.otherFormat 對 googlevideo/expire/signature 簽名連結回 null 不換形。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：MediaItem mime 改 resolveMime；bufferable 改用 isDash 判定；handleError 新增兩條有界回退——stated-mpd 無副檔名連結 Manifest Malformed 改 HLS 一次（.mpd/DRM 不進此分支、plain DASH 重試不變）、FLV 連結 container-unsupported 改 HLS 一次（排在 plain-agent 重試之後、triedFlv 花掉防回彈）。
+- `app/src/main/java/app/tiviate/ui/player/MultiViewScreen.kt`：多畫面 mime 同改 resolveMime，不再 manifest_type 蓋副檔名。
+- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：新增 resolveMime/isDash 優先序斷言（.m3u8＋stated mpd 為 HLS、.mpd＋stated hls 為 DASH、無副檔名取 stated、forced 最高）與 otherFormat 簽名連結不換形斷言。
+- workflow（不在 repo 推送清單）：`~/workspace/user/files/build-tiviate.yml` 與 `build-tiviate-no-translation.yml` 新增 Verify APK identity and ABI 步驟，逐 APK 用 aapt 校驗 applicationId 對 flavor、有 launchable-activity、且含檔名 ABI 的 lib/ 目錄，錯 ABI/錯包名在 Actions 就失敗、不再產出裝上打不開的 APK；需用戶重新上傳覆蓋 `.github/workflows/build-tiviatev4.yml`（無翻譯分支對應 workflow）後再 Run。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 無即時翻譯分支（xivimate-no-live-translation）
 
 本分支取消即時語音翻譯：設定一級無「即時翻譯」、底部菜單無翻譯按鈕、無 sherpa-onnx/字幕翻譯引擎，workflow 不編譯 sherpa。舊設定值保留相容但無消費者、不生效。逐檔見分支提交說明。

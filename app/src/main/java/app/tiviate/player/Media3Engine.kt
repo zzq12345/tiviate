@@ -1712,7 +1712,7 @@ class Media3Engine(
         if (local == null) dropBuffer()
         val item = MediaItem.Builder()
             .setUri(local ?: r.url)
-            .setMimeType(if (local != null) androidx.media3.common.MimeTypes.APPLICATION_M3U8 else r.forcedMime ?: r.manifestMime ?: StreamType.mimeFromUrl(r.url, tv))
+            .setMimeType(if (local != null) androidx.media3.common.MimeTypes.APPLICATION_M3U8 else StreamType.resolveMime(r.url, r.forcedMime, r.manifestMime, tv))
             .setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
             .apply {
                 r.subtitle?.let { s ->
@@ -1803,8 +1803,8 @@ class Media3Engine(
 
     /** Live (not a film or an archive), a web link with no DRM or DASH, and not already found unbufferable. */
     private fun bufferable(r: Request): Boolean = settings.liveRewind && !isFilm() && r.drm == null && unbufferable != r.url &&
-        r.manifestMime != androidx.media3.common.MimeTypes.APPLICATION_MPD && (r.url.startsWith("http://") || r.url.startsWith("https://")) &&
-        !r.url.substringBefore('?').endsWith(".mpd") && UdpProxy.rewrite(r.url, settings.udpProxy) == r.url &&
+        !StreamType.isDash(r.url, r.forcedMime, r.manifestMime) && (r.url.startsWith("http://") || r.url.startsWith("https://")) &&
+        UdpProxy.rewrite(r.url, settings.udpProxy) == r.url &&
         // The rewind buffer only understands HLS/MPEG-TS; a TV FLV link plays directly instead.
         !(StreamType.isFlvUrl(r.url) || r.forcedMime == StreamType.FLV_MIME)
 
@@ -2806,6 +2806,20 @@ class Media3Engine(
             // DRA/AV3A sound failed and no other sound track is left: libdra, or the
             // picture without sound -- before any generic route can blame the picture.
             privateAudioDegrade(error) -> return
+            // Taken for DASH only because the playlist stated manifest_type=mpd, on a link
+            // that names no container (a resolver), and what came back is not an MPD at all
+            // (Manifest Malformed: the DASH parser meeting HLS/FLV text): read it as HLS
+            // once -- and if that is malformed too, the HLS branch below retries it as FLV.
+            // A .mpd link (and any DRM channel) never takes this branch: its settled plain
+            // retry below is unchanged.
+            !r.played && r.drm == null &&
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED &&
+                isDashRequest(r) && StreamType.mimeFromUrl(r.url) != MimeTypes.APPLICATION_MPD -> {
+                app.tiviate.data.EventLog.note("Player", "Not a DASH manifest after all: retrying as HLS")
+                request = r.copy(forcedMime = MimeTypes.APPLICATION_M3U8)
+                startCurrent()
+                return
+            }
             // A DASH channel that never started through the manifest-repair path (Catchplay played
             // before, then would not): once more exactly the previous way, through
             // DefaultMediaSourceFactory, before decoder avoidance or any format guessing.
@@ -2903,6 +2917,20 @@ class Media3Engine(
                     },
                     forcedMime = null, triedFlv = false, triedPlainAgent = true,
                 )
+                startCurrent()
+                return
+            }
+            // Taken for FLV (a .flv link, or manifest_type=flv on a resolver) but what came
+            // back is no FLV stream: a resolver that now redirects to an HLS playlist does
+            // exactly this, and the HLS player never got a chance. Retry once as HLS;
+            // triedFlv is spent, so a malformed playlist there cannot bounce back to FLV.
+            // After the plain-agent branch above, so Fengshows' verified UA retry still
+            // leads when the agent carries ExoPlayerLib.
+            !r.played && !r.triedFlv && r.drm == null &&
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED &&
+                StreamType.resolveMime(r.url, r.forcedMime, r.manifestMime) == StreamType.FLV_MIME -> {
+                app.tiviate.data.EventLog.note("Player", "Not an FLV stream after all: retrying as HLS")
+                request = r.copy(forcedMime = MimeTypes.APPLICATION_M3U8, triedFlv = true)
                 startCurrent()
                 return
             }
