@@ -1,6 +1,7 @@
 package app.tiviate.data
 
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import android.content.Context
 import androidx.datastore.core.DataStore
@@ -855,7 +856,9 @@ data class AppSettings(
 
 class SettingsStore private constructor(private val store: DataStore<Preferences>) {
 
-    val settings: Flow<AppSettings> = store.data.map { runCatching { read(it) }.getOrDefault(AppSettings()) }.onEach { latest = it }
+    val settings: Flow<AppSettings> = store.data.map { runCatching { read(it) }.getOrDefault(AppSettings()) }
+        .catch { e -> if (e is kotlinx.coroutines.CancellationException) throw e; EventLog.note("Settings", "couldn't read: ${e.message}"); emit(AppSettings()) }
+        .onEach { latest = it }
 
     /**
      * The settings as last read (AppRoot reads them all the time): a screen's first frame starts from these, not from
@@ -975,12 +978,12 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
 
     suspend fun update(transform: (AppSettings) -> AppSettings) {
         // A full device can't save (ENOSPC, crash report on an H96 box): the change is lost, not the app.
-        try { edit(transform) } catch (e: java.io.IOException) { EventLog.note("Settings", "couldn't save: ${e.message}") }
+        try { edit(transform) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { EventLog.note("Settings", "couldn't save: ${e.message}") }
     }
 
     private suspend fun edit(transform: (AppSettings) -> AppSettings) {
         store.edit { p ->
-            val current = read(p)
+            val current = runCatching { read(p) }.getOrDefault(AppSettings()) // a mistyped old value must not crash the first save
             val next = transform(current)
             p.setOrRemove(ACTIVE_PLAYLIST, next.activePlaylistId)
             p[BUFFER] = next.bufferPreset.name

@@ -169,15 +169,17 @@ object Migrations {
             // Filled now, not at the next sync, so turning the setting on folds the list already stored.
             val rows = ArrayList<Pair<Long, String>>()
             db.query("SELECT `id`, COALESCE(`originalName`, `name`) FROM `channel`").use { c ->
-                while (c.moveToNext()) rows += c.getLong(0) to c.getString(1)
+                while (c.moveToNext()) rows += c.getLong(0) to (c.getString(1) ?: "")
             }
             val update = db.compileStatement("UPDATE `channel` SET `foldKey` = ?, `foldRank` = ? WHERE `id` = ?")
+            update.use {
             for ((id, name) in rows) {
                 val key = app.tiviate.core.match.QualityVariants.key(name)
                 if (key == null) update.bindNull(1) else update.bindString(1, key)
                 update.bindLong(2, app.tiviate.core.match.QualityVariants.rank(name).toLong())
                 update.bindLong(3, id)
                 update.executeUpdateDelete()
+            }
             }
         }
     }
@@ -196,6 +198,7 @@ object Migrations {
      */
     val MIGRATION_14_15 = object : Migration(14, 15) {
         override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("DROP TABLE IF EXISTS `custom_group_member_new`") // a failed earlier attempt must not poison this one
             db.execSQL(
                 "CREATE TABLE IF NOT EXISTS `custom_group_member_new` (`groupId` INTEGER NOT NULL, `playlistId` INTEGER NOT NULL, " +
                     "`stableKey` TEXT NOT NULL, `position` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`groupId`, `playlistId`, `stableKey`))",

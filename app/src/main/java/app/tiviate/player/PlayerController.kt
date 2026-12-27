@@ -38,7 +38,11 @@ class PlayerController(
     private val channels: ChannelRepository,
     private val scope: CoroutineScope,
 ) {
-    private var engineOrNull: Media3Engine? = null
+    @Volatile private var engineOrNull: Media3Engine? = null
+    private val _engineState = MutableStateFlow<PlaybackState?>(null)
+    /** Playback state without creating the engine (null until first play). */
+    val engineState: StateFlow<PlaybackState?> = _engineState
+    val bufferedMsOrNull: Long? get() = engineOrNull?.let { runCatching { it.stats().bufferedMs }.getOrNull() }
     private var settings = AppSettings()
     /** The stored settings have been read at least once; before that [settings] is only the defaults. */
     @Volatile private var settingsLoaded = false
@@ -222,8 +226,11 @@ class PlayerController(
         get() {
             engineOrNull?.let { return it }
             if (Looper.myLooper() == Looper.getMainLooper()) {
+                synchronized(this) {
+                engineOrNull?.let { return it }
                 return Media3Engine(context, http, settings, settingsAreLoaded = settingsLoaded).also {
-                    engineOrNull = it; it.onEnded = ::archiveEnded; it.onGiveUp = ::failover; it.onArchiveIgnored = ::archiveIgnored; it.onNotice = { text -> notices.tryEmit(text) }
+                    engineOrNull = it
+                    scope.launch { it.state.collect { s -> _engineState.value = s } } it.onEnded = ::archiveEnded; it.onGiveUp = ::failover; it.onArchiveIgnored = ::archiveIgnored; it.onNotice = { text -> notices.tryEmit(text) }
                     it.nextLineAvailable = ::nextLineAvailable
                     it.onSwitchLine = ::switchLine
                     it.onLearnedRoutes = { routes ->
@@ -270,10 +277,13 @@ class PlayerController(
                     }
                     syncSubtitleOffset()
                 }
+                }
             }
             val created = java.util.concurrent.CompletableFuture<Media3Engine>()
-            Handler(Looper.getMainLooper()).post { created.complete(engine) }
-            return created.get()
+            Handler(Looper.getMainLooper()).post {
+                runCatching { engine }.fold({ created.complete(it) }, { created.completeExceptionally(it) })
+            }
+            return created.get(30, java.util.concurrent.TimeUnit.SECONDS)
         }
 
     init {
