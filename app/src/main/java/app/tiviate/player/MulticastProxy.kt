@@ -146,13 +146,13 @@ internal class MulticastProxy(context: Context) {
         var joined: MulticastSocket? = null
         try {
             socket.soTimeout = 10_000
-            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-            reader.readLine() ?: return
-            var headerLines = 0
-            while (true) {
-                val line = reader.readLine() ?: break
-                if (line.isEmpty() || ++headerLines > 64) break
-            }
+            // Each datagram is written as it arrives (~1.3 KB of TS): Nagle on
+            // the localhost socket could hold a packet for a delayed ACK,
+            // adding avoidable jitter before the player's first frame.
+            socket.tcpNoDelay = true
+            // Join the group before reading the request headers: the IGMP join
+            // (and the wait for the group's next packet) then overlaps the
+            // client's GET instead of starting serially after it.
             val group = InetAddress.getByName(wanted.group)
             joined = MulticastSocket(null).apply {
                 reuseAddress = true
@@ -162,6 +162,13 @@ internal class MulticastProxy(context: Context) {
                 joinGroup(InetSocketAddress(group, wanted.port), null)
             }
             if (session.track(joined) == null) return // stopped/replaced while joining
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+            reader.readLine() ?: return
+            var headerLines = 0
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isEmpty() || ++headerLines > 64) break
+            }
             val out = socket.getOutputStream()
             out.write(
                 ("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n" +

@@ -245,6 +245,10 @@ suspend fun prefetchLogos(context: android.content.Context, channels: List<Chann
         // TV: later and two at a time — prefetching must never compete with the remote.
         kotlinx.coroutines.delay(if (Tokens.IsTv) 10_000 else 5_000)
         for (batch in missing.chunked(if (Tokens.IsTv) 2 else 4)) {
+            // Like guide downloads: a batch that has not started holds while a
+            // tune is in its first seconds, instead of opening logo transfers
+            // against the stream's first frame (bounded; logos still all load).
+            app.tiviate.data.PlaybackGate.awaitTuningClear(4_000)
             batch.map { url ->
                 async {
                     val ok = loader.execute(
