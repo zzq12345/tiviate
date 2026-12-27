@@ -122,7 +122,7 @@ class SettingsTest {
         if (tv) {
             assertEquals(FontSize.MEDIUM, earlier.settings.first().fontSize)
             assertFalse(earlier.settings.first().groupCounts)
-            earlier.update { it.copy(fontSize = FontSize.LARGE, groupCounts = true) } // the viewer picks them again
+            earlier.update { it.copy(appearance = it.appearance.copy(fontSize = FontSize.LARGE, groupCounts = true)) } // the viewer picks them again
             earlier.turnOnNewDefaults()
             assertEquals("not set twice", FontSize.LARGE, earlier.settings.first().fontSize)
             assertTrue("not set twice", earlier.settings.first().groupCounts)
@@ -245,7 +245,7 @@ class SettingsTest {
         earlier.turnOnNewDefaults()
         if (tv) {
             assertEquals(FontSize.MEDIUM, earlier.settings.first().fontSize)
-            earlier.update { it.copy(fontSize = FontSize.LARGE) } // the viewer picks it again
+            earlier.update { it.copy(appearance = it.appearance.copy(fontSize = FontSize.LARGE)) } // the viewer picks it again
             earlier.turnOnNewDefaults()
             assertEquals("not set twice", FontSize.LARGE, earlier.settings.first().fontSize)
         } else {
@@ -528,7 +528,7 @@ class SettingsTest {
     /** GitHub #197: keys sent from a phone replace the ones given, the Drive key included; empty fields leave the rest. */
     @Test
     fun keysFromAPhoneReplaceOnlyTheOnesGiven() {
-        val before = AppSettings(tmdbKey = "old-tmdb", syncDriveClientId = "old-id", ai = app.tiviate.data.AiPrefs(aiKey = "old-ai"))
+        val before = AppSettings(tmdbKey = "old-tmdb", sync = SyncPrefs(syncDriveClientId = "old-id"), ai = app.tiviate.data.AiPrefs(aiKey = "old-ai"))
         val after = before.withPhoneKeys(mapOf("drive_id" to " new-id ", "drive_secret" to "new-secret", "tmdb" to "", "ai" to "new-ai", "trakt_id" to " own-trakt ", "simkl_id" to ""))
         assertEquals("own-trakt", after.watchSync.traktClientId)
         assertNull("an empty field leaves Tiviate's own", after.watchSync.simklClientId)

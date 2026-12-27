@@ -16,7 +16,7 @@ internal val SETTINGS_EXTRA: Map<String, Pair<Change, (suspend (app.tiviate.AppG
         Change.Choice(
             listOf("auto" to "TV's language") + app.tiviate.ui.I18n.LANGUAGES,
             { it.language ?: "auto" },
-            { s, v -> s.copy(language = v.takeIf { it != "auto" }) },
+            { s, v -> s.copy(appearance = s.appearance.copy(language = v.takeIf { it != "auto" })) },
         ) to null
         ),
     "setting_buffer" to (Change.Choice(choices(BufferPreset.entries), { it.bufferPreset.name }, { s, v -> s.copy(bufferPreset = BufferPreset.valueOf(v)) }) to null),
@@ -60,15 +60,15 @@ internal val SETTINGS_EXTRA: Map<String, Pair<Change, (suspend (app.tiviate.AppG
         Change.Choice(listOf(60, 90, 120, 180).map { "$it" to "$it min" }, { it.phoneGuideMinutes.toString() }, { s, v -> s.copy(phoneGuideMinutes = v.toInt()) }) to null
         ),
     "setting_plain_names" to (
-        Change.Switch({ it.plainChannelNames }, { s, v -> s.copy(plainChannelNames = v) }) to
+        Change.Switch({ it.plainChannelNames }, { s, v -> s.copy(appearance = s.appearance.copy(plainChannelNames = v)) }) to
             { graph, _, s -> graph.playlists.applyPlainNames(s.plainChannelNames) }
         ),
     "setting_loose_guide" to (
-        Change.Switch({ it.looseGuideMatch }, { s, v -> s.copy(looseGuideMatch = v) }) to
+        Change.Switch({ it.looseGuideMatch }, { s, v -> s.copy(appearance = s.appearance.copy(looseGuideMatch = v)) }) to
             { graph, _, s -> graph.playlists.relinkGuides(s.looseGuideMatch, s.guideIdOnly) }
         ),
     "setting_guide_id_only" to (
-        Change.Switch({ it.guideIdOnly }, { s, v -> s.copy(guideIdOnly = v) }) to
+        Change.Switch({ it.guideIdOnly }, { s, v -> s.copy(appearance = s.appearance.copy(guideIdOnly = v)) }) to
             { graph, _, s -> graph.playlists.relinkGuides(s.looseGuideMatch, s.guideIdOnly) }
         ),
     "setting_skip_hidden" to (

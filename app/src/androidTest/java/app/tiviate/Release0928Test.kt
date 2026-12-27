@@ -383,7 +383,7 @@ class Release0928Test {
         val id = addM3u("Living room")
         val code = SyncCode.new()
         runBlocking { graph.deviceSync.cloudStore(code, "living-room").create(graph.deviceSync.side.snapshot()) }
-        launch(id) { it.copy(syncMode = "cloud", syncCloudCode = code) }
+        launch(id) { it.copy(sync = it.sync.copy(syncMode = "cloud", syncCloudCode = code)) }
         openSettings()
         rule.onNodeWithTag("section_sync").activate()
         rule.waitUntil(10_000) { exists("sync_cloud_link") }
@@ -396,7 +396,7 @@ class Release0928Test {
         scenario = null
         // A new device: sync off first, so nothing sends the emptied setup under the code.
         runBlocking {
-            graph.settings.update { it.copy(syncMode = "off", syncCloudCode = null, syncBases = null, activePlaylistId = null, lastChannelKey = null) }
+            graph.settings.update { it.copy(sync = it.sync.copy(syncMode = "off", syncCloudCode = null, syncBases = null), activePlaylistId = null, lastChannelKey = null) }
             graph.db.clearAllTables()
         }
         scenario = ActivityScenario.launch(MainActivity::class.java)

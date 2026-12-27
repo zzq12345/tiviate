@@ -98,15 +98,19 @@ def setter(body):
     nested = re.fullmatch(r"it\.%s\.copy\((\w+)\s*=\s*(.+)\)" % field, expr, re.S)
     if nested:
         field, expr = "%s.%s" % (field, nested.group(1)), nested.group(2).strip()
-    if expr == "!it.%s" % field:
+    # A nested field may be read flat (a computed property on AppSettings, as
+    # appearance/sync/ai are) or through its group (sports): accept both.
+    leaf = field.rsplit(".", 1)[-1]
+    read = r"it\.(?:%s|%s)" % (re.escape(field), leaf)
+    if re.fullmatch(r"!%s" % read, expr):
         return field, None
-    m2 = re.fullmatch(r"listOf\((.*)\)\.after\(it\.%s\)" % field, expr, re.S)
+    m2 = re.fullmatch(r"listOf\((.*)\)\.after\(%s\)" % read, expr, re.S)
     if m2:
         values = [v.strip() for v in m2.group(1).split(",")]
         if all(re.fullmatch(r"-?[\d_]+[Lf]?|-?[\d_]*\.\d+f?", v) for v in values):
             return field, ("numbers", values)
         return None
-    m3 = re.fullmatch(r"(?:[\w.]+\.)?(\w+)\.entries\.after\(it\.%s\)" % field, expr)
+    m3 = re.fullmatch(r"(?:[\w.]+\.)?(\w+)\.entries\.after\(%s\)" % read, expr)
     if m3:
         return field, ("enum", m3.group(1))
     return None

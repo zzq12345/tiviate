@@ -4,6 +4,24 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 編譯修復（續）：AppSettings 再分組 SyncPrefs／AppearancePrefs，234 → 190 參數
+
+上一條 AiPrefs 分組後 AppSettings 234 參數，CI 仍在 SyncingScreen.kt:79 的 copy() 報同樣推論錯誤（Cannot infer K, V／ExperimentalStdlibApi opt-in），即 234 仍太接近上限。照既有 SportsPrefs／NasPrefs／AvsPrefs／AiPrefs 模式再分兩組，大幅留餘裕：同步 15 欄移入 SyncPrefs、外觀 31 欄移入 AppearancePrefs，AppSettings 234 − 46 + 2 = 190 參數（4 個 Long 共 194 槽，copy$default 約 201 槽，離 255 上限尚有約 54 槽）。讀取維持平坦（AppSettings body 同名 computed property 轉 sync.*／appearance.*，全樹讀取點不改），寫入改 sync.copy(...)／appearance.copy(...)（混合平坦欄的 copy 正確拆分，接收者皆為 it／s 簡單變數、無重複求值問題），DataStore 鍵名與存值不變（舊設定照讀）。另修一處既有真缺陷：turnOnNewDefaults 的 runCatching 防護多一個 `}`（括號平衡檢查發現，會提前關閉 SettingsStore），移除後恢復原意。已本地修改、未推送、未編譯（本機無 JDK／完整 Gradle 快取）、未實機驗證；靜態核對：參數計數、全樹 copy／建構子掃描無殘留平坦寫入（剩餘同名 copy 皆為巢狀 sync.copy／appearance.copy，及 3 處 TextStyle.copy(fontSize) 與設定無關）、變更檔括號平衡。推送後 Run 驗證 compile gate。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：新增 SyncPrefs（syncMode／syncAuto／syncWebdavUrl／syncWebdavUser／syncWebdavPass／syncDriveClientId／syncDriveClientSecret／syncDriveRefresh／syncFolder／syncCloudCode／syncCloudDevice／cloudSyncLogins／syncBases／syncLastAt／syncLastResult）與 AppearancePrefs（groupCounts／playlistSections／accent／backgroundTheme／fontSize／panelTransparency／clockSize／clockShowDate／clockFormat／clockBackground／showStreamBadges／solidInfoBar／infoBarTransparency／clockCorner／logoStyle／twoLineNames／twoLineTitles／genreColours／showPlaylistAndGroup／showAllChannels／showFavoritesGroup／allPlaylistsChannels／showRecentGroup／showCatchupGroup／plainChannelNames／looseGuideMatch／guideIdOnly／homeWatchNext／guideOffsets／animations／language），型別／預設／註解原樣搬移；AppSettings 以單一 `sync: SyncPrefs`、`appearance: AppearancePrefs` 取代 46 欄位並加 46 個同名 computed property；read() 改 sync = SyncPrefs(...)／appearance = AppearancePrefs(...) 組裝，edit() 寫入改讀 next.sync.*／next.appearance.*（49 處，鍵名不變），withPhoneKeys 改 sync.copy(syncDriveClientId／syncDriveClientSecret)；turnOnNewDefaults 移除多餘的 `}`。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：24 處外觀設定 copy 改 s.copy(appearance = s.appearance.copy(...))。
+- `app/src/main/java/app/tiviate/data/ai/SettingsExtras.kt`：4 處（language／plainChannelNames／looseGuideMatch／guideIdOnly）改 appearance.copy。
+- `app/src/main/java/app/tiviate/data/backup/DeviceSyncManager.kt`：8 處同步狀態 copy 改 it.copy(sync = it.sync.copy(...))。
+- `app/src/main/java/app/tiviate/ui/organise/ContextSheet.kt`：1 處 guideOffsets 改 appearance.copy。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：43 處外觀／語言／時鐘／群組清單 copy 改 appearance.copy（BigTitle 的 TextStyle.copy(fontSize) 未動）。
+- `app/src/main/java/app/tiviate/ui/settings/SyncSection.kt`：8 處同步設定 copy 改 sync.copy。
+- `app/src/androidTest/java/app/tiviate/PhoneFeaturesTest.kt`（1 處）、`PlayerExtrasTest.kt`（3 處，含混合 activePlaylistId／startFullscreen＋language 拆分）、`Release087Test.kt`（2 處）、`Release090Test.kt`（1 處）、`Release091Test.kt`（1 處混合拆分）、`Release0925Test.kt`（1 處）、`Release0926Test.kt`（3 處，含混合 activePlaylistId 拆分）、`Release0928Test.kt`（2 處，含混合 activePlaylistId／lastChannelKey 拆分）：測試 copy 改 sync.copy／appearance.copy。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：2 處 copy 改 appearance.copy，1 處 AppSettings 建構改 sync = SyncPrefs(syncDriveClientId = ...)。
+- `app/src/test/java/app/tiviate/data/backup/BackupTest.kt`：2 處混合 copy（activePlaylistId／zoomPercent 留外層）改 sync.copy。
+- `app/src/test/java/app/tiviate/ui/UiLogicTest.kt`：2 處 AppSettings 建構改 appearance = app.tiviate.data.AppearancePrefs(fontSize = ...)。
+- `tools/ai/settings_catalogue.py`：setter() 巢狀欄位讀取同時接受平坦 computed（it.accent）與巢狀（it.appearance.accent）寫法，重跑產生器不再丟失外觀設定的 setter（未重跑產生器、未改產出）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 編譯修復：AppSettings 參數超 JVM 上限，AI 設定分組 AiPrefs
 
 Actions compileTvReleaseKotlin/compileBoxReleaseKotlin 失敗，錯誤落在 SyncingScreen.kt:79 的 `it.copy(activePlaylistId = playlistId, lastChannelKey = null, lastGroup = null)`（Cannot infer K, V / opt-in 類推論錯誤）。根因不在該行：AppSettings 平坦欄位累積到 252 個（2 個 Long 佔雙槽），data class 的 copy() 已達 255 槽上限，其合成 copy$default／合成建構子還要加 8 個 mask 參數與 marker，超過 JVM 255 參數上限，copy() 推論在呼叫點爆掉。修法照既有 AvsPrefs/SportsPrefs/NasPrefs 分組：AI 助理＋即時翻譯 19 欄位移入巢狀 AiPrefs，AppSettings 降至 234 參數（copy$default 246 槽，留有餘裕）；讀取維持平坦（AppSettings body computed property 轉 ai.*，全樹讀取點不改），寫入改 ai.copy(...)，DataStore 鍵名與存值不變（舊設定照讀）。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；推送後 Run build-tiviatev5.yml 驗證 compile gate。逐檔：

@@ -37,7 +37,7 @@ class Release091Test {
         runBlocking {
             val id = graph.playlists.addM3uUrl("Fixture", fixtures.url("/list.m3u"), null, null)
             graph.playlists.sync(id).first { it is SyncProgress.Done || it is SyncProgress.Failed }
-            graph.settings.update { it.copy(activePlaylistId = id, startFullscreen = true, fontSize = font) }
+            graph.settings.update { it.copy(activePlaylistId = id, startFullscreen = true, appearance = it.appearance.copy(fontSize = font)) }
         }
         scenario = ActivityScenario.launch(MainActivity::class.java)
         rule.waitUntil(15_000) { graph.player.engine.state.value.isPlaying }
