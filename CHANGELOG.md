@@ -12,6 +12,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 - `app/src/main/java/app/tiviate/player/Media3Engine.kt`：修 `compileBoxReleaseKotlin` 失敗——移除翻譯重建判定行時留下懸空 `||`（`hlsAllAudio` 行尾），刪去；靜態審計其餘改動檔無殘留翻譯類引用。
 - `CHANGELOG.md`：本條逐檔說明。
 
+### 2026-12-27 先檢查編碼：非 AVS2/AVS3 不調原生解碼（同步 main 快速出圖）
+
+無翻譯分支同步 main 的快速出圖：未知編碼直達 Media3 公共庫起播、不調原生解碼（普通 m3u8/MPD 不再轉 4-8 圈）；Media3 解封識別 AVS2/AVS3 才切系統播放器原生解碼並立即學習持久化（AVS3 以 `avs3:` 前綴存），下次換台/重開直達原生；Try again 未知編碼也不探測。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：nativeLiveFirst 新增 kind 參數只認已識別 AVS2/AVS3；新增 encodeLearnedNative/decodeLearnedNative。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：play() 移除未知頻道通用原生探測；onTracksChanged 識別 AVS2/AVS3 即學習持久化並同回調立即切原生（新增 avsNativeFirst）；retryNow 移除探測；學習存取改 encode/decode。翻譯相關差異未帶入本分支。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：onlyIdentifiedAvs2Avs3NativeFirst 與 learnedAvs2Avs3SurviveRestart。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 三種建置：Xivimate手機／Xivimate電視／Xivimate機頂盒
 
 用戶要求改三種並分開命名、包名共存：手機端不需要 AVS2；電視端先調固件私有庫、用系統播放器原生解碼播 AVS2；機頂盒端先調 Media3 公共庫、用晶片原生硬解播 AVS2。新增 box flavor（界面與電視版相同，FORM_FACTOR 維持 tv，只差 AVS2 路線與預設），三種 app 名稱 Xivimate手機／Xivimate電視／Xivimate機頂盒，包名 `app.xivimate.custom.phone`／`.tv`／`.box` 可互相共存（機頂盒版是全新 app，清單/設定不自動帶過）。產出 6 個 APK：`xivimate-phone-armeabi-v7a.apk`、`xivimate-phone-arm64-v8a.apk`、`xivimate-tv-armeabi-v7a.apk`、`xivimate-tv-arm64-v8a.apk`、`xivimate-box-armeabi-v7a.apk`（N1/E900V22C）、`xivimate-box-arm64-v8a.apk`。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證；workflow 需重新上傳覆蓋 `.github/workflows/build-tiviatev4.yml` 後再 Run。逐檔：

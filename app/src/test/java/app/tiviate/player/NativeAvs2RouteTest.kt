@@ -104,16 +104,23 @@ class NativeAvs2RouteTest {
     }
 
     @Test
-    fun everyLiveZapNativeFirst() {
-        fun live(on: Boolean = true, tvBuild: Boolean = true, mode: DecoderMode? = DecoderMode.HARDWARE,
+    fun onlyIdentifiedAvs2Avs3NativeFirst() {
+        fun live(on: Boolean = true, kind: TvAvs.Kind? = TvAvs.Kind.AVS2, tvBuild: Boolean = true,
+                 mode: DecoderMode? = DecoderMode.HARDWARE,
                  isLive: Boolean = true, hasDrm: Boolean = false, isDash: Boolean = false,
                  hasExternalSubtitle: Boolean = false, url: String = "http://example.test/live.ts") =
-            nativeLiveFirst(AppSettings(avs = AvsPrefs(forceNativeAvs2 = on)), tvBuild, mode, isLive,
+            nativeLiveFirst(AppSettings(avs = AvsPrefs(forceNativeAvs2 = on)), kind, tvBuild, mode, isLive,
                 hasDrm, isDash, hasExternalSubtitle, url, hasUdpProxy = true)
         assertTrue(live())
+        assertTrue(live(kind = TvAvs.Kind.AVS3))
         assertTrue(live(url = "https://example.test/list.m3u8"))
         assertTrue(live(url = "rtp://239.0.0.1:1234"))
         assertTrue(live(url = "rtsp://example.test/live"))
+        // Codec checked first: unknown / non-AVS (ordinary m3u8, MPD) never
+        // probes the system player -- straight to Media3, no spinner turns.
+        assertFalse(live(kind = null))
+        assertFalse(live(kind = null, url = "https://example.test/list.m3u8"))
+        assertFalse(live(kind = TvAvs.Kind.AVS_PLUS))
         assertFalse(live(on = false))
         assertFalse(live(tvBuild = false))
         assertFalse(live(isLive = false))
@@ -136,6 +143,22 @@ class NativeAvs2RouteTest {
         val named = nativeAvs2Diagnosis("OMX.MS.AVS2.Decoder", "rtp://239.0.0.1:1234", false)
         assertTrue(named, "force-system-player=off" in named)
         assertTrue(named, "OMX.MS.AVS2.Decoder" in named)
+    }
+
+    @Test
+    fun learnedAvs2Avs3SurviveRestart() {
+        val learned = mapOf(
+            "chan-a" to TvAvs.Kind.AVS2,
+            "chan-b" to TvAvs.Kind.AVS3,
+            "chan-c" to TvAvs.Kind.AVS_PLUS,
+        )
+        // AVS+ is never learned native; AVS3 carries its prefix, AVS2 stays
+        // the plain stored form older versions wrote.
+        assertEquals(setOf("chan-a", "avs3:chan-b"), encodeLearnedNative(learned))
+        assertEquals(
+            mapOf("chan-a" to TvAvs.Kind.AVS2, "chan-b" to TvAvs.Kind.AVS3),
+            decodeLearnedNative(setOf("chan-a", "avs3:chan-b")),
+        )
     }
 
     /** Three builds (27 Dec): phone no AVS2, TV private first, box public first. */
