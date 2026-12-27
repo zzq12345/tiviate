@@ -1,5 +1,14 @@
 # Changelog
 
+### 2026-12-27 安裝閃退修復（未實機驗證）
+- `app/src/main/java/app/tiviate/data/Settings.kt`：settings flow 加 catch（IOException 等退回預設不崩）、update 擴大 catch（Cancellation 除外）、edit 讀舊值 runCatching，舊值型別不符不再首屏寫入崩潰。
+- `app/src/main/java/app/tiviate/ui/AppRoot.kt`：啟動第一個 DB 查詢捕捉失敗落 Welcome 不再必崩循環；VideoHost 改 lambda 延遲建引擎；keepAwake/isPlaying 改讀不建引擎的 engineState。
+- `app/src/main/java/app/tiviate/ui/player/VideoHost.kt`：改收 `() -> PlaybackEngine`，Welcome/Loading 不建 ExoPlayer。
+- `app/src/main/java/app/tiviate/player/PlayerController.kt`：engineOrNull @Volatile＋synchronized 雙檢、背景取引擎 future 例外完成＋30 秒逾時、新增 engineState/bufferedMsOrNull 不建引擎讀法。
+- `app/src/main/java/app/tiviate/TiviateApp.kt`：記憶體監看不再為了看一眼就建引擎。
+- `app/src/main/java/app/tiviate/data/Logs.kt`：lastCrash runCatching，crash 檔損壞不再連環崩。
+- `app/src/main/java/app/tiviate/data/db/Migrations.kt`：14→15 先 DROP 殘留 temp 表、12→13 名稱 null 守衛＋statement use 關閉。
+
 All notable changes to Tiviate. Versions follow `versionName` in `app/build.gradle.kts`.
 
 ## Xivimate 自訂版更新說明

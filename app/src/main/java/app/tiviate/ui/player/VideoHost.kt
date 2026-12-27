@@ -81,8 +81,9 @@ fun VideoSlot(mode: DisplayMode, zoomPercent: Int, modifier: Modifier = Modifier
 
 /** The single video surface, drawn under every screen at the place the current screen asked for. */
 @Composable
-fun VideoHost(engine: PlaybackEngine) {
+fun VideoHost(engine: () -> PlaybackEngine) {
     val spec = LocalVideoLayout.current.spec ?: return
+    val engine = engine() // only built once a screen actually shows video, not on Welcome/Loading
     val playback by engine.state.collectAsStateWithLifecycle()
     // The video's surface type is one setting for every screen: the surface is shared, so guide preview
     // and fullscreen must agree on it or moving between them would rebuild it.
