@@ -3,6 +3,7 @@
 All notable changes to Tiviate. Versions follow `versionName` in `app/build.gradle.kts`.
 
 ## Xivimate 自訂版更新說明
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：修 tunneling 更新 `it` 未解析（safe-call 鏈外無隱式 it），改 `let { selector -> ... }`。
 
 ### 2026-12-27 修編譯錯誤：setTunnelingEnabled unresolved（Media3Engine.kt:1356）
 
