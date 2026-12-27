@@ -21,6 +21,7 @@ enum class TranslationBackend(override val english: String) : Labelled {
     TENCENT("Tencent free"),
     MYMEMORY("MyMemory free"),
     AI("AI service"),
+    CUSTOM("Custom AI model (paid)"),
 }
 
 /**
@@ -44,7 +45,7 @@ object FreeTranslation {
             TranslationBackend.DEEPL -> deepl(client, text, targetTag)
             TranslationBackend.TENCENT -> tencent(client, text, targetTag)
             TranslationBackend.MYMEMORY -> myMemory(client, text, targetTag)
-            TranslationBackend.AI -> throw IOException("AI backend is not a free endpoint")
+            TranslationBackend.AI, TranslationBackend.CUSTOM -> throw IOException("AI backend is not a free endpoint")
         }.ifBlank { throw IOException("${backend.name} returned empty translation") }
     }
 

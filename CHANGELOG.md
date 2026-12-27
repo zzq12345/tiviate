@@ -4,6 +4,20 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 即時翻譯加自定義收費大模型：API 地址／模型／key
+
+免費後端不能用時可切自定義大模型。翻譯後端新增「自定義大模型（收費）」，選了就在即時翻譯菜單裡直接填 API 地址、模型、key（OpenAI 兼容接口，如 OpenAI/DeepSeek/OpenRouter/Ollama 中轉），與 AI 助手那邊的服務設定互相獨立；一鍵檢測與保存並應用照常真執行。key 只存本機、不進備份/同步。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/FreeTranslation.kt`：TranslationBackend 新增 CUSTOM「Custom AI model (paid)」，免費端點入口對 CUSTOM 與 AI 一樣拒絕（不走免費接口）。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：新增 aiCustomTranslationAddress/Model/Key 三欄與持久化鍵 ai_custom_translation_address/model/key；key 列入 deviceOnly，不進備份/同步。
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：後端選 CUSTOM 時用自定義地址/模型/key 建 OpenAiChat 翻譯（地址或模型未填直接報錯、一鍵檢測看得到），不依賴 AI 助手服務是否開啟。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：即時翻譯選自定義大模型後顯示 API 地址（hint https://api.openai.com/v1）、模型（hint gpt-4o-mini）、key（密碼欄）三個輸入行，改了即存。
+- `app/src/main/java/app/tiviate/data/ai/McpTools.kt`：SECRET_SETTING_KEYS 補 ai_custom_translation_key，備份/同步快照剝除。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：翻譯後端說明補自定義收費大模型。
+- `app/src/main/assets/i18n/zh.json`：新增自定義大模型/API 地址/說明簡體譯文。
+- `app/src/main/assets/i18n/zh-Hant.json`：新增自定義大模型/API 地址/說明繁體譯文。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 即時翻譯三種顯示模式修復：僅譯文不先閃原文、雙語原文上譯文下
 
 用戶選「僅保留譯文」卻先顯示一句原文、再顯示一句譯文。根因兩處：翻譯未回來時先把原文塞進譯文行等譯文回來再換；即時辨識 partial 也會頂進譯文行。修後三種模式嚴格分開：僅原文（即時 partial 照常即時顯示、頻道字幕顯示原文行，不顯示譯文）；僅譯文（只顯示真譯文，翻譯進行中/失敗/冷卻時該行空白，原文與 partial 永不先閃）；雙語（上面原文、下面譯文，原文是譯文所屬的 final 段落、不拿下一段 partial 配上一句譯文，譯文與原文相同不重複畫兩行）。翻譯未啟用/無後端時即時辨識原文照常顯示（無譯文可顯示，不受模式影響）。已本地修改、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：

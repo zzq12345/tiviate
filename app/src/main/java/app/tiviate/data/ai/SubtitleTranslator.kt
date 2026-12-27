@@ -99,15 +99,25 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
 
     private suspend fun translate(lines: String, s: app.tiviate.data.AppSettings): String {
         val tag = s.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current
-        if (s.aiTranslationBackend != TranslationBackend.AI) {
+        if (s.aiTranslationBackend != TranslationBackend.AI && s.aiTranslationBackend != TranslationBackend.CUSTOM) {
             return FreeTranslation.translate(graph.http, s.aiTranslationBackend, lines, tag)
         }
-        val chat = newChat(graph.http, s, systemFor(languageName(tag)), emptyList())
+        val chat = if (s.aiTranslationBackend == TranslationBackend.CUSTOM) customChat(graph.http, s, systemFor(languageName(tag)))
+            else newChat(graph.http, s, systemFor(languageName(tag)), emptyList())
         // No original-as-translation fallback: it would surface in the translation line (see above).
         return when (val reply = chat.ask(lines)) {
             is AiReply.Done -> reply.text.ifBlank { throw AiException(AiException.Kind.OTHER, "empty translation") }
             is AiReply.Tools -> throw AiException(AiException.Kind.OTHER, "no translation in reply")
         }
+    }
+
+    /** The viewer's own paid model (OpenAI-compatible), set in Live translation itself. */
+    private fun customChat(http: okhttp3.OkHttpClient, s: app.tiviate.data.AppSettings, system: String): AiChat {
+        val address = s.aiCustomTranslationAddress?.trim()?.ifEmpty { null }
+            ?: throw AiException(AiException.Kind.OTHER, "No custom model address")
+        val model = s.aiCustomTranslationModel?.trim()?.ifEmpty { null }
+            ?: throw AiException(AiException.Kind.MODEL, "No custom model chosen")
+        return OpenAiChat(http, s.aiCustomTranslationKey?.trim()?.ifEmpty { null }, model, system, emptyList(), address)
     }
 
     companion object {

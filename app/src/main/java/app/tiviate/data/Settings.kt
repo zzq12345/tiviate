@@ -656,6 +656,11 @@ data class AppSettings(
     val aiSubtitleLanguage: String? = null,
     /** Translation backend: free key-less endpoints by default (Google), or the AI service. */
     val aiTranslationBackend: app.tiviate.data.ai.TranslationBackend = app.tiviate.data.ai.TranslationBackend.GOOGLE,
+    /** Custom paid model for live translation only (owner, 27 Dec 2026): OpenAI-compatible address/model/key,
+     *  independent of the AI assistant's service, so a free backend that stops working can be swapped for this. */
+    val aiCustomTranslationAddress: String? = null,
+    val aiCustomTranslationModel: String? = null,
+    val aiCustomTranslationKey: String? = null,
     /** The original line above the translation (discussion #175); kept in step with [aiSubtitleDisplayMode]. */
     val aiSubtitlesBilingual: Boolean = true,
     /** Subtitle display: bilingual (default, owner screenshot), translation only, or original only. */
@@ -1086,6 +1091,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[AI_SUBTITLES] = next.aiSubtitles
             p.setOrRemove(AI_SUBTITLE_LANGUAGE, next.aiSubtitleLanguage)
             p[AI_TRANSLATION_BACKEND] = next.aiTranslationBackend.name
+            p.setOrRemove(AI_CUSTOM_TRANSLATION_ADDRESS, next.aiCustomTranslationAddress)
+            p.setOrRemove(AI_CUSTOM_TRANSLATION_MODEL, next.aiCustomTranslationModel)
+            p.setOrRemove(AI_CUSTOM_TRANSLATION_KEY, next.aiCustomTranslationKey)
             p[AI_SUBTITLES_BILINGUAL] = next.aiSubtitleDisplayMode == SubtitleDisplayMode.BILINGUAL
             p[AI_SUBTITLE_DISPLAY_MODE] = next.aiSubtitleDisplayMode.name
             p[AI_TRANSLATION_COLOR] = next.aiTranslationColor.name
@@ -1385,6 +1393,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         aiSubtitles = p[AI_SUBTITLES] ?: false,
         aiSubtitleLanguage = p[AI_SUBTITLE_LANGUAGE],
         aiTranslationBackend = enumOr(p[AI_TRANSLATION_BACKEND], app.tiviate.data.ai.TranslationBackend.GOOGLE),
+        aiCustomTranslationAddress = p[AI_CUSTOM_TRANSLATION_ADDRESS],
+        aiCustomTranslationModel = p[AI_CUSTOM_TRANSLATION_MODEL],
+        aiCustomTranslationKey = p[AI_CUSTOM_TRANSLATION_KEY],
         aiSubtitlesBilingual = p[AI_SUBTITLES_BILINGUAL] ?: true,
         // Older installs only saved the bilingual switch: on = bilingual, off = translation only.
         aiSubtitleDisplayMode = enumOr(p[AI_SUBTITLE_DISPLAY_MODE], if (p[AI_SUBTITLES_BILINGUAL] == false) SubtitleDisplayMode.TRANSLATION_ONLY else SubtitleDisplayMode.BILINGUAL),
@@ -1597,7 +1608,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         // The phone link's fixed code (PR #181) and local MCP server settings stay on this device, out of backups and sync.
         // So do the Trakt and Simkl sign-ins and client IDs: a token copied to another device would be a second login.
         // The learned decoder/tunneling sets (#170) are this box's too: its decoder names, its playlists' channel keys.
-        fun deviceOnly(key: String) = key.startsWith("sync_") || key.startsWith("mcp_") || key == "last_update_check" || key == "ai_key" || key == "phone_fixed_code" ||
+        fun deviceOnly(key: String) = key.startsWith("sync_") || key.startsWith("mcp_") || key == "last_update_check" || key == "ai_key" || key == "ai_custom_translation_key" || key == "phone_fixed_code" ||
             key == "seen_version_code" || key == "nas_pass" || key.startsWith("trakt_") || key.startsWith("simkl_") ||
             key == "avoided_decoders" || key == "tunneling_channels" || key == "native_avs2_channels" ||
             key == "sports_alert_state" // the last: what this device's sports notifications already told
@@ -1696,6 +1707,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val AI_SUBTITLES = booleanPreferencesKey("ai_subtitles")
         private val AI_SUBTITLE_LANGUAGE = stringPreferencesKey("ai_subtitle_language")
         private val AI_TRANSLATION_BACKEND = stringPreferencesKey("ai_translation_backend")
+        private val AI_CUSTOM_TRANSLATION_ADDRESS = stringPreferencesKey("ai_custom_translation_address")
+        private val AI_CUSTOM_TRANSLATION_MODEL = stringPreferencesKey("ai_custom_translation_model")
+        private val AI_CUSTOM_TRANSLATION_KEY = stringPreferencesKey("ai_custom_translation_key")
         private val AI_SUBTITLES_BILINGUAL = booleanPreferencesKey("ai_subtitles_bilingual")
         private val AI_SUBTITLE_DISPLAY_MODE = stringPreferencesKey("ai_subtitle_display_mode")
         private val AI_TRANSLATION_COLOR = stringPreferencesKey("ai_translation_color")

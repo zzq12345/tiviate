@@ -1485,6 +1485,28 @@ private fun LiveTranslationSection() {
         ValueRow(t("Translation backend"), t(settings.aiTranslationBackend.english), "setting_ai_translation_backend") { pickingBackend = true }
         Caption(t("Free backends (Youdao, Bing, DeepL, Tencent, Google, MyMemory) are unofficial free web interfaces: no key, but they may rate-limit or stop working. On failure the recognised words show as they are."))
         if (settings.aiTranslationBackend == app.tiviate.data.ai.TranslationBackend.AI && service == app.tiviate.data.ai.AiService.OFF) Caption(t("Translation uses the AI service: choose one in Settings → AI assistant. Local recognition works without it and shows the words as recognised."))
+        if (settings.aiTranslationBackend == app.tiviate.data.ai.TranslationBackend.CUSTOM) {
+            Caption(t("Your own paid model, OpenAI-compatible: fill in the API address, model and key. The key stays on this device and isn't in backups. Use the test below to check it works."))
+            var customAddress by remember(settings.aiCustomTranslationAddress) { mutableStateOf(settings.aiCustomTranslationAddress.orEmpty()) }
+            TvTextField(
+                t("API address"), customAddress,
+                { v -> customAddress = v; scope.launch { graph.settings.update { it.copy(aiCustomTranslationAddress = v.trim().ifEmpty { null }) } } },
+                Modifier.fillMaxWidth(), tag = "setting_ai_custom_translation_address", hint = "https://api.openai.com/v1",
+            )
+            var customModel by remember(settings.aiCustomTranslationModel) { mutableStateOf(settings.aiCustomTranslationModel.orEmpty()) }
+            TvTextField(
+                t("Model"), customModel,
+                { v -> customModel = v; scope.launch { graph.settings.update { it.copy(aiCustomTranslationModel = v.trim().ifEmpty { null }) } } },
+                Modifier.fillMaxWidth(), tag = "setting_ai_custom_translation_model", hint = "gpt-4o-mini",
+            )
+            var customKey by remember(settings.aiCustomTranslationKey) { mutableStateOf(settings.aiCustomTranslationKey.orEmpty()) }
+            TvTextField(
+                t("Key"), customKey,
+                { v -> customKey = v; scope.launch { graph.settings.update { it.copy(aiCustomTranslationKey = v.trim().ifEmpty { null }) } } },
+                Modifier.fillMaxWidth(), tag = "setting_ai_custom_translation_key", password = true,
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+            )
+        }
         // Screenshot tail: display mode, one-click test, save and apply — all really execute.
         ValueRow(t("Subtitle display"), t(settings.aiSubtitleDisplayMode.english), "setting_ai_subtitle_display") { pickingDisplay = true }
         NavRow(
