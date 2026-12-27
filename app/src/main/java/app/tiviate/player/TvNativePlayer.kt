@@ -155,11 +155,20 @@ internal fun nativeLearnedSilentRetry(learned: Boolean, failure: NativeFailure):
 /** Extra silent re-tune rounds for a channel not learned yet: the first tune
  *  on this firmware can flash the error card and then picture seconds later
  *  (video report), so the card waits behind buffering while these run.
- *  Learned channels retry without a cap (above); SERVER_DIED never retries. */
+ *  Learned channels retry up to their cap (below); SERVER_DIED never retries. */
 internal const val NATIVE_UNLEARNED_SILENT_ROUNDS = 2
 
+/**
+ * Learned channels keep a generous silent cap (the TCL display-plane race
+ * can need several fresh players), but finite: past it the tune switches
+ * lines or shows the error card instead of spinning silently forever.
+ * The engine's total SilentBudget caps every silent path together.
+ */
+internal const val NATIVE_LEARNED_SILENT_ROUNDS = 10
+
 internal fun nativeSilentRetryAllowed(learned: Boolean, failure: NativeFailure, roundsSpent: Int): Boolean =
-    failure != NativeFailure.SERVER_DIED && (learned || roundsSpent < NATIVE_UNLEARNED_SILENT_ROUNDS)
+    failure != NativeFailure.SERVER_DIED &&
+        roundsSpent < if (learned) NATIVE_LEARNED_SILENT_ROUNDS else NATIVE_UNLEARNED_SILENT_ROUNDS
 
 /**
  * MediaPlayer error codes: IO/timeout are source/network, malformed/

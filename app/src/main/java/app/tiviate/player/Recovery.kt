@@ -127,6 +127,136 @@ internal fun stuckLimitMs(settingSec: Int, fastStart: Boolean): Long =
  * spun for minutes; past the budget the error goes to the reconnect schedule / card.
  * Decoder, audio and DRM recovery are not format guessing and never spend this.
  */
+/** The shape of a live link, for the learned-route table: what kind of line pictured. */
+enum class LinkForm { HTTP, MULTICAST, RTSP, OTHER }
+
+internal fun linkForm(url: String): LinkForm = when (url.substringBefore("://", "").lowercase()) {
+    "http", "https" -> LinkForm.HTTP
+    "rtp", "udp" -> LinkForm.MULTICAST
+    "rtsp" -> LinkForm.RTSP
+    else -> LinkForm.OTHER
+}
+
+/** Which engine pictured a channel: Media3 (public library) or the system player (private route). */
+enum class RouteEngine { MEDIA3, NATIVE }
+
+/**
+ * One learned route: channel -> link form -> engine -> pictured. Only a pictured
+ * combination is ever stored (rendering-start / first rendered frame, never
+ * "prepared" or sound-only), so the next tune can go straight to the verified
+ * combination and an unlearned channel is the only one short-probed. Stored as
+ * "form|engine|1|channelKey" (key last: it may itself contain separators).
+ */
+internal data class LearnedRoute(val form: LinkForm, val engine: RouteEngine, val pictured: Boolean = true)
+
+internal fun encodeLearnedRoutes(routes: Map<String, LearnedRoute>): Set<String> =
+    routes.entries.map { (key, r) ->
+        "${r.form.name.lowercase()}|${r.engine.name.lowercase()}|${if (r.pictured) 1 else 0}|$key"
+    }.toSet()
+
+private fun decodeRoutes(stored: Set<String>, pictured: Boolean): Map<String, LearnedRoute> =
+    stored.mapNotNull { entry ->
+        val parts = entry.split("|", limit = 4)
+        if (parts.size < 4 || parts[2] != if (pictured) "1" else "0" || parts[3].isEmpty()) return@mapNotNull null
+        val form = LinkForm.values().firstOrNull { it.name.equals(parts[0], ignoreCase = true) } ?: return@mapNotNull null
+        val engine = RouteEngine.values().firstOrNull { it.name.equals(parts[1], ignoreCase = true) } ?: return@mapNotNull null
+        parts[3] to LearnedRoute(form, engine, pictured = pictured)
+    }.toMap()
+
+/** Pictured combinations only (the success half of the bidirectional table). */
+internal fun decodeLearnedRoutes(stored: Set<String>): Map<String, LearnedRoute> = decodeRoutes(stored, pictured = true)
+
+/** Dead combinations (the failure half): demoted next tune, never deleted evidence. */
+internal fun decodeFailedRoutes(stored: Set<String>): Map<String, LearnedRoute> = decodeRoutes(stored, pictured = false)
+
+/**
+ * Bidirectional verdicts for one channel: success learns the pictured
+ * combination, failure learns the dead line/engine to demote. The latest
+ * verdict on the same form+engine wins (a pictured combo that later dies
+ * loses its success; a dead combo that later pictures loses its failure);
+ * a verdict on another combo leaves the other half standing.
+ */
+internal data class RouteVerdicts(
+    val success: Map<String, LearnedRoute> = emptyMap(),
+    val failed: Map<String, LearnedRoute> = emptyMap(),
+) {
+    fun withVerdict(channelKey: String, route: LearnedRoute): RouteVerdicts {
+        val sameCombo = { r: LearnedRoute? -> r != null && r.form == route.form && r.engine == route.engine }
+        return if (route.pictured) copy(
+            success = success + (channelKey to route),
+            failed = if (sameCombo(failed[channelKey])) failed - channelKey else failed,
+        ) else copy(
+            success = if (sameCombo(success[channelKey])) success - channelKey else success,
+            failed = failed + (channelKey to route),
+        )
+    }
+}
+
+/** Ordering score for a link form next tune: pictured form first, dead form last. */
+internal fun routeScore(form: LinkForm, success: LearnedRoute?, failed: LearnedRoute?): Int = when {
+    success?.pictured == true && success.form == form -> 0
+    failed != null && !failed.pictured && failed.form == form -> 2
+    else -> 1
+}
+
+/**
+ * A failure worth learning as a dead line/engine. Account-busy, denied
+ * access and DRM refusal say nothing about the line or engine (another
+ * session / package / licence), so they never demote a combination.
+ */
+internal fun failureWorthLearning(issue: PlaybackIssue): Boolean = issue !in setOf(
+    PlaybackIssue.ACCOUNT_BUSY, PlaybackIssue.ACCESS_DENIED, PlaybackIssue.DRM_REFUSED,
+)
+
+/**
+ * Total silent rounds one tune may spend (native silent re-tunes, both-
+ * libraries loops, surface-not-ready reposts) before the candidates are
+ * declared spent: switch lines if one waits, else the error card. Generous
+ * enough for the TCL display-plane race, finite so no tune spins silently
+ * forever. Reset on a new tune, "Try again", and a pictured frame.
+ */
+class SilentBudget(private val maxRounds: Int = 10) {
+    private var spent = 0
+    fun reset() { spent = 0 }
+    fun trySpend(): Boolean {
+        if (spent >= maxRounds) return false
+        spent++
+        return true
+    }
+}
+
+/**
+ * First-frame judgement for a live tune that has never pictured. The staged
+ * watchdog stays: at most 8 s (see [stuckLimitMs]), and a played stream /
+ * DASH / DRM / archive / VOD keeps the viewer's setting exactly -- that is
+ * the rebuffer watchdog, separate from startup. Only an unlearned channel
+ * with a next line actually waiting (an alternative link, a backup address,
+ * another playlist's copy) is short-probed at 5 s: past that the serial
+ * switch to the next line beats more spinner on this one. A channel already
+ * learned pictured on this form+engine keeps the full staged 8 s -- it is
+ * the verified combination, not a probe. No parallel probing ever: the
+ * current connection is stopped before the next line opens, so a
+ * single-connection account is never kicked by our own second stream.
+ */
+internal fun firstFrameLimitMs(
+    settingSec: Int, fastStart: Boolean, hasNextLine: Boolean, learnedPictured: Boolean,
+): Long = when {
+    !fastStart -> stuckLimitMs(settingSec, fastStart = false)
+    hasNextLine && !learnedPictured -> minOf(settingSec, 5) * 1_000L
+    else -> stuckLimitMs(settingSec, fastStart = true)
+}
+
+/**
+ * May a stalled first tune switch lines instead of reconnecting the same one?
+ * Only live, never pictured yet, with a next line waiting. DASH/DRM keep
+ * their settled route, archive keeps its own next-form rule, VOD its place;
+ * a stream that already pictured rebuffers on the same line (the separate
+ * rebuffer watchdog), it does not hop lines mid-programme.
+ */
+internal fun switchLineOnStall(
+    played: Boolean, isDash: Boolean, hasDrm: Boolean, isArchive: Boolean, isVod: Boolean, hasNextLine: Boolean,
+): Boolean = !played && !isDash && !hasDrm && !isArchive && !isVod && hasNextLine
+
 class TuneFallbackBudget(private val maxPaths: Int = 3, private val budgetMs: Long = 12_000) {
     private var startedAtMs = 0L
     private var spent = 0
