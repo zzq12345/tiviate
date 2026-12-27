@@ -163,6 +163,14 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         while (true) {
             coroutineContext.ensureActive()
             val media = Hls.media(text, playlistUrl)
+            // Start at the live edge, not the playlist's oldest segment: downloading
+            // the whole window first (a minute or more of segments) competed with
+            // playback for bandwidth and left the picture that far behind live.
+            // Only the last READY segments are taken in; the rewind depth then
+            // builds forward as new segments arrive.
+            if (last == -1L && media.segments.size > READY) {
+                last = media.segments[media.segments.size - READY - 1].sequence
+            }
             if (media.encrypted) throw IOException("Encrypted streams aren't kept")
             media.init?.let { uri -> if (init == null && generation == gen) { File(dir, "init.mp4").writeBytes(get(uri, userAgent, headers).use { it.body.bytes() }); if (generation == gen) init = "init.mp4" } }
             for (s in media.segments) {
@@ -239,7 +247,7 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         /** Segments before the player starts. */
         private const val READY = 2
         private const val TARGET_US = 2_000_000L
-        private const val START_TIMEOUT_MS = 20_000L
+        private const val START_TIMEOUT_MS = 10_000L
         private const val MAX_FAILURES = 8
         private const val RETRY_MS = 3_000L
         private const val WORKING_BYTES = 1_000_000L

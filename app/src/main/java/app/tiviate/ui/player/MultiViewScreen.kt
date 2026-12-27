@@ -609,7 +609,16 @@ private fun Tile(choice: TileChoice?, index: Int, selected: Boolean, sound: Bool
 @OptIn(UnstableApi::class)
 private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, channel: ChannelEntity, settings: app.tiviate.data.AppSettings): ExoPlayer {
     val decoderMode = settings.decoderMode
-    val network = OkHttpDataSource.Factory(http).setUserAgent(userAgent)
+    // A tile is live TV at 720p: the same fast-fail waits as the main player's
+    // live route (connect 5 s, silent read 10 s), except DASH/DRM tiles, which
+    // keep the shared client's settled waits.
+    val tileMime = StreamType.resolveMime(channel.streamUrl, manifestMime = app.tiviate.player.DrmSupport.mime(channel.manifestType, BuildConfig.FORM_FACTOR == "tv"), tv = BuildConfig.FORM_FACTOR == "tv")
+    val tileHttp = if (tileMime == MimeTypes.APPLICATION_MPD || app.tiviate.player.DrmSupport.of(channel) != null) http
+        else http.newBuilder()
+            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    val network = OkHttpDataSource.Factory(tileHttp).setUserAgent(userAgent)
         .setDefaultRequestProperties(channel.requestHeaders())
     val selector = DefaultTrackSelector(context).apply { setParameters(buildUponParameters().setMaxVideoSize(1280, 720)) }
     val tv = BuildConfig.FORM_FACTOR == "tv"
@@ -744,6 +753,18 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
     return ExoPlayer.Builder(context, renderers)
         .setMediaSourceFactory(sources)
         .setTrackSelector(selector)
+        // "Starts at once" needs saying: without a LoadControl a tile used
+        // Media3's defaults (2.5 s before first picture, 5 s after a stall,
+        // buffering towards 50 s), so four tiles each downloaded far ahead
+        // and competed with each other and the main picture. A tile starts
+        // on 500 ms and keeps at most 15 s.
+        .setLoadControl(
+            androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(5_000, 15_000, 500, 1_000)
+                .setTargetBufferBytes(16 shl 20)
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build(),
+        )
         .build()
         .apply {
             val mime = StreamType.resolveMime(channel.streamUrl, manifestMime = app.tiviate.player.DrmSupport.mime(channel.manifestType, tv), tv = tv)

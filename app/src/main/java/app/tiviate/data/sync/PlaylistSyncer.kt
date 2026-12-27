@@ -49,7 +49,7 @@ class PlaylistSyncer(
      * the shared client's 20 s read timeout cut them off ("Playlist download failed: timeout"). Same pool, longer waits.
      */
     private val slowHttp: OkHttpClient = http.newBuilder()
-        .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+        .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
         .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
         .build()
 

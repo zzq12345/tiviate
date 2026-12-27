@@ -520,7 +520,13 @@ class EpgSyncer(
      * Guides over HTTP/1.1: a big .xml.gz behind a CDN had its HTTP/2 stream reset part way ("stream was reset:
      * PROTOCOL_ERROR", GitHub #163) while plain http:// (always HTTP/1.1) loaded it whole. One file gains nothing from HTTP/2.
      */
-    private val guideHttp: OkHttpClient by lazy { http.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build() }
+    // Connect in 5 s, not the shared 8: a dead guide host held one of the six
+    // download slots (and startup bandwidth) that much longer. The read wait
+    // stays the shared 20 s -- a panel may build a big guide before byte one.
+    private val guideHttp: OkHttpClient by lazy {
+        http.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .connectTimeout(5, TimeUnit.SECONDS).build()
+    }
 
     /**
      * Downloads every link of one source to a temp file. Link downloads across all sources share the

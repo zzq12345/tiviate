@@ -21,6 +21,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
@@ -1692,7 +1693,21 @@ class Media3Engine(
         frozenPicture.reset()
         outOfOrder.reset()
         // A player-side client: same pool as the app's, plus the catch-up end tag (see SealCatchupInterceptor).
-        val network = OkHttpDataSource.Factory(http.newBuilder().addInterceptor(SealCatchupInterceptor()).addInterceptor(ManifestTokenInterceptor()).build())
+        // Live (not DASH/DRM/archive/VOD, whose settled waits stay): a dead or stalled
+        // server must fail in seconds, not stack the shared 8 s connect + 20 s read
+        // waits under Media3's retries and the engine's reconnects (ten-plus spinner
+        // turns). Read timeout is inactivity between bytes, so a flowing stream --
+        // however slow -- is untouched; only a silent one is cut at 10 s.
+        val liveFastFail = r.drm == null && !isDashRequest(r) && archiveSpan == null && !r.channelKey.startsWith(VOD_KEY)
+        val streamHttp = http.newBuilder()
+            .apply {
+                if (liveFastFail) {
+                    connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                    readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                }
+            }
+            .addInterceptor(SealCatchupInterceptor()).addInterceptor(ManifestTokenInterceptor()).build()
+        val network = OkHttpDataSource.Factory(streamHttp)
             .setUserAgent(r.userAgent)
             .setDefaultRequestProperties(r.headers)
         // Links go over the network; recordings (file://) and picked files (content://) are read locally, recordings on the
@@ -1743,6 +1758,11 @@ class Media3Engine(
             tv = true,
         )
         val factory = DefaultMediaSourceFactory(if (live) androidx.media3.datasource.DataSource.Factory { LengthUnknown(dataSource.createDataSource()) } else dataSource, extractors)
+        // Live HLS/TS/FLV: two load retries, not Media3's three -- the engine's own
+        // reconnect (and format/other-link fallbacks) is the next step anyway, so a
+        // third silent retry only adds a read-timeout of spinner. DASH/DRM keep
+        // Media3's default policy exactly (the factory also builds plain DASH).
+        if (liveFastFail) factory.setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(2))
         r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network, r.drmRetries); factory.setDrmSessionManagerProvider { manager } }
         // A kind of link this build has no player part for (rtsp://, Smooth Streaming): the error card, not a crash (report #132).
         val isHls = item.localConfiguration?.mimeType == androidx.media3.common.MimeTypes.APPLICATION_M3U8
@@ -1769,11 +1789,13 @@ class Media3Engine(
                     .createMediaSource(item)
             } else if (allAudioPath) {
                 androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory({ HlsAsTsDataSource(dataSource.createDataSource()) }, extractors)
+                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(2))
                     .createMediaSource(item.buildUpon().setMimeType(MimeTypes.VIDEO_MP2T).build())
             } else if (hlsReadStream == r.url && isHls && (r.drm == null || r.subtitle == null)) {
                 // Second try without trusting the playlist's CODECS; the subtitle clock guard when the setting is on.
                 // DRM (e.g. SAMPLE-AES) keeps its session manager on this factory too.
                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource).setAllowChunklessPreparation(false)
+                    .apply { if (r.drm == null) setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(2)) }
                     .setExtractorFactory(SubtitleClockHlsExtractorFactory(ignorePlaylistCodecs = true, tvAvs = true, guardSubtitles = syncSubtitleClock))
                     .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network, r.drmRetries); setDrmSessionManagerProvider { manager } } }
                     .createMediaSource(item)
@@ -1783,6 +1805,7 @@ class Media3Engine(
                 // ClearKey, SAMPLE-AES…) take this factory too, with their session manager,
                 // instead of losing the extractor factory on the default path.
                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource)
+                    .apply { if (r.drm == null) setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(2)) }
                     .setExtractorFactory(SubtitleClockHlsExtractorFactory(tvAvs = true, guardSubtitles = syncSubtitleClock))
                     .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network, r.drmRetries); setDrmSessionManagerProvider { manager } } }
                     .createMediaSource(item)

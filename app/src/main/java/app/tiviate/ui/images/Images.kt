@@ -22,7 +22,11 @@ val IMAGE_USER_AGENT = "Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}; TV
  * dispatcher keeps slow logo hosts from taking the per-host request slots the stream needs.
  */
 fun imageHttpClient(http: OkHttpClient): OkHttpClient = http.newBuilder()
-    .dispatcher(Dispatcher())
+    // Its own dispatcher (above), with room for a poster/logo grid from one host:
+    // OkHttp's default five per host queued the rest of a grid behind the first
+    // five even when the network was idle. The TV fetcher threads still bound
+    // how many actually run there; phones use the wider lane.
+    .dispatcher(Dispatcher().apply { maxRequests = 32; maxRequestsPerHost = 10 })
     .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
     .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
     .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", IMAGE_USER_AGENT).build()) }
