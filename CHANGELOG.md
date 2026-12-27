@@ -4,6 +4,19 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 DIYP 對比：AVS2 白名單直達原生、學習表指紋、輕量辨識、短失敗判定
+
+照 DIYP（原生秒開）與 Xivimate 解碼方式對比落實四項，兩樹（main＋無翻譯）同步、本地未推送、未編譯、未實機驗證；MPD/DRM 不動、普通 m3u8 仍 codec-first 直達 Media3（不恢復全台原生探測）、機頂盒版仍公共庫優先（白名單不繞過，只有電視私有路線/開關開/MStar 安全守衛直達原生）、不做串流探測抓取（不花單次 token）。(1) 白名單直達原生：連結本身明示 codec（路徑有界 avs2/avs3 token 如 `/avs2/`、`cctv4k-avs2.ts`，或 `?codec=avs2`／`?vcodec=video/avs3`／`?avs2=1`）首次換台就直達系統播放器，不先 Media3 demux 雙啟動；主機名含 avs2、隨機 id 含字母、token 值含 avs2 都不算，猜錯由原生失敗路徑取消學習並靜默交 Media3。(2) 學習表指紋：學習同時存頻道鍵與串流指紋（rtp2http 單播折疊回原組播、剝 userinfo/預設埠/權杖簽名到期等易變參數、SHA-256 截斷，存表不帶原始網址/權杖），清單刪掉重加、同一源在另一清單、單播/組播雙形態都命中直達原生；失敗取消學習連指紋一起刪；上限 512→1024（雙鍵）。附帶修：辨識時所有 AVS2 都進 MStar 表（繞過機頂盒公共庫優先與不回彈記憶），改只有真 MStar 元件進；原生失敗交 Media3 後 startCurrent/play 仍可能因學習表彈回原生，改 directNativeKind 統一守衛 media3AfterNativeKeys。(3) 輕量辨識：HLS 主清單 CODECS 屬性（Format.codecs 如 `avs2.04.10...`）在清單階段就辨識 AVS2/AVS3 並切原生，不等分片 demux＋解碼器初始化嘗試；有界 token，`xavs2y`/音訊 codec 不誤判；不支援軌路徑辨識到 AVS2 直達原生時同步學習（鍵＋指紋）。(4) 短失敗判定：有後備路等待時（未知 codec 探測、或已辨識/白名單/已學 AVS2/AVS3 且靜默 Media3 後備存在）系統播放器 prepare/render 判定 4 秒/2 秒；無後備的 MStar AVS2 保留既定耐心但 prepare 8→6 秒、render 3→2 秒（有聲無畫到此即顯示平面競態，fresh player 才修得好）。逐檔：
+
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：新增純函數 `avsWhitelistKind`（白名單有界 token/codec 參數辨識）、`nativeStreamFingerprint`（串流指紋 canonical＋SHA-256）、`learnedNativeKind`（鍵→指紋查表）、`nativeVerdictFastFail`（短判定條件）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：新增 `learnNative`（鍵＋指紋雙學習、只有真 MStar 進 MStar 表）、`unlearnNative`（含指紋取消）、`directNativeKind`（已學/指紋/白名單直達原生統一入口＋不回彈守衛）；`play()` 與 `startCurrent()` 改走 directNativeKind；onTracksChanged 辨識與不支援軌辨識傳入 `Format.codecs`、學習改 learnNative；原生出畫學習改 learnNative（以請求連結算指紋，不用本機代理形態）；原生失敗 SERVER_DIED/FORMAT 取消學習改 unlearnNative；startNative 的 fastFail 改 nativeVerdictFastFail（AVS2/AVS3 有 Media3 後備時也短判定）；學習表上限 512→1024。
+- `app/src/main/java/app/tiviate/player/TvAvs.kt`：`kindForFormat` 新增 `codecs` 參數（預設 null，舊呼叫不變），標籤之後、MIME 之前以有界 token 辨識 HLS CODECS 的 avs2/avs3/cavs。
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：既定判定 prepare 8→6 秒、render 3→2 秒（fast 判定維持 4 秒/2 秒）。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：新增 `avsWhitelistNamesTheCodec`、`nativeFingerprintIsTheStreamNotThePlaylist`、`shortVerdictOnlyWithFallbackWaiting`。
+- `app/src/test/java/app/tiviate/player/TvAvsTest.kt`：kindForFormat 新增 CODECS 辨識斷言（avs2/cavs3/cavs 命中、xavs2y/avc1 不誤判）。
+- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：render 判定斷言 3000→2000ms。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 本機代理 m3u8 起播慢審計：live target offset、LoadControl 快起、主 variant 對齊最高畫質、HLS 專用連接池
 
 只看 HLS 路徑（startCurrent HLS source 建法、allowChunklessPreparation、live start offset/targetLiveOffset、segment 下載並行、extractor、LoadControl startMs、OkHttp），找真串行等待；MPD/DRM/回看/點播不動、不降畫質（forceHighestSupportedBitrate 維持）、不平行雙連接搶單連接帳號。審計結論：(1) 未設 targetOffsetMs，Media3 預設 3×targetDuration（6 秒分片代理清單起播點在直播邊緣後 18 秒、10 秒分片 30 秒，再往回 snap 到分片起點），首抓的是舊分片（本機代理未必還熱存）且畫面落後直播一大截；(2) 主 variant 清單由頻寬估計選（起播估計低，先載低碼率 variant 清單），電視版/最高畫質又強制選最高 variant，其清單再串行抓第二次才輪到分片；(3) LoadControl 起播門檻 Medium 800ms／重啟 1500ms，分片被代理即時配速時門檻就是轉圈；(4) 共用連接池只有 5 個 idle 槽，換台間被 EPG/logo/清單流量擠掉，下一台先付 TCP（https 再加 TLS）握手才拿到第一個清單 byte。已查不改：allowChunklessPreparation 本為 Media3 預設開（本次只寫明 true，防日後預設變；第二試讀串流本身維持 false，CODECS 不全仍自動 chunkful）、segment 同 rendition 串行下載是 Media3 設計且平行預抓會搶單連接（音/影 rendition 與清單刷新本就不同線程並行）、extractor sniff 只 peek 已緩衝 byte 不多開網路、OkHttp dispatcher 只管 async（Media3 同步 execute 不受 per-host 上限）、extractor/字幕時鐘守衛維持。預估收益為推估非實測：target offset 起播點前移 0–2 個分片（2 秒分片不變、4 秒省 1 片、6/10 秒省 2 片；舊片需回源/逐片產生時第一幀約省 1–2 個分片等待，否則主要縮短直播延遲）、主 variant 對齊省一次串行 variant 清單抓取（master 多 variant 且最高碼率大於起播估計時，約一個清單 RTT＋代理回源時間，單 variant 清單無差）、LoadControl 快起 Medium 起播省 400ms 媒體量／重啟省 700ms（Small 省 100/200ms，配速下載時近等值牆鐘，快速下載時趨近 0）、專用連接池換台回跳省 1–2 RTT 握手（連接已被擠掉時）。已本地修改兩樹（main＋無翻譯分支）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
