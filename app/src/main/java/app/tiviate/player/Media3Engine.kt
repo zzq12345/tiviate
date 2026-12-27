@@ -21,6 +21,10 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.hls.playlist.DefaultHlsPlaylistTracker
+import androidx.media3.exoplayer.hls.playlist.HlsPlaylistTracker
+import androidx.media3.exoplayer.upstream.BandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -414,6 +418,22 @@ class Media3Engine(
 
     /** System MediaPlayer fallback for AVS2/AVS3 the MediaCodec path cannot show (TvNativePlayer.kt). */
     private var nativePlayer: NativeAvsPlayer? = null
+    /**
+     * Live-HLS fast-start thresholds (ms) for the source now starting; 0 keeps the
+     * buffer preset as-is. Set in startCurrent before prepare, read by the
+     * LoadControl wrapper on the playback thread.
+     */
+    @Volatile private var hlsFastStartMs = 0
+    @Volatile private var hlsFastRestartMs = 0
+    /**
+     * Connection pool for live HLS only, kept across zaps: the shared pool's five
+     * idle slots are evicted by EPG/logo/playlist traffic between zaps, so the
+     * next tune paid a fresh TCP (and TLS) handshake before the first playlist
+     * byte. This pool holds only stream connections (playlist + segments of the
+     * channels zapped between), so a zap back reuses them. MPD/DRM/archive/VOD
+     * keep the shared pool exactly.
+     */
+    private val liveHlsPool = okhttp3.ConnectionPool(8, 5, java.util.concurrent.TimeUnit.MINUTES)
     private val multicastProxy = MulticastProxy(context)
     /** Scrambled-stream stripper for the system-player retry (TsScrambleFilter.kt). */
     private val scrambleProxy = TsScrambleProxy(context, http)
@@ -809,7 +829,7 @@ class Media3Engine(
                             "${kind.label}: decoder ${TvAvs.selectedDecoderName(kind)} declares no " +
                                 "tunneled AVS playback, tunneling unlearned for this channel (plain surface path)",
                         )
-                        rebuildAndResume()
+                        applyPreferences(settings, keepOverrides = true)
                     }
                 }
                 // 4K AVS on a television whose selected component really
@@ -1116,6 +1136,40 @@ class Media3Engine(
         override fun onDroppedVideoFrames(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
             this@Media3Engine.droppedFrames += droppedFrames
         }
+
+        // DASH startup breakdown (StartupMetrics.load): which serial step a
+        // slow MPD start spent its spinner on -- manifest fetch, a UTCTiming
+        // round trip, initialization segment, or the first media segment.
+        // Observation only; nothing here feeds a playback decision, and the
+        // settled DASH/DRM route is untouched.
+        override fun onLoadStarted(
+            eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+            loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+            mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+        ) {
+            if (isDashRequest() && mediaLoadData.dataType == C.DATA_TYPE_MEDIA) {
+                startupMetrics.load("mediaStart", loadEventInfo.elapsedRealtimeMs)
+            }
+        }
+
+        override fun onLoadCompleted(
+            eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+            loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+            mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+        ) {
+            if (!isDashRequest()) return
+            val label = when (mediaLoadData.dataType) {
+                C.DATA_TYPE_MANIFEST -> "manifest"
+                C.DATA_TYPE_TIME_SYNCHRONIZATION -> "timeSync"
+                C.DATA_TYPE_MEDIA_INITIALIZATION -> "init"
+                else -> return
+            }
+            startupMetrics.load(
+                label,
+                loadEventInfo.elapsedRealtimeMs + loadEventInfo.loadDurationMs,
+                loadEventInfo.loadDurationMs,
+            )
+        }
     }
 
     private fun noteDisplayHdr() {
@@ -1178,10 +1232,22 @@ class Media3Engine(
      * or off. Per-channel picks are overrides that a channel change clears again.
      * [textDefaultChanged]: this call follows a change of the "for all channels" subtitle choice, which may overrule a channel's own pick.
      */
-    private fun applyPreferences(s: AppSettings, keepOverrides: Boolean = false, textDefaultChanged: Boolean = false) {
+    private fun applyPreferences(s: AppSettings, keepOverrides: Boolean = false, textDefaultChanged: Boolean = false, enableAudio: Boolean = false) {
+        // This channel's own sound pick, by language, as the initial preference: the first
+        // selection then already lands on it instead of starting the default track's decoder
+        // and switching (with tunneling, that switch restarted the whole stream on zap).
+        // restoreAudio still puts the exact pick back if the language alone chose another.
+        // request is null while the engine is being built, before audioPicks exists.
+        val pickLanguage = if (keepOverrides) null else request?.channelKey?.let { audioPicks[it]?.language }
         val builder = player.trackSelectionParameters.buildUpon()
             .apply { if (!keepOverrides) clearOverrides() }
-            .setPreferredAudioLanguages(*listOfNotNull(s.preferredAudioLanguage).toTypedArray())
+            .apply { if (enableAudio) setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false) }
+            // Tunneling is a track-selection parameter, changed here at runtime: it used to
+            // force a whole player rebuild (release, surface rebind, source re-download) on
+            // every zap between a tunnelled and a plain channel, and across the DASH line
+            // with the global switch on. Effective tunneling still never applies to DASH.
+            .setTunnelingEnabled(effectiveTunneling(s) && !TvAvs.anySoftwareForced())
+            .setPreferredAudioLanguages(*listOfNotNull(pickLanguage, s.preferredAudioLanguage).distinct().toTypedArray())
             .setPreferredAudioMimeTypes(*if (s.preferAac) arrayOf(MimeTypes.AUDIO_AAC) else emptyArray())
             .setPreferredTextLanguages(*listOfNotNull(s.preferredTextLanguage.takeIf { s.subtitlesForAll }).toTypedArray())
             .setSelectUndeterminedTextLanguage(s.subtitlesForAll)
@@ -1200,7 +1266,11 @@ class Media3Engine(
                 textPicks.clear()
             }
         }
-        player.trackSelectionParameters = builder.build()
+        // Assigning identical parameters still invalidates the selection of the channel
+        // still playing (a decoder reselection on the zap path, before the source even
+        // changes): only a real change is handed to the player.
+        val parameters = builder.build()
+        if (parameters != player.trackSelectionParameters) player.trackSelectionParameters = parameters
     }
 
     /** TV decoder choice; null on the phone build, which keeps its own switches. */
@@ -1519,14 +1589,17 @@ class Media3Engine(
         }
 
         val preset = s.bufferPreset
-        val loadControl = DefaultLoadControl.Builder()
+        // Wrapped only for the live-HLS fast-start threshold (see
+        // HlsFastStartLoadControl): every other decision, and every non-HLS
+        // source (MPD/DRM included), is the preset's DefaultLoadControl as before.
+        val loadControl = HlsFastStartLoadControl(DefaultLoadControl.Builder()
             .setBufferDurationsMs(preset.minMs, preset.maxMs, preset.startMs, preset.restartMs)
             // At most a quarter of the heap, and that limit wins over time: a film downloads faster than it plays, and the
             // time-first buffer (~144 MB) filled a Fire TV's 384 MB heap while a film played (reports 280, 291). Playback
             // starts once the limit is reached, so nothing waits for time that no longer fits.
             .setTargetBufferBytes(bufferLimitBytes(Runtime.getRuntime().maxMemory()))
             .setPrioritizeTimeOverSizeThresholds(false)
-            .build()
+            .build()) { rebuffering -> if (rebuffering) hlsFastRestartMs else hlsFastStartMs }
         val trackSelector = DefaultTrackSelector(context).apply {
             // Tunnelling needs the hardware decoder writing to a SurfaceView; the
             // AVS software renderer cannot tunnel, so it is off while forced.
@@ -1596,12 +1669,14 @@ class Media3Engine(
             newSettings.stereoUpmixMode != settings.stereoUpmixMode ||
             newSettings.volumeBoostDb != settings.volumeBoostDb ||
             newSettings.nightMode != settings.nightMode ||
-            newSettings.tunneling != settings.tunneling ||
+            // Tunneling alone is a runtime track-selection parameter (applyPreferences):
+            // toggling it reselections the decoders in place, no player rebuild.
             newSettings.videoTextureView != settings.videoTextureView ||
             // The subtitle clock is chosen when the media source is built: rebuild to apply it now.
             newSettings.syncDvbSubtitles != settings.syncDvbSubtitles ||
             newSettings.hlsAllAudio != settings.hlsAllAudio
-        val prefsChanged = newSettings.preferAac != settings.preferAac ||
+        val prefsChanged = newSettings.tunneling != settings.tunneling ||
+            newSettings.preferAac != settings.preferAac ||
             newSettings.preferredAudioLanguage != settings.preferredAudioLanguage ||
             newSettings.subtitlesForAll != settings.subtitlesForAll ||
             newSettings.preferredTextLanguage != settings.preferredTextLanguage ||
@@ -1719,7 +1794,6 @@ class Media3Engine(
         silentBudget.reset()
         tuneMs = null
         videoDecoderName = null; videoDecoderKind = null; audioDecoderName = null
-        val wasDash = isDashRequest()
         plutoSid = java.util.UUID.randomUUID().toString()
         // Straight to the verified combination: when this channel pictured on another
         // link form and an alternative carries that form, it leads (the channel's own
@@ -1756,11 +1830,6 @@ class Media3Engine(
         archiveGrowing = false
         main.removeCallbacks(reopenRunnable)
         reopenAt = null
-        if (soundOff) {
-            soundOff = false
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build()
-        }
-        applyPreferences(settings) // a new channel starts from the "for all channels" choices
         surroundChecked = false
         audioChecked = false
         subtitlesChecked = false
@@ -1780,11 +1849,13 @@ class Media3Engine(
         if (decoderInitSoftwareEscape) { decoderInitSoftwareEscape = false; rebuildBeforeStart = true }
         // A DASH channel never inherits learned tunneling (see StreamType.isDash): channels
         // learned while the 1080-line rule tunnelled every 1080p50 MPD play as before again.
-        val wantTunneling = channelKey in tunnelingChannels && !isDashRequest(request)
-        if (wantTunneling != tunnelingForced) { tunnelingForced = wantTunneling; rebuildBeforeStart = true }
-        // The global tunneling switch never applies to DASH (see effectiveTunneling): crossing
-        // between a DASH channel and another kind needs a player built for the new kind.
-        if (settings.tunneling && wasDash != isDashRequest(request)) rebuildBeforeStart = true
+        // Tunneling itself is applied as a track-selection parameter below, before prepare:
+        // crossing between tunnelled/plain and DASH/other channels no longer rebuilds the
+        // player (release + surface rebind) on every such zap.
+        tunnelingForced = channelKey in tunnelingChannels && !isDashRequest(request)
+        val enableAudio = soundOff
+        soundOff = false
+        applyPreferences(settings, enableAudio = enableAudio) // a new channel starts from the "for all channels" choices
         audioGuardSignature = null
         failedAudioSignatures.clear()
         droppedWatch.reset()
@@ -1953,11 +2024,20 @@ class Media3Engine(
         // turns). Read timeout is inactivity between bytes, so a flowing stream --
         // however slow -- is untouched; only a silent one is cut at 10 s.
         val liveFastFail = r.drm == null && !isDashRequest(r) && archiveSpan == null && !r.channelKey.startsWith(VOD_KEY)
+        // This link is HLS (by extension/stated type, as the item below decides):
+        // the live-HLS-only fast paths key off it, never off a guess.
+        val hlsLink = StreamType.resolveMime(r.url, r.forcedMime, r.manifestMime, BuildConfig.FORM_FACTOR == "tv") ==
+            androidx.media3.common.MimeTypes.APPLICATION_M3U8
         val streamHttp = http.newBuilder()
             .apply {
                 if (liveFastFail) {
                     connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
                     readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    // Live HLS on its own pool (see liveHlsPool): playlist and
+                    // segment connections survive EPG/logo traffic between zaps.
+                    // Synchronous Media3 loads never counted against the shared
+                    // dispatcher's per-host cap, so no dispatcher change helps.
+                    if (hlsLink) connectionPool(liveHlsPool)
                     // A trickling manifest never trips the read timeout: bound the
                     // manifest call itself (12 s). No blanket callTimeout -- a
                     // progressive TS/FLV stream is one long call.
@@ -1996,10 +2076,28 @@ class Media3Engine(
         val local = if (bufferable(r)) bufferedLocal?.takeIf { bufferedLink == r.url && liveBuffer?.alive == true } ?: run { startBuffer(r); return } else null
         // What plays now isn't buffered (an archive, a film, DRM): the buffer of the channel before it lets go of its connection.
         if (local == null) dropBuffer()
+        // Live HLS direct (not the rewind buffer's local list, not DRM/archive/
+        // VOD/DASH): start nearer the live edge and picture on less buffered
+        // media, as the players that start in 1-2 spinner turns do. Media3's
+        // default target offset is 3x the playlist target duration (18 s on a
+        // 6 s-segment proxy list, 30 s on 10 s segments), snapped back to a
+        // segment start: the first segment fetched is then an old one a local
+        // proxy may no longer hold hot, and the picture sits that far behind
+        // live. 6 s lands on the last segment (6/10 s lists) or the one before
+        // (4 s lists; 2 s lists unchanged), still a full segment of cushion
+        // ahead once it downloads. Speed stays pinned at 1x, so nothing
+        // chases the edge afterwards.
+        val hlsLive = liveFastFail && local == null && hlsLink
+        val fastThresholds = if (hlsLive) hlsFastStartThresholds(settings.bufferPreset) else 0 to 0
+        hlsFastStartMs = fastThresholds.first
+        hlsFastRestartMs = fastThresholds.second
         val item = MediaItem.Builder()
             .setUri(local ?: r.url)
             .setMimeType(if (local != null) androidx.media3.common.MimeTypes.APPLICATION_M3U8 else StreamType.resolveMime(r.url, r.forcedMime, r.manifestMime, tv))
-            .setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
+            .setLiveConfiguration(
+                MediaItem.LiveConfiguration.Builder().setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f)
+                    .apply { if (hlsLive) setTargetOffsetMs(HLS_LIVE_TARGET_OFFSET_MS) }.build(),
+            )
             .apply {
                 r.subtitle?.let { s ->
                     val mime = if (s.path.endsWith(".vtt", ignoreCase = true)) androidx.media3.common.MimeTypes.TEXT_VTT else androidx.media3.common.MimeTypes.APPLICATION_SUBRIP
@@ -2063,6 +2161,7 @@ class Media3Engine(
                 // Second try without trusting the playlist's CODECS; the subtitle clock guard when the setting is on.
                 // DRM (e.g. SAMPLE-AES) keeps its session manager on this factory too.
                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource).setAllowChunklessPreparation(false)
+                    .apply { if (hlsLive && (tv || settings.highestQuality)) setPlaylistTrackerFactory(HighestPrimaryPlaylistTrackerFactory) }
                     .apply { if (r.drm == null) setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(if (liveFastFail) 1 else 2)) }
                     .setExtractorFactory(SubtitleClockHlsExtractorFactory(ignorePlaylistCodecs = true, tvAvs = true, guardSubtitles = syncSubtitleClock))
                     .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network, r.drmRetries); setDrmSessionManagerProvider { manager } } }
@@ -2072,7 +2171,14 @@ class Media3Engine(
                 // pictures for the device's decoder, phone and TV. DRM channels (Widevine,
                 // ClearKey, SAMPLE-AES…) take this factory too, with their session manager,
                 // instead of losing the extractor factory on the default path.
+                // Chunkless preparation explicit (Media3's default since 1.0):
+                // with CODECS in the master list, tracks are known from the list
+                // and the first segment download overlaps decoder init instead
+                // of waiting behind a preparation chunk. A list without usable
+                // CODECS still falls back to reading the segment, as before.
                 androidx.media3.exoplayer.hls.HlsMediaSource.Factory(dataSource)
+                    .setAllowChunklessPreparation(true)
+                    .apply { if (hlsLive && (tv || settings.highestQuality)) setPlaylistTrackerFactory(HighestPrimaryPlaylistTrackerFactory) }
                     .apply { if (r.drm == null) setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(if (liveFastFail) 1 else 2)) }
                     .setExtractorFactory(SubtitleClockHlsExtractorFactory(tvAvs = true, guardSubtitles = syncSubtitleClock))
                     .apply { r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network, r.drmRetries); setDrmSessionManagerProvider { manager } } }
@@ -2096,11 +2202,13 @@ class Media3Engine(
             return
         }
         val source = SubtitleOffsetMediaSource(rawSource) { subtitleOffsetUs }
-        // Release before fallback/reconnect: stop the old connection (and its
-        // surface claim) before opening the next line, so a single-connection
-        // account never sees two of our streams overlap. Live fast-fail only;
-        // DASH/DRM/archive/VOD keep their settled source replacement exactly.
-        if (liveFastFail && player.playbackState != Player.STATE_IDLE) player.stop()
+        // No player.stop() before the new source: stop() reset every renderer (video and
+        // audio decoders released, AudioTrack torn down) on every live zap, so the next
+        // channel paid a full decoder re-init before its first frame. setMediaSource on
+        // the playback thread releases the old source and its connection before the new
+        // one is prepared -- the same serial order stop() gave, since stop() was only a
+        // queued message too -- so a single-connection account still never sees two of
+        // our streams overlap. DASH/DRM/archive/VOD never took the stop() and are unchanged.
         if (place != null) player.setMediaSource(source, place) else player.setMediaSource(source, /* resetPosition = */ true)
         player.prepare()
         startupMetrics.start(SystemClock.elapsedRealtime())
@@ -2209,7 +2317,10 @@ class Media3Engine(
         tunnelingForced = true
         if (request?.channelKey?.let(tunnelingChannels::add) == true) persistLearned()
         app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on ${videoDecoderName ?: "?"}: tunneling for this channel (chip deinterlaces)")
-        rebuildAndResume()
+        // In place, keeping the source, its buffer and the channel's track picks: the old
+        // rebuild released the player and re-downloaded manifest and segment, so a channel
+        // that had just pictured (1080-line rule) spun again before it settled tunnelled.
+        applyPreferences(settings, keepOverrides = true)
         return true
     }
 
@@ -4378,4 +4489,80 @@ private class LengthUnknown(private val upstream: androidx.media3.datasource.Dat
         upstream.open(dataSpec)
         return C.LENGTH_UNSET.toLong()
     }
+}
+
+/** Live HLS target offset: see startCurrent. 6 s, snapped by Media3 to a segment start. */
+internal const val HLS_LIVE_TARGET_OFFSET_MS = 6_000L
+
+/**
+ * Live-HLS start/restart buffered-media thresholds (ms) for [preset]: Small/Medium
+ * picture on 400 ms and resume on 800 ms instead of the preset's 500/1000 and
+ * 800/1500 -- the segment download itself is the wait on a pacing local proxy, so
+ * every 100 ms of threshold is 100 ms of spinner. Large/Very large are the
+ * viewer's weak-connection choice and keep their thresholds exactly (0 = preset).
+ * Pure, for tests.
+ */
+internal fun hlsFastStartThresholds(preset: app.tiviate.data.BufferPreset): Pair<Int, Int> = when (preset) {
+    app.tiviate.data.BufferPreset.SMALL, app.tiviate.data.BufferPreset.MEDIUM -> 400 to 800
+    app.tiviate.data.BufferPreset.LARGE, app.tiviate.data.BufferPreset.VERY_LARGE -> 0 to 0
+}
+
+/**
+ * The preset's [DefaultLoadControl], except live HLS may start/resume once
+ * [thresholdMs] of media is buffered (0 disables, and every other source --
+ * MPD/DRM/archive/VOD included -- always sees the delegate's own decision).
+ * Loading itself (how much to fetch ahead, back buffer, allocator) is the
+ * delegate's unchanged, so no extra segment connection is ever opened.
+ */
+@OptIn(UnstableApi::class)
+private class HlsFastStartLoadControl(
+    private val delegate: LoadControl,
+    private val thresholdMs: (rebuffering: Boolean) -> Int,
+) : LoadControl by delegate {
+    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
+        val threshold = thresholdMs(parameters.rebuffering)
+        if (threshold > 0 && parameters.playWhenReady && parameters.bufferedDurationUs >= threshold * 1_000L) return true
+        return delegate.shouldStartPlayback(parameters)
+    }
+}
+
+/**
+ * Playlist tracker whose primary variant is the highest-bitrate one. Media3
+ * picks the primary playlist (the one loaded first, for the timeline) by the
+ * bandwidth estimate, which starts low; with highest quality forced (TV, or
+ * the viewer's switch) track selection then chooses the top variant anyway,
+ * so its playlist was fetched second, serially, before any segment. Reporting
+ * a high estimate to the tracker only aligns the first fetch with the variant
+ * that will actually play -- quality, ABR and the player's own bandwidth
+ * meter are untouched, and no second stream connection is opened.
+ */
+@OptIn(UnstableApi::class)
+private object HighestPrimaryPlaylistTrackerFactory : HlsPlaylistTracker.Factory {
+    override fun createTracker(
+        dataSourceFactory: androidx.media3.exoplayer.hls.HlsDataSourceFactory,
+        loadErrorHandlingPolicy: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy,
+        playlistParserFactory: androidx.media3.exoplayer.hls.playlist.HlsPlaylistParserFactory,
+        cmcdConfiguration: androidx.media3.exoplayer.upstream.CmcdConfiguration?,
+        downloadExecutorSupplier: com.google.common.base.Supplier<androidx.media3.exoplayer.util.ReleasableExecutor>?,
+    ): HlsPlaylistTracker {
+        val delegate = DefaultHlsPlaylistTracker.FACTORY.createTracker(
+            dataSourceFactory, loadErrorHandlingPolicy, playlistParserFactory, cmcdConfiguration, downloadExecutorSupplier,
+        )
+        return object : HlsPlaylistTracker by delegate {
+            override fun start(
+                initialPlaylistUri: android.net.Uri,
+                eventDispatcher: androidx.media3.exoplayer.source.MediaSourceEventListener.EventDispatcher,
+                primaryPlaylistListener: HlsPlaylistTracker.PrimaryPlaylistListener,
+                bandwidthMeter: BandwidthMeter,
+            ) {
+                delegate.start(initialPlaylistUri, eventDispatcher, primaryPlaylistListener, HighEstimateBandwidthMeter(bandwidthMeter))
+            }
+        }
+    }
+}
+
+/** The real meter for transfers/listeners; only the estimate the tracker reads is high. */
+@OptIn(UnstableApi::class)
+private class HighEstimateBandwidthMeter(private val delegate: BandwidthMeter) : BandwidthMeter by delegate {
+    override fun getBitrateEstimate(): Long = 100_000_000L
 }

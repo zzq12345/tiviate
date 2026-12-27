@@ -30,4 +30,30 @@ class StartupMetricsTest {
             m.finish(6_200, "native"),
         )
     }
+
+    @Test
+    fun dashLoadMarksAreFirstOnlyAndStaleOnesDropped() {
+        val m = StartupMetrics()
+        m.begin(10_000)
+        m.start(10_050)
+        m.load("manifest", 9_500, 400) // stamped before this tune: the last channel's callback
+        m.load("manifest", 10_300, 240)
+        m.load("manifest", 12_300, 200) // a refresh is not startup
+        m.load("timeSync", 10_900, 580)
+        m.load("init", 11_100, 180)
+        m.load("mediaStart", 11_120)
+        m.tracks(10_350)
+        m.decoder(11_600)
+        assertEquals(
+            "Startup (Media3): total=3000ms prepare=+50ms tracks=+350ms decoder=+1600ms" +
+                " manifest=+300ms(240ms) timeSync=+900ms(580ms) init=+1100ms(180ms) mediaStart=+1120ms starts=1",
+            m.finish(13_000, "Media3"),
+        )
+        m.begin(20_000) // load marks do not carry into the next tune
+        m.start(20_040)
+        assertEquals(
+            "Startup (Media3): total=500ms prepare=+40ms starts=1",
+            m.finish(20_500, "Media3"),
+        )
+    }
 }
