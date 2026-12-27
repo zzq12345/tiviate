@@ -4,6 +4,22 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 高優先執行審計：代理舊連接洩漏、回看緩衝重定向與無界讀取、HLS 忙迴圈、字幕舊行失敗誤暫停
+
+檢查啟動、換台起播、AVS2/AVS3 路由、字幕三模式、EPG/清單與競態/洩漏路徑，只修真缺陷、不重做已落地（codec-first、電視私有/盒子公共庫/手機無 AVS2、MStar 永不開 MediaCodec、MPD/DRM、最高畫質、live offset、啟動自動加載、字幕三模式、即時翻譯預設關均未動）。四項真缺陷（含僅 main 的字幕項）：(1) 兩個 localhost 代理（組播轉 http、加擾剝除）換客戶端/停止時只關客戶端 socket，舊 serve 線程卡在組播 receive/上游讀取不醒，舊組播加入/服務商連接與新客戶端並存（單連接帳號雙開、每次重連漏一線程）；(2) 回看緩衝 HLS 相對分片以重定向前的 resolver 連結解析（重定向到 CDN 路徑後分片全 404、緩衝永遠填不滿），且 variant/刷新清單與分片/init 讀取無上限（串流型回應整段讀入記憶體），currentCall 發佈不在 stop 的鎖內（舊 fill 可覆蓋新台的 currentCall，stop 取消錯的 call），且恰好 2 分片的清單 initial 索引 -1 崩 fill；(3) 清單 TARGETDURATION 為 0/負數時 HLS 跟隨者零等待緊迴圈重問清單（打爆服務器/CPU），HlsAsTs open 被拒/失敗時已開的分片連接不關（呼叫者可能永不 close open 失敗的 source，佔單連接）。(4) 字幕翻譯後端是阻塞 socket，換行取消 job 停不了請求，舊行稍後失敗會把新行翻譯暫停 60 秒（Save-and-apply 後同理），CancellationException 也被當後端失敗。 已本地修改兩樹（main＋無翻譯分支，翻譯差異未帶入無翻譯樹）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/MulticastProxy.kt`：新增 ProxySession 資源登記（追蹤後關閉一律拒絕、關閉時全部一起關）；組播代理換客戶端/停止改關整個 session（客戶端 socket＋組播 socket），session 交換與 stop 同鎖，請求頭行數上限 64。
+- `app/src/main/java/app/tiviate/player/TsScrambleFilter.kt`：加擾剝除代理同改 ProxySession（客戶端 socket＋上游串流一起關，換客戶端先關舊上游再開新連接），session 交換與 stop 同鎖，請求頭行數上限 64，上游回應無 body 時關閉回應不洩漏。
+- `app/src/main/java/app/tiviate/player/LiveBuffer.kt`：HLS 相對分片改以重定向落點 URL 解析（首清單/variant/刷新都更新落點）；variant/刷新清單改走 2MB 上限的 playlistText；分片改 boundedBytes 按其 stated 長度限額（liveBufferSegmentLimitBytes：下限 32MB、16MB/s、stated 上限 600s）、init 上限 16MB；currentCall 在 stop 的鎖內發佈且世代不符拒絕，舊 fill 不再覆蓋新台的 call；2 分片清單 initial last 改 getOrNull 兜底不再索引 -1。
+- `app/src/main/java/app/tiviate/data/record/StreamRecorder.kt`：Hls.media 的 TARGETDURATION 夾限 1–120 秒、分片 duration 夾限 0–3600 秒、HOLD-BACK 不為負，跟隨者不再零等待緊迴圈或被假大值卡死。
+- `app/src/main/java/app/tiviate/player/HlsAsTsDataSource.kt`：open 開分片/探測失敗或被拒時關閉上游連接再拋出；佇列空改 ParserException 拒絕而非 NoSuchElementException。
+- `app/src/test/java/app/tiviate/player/ProxySessionTest.kt`：新增（session 全關、關後追蹤拒絕、untrack 不關、重複 close 不重關）。
+- `app/src/test/java/app/tiviate/player/LiveBufferTest.kt`：新增重定向清單相對分片解析與分片限額斷言。
+- `app/src/test/java/app/tiviate/data/record/StreamRecorderTest.kt`：playlistParsing 補 TARGETDURATION 0/負/假大與負 duration 夾限斷言。
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：翻譯失敗只在失敗行仍是畫面上那行且 epoch 未變時才暫停 60 秒（translationFailurePauses）；CancellationException 直接上拋不當失敗；clear/applySettings 遞增 epoch，舊翻譯不再回寫快取（舊後端/語言）或顯示。僅 main，無翻譯分支無此檔。
+- `app/src/test/java/app/tiviate/data/ai/AiSubtitlesTest.kt`：新增 translationFailurePauses 斷言（當前行同 epoch 才暫停、舊行/已清/epoch 變不暫停）。僅 main。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 AVS 硬解要點核對：MStar AVS2 永不開 MediaCodec、機頂盒電視身份
 
 照 AVS 硬解要點逐項核對現行代碼，只補真缺口、不重做已落地。已在碼核對（不重做）：所有設備硬解優先/原生系統硬解先行不行換 Media3 公共庫（selector 硬解排序、extension 軟解在後）、電視私有庫優先/機頂盒公共庫+晶片硬解/手機無 AVS2（三 flavor AVS2_ROUTE private/public/none、forceNativeAvs2 預設電視開盒子關、命名解碼器第二級開關預設關且 SERVER_DIED 不進）、掃描註冊解碼器不寫死 OMX.amlogic.avs2.decoder（ALL_CODECS+alias、廠商=晶片、事件日誌列名與 max 尺寸、探測優先非 secure/非 tunnel 且 4K@50/60/10bit 評分）、TS 0x42/0xD2/0xD4＋registration AVSV/CAVS/AVS2/AVS3、PMT tag 0x40 只在私有 stream_type 且全欄位驗證才信任、填充 extension 剝除、序列頭按 kind 解析（AVS2 field_coded+profile 0x22 encoding_precision、AVS3 library/reserved 位、TS/FLV 傳 kind、3840x2160/50fps/10bit）、廠商解碼器 FORMAT_HANDLED 不看能力表、maxInputSize=寬×高/2（TS/FLV）、硬解 open 失敗/黑屏凍結切 AVS+ 社區補丁軟解、AVS2/AVS3 無軟解走系統原生（davs2/uavs3d 已取消不重編、TvAvs3Soft 未安裝且永不 claim）、花屏/綠屏有幀不觸發（凍結判定看幀不動、格式不變不重發避免綠閃）、DRA 硬解優先失敗切 libdra、AV3A 硬解優先無軟解關音軌保畫面、加擾 AV3A 本地代理剝包+PMT 移除、decodersFor/decoderNames/DV/decoderInfo/tunneled/capabilities 快取。tunneling 現行規則比要點更嚴且不回退：只認固件自報 tunneled AVS 清單、MStar 永不 tunnel、主動 tunnel 只在 3840 寬 AVS 且解碼器自報可 tunnel 時（1080 以下 AVS 不主動 tunnel；香港 1080i 非 AVS 去隔行 tunnel 為既有定案不動）。MPD/DRM、最高畫質、codec-first、NativeRouteGate 冷卻均未動。真缺口兩項已修：MStar AVS2 拒軌原受路由閘門限制（request 形狀/DASH/DRM/回看/字幕/解碼模式，多畫面 tile 根本未傳閘門），閘門外仍可能開 OMX.MS.AVS2.Decoder 崩 mediaserver；電視身份原只認 UiMode/Leanback，N1/E900 類盒子不報 Leanback 時通用廠商（晶片）解碼器兜底不啟用，且身份確定後只清空探測答案、衍生快取未清。已本地修改兩樹（main＋無翻譯分支，翻譯差異未帶入）、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：

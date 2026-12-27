@@ -105,6 +105,16 @@ class AiSubtitlesTest {
     }
 
     @Test
+    fun aSupersededLinesFailureDoesNotPauseFreshTranslations() {
+        // The line on screen failing in its own epoch pauses; a stale line
+        // (blocking request outliving cancellation) or a pre-apply failure not.
+        assertTrue(translationFailurePauses("now", "now", 3, 3))
+        assertEquals(false, translationFailurePauses("next line", "now", 3, 3))
+        assertEquals(false, translationFailurePauses(null, "now", 3, 3))
+        assertEquals(false, translationFailurePauses("now", "now", 3, 4))
+    }
+
+    @Test
     fun speechModelsForTheServicesThatHaveOne() {
         assertEquals("whisper-1", speechModelFor(app.tiviate.data.AppSettings(aiService = AiService.OPENAI)))
         assertEquals("whisper-large-v3-turbo", speechModelFor(app.tiviate.data.AppSettings(aiService = AiService.GROQ)))

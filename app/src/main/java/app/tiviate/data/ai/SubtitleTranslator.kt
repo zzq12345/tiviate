@@ -34,8 +34,11 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
 
     private val cache = LruCache<String, String>(400)
     private var job: Job? = null
-    private var current: String? = null
-    private var pausedUntil = 0L
+    @Volatile private var current: String? = null
+    @Volatile private var pausedUntil = 0L
+    /** Bumped by clear/applySettings: a translation started before it must not
+     *  re-cache (old backend/language) or re-pause after Save-and-apply. */
+    @Volatile private var epoch = 0L
 
     /** From the player, on its thread, each time the subtitle lines change ([lines] null: none shown). */
     fun onCues(lines: String?) {
@@ -52,19 +55,32 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         // The original is in [original] for the modes that show it; a failure likewise leaves this empty.
         _text.value = null
         if (clock() < pausedUntil) return
+        val startedEpoch = epoch
         job = graph.appScope.launch(Dispatchers.IO) {
-            val translated = runCatching { translate(lines) }.getOrElse { e ->
-                pausedUntil = clock() + 60_000
-                EventLog.note("Assistant", "subtitle translation failed: ${(e as? AiException)?.kind ?: e.javaClass.simpleName}")
+            // The backends block on a socket, so cancelling this job when the
+            // next line arrives does not stop the request: it still completes
+            // or fails later, as a stale line. Its failure must not pause the
+            // fresh line's translations for a minute (and a CancellationException
+            // from the settings read is not a backend failure at all).
+            val translated = try {
+                translate(lines)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (translationFailurePauses(current, lines, startedEpoch, epoch)) {
+                    pausedUntil = clock() + 60_000
+                    EventLog.note("Assistant", "subtitle translation failed: ${(e as? AiException)?.kind ?: e.javaClass.simpleName}")
+                }
                 null
             }?.takeIf { it.isNotBlank() } ?: return@launch
             val clean = stripEchoedOriginal(lines, translated)
-            cache.put(lines, clean)
-            if (current == lines) _text.value = clean
+            if (startedEpoch == epoch) cache.put(lines, clean)
+            if (current == lines && startedEpoch == epoch) _text.value = clean
         }
     }
 
     fun clear() {
+        epoch++
         job?.cancel()
         current = null
         _original.value = null
@@ -203,3 +219,12 @@ internal fun stripEchoedOriginal(original: String, translated: String): String {
     }
     return result
 }
+
+/**
+ * Whether a failed translation pauses later lines: only the failure of the
+ * line still on screen, in the settings epoch it started in. A superseded
+ * line (its blocking request outlived its cancellation) or one from before
+ * Save-and-apply must not pause fresh translations. Pure, for tests.
+ */
+internal fun translationFailurePauses(currentLine: String?, failedLine: String, epochAtStart: Long, epochNow: Long): Boolean =
+    currentLine == failedLine && epochAtStart == epochNow
