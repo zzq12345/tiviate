@@ -2,6 +2,7 @@ package app.tiviate.player
 
 import android.os.Build
 import app.tiviate.data.EventLog
+import java.io.File
 
 /**
  * No-ADB self-check for the three AVS2 playback routes, shown on the TV
@@ -21,6 +22,15 @@ import app.tiviate.data.EventLog
  * not be opened) gets original-multicast-first under global native and
  * system-player-only AVS2, and what actually pictured/failed on this box
  * (mined from the event diary) can prove or revoke multicast-first.
+ *
+ * Route 2 is probed at two layers, because they can disagree: the
+ * firmware declaration tables (`media_codecs*.xml` under /vendor/etc,
+ * /odm/etc, /system/etc, /product/etc) and the registry apps actually
+ * see ([TvAvs.selectedDecoderName]). Declared in XML but absent from
+ * the registry means the component is filtered/private -- still not
+ * openable, still system-player-only; absent from both means AVS2
+ * lives wholly in the firmware-private path. The registry, never the
+ * XML, decides what may be opened.
  */
 object RouteSelfCheck {
 
@@ -31,6 +41,97 @@ object RouteSelfCheck {
         val nativePictured: Int = 0,
         val fastestNativeMs: Long? = null,
     )
+
+    /** What the firmware declaration tables say about AVS2, whether or
+     *  not the registry exposes it to apps. [scannedFiles] 0 means no
+     *  table was readable at all (unknown, not "no declaration"). */
+    data class XmlEvidence(
+        val scannedFiles: Int = 0,
+        val unreadableFiles: Int = 0,
+        /** Decoder component names declared for AVS2, deduplicated. */
+        val avs2Components: List<String> = emptyList(),
+        /** Table paths that declare AVS2, deduplicated. */
+        val avs2Files: List<String> = emptyList(),
+    ) {
+        val avs2Declared: Boolean get() = avs2Components.isNotEmpty()
+    }
+
+    /** Parse declaration tables ([path] to text) for AVS2 decoders.
+     *  Both spellings count: old `<MediaCodec name= type="video/avs2">`
+     *  and new `<MediaCodec name=><Type name="video/avs2"/>` (vendor
+     *  MIME spellings naming avs2 included; the generic unified
+     *  `video/avst` alone does not name AVS2). A component whose name
+     *  itself names AVS2 also counts, mirroring the registry probe.
+     *  Encoders and commented-out declarations do not. Pure, for tests. */
+    internal fun xmlEvidence(tables: Map<String, String>): XmlEvidence {
+        val components = linkedSetOf<String>()
+        val files = linkedSetOf<String>()
+        val block = Regex(
+            """<MediaCodec\b([^>]*?)(/>|>(.*?)</MediaCodec>)""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+        val comment = Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL)
+        fun attr(attrs: String, key: String): String? =
+            Regex("""\b$key\s*=\s*"([^"]*)"""", RegexOption.IGNORE_CASE)
+                .find(attrs)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+        fun mimeNamesAvs2(mime: String?): Boolean {
+            val type = mime?.lowercase() ?: return false
+            return type.startsWith("video/") &&
+                listOf("avs2", "avs-2", "avs_2", "avs20").any { it in type }
+        }
+        for ((path, raw) in tables) {
+            val text = comment.replace(raw, "")
+            for (match in block.findAll(text)) {
+                val attrs = match.groupValues[1]
+                val name = attr(attrs, "name") ?: continue
+                val lower = name.lowercase()
+                if ("encoder" in lower || ".enc" in lower) continue
+                val inner = match.groupValues[3]
+                val innerTypes = Regex("""<Type\b([^>]*?)/?>""", RegexOption.IGNORE_CASE)
+                    .findAll(inner).mapNotNull { attr(it.groupValues[1], "name") }
+                val aliases = Regex("""<Alias\b([^>]*?)/?>""", RegexOption.IGNORE_CASE)
+                    .findAll(inner).mapNotNull { attr(it.groupValues[1], "name") }
+                if (mimeNamesAvs2(attr(attrs, "type")) || innerTypes.any { mimeNamesAvs2(it) } ||
+                    TvAvs.nameNamesKind(name, TvAvs.Kind.AVS2) ||
+                    aliases.any { TvAvs.nameNamesKind(it, TvAvs.Kind.AVS2) }
+                ) {
+                    components += name
+                    files += path
+                }
+            }
+        }
+        return XmlEvidence(
+            scannedFiles = tables.size,
+            avs2Components = components.toList(),
+            avs2Files = files.toList(),
+        )
+    }
+
+    @Volatile private var cachedXml: XmlEvidence? = null
+
+    /** This device's declaration tables, read once per process (the
+     *  firmware does not change at runtime). Performance tables only
+     *  reference components, so they are not declarations and are
+     *  skipped; oversize/unreadable tables are counted, not fatal. */
+    fun deviceXmlEvidence(): XmlEvidence = cachedXml ?: run {
+        val tables = linkedMapOf<String, String>()
+        var unreadable = 0
+        for (dir in listOf("/vendor/etc", "/odm/etc", "/system/etc", "/product/etc")) {
+            val entries = runCatching { File(dir).listFiles() }.getOrNull() ?: continue
+            for (file in entries.sortedBy { it.name }) {
+                val name = file.name.lowercase()
+                if (!name.startsWith("media_codecs") || !name.endsWith(".xml") ||
+                    "_performance" in name
+                ) continue
+                val text = runCatching {
+                    if (file.length() > 2_000_000) null else file.readText()
+                }.getOrNull()
+                if (text == null) unreadable++ else tables[file.path] = text
+            }
+        }
+        xmlEvidence(tables).copy(unreadableFiles = unreadable)
+            .also { cachedXml = it }
+    }
 
     /** Route decisions the player applies by itself from the extracted
      *  evidence. [reason] is for the diary / self-check page. */
@@ -58,11 +159,16 @@ object RouteSelfCheck {
      *  revokes it; otherwise SoC hit, an MStar/MTK AVS2 component, or
      *  no AVS2 component at all (export firmware hiding the platform
      *  from every identity field still shows this) marks private-
-     *  firmware AVS2, whose picture form is the original group. */
+     *  firmware AVS2, whose picture form is the original group. The
+     *  XML layer ([xml]) only sharpens the reason: a component the
+     *  tables declare but the registry withholds is filtered/private,
+     *  never openable -- declaration alone never makes the named
+     *  fallback usable or AVS2 Media3-routable. */
     internal fun autoProfile(
         socHit: Boolean,
         avs2Decoder: String?,
         runtime: RuntimeEvidence = RuntimeEvidence(),
+        xml: XmlEvidence = XmlEvidence(),
     ): AutoProfile {
         val mstarComponent = TvAvs.isMStarDecoder(avs2Decoder)
         val noComponent = avs2Decoder == null
@@ -73,6 +179,9 @@ object RouteSelfCheck {
             provenBad -> "original multicast failed ${runtime.multicastFailed}x, never pictured"
             runtime.multicastPictured > 0 && !privateFirmware ->
                 "original multicast pictured ${runtime.multicastPictured}x on this box"
+            noComponent && xml.avs2Declared ->
+                "media_codecs.xml declares ${xml.avs2Components.joinToString()} " +
+                    "but none registered for apps (filtered/private)"
             socHit -> "MTK/MStar SoC"
             mstarComponent -> "MStar/MTK AVS2 component $avs2Decoder"
             noComponent -> "no AVS2 component registered for apps"
@@ -133,6 +242,7 @@ object RouteSelfCheck {
             socHit = TvAvs.isMtkMStarSoc(),
             avs2Decoder = TvAvs.selectedDecoderName(TvAvs.Kind.AVS2),
             runtime = runtimeEvidence(EventLog.text()),
+            xml = deviceXmlEvidence(),
         )
         if (profile != cachedProfile) {
             EventLog.note(
@@ -157,6 +267,7 @@ object RouteSelfCheck {
         decoders: Map<String, String?>,
         recentEvents: List<String>,
         runtime: RuntimeEvidence = RuntimeEvidence(),
+        xml: XmlEvidence = XmlEvidence(),
     ): List<String> {
         val avs2 = decoders["AVS2"]
         val out = mutableListOf<String>()
@@ -164,7 +275,7 @@ object RouteSelfCheck {
         out += "  global native (DIYP mode): ${onOff(globalNative)}"
         out += "  MTK/MStar SoC (mtk-mstar-soc): ${if (socHit) "yes" else "no"}"
         socIdentity.forEach { out += "  $it" }
-        out += if (globalNative && autoProfile(socHit, avs2, runtime).multicastFirstFirmware)
+        out += if (globalNative && autoProfile(socHit, avs2, runtime, xml).multicastFirstFirmware)
             "  LAN multicast: original rtp/udp goes to the system player first"
         else if (globalNative)
             "  LAN multicast: http form first, original multicast on failure"
@@ -182,11 +293,39 @@ object RouteSelfCheck {
             "  guard: AVS2 component may open through MediaCodec"
         out += "  named AVS2 fallback switch: ${onOff(namedFallback)}" +
             if (namedFallback && avs2 == null) " (no component: switch has no effect)" else ""
+        // Declaration layer vs registry layer: the two can disagree,
+        // and only the registry decides what may be opened.
+        if (xml.scannedFiles == 0) {
+            out += "  firmware XML: no media_codecs*.xml readable" +
+                (if (xml.unreadableFiles > 0) " (${xml.unreadableFiles} unreadable)" else "") +
+                " (unknown; registry decides)"
+        } else {
+            out += "  firmware XML: scanned ${xml.scannedFiles} media_codecs*.xml" +
+                if (xml.unreadableFiles > 0) " (${xml.unreadableFiles} unreadable)" else ""
+            out += if (xml.avs2Declared)
+                "  XML declares AVS2: ${xml.avs2Components.joinToString()} " +
+                    "in ${xml.avs2Files.joinToString()}"
+            else
+                "  XML declares AVS2: no"
+            out += when {
+                xml.avs2Declared && avs2 == null ->
+                    "  XML vs registry: declared but none registered for apps " +
+                        "(filtered/private; system player only)"
+                xml.avs2Declared ->
+                    "  XML vs registry: declared and registered ($avs2)"
+                avs2 == null ->
+                    "  XML vs registry: no AVS2 declaration and none registered " +
+                        "(AVS2 is firmware-private)"
+                else ->
+                    "  XML vs registry: no AVS2 declaration found, but $avs2 " +
+                        "is registered (registry wins)"
+            }
+        }
         out += "Route 3 - link forms (proxy / unicast / stripping)"
         out += "  udpxy: ${udpProxy?.takeIf { it.isNotBlank() }?.let { "set (overrides local proxy)" } ?: "not set (built-in local proxy)"}"
         out += "  rtp2http unicast: original multicast restored when recognised"
         out += "  scrambled track: stripped locally after a native failure"
-        val auto = autoProfile(socHit, avs2, runtime)
+        val auto = autoProfile(socHit, avs2, runtime, xml)
         out += "Auto-applied by the player (no manual step)"
         out += "  multicast-first firmware: ${if (auto.multicastFirstFirmware) "yes" else "no"}" +
             if (auto.multicastProvenBad) " (revoked: multicast proved bad here)" else ""
@@ -220,6 +359,7 @@ object RouteSelfCheck {
             decoders = TvAvs.Kind.entries.associate { it.label to TvAvs.selectedDecoderName(it) },
             recentEvents = recentRouteEvents(text),
             runtime = runtimeEvidence(text),
+            xml = deviceXmlEvidence(),
         )
     }
 

@@ -4,6 +4,14 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-28 補韌體 XML 宣告探測（media_codecs*.xml，未推送）
+
+三路線自檢的路線2 原本只看註冊表（MediaCodecList 對第三方 App 可見的元件），缺中間一層：韌體宣告表。兩層可以不一致——XML 宣告了 AVS2 元件但註冊表看不到，是被過濾／私有，第三方仍開不了；XML 與註冊表都沒有，AVS2 完全在韌體私有路徑。補上：讀 /vendor/etc、/odm/etc、/system/etc、/product/etc 下 media_codecs*.xml（performance 表只引用元件不算宣告、跳過；單檔上限 2MB、讀不到計數不崩、每進程快取一次），解析 AVS2 解碼器宣告（舊寫法 type="video/avs2" 與新寫法子元素 Type、廠商 MIME 拼法、元件名自帶 avs2 都算；通用 video/avst 單獨不算、編碼器與註解掉的宣告不算）。自檢頁路線2 新增掃描檔數、宣告元件與所在檔案、XML 對註冊表結論四種（宣告但未註冊＝filtered/private 只走系統播放器／宣告且已註冊／兩層都無＝韌體私有／XML 無宣告但已註冊以註冊表為準／無表可讀＝unknown 以註冊表為準）。自動套用的 AutoProfile 理由同步 sharpen：宣告但未註冊時明示該證據；宣告本身永遠不讓命名解碼器兜底變可用、不讓 AVS2 改走 Media3——能不能開只由註冊表決定。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/RouteSelfCheck.kt`：新增 XmlEvidence 與純函數 xmlEvidence（解析宣告表文字，兩種寫法／廠商拼法／別名、排除編碼器與註解、去重）；deviceXmlEvidence 讀四個 etc 目錄的 media_codecs*.xml（跳 performance、限大小、快取）；autoProfile 加 xml 參數（宣告未註冊時理由明示，判定不變）；lines 路線2 加 XML 掃描／宣告／對照結論行；refreshProfile 與 deviceLines 接入。
+- `app/src/test/java/app/tiviate/player/RouteSelfCheckTest.kt`：新增兩種寫法與排除項（編碼器／註解／hevc／avst）、宣告但未註冊仍 native-only 且命名兜底不可用、無宣告與無表可讀兩種結論行斷言。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-28 自檢結果自動提取並套用到播放器（未推送）
 
 用戶問：自動提取運行結果數據？自動添加到播放器裡面？照做：三路線自檢的證據不再只給截圖看，播放器自己提取、自己套用，不用人工回報。提取三路證據——SoC 身份（Build＋ro.board.platform 等屬性）、AVS2 元件註冊（無元件／MStar-MTK 元件／可開元件）、EventLog 運行結果（原始組播出圖/失敗次數、原生出圖次數與最快毫秒）——合成 AutoProfile，每進程提取一次並寫一行 EventLog「auto route profile applied: ...（證據）」，自檢頁打開時重新提取。套用四處：①局域網組播優先閘門改用 profile（外貿固件身份全隱藏但無 AVS2 元件也命中，不再只靠 SoC/解碼器名；組播實播出圖可證明、連續失敗 2 次且從未出圖則撤銷，連已知 AVS2/AVS3 也改 http 優先）；②識別 AVS2 且無元件或 MStar/MTK 元件時系統播放器專走（全局原生關也一樣，Media3 本來就無 AVS2 畫面）；③該類頻道不可用時靜默重試原生、不閃錯誤卡；④原生失敗後不再交 Media3 兜底（無元件交過去也出不了圖）。自檢頁新增「Auto-applied by the player」段顯示套用結論與運行統計。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：

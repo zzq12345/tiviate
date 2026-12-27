@@ -107,6 +107,93 @@ class RouteSelfCheckTest {
     }
 
     @Test
+    fun xmlEvidenceBothSpellingsAndExclusions() {
+        val xml = RouteSelfCheck.xmlEvidence(
+            mapOf(
+                "/vendor/etc/media_codecs_mtk.xml" to """
+                    <MediaCodecs>
+                      <MediaCodec name="c2.mtk.avs2.decoder">
+                        <Type name="video/avs2"/>
+                      </MediaCodec>
+                      <MediaCodec name="OMX.MTK.AVS2.Decoder" type="video/x-avs2"/>
+                      <MediaCodec name="c2.mtk.avs2.encoder">
+                        <Type name="video/avs2"/>
+                      </MediaCodec>
+                      <!-- <MediaCodec name="c2.mtk.avs2.ghost" type="video/avs2"/> -->
+                      <MediaCodec name="c2.mtk.hevc.decoder">
+                        <Type name="video/hevc"/>
+                      </MediaCodec>
+                      <MediaCodec name="c2.mtk.unified.decoder">
+                        <Type name="video/avst"/>
+                      </MediaCodec>
+                    </MediaCodecs>
+                """.trimIndent(),
+                "/system/etc/media_codecs.xml" to """
+                    <MediaCodec name="c2.mtk.avs2.decoder" type="video/avs2"/>
+                """.trimIndent(),
+            ),
+        )
+        assertEquals(2, xml.scannedFiles)
+        assertEquals(
+            listOf("c2.mtk.avs2.decoder", "OMX.MTK.AVS2.Decoder"),
+            xml.avs2Components,
+        )
+        assertEquals(
+            listOf("/vendor/etc/media_codecs_mtk.xml", "/system/etc/media_codecs.xml"),
+            xml.avs2Files,
+        )
+        assertTrue(xml.avs2Declared)
+    }
+
+    @Test
+    fun xmlDeclaredButNotRegisteredStaysNativeOnly() {
+        val xml = RouteSelfCheck.XmlEvidence(
+            scannedFiles = 3,
+            avs2Components = listOf("c2.mtk.avs2.decoder"),
+            avs2Files = listOf("/vendor/etc/media_codecs_mtk.xml"),
+        )
+        // Declaration alone never opens MediaCodec or the named fallback.
+        val p = RouteSelfCheck.autoProfile(socHit = false, avs2Decoder = null, xml = xml)
+        assertTrue(p.multicastFirstFirmware)
+        assertTrue(p.avs2NativeOnly)
+        assertFalse(p.namedFallbackUsable)
+        assertTrue(p.reason.contains("declared") || p.reason.contains("declares"))
+        assertTrue(p.reason.contains("none registered for apps"))
+        val lines = RouteSelfCheck.lines(
+            globalNative = true, namedFallback = true, udpProxy = null,
+            socHit = false, socIdentity = emptyList(),
+            decoders = mapOf("AVS2" to null),
+            recentEvents = emptyList(),
+            xml = xml,
+        ).joinToString("\n")
+        assertTrue(lines.contains("scanned 3 media_codecs*.xml"))
+        assertTrue(lines.contains("XML declares AVS2: c2.mtk.avs2.decoder"))
+        assertTrue(lines.contains("declared but none registered for apps"))
+    }
+
+    @Test
+    fun xmlNoDeclarationAndUnreadable() {
+        val none = RouteSelfCheck.lines(
+            globalNative = true, namedFallback = false, udpProxy = null,
+            socHit = true, socIdentity = emptyList(),
+            decoders = mapOf("AVS2" to null),
+            recentEvents = emptyList(),
+            xml = RouteSelfCheck.XmlEvidence(scannedFiles = 2),
+        ).joinToString("\n")
+        assertTrue(none.contains("XML declares AVS2: no"))
+        assertTrue(none.contains("AVS2 is firmware-private"))
+        val unreadable = RouteSelfCheck.lines(
+            globalNative = true, namedFallback = false, udpProxy = null,
+            socHit = true, socIdentity = emptyList(),
+            decoders = mapOf("AVS2" to "c2.amlogic.avs2.decoder"),
+            recentEvents = emptyList(),
+            xml = RouteSelfCheck.XmlEvidence(unreadableFiles = 1),
+        ).joinToString("\n")
+        assertTrue(unreadable.contains("no media_codecs*.xml readable"))
+        assertTrue(unreadable.contains("registry decides"))
+    }
+
+    @Test
     fun recentEventsFilteredAndCapped() {
         val text = (1..30).joinToString("\n") { "line $it native" } + "\nunrelated"
         val recent = RouteSelfCheck.recentRouteEvents(text)
