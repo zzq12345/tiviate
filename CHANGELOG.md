@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-28 自檢結果自動提取並套用到播放器（未推送）
+
+用戶問：自動提取運行結果數據？自動添加到播放器裡面？照做：三路線自檢的證據不再只給截圖看，播放器自己提取、自己套用，不用人工回報。提取三路證據——SoC 身份（Build＋ro.board.platform 等屬性）、AVS2 元件註冊（無元件／MStar-MTK 元件／可開元件）、EventLog 運行結果（原始組播出圖/失敗次數、原生出圖次數與最快毫秒）——合成 AutoProfile，每進程提取一次並寫一行 EventLog「auto route profile applied: ...（證據）」，自檢頁打開時重新提取。套用四處：①局域網組播優先閘門改用 profile（外貿固件身份全隱藏但無 AVS2 元件也命中，不再只靠 SoC/解碼器名；組播實播出圖可證明、連續失敗 2 次且從未出圖則撤銷，連已知 AVS2/AVS3 也改 http 優先）；②識別 AVS2 且無元件或 MStar/MTK 元件時系統播放器專走（全局原生關也一樣，Media3 本來就無 AVS2 畫面）；③該類頻道不可用時靜默重試原生、不閃錯誤卡；④原生失敗後不再交 Media3 兜底（無元件交過去也出不了圖）。自檢頁新增「Auto-applied by the player」段顯示套用結論與運行統計。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/RouteSelfCheck.kt`：新增 RuntimeEvidence／AutoProfile、純函數 autoProfile（證據優先序：組播實播證明＞連續失敗撤銷＞SoC/MStar 元件/無元件判私有固件）與 runtimeEvidence（挖 EventLog 組播嘗試→出圖/失敗配對、原生出圖毫秒）、deviceProfile 快取提取＋EventLog 記錄、refreshProfile；lines 加 Auto-applied 段、路線1 組播結論改依 profile；deviceLines 開頁重新提取。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：新增 autoAvs2NativeOnly(kind)；avs2NativeFirst、不可用靜默重試、兩處 Media3 兜底判定改用 profile；startNative 組播優先閘門改 profile.multicastFirstFirmware 且 multicastProvenBad 時整體不組播優先。
+- `app/src/test/java/app/tiviate/player/RouteSelfCheckTest.kt`：新增無元件隱藏 SoC、可開元件維持 Media3、運行證據證明/撤銷、EventLog 挖掘配對、Auto-applied 行斷言。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-28 無 ADB 三路線自檢（未推送）
 
 TCL C3Q 外貿機沒辦法 ADB，EventLog 在電視上又無入口（Send logs 整組只在手機版），SoC 是否命中、AVS2 元件是否註冊、走哪條路線全看不到。新增設定→播放→Decoder「AVS2 三路線自檢（無需 ADB）」唯讀頁，一頁截圖全包括：路線1 系統播放器原生（全局原生開關、mtk-mstar-soc yes/no、Build 四欄位與 ro.board.platform/ro.hardware/ro.product.board 原始值、組播優先結論）；路線2 Media3 公共庫＋晶片硬解（AVS+/AVS2/AVS3 已註冊元件名或 none registered、MStar/MTK 守衛結論、命名解碼器開關及無元件時明示無效）；路線3 連結形態（udpxy 已設定覆蓋本地代理／未設定用內建本地代理、rtp2http 還原組播、加擾剝除）；加最近 12 行路線相關事件（已清理、無串流網址）。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：

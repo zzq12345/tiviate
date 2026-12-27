@@ -1582,6 +1582,14 @@ class Media3Engine(
             nativeAvsUrlOk(r.url, hasUdpProxy = true)
     }
 
+    /** Auto-extracted route profile applied by the player itself
+     *  ([RouteSelfCheck.deviceProfile]): identified AVS2 is system-
+     *  player-only when the firmware registers no AVS2 component for
+     *  apps or an MStar/MTK one -- Media3 has no AVS2 picture to offer
+     *  then, whatever the global-native switch says. */
+    private fun autoAvs2NativeOnly(kind: TvAvs.Kind?): Boolean =
+        kind == TvAvs.Kind.AVS2 && RouteSelfCheck.deviceProfile().avs2NativeOnly
+
     /**
      * An AVS2 picture that must go straight to the system player: the MStar
      * component whose HAL crashes mediaserver (guard applies with the switch
@@ -1606,7 +1614,7 @@ class Media3Engine(
             hasExternalSubtitle = request?.subtitle != null, url = request?.url.orEmpty(),
             hasUdpProxy = true,
         )
-        return viaSwitch || TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))
+        return viaSwitch || autoAvs2NativeOnly(kind)
     }
 
     /** Force the system player for an MStar AVS2 picture (or the switch's AVS2); false keeps the ordinary path. */
@@ -1630,9 +1638,7 @@ class Media3Engine(
             startNative(learnedNative, "AVS2 channel; system player before Media3 demux", force = true)
         ) return
         val unavailableNative = nativeUnavailable[r.channelKey]
-        if (unavailableNative != null &&
-            TvAvs.mStarAvs2NativeOnly(unavailableNative, TvAvs.selectedDecoderName(unavailableNative))
-        ) {
+        if (unavailableNative != null && autoAvs2NativeOnly(unavailableNative)) {
             // MStar AVS2 the system player proved it cannot show: Media3 must
             // never open it (HAL crash), so keep silently re-trying the
             // private route instead of flashing the error card on zap.
@@ -2087,14 +2093,17 @@ class Media3Engine(
             nativeIsRawMulticast(r.url) -> r.url
             else -> originalMulticastFromRtp2Http(r.url)
         }
-        // MT9653-class firmware registers no AVS2 component for apps, so
-        // the decoder name is null there; the SoC identity opens the same
-        // gate (decoder-name hit OR SoC hit).
-        val multicastFirst = derived != null && nativeLanMulticastFirst(
-            settings.avs.globalNativeDecoding, kind,
-            TvAvs.isMStarDecoder(TvAvs.selectedDecoderName(TvAvs.Kind.AVS2)) ||
-                TvAvs.isMtkMStarSoc(),
-        )
+        // Auto-extracted profile: MT9653-class firmware registers no
+        // AVS2 component for apps (decoder name null, SoC identity may
+        // also be hidden on export firmware), and what pictured/failed
+        // here before is mined from the diary -- the player applies
+        // that verdict itself instead of waiting for a screenshot.
+        val autoProfile = RouteSelfCheck.deviceProfile()
+        val multicastFirst = derived != null && !autoProfile.multicastProvenBad &&
+            nativeLanMulticastFirst(
+                settings.avs.globalNativeDecoding, kind,
+                autoProfile.multicastFirstFirmware,
+            )
         val attempts = nativeAttemptOrder(
             nativeRtp2HttpAttempts(requestedUrl, derived, multicastFirst),
             if (urlOverride == null) nativePictureUrls[r.channelKey] else null,
@@ -2358,7 +2367,7 @@ class Media3Engine(
             r.channelKey in nativeLiveChannels
         val media3FallbackWaiting = nativeMedia3FallbackAllowed(
             kind, failure, settings.avs.globalNativeDecoding,
-            TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind)),
+            autoAvs2NativeOnly(kind),
             r.channelKey in media3AfterNativeKeys,
         )
         val retryLimit = nativeNoPictureRetryLimit(media3FallbackWaiting)
@@ -2442,7 +2451,7 @@ class Media3Engine(
         val r = request ?: return false
         if (!nativeMedia3FallbackAllowed(
                 kind, failure, settings.avs.globalNativeDecoding,
-                TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind)),
+                autoAvs2NativeOnly(kind),
                 r.channelKey in media3AfterNativeKeys,
             )
         ) return false
