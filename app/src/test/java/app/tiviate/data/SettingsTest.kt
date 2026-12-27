@@ -122,7 +122,7 @@ class SettingsTest {
         if (tv) {
             assertEquals(FontSize.MEDIUM, earlier.settings.first().fontSize)
             assertFalse(earlier.settings.first().groupCounts)
-            earlier.update { it.copy(appearance = it.appearance.copy(fontSize = FontSize.LARGE, groupCounts = true)) } // the viewer picks them again
+            earlier.update { it.copy(fontSize = FontSize.LARGE, groupCounts = true) } // the viewer picks them again
             earlier.turnOnNewDefaults()
             assertEquals("not set twice", FontSize.LARGE, earlier.settings.first().fontSize)
             assertTrue("not set twice", earlier.settings.first().groupCounts)
@@ -189,8 +189,7 @@ class SettingsTest {
      *  Media3 fallback -- also on earlier installs, once; phone untouched. */
     @Test
     fun tvAvs2SystemPlayerFirstAlsoForEarlierInstallsOnce() = runBlocking {
-        // TV build (private route) defaults on; box (public route) and phone off.
-        val tv = app.tiviate.BuildConfig.AVS2_ROUTE == "private"
+        val tv = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val fresh = SettingsStore.forFile(File(context.filesDir, "settings-avs2-default-${System.nanoTime()}.preferences_pb"))
         assertEquals(tv, fresh.settings.first().avs.forceNativeAvs2)
@@ -205,7 +204,7 @@ class SettingsTest {
             earlier.turnOnNewDefaults()
             assertEquals("not set twice", false, earlier.settings.first().avs.forceNativeAvs2)
         } else {
-            assertEquals("box/phone untouched", false, earlier.settings.first().avs.forceNativeAvs2)
+            assertEquals("the phone is untouched", false, earlier.settings.first().avs.forceNativeAvs2)
         }
     }
 
@@ -245,7 +244,7 @@ class SettingsTest {
         earlier.turnOnNewDefaults()
         if (tv) {
             assertEquals(FontSize.MEDIUM, earlier.settings.first().fontSize)
-            earlier.update { it.copy(appearance = it.appearance.copy(fontSize = FontSize.LARGE)) } // the viewer picks it again
+            earlier.update { it.copy(fontSize = FontSize.LARGE) } // the viewer picks it again
             earlier.turnOnNewDefaults()
             assertEquals("not set twice", FontSize.LARGE, earlier.settings.first().fontSize)
         } else {
@@ -265,7 +264,7 @@ class SettingsTest {
         earlier.importRaw(mapOf("ai_live_subtitles" to true, "defaults_version" to 7))
         earlier.turnOnNewDefaults()
         assertFalse(earlier.settings.first().aiLiveSubtitles)
-        earlier.update { it.copy(ai = it.ai.copy(aiLiveSubtitles = true)) } // the viewer turns it on again
+        earlier.update { it.copy(aiLiveSubtitles = true) } // the viewer turns it on again
         earlier.turnOnNewDefaults()
         assertTrue("not set twice", earlier.settings.first().aiLiveSubtitles)
     }
@@ -435,8 +434,8 @@ class SettingsTest {
 
     @Test
     fun bufferSizesSmallToVeryLarge() {
-        assertEquals(listOf(5_000, 20_000, 500, 1_000), BufferPreset.SMALL.let { listOf(it.minMs, it.maxMs, it.startMs, it.restartMs) })
-        assertEquals(listOf(15_000, 40_000, 800, 1_500), BufferPreset.MEDIUM.let { listOf(it.minMs, it.maxMs, it.startMs, it.restartMs) })
+        assertEquals(listOf(5_000, 20_000, 750, 2_000), BufferPreset.SMALL.let { listOf(it.minMs, it.maxMs, it.startMs, it.restartMs) })
+        assertEquals(listOf(15_000, 40_000, 1_500, 3_000), BufferPreset.MEDIUM.let { listOf(it.minMs, it.maxMs, it.startMs, it.restartMs) })
         assertEquals(listOf(30_000, 90_000, 2_500, 5_000), BufferPreset.LARGE.let { listOf(it.minMs, it.maxMs, it.startMs, it.restartMs) })
         assertEquals(listOf(60_000, 180_000, 4_000, 8_000), BufferPreset.VERY_LARGE.let { listOf(it.minMs, it.maxMs, it.startMs, it.restartMs) })
         assertEquals("older installs keep their choice", BufferPreset.LARGE, BufferPreset.fromStored("STABLE"))
@@ -528,7 +527,7 @@ class SettingsTest {
     /** GitHub #197: keys sent from a phone replace the ones given, the Drive key included; empty fields leave the rest. */
     @Test
     fun keysFromAPhoneReplaceOnlyTheOnesGiven() {
-        val before = AppSettings(tmdbKey = "old-tmdb", sync = SyncPrefs(syncDriveClientId = "old-id"), ai = app.tiviate.data.AiPrefs(aiKey = "old-ai"))
+        val before = AppSettings(tmdbKey = "old-tmdb", aiKey = "old-ai", syncDriveClientId = "old-id")
         val after = before.withPhoneKeys(mapOf("drive_id" to " new-id ", "drive_secret" to "new-secret", "tmdb" to "", "ai" to "new-ai", "trakt_id" to " own-trakt ", "simkl_id" to ""))
         assertEquals("own-trakt", after.watchSync.traktClientId)
         assertNull("an empty field leaves Tiviate's own", after.watchSync.simklClientId)

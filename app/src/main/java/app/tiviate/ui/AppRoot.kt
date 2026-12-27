@@ -102,12 +102,7 @@ fun AppRoot() {
 
     LaunchedEffect(Unit) {
         val opening = graph.openChannel.value != null // started from a channel on the TV home screen
-        val playlists = runCatching { graph.db.playlists().all() }.getOrElse { e ->
-            // A damaged/mismatched database must not crash-loop every start: land on Welcome instead.
-            app.tiviate.data.EventLog.note("Startup", "database open failed: ${e.message}")
-            nav.replaceAll(Screen.Welcome)
-            return@LaunchedEffect
-        }
+        val playlists = graph.db.playlists().all()
         if (playlists.isEmpty()) {
             nav.replaceAll(Screen.Welcome)
             return@LaunchedEffect
@@ -236,16 +231,16 @@ fun AppRoot() {
     }
     CompositionLocalProvider(LocalNavigator provides nav, app.tiviate.ui.player.LocalVideoLayout provides videoLayout, LocalFormFactor provides formFactor) {
         Box(Modifier.fillMaxSize().background(Tokens.Background)) {
-            app.tiviate.ui.player.VideoHost { graph.player.engine }
+            app.tiviate.ui.player.VideoHost(graph.player.engine)
             // Only the two booleans below are read here, distinct-until-changed: collecting the
             // whole playback state at this level recomposed every screen under it (Settings
             // included) on each state update, which read as the whole menu flashing on the box.
             val keepAwake by remember {
-                graph.player.engineState.map { it?.channelKey != null && it?.isPaused == false }
+                graph.player.engine.state.map { it.channelKey != null && !it.isPaused }
                     .distinctUntilChanged()
             }.collectAsState(false)
             val isPlaying by remember {
-                graph.player.engineState.map { it?.isPlaying == true }
+                graph.player.engine.state.map { it.isPlaying }
                     .distinctUntilChanged()
             }.collectAsState(false)
             app.tiviate.ui.player.KeepScreenOn(keepAwake || nav.current == Screen.MultiView)

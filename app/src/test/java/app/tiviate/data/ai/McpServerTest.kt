@@ -170,7 +170,7 @@ class McpServerTest {
         val mcp = startServer("123456", lockout = shared)
         assertTrue(mcp.start(0..0, bindAddress = loopback))
         val phone = PhoneLink(PhoneLink.Form.PLAYLIST, fixedCode = "123456", clock = { now.get() }, fixedLockout = shared) {}
-        assertTrue(phone.start(0..0, bindAddress = loopback))
+        assertTrue(phone.start(0..0))
         try {
             fun phonePost(givenCode: String): Int = http.newCall(
                 Request.Builder().url("http://127.0.0.1:${phone.port}/send")

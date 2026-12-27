@@ -28,22 +28,4 @@ class EventLogTest {
             dir.deleteRecursively()
         }
     }
-
-    /** Writing is async/batched now: text() must still return every queued line, in order. */
-    @Test
-    fun queuedLinesAllLandInOrderBeforeTextReturns() {
-        val dir = java.nio.file.Files.createTempDirectory("events-async").toFile()
-        try {
-            val log = EventLog(dir)
-            repeat(500) { log.add("Player", "zap line $it") }
-            val kept = log.text()
-            assertTrue(kept, "zap line 0" in kept && "zap line 499" in kept)
-            assertTrue(
-                "in order",
-                kept.indexOf("zap line 10\n") < kept.indexOf("zap line 499"),
-            )
-        } finally {
-            dir.deleteRecursively()
-        }
-    }
 }

@@ -1146,7 +1146,7 @@ private fun AiSection() {
     androidx.activity.compose.BackHandler(enabled = pickingService || pickingModel) { pickingService = false; pickingModel = false }
 
     suspend fun save() = graph.settings.update { s ->
-        s.copy(ai = s.ai.copy(aiKey = key.trim().ifEmpty { null }, aiAddress = address.trim().takeIf { it.isNotEmpty() && it != service.address }))
+        s.copy(aiKey = key.trim().ifEmpty { null }, aiAddress = address.trim().takeIf { it.isNotEmpty() && it != service.address })
     }
     // The key and address saved, then the service's model list: it proves the key works and gives the choices.
     suspend fun check(): List<String>? {
@@ -1189,7 +1189,7 @@ private fun AiSection() {
         // GitHub #200 (trmdi): the buttons go, the key and its other uses (subtitles) stay. Also without a service chosen.
         ToggleRow(
             t("Show Ask Tiviate"), settings.assistantShown,
-            { scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(assistantShown = !it.assistantShown)) } } },
+            { scope.launch { graph.settings.update { it.copy(assistantShown = !it.assistantShown) } } },
             tag = "setting_assistant_shown", caption = t("Off hides its buttons in the side menu, the options, Search and the phone's bar. Your key stays."),
         )
         if (service != app.tiviate.data.ai.AiService.OFF) {
@@ -1225,7 +1225,7 @@ private fun AiSection() {
             status?.let { (text, ok) -> InfoRow(text, color = if (ok) Tokens.Cyan else Tokens.Danger) }
             ToggleRow(
                 t("Let the assistant change settings"), settings.aiChangesSettings,
-                { scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiChangesSettings = !it.aiChangesSettings)) } } },
+                { scope.launch { graph.settings.update { it.copy(aiChangesSettings = !it.aiChangesSettings) } } },
                 tag = "setting_ai_changes", caption = t("Each change shows Undo. Off: it only says where a setting is."),
             )
             NavRow(t("Talk to Tiviate now"), { scope.launch { save(); nav.push(Screen.Assistant) } }, tag = "setting_ai_open")
@@ -1349,7 +1349,7 @@ private fun AiSection() {
                 app.tiviate.ui.player.Choice(s.label, s == service) {
                     pickingService = false
                     // A new service starts with its own address and default model.
-                    scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiService = s, aiModel = null, aiAddress = null)) } }
+                    scope.launch { graph.settings.update { it.copy(aiService = s, aiModel = null, aiAddress = null) } }
                 }
             },
             tag = "ai_service_dialog", onDismiss = { pickingService = false },
@@ -1361,7 +1361,7 @@ private fun AiSection() {
             filterModels(models.orEmpty(), modelFilter).map { m ->
                 app.tiviate.ui.player.Choice(m, m == (settings.aiModel ?: service.defaultModel)) {
                     pickingModel = false
-                    scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiModel = m)) } }
+                    scope.launch { graph.settings.update { it.copy(aiModel = m) } }
                 }
             },
             empty = t("No models found"), tag = "ai_model_dialog", onDismiss = { pickingModel = false },
@@ -1398,7 +1398,7 @@ private fun LiveTranslationSection() {
         Caption(t("Recognises the playing audio on this device and shows subtitles at once, translated into the chosen language. Live playback starts recognition automatically; the sound is taken from the player, so passthrough and tunnelling cannot provide it."))
         ToggleRow(
             t("Enable playback audio recognition"), settings.aiLiveSubtitles,
-            { scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiLiveSubtitles = !it.aiLiveSubtitles)) } } },
+            { scope.launch { graph.settings.update { it.copy(aiLiveSubtitles = !it.aiLiveSubtitles) } } },
             tag = "setting_ai_live_subtitles",
             caption = t("Turns what's said into subtitles. Cloud sends the channel's sound to the AI service's speech-to-text, a few seconds behind the speech; on this device the sound never leaves the box."),
         )
@@ -1406,7 +1406,7 @@ private fun LiveTranslationSection() {
             ValueRow(t("Live subtitle source"), t(settings.aiLiveSubtitleSource.english), "setting_ai_live_subtitle_source") {
                 scope.launch {
                     graph.settings.update {
-                        it.copy(ai = it.ai.copy(aiLiveSubtitleSource = app.tiviate.data.ai.LiveSubtitleSource.entries.after(it.aiLiveSubtitleSource)))
+                        it.copy(aiLiveSubtitleSource = app.tiviate.data.ai.LiveSubtitleSource.entries.after(it.aiLiveSubtitleSource))
                     }
                 }
             }
@@ -1458,8 +1458,8 @@ private fun LiveTranslationSection() {
             } else if (settings.aiLiveSubtitles) {
                 var speech by remember(settings.aiSpeechModel) { mutableStateOf(settings.aiSpeechModel.orEmpty()) }
                 TvTextField(
-                    t("Speech model"), speech, { v -> speech = v; scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiSpeechModel = v.trim().ifEmpty { null })) } } },
-                    Modifier.fillMaxWidth(), tag = "ai_speech_model", hint = app.tiviate.data.ai.speechModelFor(settings.copy(ai = settings.ai.copy(aiSpeechModel = null))) ?: "whisper-1",
+                    t("Speech model"), speech, { v -> speech = v; scope.launch { graph.settings.update { it.copy(aiSpeechModel = v.trim().ifEmpty { null }) } } },
+                    Modifier.fillMaxWidth(), tag = "ai_speech_model", hint = app.tiviate.data.ai.speechModelFor(settings.copy(aiSpeechModel = null)) ?: "whisper-1",
                 )
             }
         }
@@ -1467,13 +1467,13 @@ private fun LiveTranslationSection() {
         // AI subtitles: their own switch, off until turned on (owner: "give option to on off ai subtitle").
         ToggleRow(
             t("Translate subtitles"), settings.aiSubtitles,
-            { scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiSubtitles = !it.aiSubtitles)) } } },
+            { scope.launch { graph.settings.update { it.copy(aiSubtitles = !it.aiSubtitles) } } },
             tag = "setting_ai_subtitles",
             caption = t("Subtitles that are on are translated as they appear. Each new line is one short question to the AI service, so a quick, cheap model is best. Subtitles sent as pictures stay as they are."),
         )
         // Discussion #175: the translation in its own colour, so the two lines are easy to tell apart.
         if (settings.aiSubtitles) ValueRow(t("Translation colour"), t(settings.aiTranslationColor.english), "setting_ai_translation_color") {
-            scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiTranslationColor = app.tiviate.data.SubtitleColor.entries.after(it.aiTranslationColor))) } }
+            scope.launch { graph.settings.update { it.copy(aiTranslationColor = app.tiviate.data.SubtitleColor.entries.after(it.aiTranslationColor)) } }
         }
         run {
             ValueRow(
@@ -1485,28 +1485,6 @@ private fun LiveTranslationSection() {
         ValueRow(t("Translation backend"), t(settings.aiTranslationBackend.english), "setting_ai_translation_backend") { pickingBackend = true }
         Caption(t("Free backends (Youdao, Bing, DeepL, Tencent, Google, MyMemory) are unofficial free web interfaces: no key, but they may rate-limit or stop working. On failure the recognised words show as they are."))
         if (settings.aiTranslationBackend == app.tiviate.data.ai.TranslationBackend.AI && service == app.tiviate.data.ai.AiService.OFF) Caption(t("Translation uses the AI service: choose one in Settings → AI assistant. Local recognition works without it and shows the words as recognised."))
-        if (settings.aiTranslationBackend == app.tiviate.data.ai.TranslationBackend.CUSTOM) {
-            Caption(t("Your own paid model, OpenAI-compatible: fill in the API address, model and key. The key stays on this device and isn't in backups. Use the test below to check it works."))
-            var customAddress by remember(settings.aiCustomTranslationAddress) { mutableStateOf(settings.aiCustomTranslationAddress.orEmpty()) }
-            TvTextField(
-                t("API address"), customAddress,
-                { v -> customAddress = v; scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiCustomTranslationAddress = v.trim().ifEmpty { null })) } } },
-                Modifier.fillMaxWidth(), tag = "setting_ai_custom_translation_address", hint = "https://api.openai.com/v1",
-            )
-            var customModel by remember(settings.aiCustomTranslationModel) { mutableStateOf(settings.aiCustomTranslationModel.orEmpty()) }
-            TvTextField(
-                t("Model"), customModel,
-                { v -> customModel = v; scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiCustomTranslationModel = v.trim().ifEmpty { null })) } } },
-                Modifier.fillMaxWidth(), tag = "setting_ai_custom_translation_model", hint = "gpt-4o-mini",
-            )
-            var customKey by remember(settings.aiCustomTranslationKey) { mutableStateOf(settings.aiCustomTranslationKey.orEmpty()) }
-            TvTextField(
-                t("Key"), customKey,
-                { v -> customKey = v; scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiCustomTranslationKey = v.trim().ifEmpty { null })) } } },
-                Modifier.fillMaxWidth(), tag = "setting_ai_custom_translation_key", password = true,
-                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
-            )
-        }
         // Screenshot tail: display mode, one-click test, save and apply — all really execute.
         ValueRow(t("Subtitle display"), t(settings.aiSubtitleDisplayMode.english), "setting_ai_subtitle_display") { pickingDisplay = true }
         NavRow(
@@ -1533,7 +1511,7 @@ private fun LiveTranslationSection() {
                     // Rows save as they change; this writes the whole section back in one go and
                     // applies it now: cached translations and any failure pause are dropped and
                     // recognition restarts, so playback picks the new setup up without a restart.
-                    graph.settings.update { it.copy(ai = it.ai.copy(aiSubtitlesBilingual = it.aiSubtitleDisplayMode == app.tiviate.data.SubtitleDisplayMode.BILINGUAL)) }
+                    graph.settings.update { it.copy(aiSubtitlesBilingual = it.aiSubtitleDisplayMode == app.tiviate.data.SubtitleDisplayMode.BILINGUAL) }
                     graph.subtitleTranslator.applySettings()
                     app.tiviate.data.ai.LiveCaptions.clear()
                     savedNote = t("Saved and applied")
@@ -1550,7 +1528,7 @@ private fun LiveTranslationSection() {
             app.tiviate.ui.I18n.LANGUAGES.map { (tag, name) ->
                 app.tiviate.ui.player.Choice(name, tag == (settings.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current)) {
                     pickingLanguage = false
-                    scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiSubtitleLanguage = tag)) } }
+                    scope.launch { graph.settings.update { it.copy(aiSubtitleLanguage = tag) } }
                 }
             },
             tag = "ai_language_dialog", onDismiss = { pickingLanguage = false },
@@ -1565,7 +1543,7 @@ private fun LiveTranslationSection() {
                     pack.code == settings.aiLiveSubtitlePack,
                 ) {
                     pickingPack = false
-                    scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiLiveSubtitlePack = pack.code)) } }
+                    scope.launch { graph.settings.update { it.copy(aiLiveSubtitlePack = pack.code) } }
                 }
             },
             tag = "ai_pack_dialog", onDismiss = { pickingPack = false },
@@ -1579,10 +1557,10 @@ private fun LiveTranslationSection() {
                     pickingDisplay = false
                     scope.launch {
                         graph.settings.update {
-                            it.copy(ai = it.ai.copy(
+                            it.copy(
                                 aiSubtitleDisplayMode = mode,
                                 aiSubtitlesBilingual = mode == app.tiviate.data.SubtitleDisplayMode.BILINGUAL,
-                            ))
+                            )
                         }
                     }
                 }
@@ -1596,7 +1574,7 @@ private fun LiveTranslationSection() {
             app.tiviate.data.ai.TranslationBackend.entries.map { backend ->
                 app.tiviate.ui.player.Choice(t(backend.english), backend == settings.aiTranslationBackend) {
                     pickingBackend = false
-                    scope.launch { graph.settings.update { it.copy(ai = it.ai.copy(aiTranslationBackend = backend)) } }
+                    scope.launch { graph.settings.update { it.copy(aiTranslationBackend = backend) } }
                 }
             },
             tag = "ai_backend_dialog", onDismiss = { pickingBackend = false },
@@ -2230,9 +2208,9 @@ private fun GeneralSection() {
     if (pickLanguage) {
         app.tiviate.ui.player.ChoiceDialog(
             title = t("Language"),
-            choices = listOf(app.tiviate.ui.player.Choice(t("TV's language"), settings.language == null) { pickLanguage = false; update { it.copy(appearance = it.appearance.copy(language = null)) } }) +
+            choices = listOf(app.tiviate.ui.player.Choice(t("TV's language"), settings.language == null) { pickLanguage = false; update { it.copy(language = null) } }) +
                 app.tiviate.ui.I18n.LANGUAGES.map { (tag, name) ->
-                    app.tiviate.ui.player.Choice(name, settings.language == tag) { pickLanguage = false; update { it.copy(appearance = it.appearance.copy(language = tag)) } }
+                    app.tiviate.ui.player.Choice(name, settings.language == tag) { pickLanguage = false; update { it.copy(language = tag) } }
                 },
             tag = "language_dialog",
             onDismiss = { pickLanguage = false }, backToDismiss = true,
@@ -3166,7 +3144,7 @@ private fun PlaylistOptionRows(
     Heading(t("Channels"))
     ToggleRow(t("Tidier channel names"), settings.plainChannelNames, {
         val on = !settings.plainChannelNames
-        scope.launch { graph.settings.update { it.copy(appearance = it.appearance.copy(plainChannelNames = on)) }; graph.playlists.applyPlainNames(on) }
+        scope.launch { graph.settings.update { it.copy(plainChannelNames = on) }; graph.playlists.applyPlainNames(on) }
     }, tag = "setting_plain_names", modifier = if (updateAllFirst || settings.activePlaylistId != null) Modifier else firstAction, caption = t("Styled letters such as ⓋⒾⓅ or ᴿᴬᵂ become plain, symbols go, and rows like \"##### UK SPORTS #####\" that only separate the list are hidden."))
     ValueRow(t("Sort channels"), settings.channelSort.label, "setting_channel_sort") {
         scope.launch { graph.settings.update { it.copy(channelSort = ChannelSort.entries.after(it.channelSort)) } }
@@ -3179,11 +3157,11 @@ private fun PlaylistOptionRows(
     Heading(t("Guide"))
     ToggleRow(t("Match guides more loosely"), settings.looseGuideMatch, {
         val on = !settings.looseGuideMatch
-        scope.launch { graph.settings.update { it.copy(appearance = it.appearance.copy(looseGuideMatch = on)) }; graph.playlists.relinkGuides(on, settings.guideIdOnly) }
+        scope.launch { graph.settings.update { it.copy(looseGuideMatch = on) }; graph.playlists.relinkGuides(on, settings.guideIdOnly) }
     }, tag = "setting_loose_guide", caption = t("More channels find their guide: \"&\" counts as \"and\", long names one letter apart match, and a channel without a guide takes its other copy's. Hold OK on a channel → Assign guide to fix one."))
     ToggleRow(t("Match guides by channel id only"), settings.guideIdOnly, {
         val on = !settings.guideIdOnly
-        scope.launch { graph.settings.update { it.copy(appearance = it.appearance.copy(guideIdOnly = on)) }; graph.playlists.relinkGuides(settings.looseGuideMatch, on) }
+        scope.launch { graph.settings.update { it.copy(guideIdOnly = on) }; graph.playlists.relinkGuides(settings.looseGuideMatch, on) }
     }, tag = "setting_guide_id_only", caption = t("For a guide made for your list: a channel gets a guide only when its tvg-id is the guide's channel id, never by its name."))
     // Favorites (Reddit, r/Tiviate): their own sort, and numbers 1, 2, 3… for the remote's number keys.
     Heading(t("Favorites"))
@@ -4253,10 +4231,10 @@ private fun PlayerSection() {
                 ToggleRow(t("Show channel numbers"), settings.showChannelNumbers, { update { it.copy(showChannelNumbers = !it.showChannelNumbers) } }, tag = "setting_player_show_numbers")
             }
             Folded(t("Info panel"), "setting_player_info_panel") {
-                ToggleRow(t("Solid black info bar"), settings.solidInfoBar, { update { it.copy(appearance = it.appearance.copy(solidInfoBar = !it.solidInfoBar)) } }, tag = "setting_player_solid_info_bar")
-                if (!settings.solidInfoBar) ValueRow(t("Info bar transparency"), "${settings.infoBarTransparency} %", "setting_player_info_bar_transparency") { update { it.copy(appearance = it.appearance.copy(infoBarTransparency = listOf(0, 20, 40, 60).after(it.infoBarTransparency))) } }
-                ToggleRow(t("Show video and sound details"), settings.showStreamBadges, { update { it.copy(appearance = it.appearance.copy(showStreamBadges = !it.showStreamBadges)) } }, tag = "setting_player_stream_badges")
-                ToggleRow(t("Show playlist and group name in the info bar"), settings.showPlaylistAndGroup, { update { it.copy(appearance = it.appearance.copy(showPlaylistAndGroup = !it.showPlaylistAndGroup)) } }, tag = "setting_player_show_source")
+                ToggleRow(t("Solid black info bar"), settings.solidInfoBar, { update { it.copy(solidInfoBar = !it.solidInfoBar) } }, tag = "setting_player_solid_info_bar")
+                if (!settings.solidInfoBar) ValueRow(t("Info bar transparency"), "${settings.infoBarTransparency} %", "setting_player_info_bar_transparency") { update { it.copy(infoBarTransparency = listOf(0, 20, 40, 60).after(it.infoBarTransparency)) } }
+                ToggleRow(t("Show video and sound details"), settings.showStreamBadges, { update { it.copy(showStreamBadges = !it.showStreamBadges) } }, tag = "setting_player_stream_badges")
+                ToggleRow(t("Show playlist and group name in the info bar"), settings.showPlaylistAndGroup, { update { it.copy(showPlaylistAndGroup = !it.showPlaylistAndGroup) } }, tag = "setting_player_show_source")
                 ValueRow(t("Info bar stays for"), "${settings.bannerTimeoutMs / 1000} s", "setting_player_banner_timeout") { update { it.copy(bannerTimeoutMs = nextBanner(it.bannerTimeoutMs)) } }
             }
             ToggleRow(t("Black screen while switching channels"), settings.blackOnSwitch, { update { it.copy(blackOnSwitch = !it.blackOnSwitch) } }, tag = "setting_player_black")
@@ -4300,10 +4278,7 @@ private fun PlayerSection() {
             // system player, Media3 can never name the component. On by default on
             // TV (private route first, Media3 fallback); the phone keeps it off.
             ToggleRow(t("Force system player first on channel change"), settings.avs.forceNativeAvs2, { update { it.copy(avs = it.avs.copy(forceNativeAvs2 = !it.avs.forceNativeAvs2)) } }, tag = "setting_force_native_avs2",
-                caption = t(if (app.tiviate.BuildConfig.AVS2_ROUTE == "public")
-                    "Off by default on the box build. Media3 (the public library) with the chip's native hardware decoder plays AVS2 first; only when it cannot show the channel does the system player take over silently. Turn this on to hand every channel change to the system player (the firmware's private decoder) first instead. DASH/DRM and catch-up keep the Media3 route."
-                else
-                    "On by default on TV. Every live channel change goes straight to the TV's own player (the firmware's private decoder) first; if it cannot show the channel, Media3 (the public library) takes over silently, with no error card in between. DASH/DRM and catch-up keep the Media3 route."),
+                caption = t("On by default on TV. Every live channel change goes straight to the TV's own player (the firmware's private decoder) first; if it cannot show the channel, Media3 (the public library) takes over silently, with no error card in between. DASH/DRM and catch-up keep the Media3 route."),
             )
             ToggleRow(t("Try a named AVS2 decoder after the system player"), settings.avs.tryNamedAvs2Decoder, { update { it.copy(avs = it.avs.copy(tryNamedAvs2Decoder = !it.avs.tryNamedAvs2Decoder)) } }, tag = "setting_try_named_avs2_decoder",
                 caption = t("Off by default. If the system player cannot show an AVS2 channel, the named firmware decoder component is tried directly. Video only, no audio."),
@@ -4816,9 +4791,9 @@ private fun AppearanceSection() {
     if (pickLanguage) {
         app.tiviate.ui.player.ChoiceDialog(
             title = t("Language"),
-            choices = listOf(app.tiviate.ui.player.Choice(t("TV's language"), settings.language == null) { pickLanguage = false; update { it.copy(appearance = it.appearance.copy(language = null)) } }) +
+            choices = listOf(app.tiviate.ui.player.Choice(t("TV's language"), settings.language == null) { pickLanguage = false; update { it.copy(language = null) } }) +
                 app.tiviate.ui.I18n.LANGUAGES.map { (tag, name) ->
-                    app.tiviate.ui.player.Choice(name, settings.language == tag) { pickLanguage = false; update { it.copy(appearance = it.appearance.copy(language = tag)) } }
+                    app.tiviate.ui.player.Choice(name, settings.language == tag) { pickLanguage = false; update { it.copy(language = tag) } }
                 },
             tag = "language_dialog",
             onDismiss = { pickLanguage = false }, backToDismiss = true,
@@ -4827,18 +4802,18 @@ private fun AppearanceSection() {
     }
     SectionColumn {
         SettingsGroup(t("Appearance"), "setting_appearance_group", phoneHeading = false) {
-        ValueRow(t("Accent colour"), settings.accent.label, "setting_accent", swatch = androidx.compose.ui.graphics.Color(settings.accent.argb)) { update { it.copy(appearance = it.appearance.copy(accent = app.tiviate.data.AccentColor.entries.after(it.accent))) } }
-        ValueRow(t("Background"), settings.backgroundTheme.label, "setting_background") { update { it.copy(appearance = it.appearance.copy(backgroundTheme = app.tiviate.data.BackgroundTheme.entries.after(it.backgroundTheme))) } }
-        ValueRow(t("Font size"), settings.fontSize.label, "setting_font_size") { update { it.copy(appearance = it.appearance.copy(fontSize = app.tiviate.data.FontSize.entries.after(it.fontSize))) } }
+        ValueRow(t("Accent colour"), settings.accent.label, "setting_accent", swatch = androidx.compose.ui.graphics.Color(settings.accent.argb)) { update { it.copy(accent = app.tiviate.data.AccentColor.entries.after(it.accent)) } }
+        ValueRow(t("Background"), settings.backgroundTheme.label, "setting_background") { update { it.copy(backgroundTheme = app.tiviate.data.BackgroundTheme.entries.after(it.backgroundTheme)) } }
+        ValueRow(t("Font size"), settings.fontSize.label, "setting_font_size") { update { it.copy(fontSize = app.tiviate.data.FontSize.entries.after(it.fontSize)) } }
         // Reddit (dberthia): the guide's text apart from the rest of the app.
         ValueRow(t("TV guide font size"), settings.guideFontSize?.label ?: t("Same as the app"), "setting_guide_font_size") {
             update { it.copy(guideFontSize = app.tiviate.ui.guide.nextGuideFontSize(it.guideFontSize)) }
         }
-        ValueRow(t("Panel transparency"), "${settings.panelTransparency} %", "setting_transparency") { update { it.copy(appearance = it.appearance.copy(panelTransparency = listOf(0, 20, 40, 60).after(it.panelTransparency))) } }
-        ToggleRow(t("Solid black info bar"), settings.solidInfoBar, { update { it.copy(appearance = it.appearance.copy(solidInfoBar = !it.solidInfoBar)) } }, tag = "setting_solid_info_bar")
+        ValueRow(t("Panel transparency"), "${settings.panelTransparency} %", "setting_transparency") { update { it.copy(panelTransparency = listOf(0, 20, 40, 60).after(it.panelTransparency)) } }
+        ToggleRow(t("Solid black info bar"), settings.solidInfoBar, { update { it.copy(solidInfoBar = !it.solidInfoBar) } }, tag = "setting_solid_info_bar")
         // Discussion #183: the info bar's words stay readable when the panels are made see-through for the guide.
-        if (!settings.solidInfoBar) ValueRow(t("Info bar transparency"), "${settings.infoBarTransparency} %", "setting_info_bar_transparency") { update { it.copy(appearance = it.appearance.copy(infoBarTransparency = listOf(0, 20, 40, 60).after(it.infoBarTransparency))) } }
-        ToggleRow(t("Animations"), settings.animations, { update { it.copy(appearance = it.appearance.copy(animations = !it.animations)) } }, tag = "setting_animations")
+        if (!settings.solidInfoBar) ValueRow(t("Info bar transparency"), "${settings.infoBarTransparency} %", "setting_info_bar_transparency") { update { it.copy(infoBarTransparency = listOf(0, 20, 40, 60).after(it.infoBarTransparency)) } }
+        ToggleRow(t("Animations"), settings.animations, { update { it.copy(animations = !it.animations) } }, tag = "setting_animations")
         ToggleRow(t("Loading spinner"), settings.loadingSpinner, { update { it.copy(loadingSpinner = !it.loadingSpinner) } }, tag = "setting_loading_spinner", caption = t("The spinning wheel while a channel opens or changes."))
         }
         if (Tokens.IsTv) {
@@ -4856,8 +4831,8 @@ private fun AppearanceSection() {
         }
         SettingsGroup(t("Channels"), "setting_appearance_channels_group") {
         ToggleRow(t("Bigger channel logos"), settings.bigLogos, { update { it.copy(bigLogos = !it.bigLogos) } }, tag = "setting_big_logos")
-        ValueRow(t("Logo style"), settings.logoStyle.label, "setting_logo_style") { update { it.copy(appearance = it.appearance.copy(logoStyle = app.tiviate.data.LogoStyle.entries.after(it.logoStyle))) } }
-        ToggleRow(t("Two-line channel names"), settings.twoLineNames, { update { it.copy(appearance = it.appearance.copy(twoLineNames = !it.twoLineNames)) } }, tag = "setting_two_line_names")
+        ValueRow(t("Logo style"), settings.logoStyle.label, "setting_logo_style") { update { it.copy(logoStyle = app.tiviate.data.LogoStyle.entries.after(it.logoStyle)) } }
+        ToggleRow(t("Two-line channel names"), settings.twoLineNames, { update { it.copy(twoLineNames = !it.twoLineNames) } }, tag = "setting_two_line_names")
         ToggleRow(t("Show channel numbers"), settings.showChannelNumbers, { update { it.copy(showChannelNumbers = !it.showChannelNumbers) } }, tag = "setting_show_numbers")
         ToggleRow(t("Prefer the guide's channel logos"), settings.guideLogosFirst, { update { it.copy(guideLogosFirst = !it.guideLogosFirst) } }, tag = "setting_guide_logos_first", caption = t("Off: the playlist's logo comes first and the guide's icon fills in where it has none."))
         val logoContext = androidx.compose.ui.platform.LocalContext.current
@@ -4884,15 +4859,15 @@ private fun AppearanceSection() {
         }, tag = "setting_clear_images")
         }
         SettingsGroup(t("Groups list"), "setting_appearance_groups_group") {
-        ToggleRow(t("Show \"All channels\""), settings.showAllChannels, { update { it.copy(appearance = it.appearance.copy(showAllChannels = !it.showAllChannels)) } }, tag = "setting_show_all")
+        ToggleRow(t("Show \"All channels\""), settings.showAllChannels, { update { it.copy(showAllChannels = !it.showAllChannels) } }, tag = "setting_show_all")
         // GitHub #139: every enabled playlist's channels in one group (with two playlists or more).
-        ToggleRow(t("Show \"All channels in all playlists\""), settings.allPlaylistsChannels, { update { it.copy(appearance = it.appearance.copy(allPlaylistsChannels = !it.allPlaylistsChannels)) } }, tag = "setting_all_playlists_channels")
-        ToggleRow(t("Show \"Favorites\""), settings.showFavoritesGroup, { update { it.copy(appearance = it.appearance.copy(showFavoritesGroup = !it.showFavoritesGroup)) } }, tag = "setting_show_favorites")
-        ToggleRow(t("Show \"Recent\""), settings.showRecentGroup, { update { it.copy(appearance = it.appearance.copy(showRecentGroup = !it.showRecentGroup)) } }, tag = "setting_show_recent")
-        ToggleRow(t("Show \"Catch-up\": every channel with an archive"), settings.showCatchupGroup, { update { it.copy(appearance = it.appearance.copy(showCatchupGroup = !it.showCatchupGroup)) } }, tag = "setting_show_catchup")
-        ToggleRow(t("Channel counts beside the groups"), settings.groupCounts, { update { it.copy(appearance = it.appearance.copy(groupCounts = !it.groupCounts)) } }, tag = "setting_group_counts")
-        ToggleRow(t("Playlists as sections in the groups"), settings.playlistSections, { update { it.copy(appearance = it.appearance.copy(playlistSections = !it.playlistSections)) } }, tag = "setting_playlist_sections")
-        ToggleRow(t("Continue watching on the TV's home screen"), settings.homeWatchNext, { update { it.copy(appearance = it.appearance.copy(homeWatchNext = !it.homeWatchNext)) } }, tag = "setting_home_watch_next", caption = t("Films and episodes you haven't finished appear in the home screen's Watch Next row (Android TV, not Fire TV)."))
+        ToggleRow(t("Show \"All channels in all playlists\""), settings.allPlaylistsChannels, { update { it.copy(allPlaylistsChannels = !it.allPlaylistsChannels) } }, tag = "setting_all_playlists_channels")
+        ToggleRow(t("Show \"Favorites\""), settings.showFavoritesGroup, { update { it.copy(showFavoritesGroup = !it.showFavoritesGroup) } }, tag = "setting_show_favorites")
+        ToggleRow(t("Show \"Recent\""), settings.showRecentGroup, { update { it.copy(showRecentGroup = !it.showRecentGroup) } }, tag = "setting_show_recent")
+        ToggleRow(t("Show \"Catch-up\": every channel with an archive"), settings.showCatchupGroup, { update { it.copy(showCatchupGroup = !it.showCatchupGroup) } }, tag = "setting_show_catchup")
+        ToggleRow(t("Channel counts beside the groups"), settings.groupCounts, { update { it.copy(groupCounts = !it.groupCounts) } }, tag = "setting_group_counts")
+        ToggleRow(t("Playlists as sections in the groups"), settings.playlistSections, { update { it.copy(playlistSections = !it.playlistSections) } }, tag = "setting_playlist_sections")
+        ToggleRow(t("Continue watching on the TV's home screen"), settings.homeWatchNext, { update { it.copy(homeWatchNext = !it.homeWatchNext) } }, tag = "setting_home_watch_next", caption = t("Films and episodes you haven't finished appear in the home screen's Watch Next row (Android TV, not Fire TV)."))
         ToggleRow(t("Show Favorites only"), settings.favoritesOnly, { update { it.copy(favoritesOnly = !it.favoritesOnly) } }, tag = "setting_favorites_only", caption = t("The groups list offers only your favorites, and every playlist opens on them."))
         // Hide, show and order the playlist's groups (also in a channel's menu): where people coming from other players look.
         settings.activePlaylistId?.let { pid ->
@@ -4903,9 +4878,9 @@ private fun AppearanceSection() {
         SettingsGroup(t("TV guide"), "setting_appearance_guide_group") {
         ToggleRow(t("TV guide over the full-screen video"), settings.guideOverlay, { update { it.copy(guideOverlay = !it.guideOverlay) } }, tag = "setting_guide_overlay")
         if (!settings.guideOverlay) ToggleRow(t("Smaller video preview in the TV guide"), settings.guideSmallPreview, { update { it.copy(guideSmallPreview = !it.guideSmallPreview) } }, tag = "setting_guide_small_preview")
-        ToggleRow(t("Two-line programme titles in the guide"), settings.twoLineTitles, { update { it.copy(appearance = it.appearance.copy(twoLineTitles = !it.twoLineTitles)) } }, tag = "setting_two_line_titles")
+        ToggleRow(t("Two-line programme titles in the guide"), settings.twoLineTitles, { update { it.copy(twoLineTitles = !it.twoLineTitles) } }, tag = "setting_two_line_titles")
         ToggleRow(
-            t("Colour shows by genre"), settings.genreColours, { update { it.copy(appearance = it.appearance.copy(genreColours = !it.genreColours)) } }, tag = "setting_genre_colours",
+            t("Colour shows by genre"), settings.genreColours, { update { it.copy(genreColours = !it.genreColours) } }, tag = "setting_genre_colours",
             caption = t("Movies purple, series pink, sports orange, news blue, kids yellow, documentaries teal. Not every guide says the genre."),
         )
         ValueRow(t("Highlight in the TV guide"), settings.guideHighlight.label, "setting_guide_highlight") {
@@ -4947,8 +4922,8 @@ private fun AppearanceSection() {
         }, tag = "setting_programme_history", caption = t("Search shows the programmes you watched lately; OK plays one again from catch-up when the channel has it."))
         }
         SettingsGroup(t("Info bar"), "setting_appearance_info_bar_group") {
-        ToggleRow(t("Show video and sound details"), settings.showStreamBadges, { update { it.copy(appearance = it.appearance.copy(showStreamBadges = !it.showStreamBadges)) } }, tag = "setting_stream_badges", caption = t("The resolution, frame rate and sound format beside the channel's name."))
-        ToggleRow(t("Show playlist and group name in the info bar"), settings.showPlaylistAndGroup, { update { it.copy(appearance = it.appearance.copy(showPlaylistAndGroup = !it.showPlaylistAndGroup)) } }, tag = "setting_show_source")
+        ToggleRow(t("Show video and sound details"), settings.showStreamBadges, { update { it.copy(showStreamBadges = !it.showStreamBadges) } }, tag = "setting_stream_badges", caption = t("The resolution, frame rate and sound format beside the channel's name."))
+        ToggleRow(t("Show playlist and group name in the info bar"), settings.showPlaylistAndGroup, { update { it.copy(showPlaylistAndGroup = !it.showPlaylistAndGroup) } }, tag = "setting_show_source")
         val seconds = settings.bannerTimeoutMs / 1000
         ValueRow(t("Info bar stays for"), "$seconds s", "setting_banner_timeout") { update { it.copy(bannerTimeoutMs = nextBanner(it.bannerTimeoutMs)) } }
         if (Tokens.IsTv) {
@@ -4985,7 +4960,7 @@ private fun AppearanceSection() {
                 rightOpens = true,
             )
             Folded(t("History / current channel"), "setting_player_history") {
-                ToggleRow(t("Show \"Recent\""), settings.showRecentGroup, { update { it.copy(appearance = it.appearance.copy(showRecentGroup = !it.showRecentGroup)) } }, tag = "setting_player_show_recent")
+                ToggleRow(t("Show \"Recent\""), settings.showRecentGroup, { update { it.copy(showRecentGroup = !it.showRecentGroup) } }, tag = "setting_player_show_recent")
                 ValueRow(t("Channels to keep"), "${settings.recentCount}", "setting_player_recent_count") {
                     update { it.copy(recentCount = listOf(20, 50, 100).after(it.recentCount)) }
                 }
@@ -5008,11 +4983,11 @@ private fun AppearanceSection() {
         if (!Tokens.IsTv) {
         ToggleRow(t("Show clock"), settings.showClock, { update { it.copy(showClock = !it.showClock) } }, tag = "setting_appearance_clock")
         Folded(t("Clock"), "setting_clock_group") {
-            ValueRow(t("Clock size"), settings.clockSize.label, "setting_clock_size") { update { it.copy(appearance = it.appearance.copy(clockSize = app.tiviate.data.ClockSize.entries.after(it.clockSize))) } }
-            if (Tokens.IsTv) ValueRow(t("Clock format"), settings.clockFormat.label, "setting_clock_format") { update { it.copy(appearance = it.appearance.copy(clockFormat = app.tiviate.data.ClockFormat.entries.after(it.clockFormat))) } }
-            if (Tokens.IsTv) ValueRow(t("Clock background"), settings.clockBackground.label, "setting_clock_background") { update { it.copy(appearance = it.appearance.copy(clockBackground = app.tiviate.data.ClockBackground.entries.after(it.clockBackground))) } }
-            ToggleRow(t("Show the date"), settings.clockShowDate, { update { it.copy(appearance = it.appearance.copy(clockShowDate = !it.clockShowDate)) } }, tag = "setting_clock_date")
-            ValueRow(t("Clock on the video"), settings.clockCorner.label, "setting_clock_corner") { update { it.copy(appearance = it.appearance.copy(clockCorner = app.tiviate.data.ClockCorner.entries.after(it.clockCorner))) } }
+            ValueRow(t("Clock size"), settings.clockSize.label, "setting_clock_size") { update { it.copy(clockSize = app.tiviate.data.ClockSize.entries.after(it.clockSize)) } }
+            if (Tokens.IsTv) ValueRow(t("Clock format"), settings.clockFormat.label, "setting_clock_format") { update { it.copy(clockFormat = app.tiviate.data.ClockFormat.entries.after(it.clockFormat)) } }
+            if (Tokens.IsTv) ValueRow(t("Clock background"), settings.clockBackground.label, "setting_clock_background") { update { it.copy(clockBackground = app.tiviate.data.ClockBackground.entries.after(it.clockBackground)) } }
+            ToggleRow(t("Show the date"), settings.clockShowDate, { update { it.copy(clockShowDate = !it.clockShowDate) } }, tag = "setting_clock_date")
+            ValueRow(t("Clock on the video"), settings.clockCorner.label, "setting_clock_corner") { update { it.copy(clockCorner = app.tiviate.data.ClockCorner.entries.after(it.clockCorner)) } }
         }
         }
         }
@@ -5022,11 +4997,11 @@ private fun AppearanceSection() {
             // returns to this group. Moved here from Playback at the viewer's ask.
             SettingsGroup(t("Time settings"), "setting_clock_group", phoneHeading = false) {
                 ToggleRow(t("Show clock"), settings.showClock, { update { it.copy(showClock = !it.showClock) } }, tag = "setting_appearance_clock", caption = if (settings.showClock) t("On") else t("Off"))
-                ValueRow(t("Clock size"), settings.clockSize.label, "setting_clock_size") { update { it.copy(appearance = it.appearance.copy(clockSize = app.tiviate.data.ClockSize.entries.after(it.clockSize))) } }
-                ValueRow(t("Clock format"), settings.clockFormat.label, "setting_clock_format") { update { it.copy(appearance = it.appearance.copy(clockFormat = app.tiviate.data.ClockFormat.entries.after(it.clockFormat))) } }
-                ValueRow(t("Clock background"), settings.clockBackground.label, "setting_clock_background") { update { it.copy(appearance = it.appearance.copy(clockBackground = app.tiviate.data.ClockBackground.entries.after(it.clockBackground))) } }
-                ToggleRow(t("Show the date"), settings.clockShowDate, { update { it.copy(appearance = it.appearance.copy(clockShowDate = !it.clockShowDate)) } }, tag = "setting_clock_date")
-                ValueRow(t("Clock on the video"), settings.clockCorner.label, "setting_clock_corner") { update { it.copy(appearance = it.appearance.copy(clockCorner = app.tiviate.data.ClockCorner.entries.after(it.clockCorner))) } }
+                ValueRow(t("Clock size"), settings.clockSize.label, "setting_clock_size") { update { it.copy(clockSize = app.tiviate.data.ClockSize.entries.after(it.clockSize)) } }
+                ValueRow(t("Clock format"), settings.clockFormat.label, "setting_clock_format") { update { it.copy(clockFormat = app.tiviate.data.ClockFormat.entries.after(it.clockFormat)) } }
+                ValueRow(t("Clock background"), settings.clockBackground.label, "setting_clock_background") { update { it.copy(clockBackground = app.tiviate.data.ClockBackground.entries.after(it.clockBackground)) } }
+                ToggleRow(t("Show the date"), settings.clockShowDate, { update { it.copy(clockShowDate = !it.clockShowDate) } }, tag = "setting_clock_date")
+                ValueRow(t("Clock on the video"), settings.clockCorner.label, "setting_clock_corner") { update { it.copy(clockCorner = app.tiviate.data.ClockCorner.entries.after(it.clockCorner)) } }
             }
         }
         // The Play build has its own single icon (TVphile's); the picker's choices are Tiviate's.
