@@ -192,11 +192,132 @@ class LowFrameRateWatchTest {
     }
 
     @Test
-    fun interlacedBroadcastShape() {
-        assertTrue(interlacedBroadcast(1080, 50f))
-        assertTrue(interlacedBroadcast(1080, 59.94f))
-        assertFalse(interlacedBroadcast(1080, 25f))
-        assertFalse(interlacedBroadcast(720, 50f))
+    fun scanTypeComesFromTheBitstreamNotTheShape() {
+        // Crafted H.264 High-profile SPS, 1920 wide: frame_mbs_only_flag 0
+        // (1080i, map height 33) vs 1 (1080p, map height 67). Same size and
+        // either reported rate: only the SPS tells 50i from 50p/25p.
+        val sps1080i = byteArrayOf(0x67, 0x64, 0x00, 0x28, 0xAC.toByte(), 0xE5.toByte(), 0x01, 0xE0.toByte(), 0x11, 0x18)
+        val sps1080p = byteArrayOf(0x67, 0x64, 0x00, 0x28, 0xAC.toByte(), 0xE5.toByte(), 0x01, 0xE0.toByte(), 0x08, 0x9C.toByte())
+        val pps = byteArrayOf(0x68, 0xEE.toByte(), 0x3C, 0x80.toByte())
+        assertEquals(ScanType.INTERLACED, detectScanType("video/avc", null, null, listOf(sps1080i, pps)))
+        assertEquals(ScanType.PROGRESSIVE, detectScanType("video/avc", null, null, listOf(sps1080p, pps)))
+        // Annex-B start code in front of the SPS reads the same.
+        assertEquals(
+            ScanType.INTERLACED,
+            detectScanType("video/avc", null, null, listOf(byteArrayOf(0, 0, 0, 1) + sps1080i)),
+        )
+        // No SPS: 1080-line at any rate is unknown, never a guess either way
+        // (1080p50 must not tunnel, 1080i25 must not be called progressive).
+        assertEquals(ScanType.UNKNOWN, detectScanType("video/avc", null, null, emptyList()))
+        assertEquals(ScanType.UNKNOWN, detectScanType("video/avc", "HD", null, listOf(pps)))
+        // HEVC SPS source flags: interlaced-only vs progressive-only vs neither.
+        fun hevcSps(flags: Int) = byteArrayOf(0x42, 0x01, 0x01, 0x01, 0x60, 0, 0, flags.toByte())
+        assertEquals(ScanType.INTERLACED, detectScanType("video/hevc", null, null, listOf(hevcSps(0x40))))
+        assertEquals(ScanType.PROGRESSIVE, detectScanType("video/hevc", null, null, listOf(hevcSps(0x80))))
+        assertEquals(ScanType.UNKNOWN, detectScanType("video/hevc", null, null, listOf(hevcSps(0))))
+        // AVS+ sequence header progressive_sequence bit (profile/level, then the bit).
+        // 1920x1080, frame rate code 6 (50 fps) after the progressive bit.
+        fun avsHeader(progressive: Boolean) = byteArrayOf(
+            0, 0, 1, 0xB0.toByte(), 0x20, 0x10,
+            if (progressive) 0x8F.toByte() else 0x0F, 0x00, 0x21, 0xC2.toByte(), 0x49, 0xA0.toByte(),
+        )
+        assertEquals(ScanType.INTERLACED, detectScanType("video/avs", "AVS+", null, listOf(avsHeader(false))))
+        assertEquals(ScanType.PROGRESSIVE, detectScanType("video/avs", "AVS+", null, listOf(avsHeader(true))))
+        // MPEG-2 sequence extension progressive_sequence.
+        assertEquals(
+            ScanType.INTERLACED,
+            detectScanType("video/mpeg2", null, null, listOf(byteArrayOf(0, 0, 1, 0xB5.toByte(), 0x14, 0x00))),
+        )
+        assertEquals(
+            ScanType.PROGRESSIVE,
+            detectScanType("video/mpeg2", null, null, listOf(byteArrayOf(0, 0, 1, 0xB5.toByte(), 0x14, 0x08))),
+        )
+        // Codecs with no interlaced coding, and an explicit scan label.
+        assertEquals(ScanType.PROGRESSIVE, detectScanType("video/av01", null, null, emptyList()))
+        assertEquals(ScanType.PROGRESSIVE, detectScanType(null, null, "vp09.00.10.08", emptyList()))
+        assertEquals(ScanType.INTERLACED, detectScanType("video/avc", "1080i50", null, emptyList()))
+        assertEquals(ScanType.PROGRESSIVE, detectScanType("video/avc", "720p50", null, emptyList()))
+    }
+
+    @Test
+    fun scanVoteNeedsAccumulatedEvidenceBelowBitstreamStrength() {
+        // idet-style tally: weak evidence alone is Undetermined and opens
+        // nothing; accumulated weak evidence crosses the threshold.
+        val labelOnly = ScanVote()
+        labelOnly.setStatic(scanEvidence("video/avc", "1080i50", null, emptyList()))
+        assertEquals(ScanType.UNKNOWN, labelOnly.verdict())
+        labelOnly.setStatic(
+            scanEvidence("video/avc", "1080i50", null, emptyList()) +
+                listOfNotNull(fieldRateEvidence(1080, 50f)),
+        )
+        assertEquals(ScanType.INTERLACED, labelOnly.verdict())
+        // Field rate alone never tunnels a 1080p50 channel; a frame-rate
+        // report votes neither way (25p vs 1080i25 is Undetermined).
+        val fieldOnly = ScanVote()
+        fieldOnly.setStatic(listOfNotNull(fieldRateEvidence(1080, 50f)))
+        assertEquals(ScanType.UNKNOWN, fieldOnly.verdict())
+        assertNull(fieldRateEvidence(1080, 25f))
+        assertNull(fieldRateEvidence(720, 50f))
+        // Rescue signals accumulate: dropped alone waits, half-rate joins it.
+        val rescue = ScanVote()
+        rescue.add(ScanEvidenceSource.DROPPED, ScanType.INTERLACED)
+        assertEquals(ScanType.UNKNOWN, rescue.verdict())
+        rescue.add(ScanEvidenceSource.HALF_RATE, ScanType.INTERLACED)
+        assertEquals(ScanType.INTERLACED, rescue.verdict())
+        // Out-of-order fields are specific enough alone.
+        val fields = ScanVote()
+        fields.add(ScanEvidenceSource.OUT_OF_ORDER, ScanType.INTERLACED)
+        assertEquals(ScanType.INTERLACED, fields.verdict())
+        // Re-reading the same static evidence cannot inflate the score.
+        val reread = ScanVote()
+        repeat(10) { reread.setStatic(scanEvidence("video/avc", "1080i50", null, emptyList())) }
+        assertEquals(35 to 0, reread.scores())
+        // Bitstream and a contradicting label both vote; the flag wins and
+        // the log line carries scores, share and who voted.
+        val sps1080i = byteArrayOf(0x67, 0x64, 0x00, 0x28, 0xAC.toByte(), 0xE5.toByte(), 0x01, 0xE0.toByte(), 0x11, 0x18)
+        val both = ScanVote()
+        both.setStatic(scanEvidence("video/avc", "1080p50", null, listOf(sps1080i)))
+        assertEquals(70 to 35, both.scores())
+        assertEquals(ScanType.INTERLACED, both.verdict())
+        assertTrue(both.describe().contains("interlaced 70 vs progressive 35"))
+        assertTrue(both.describe().contains("bitstream=interlaced"))
+        // A weak progressive label cannot unlearn tunneling on its own.
+        val weakProgressive = ScanVote()
+        weakProgressive.setStatic(scanEvidence("video/avc", "1080p50", null, emptyList()))
+        assertEquals(ScanType.UNKNOWN, weakProgressive.verdict())
+    }
+
+    @Test
+    fun scanVoteReversalNeedsMoreThanTheFirstDecision() {
+        // Behaviour outvotes a lying progressive flag, but only over the
+        // reversal bar once this tune acted on the flag: no oscillation.
+        val vote = ScanVote()
+        vote.setStatic(scanEvidence("video/av01", null, null, emptyList()))
+        assertEquals(ScanType.PROGRESSIVE, vote.verdict())
+        vote.add(ScanEvidenceSource.OUT_OF_ORDER, ScanType.INTERLACED)
+        // 60 vs 70: the flag still stands, acted or not.
+        assertEquals(ScanType.PROGRESSIVE, vote.verdict(ScanType.PROGRESSIVE))
+        vote.add(ScanEvidenceSource.DROPPED, ScanType.INTERLACED)
+        // 90 vs 70 crosses the reversal threshold and margin.
+        assertEquals(ScanType.INTERLACED, vote.verdict(ScanType.PROGRESSIVE))
+        // Alternating static evidence under the bar keeps the incumbent.
+        val flip = ScanVote()
+        flip.setStatic(scanEvidence("video/avc", "1080i50", null, emptyList()) +
+            listOfNotNull(fieldRateEvidence(1080, 50f)))
+        assertEquals(ScanType.INTERLACED, flip.verdict())
+        flip.setStatic(scanEvidence("video/av01", null, null, emptyList()))
+        assertEquals(ScanType.INTERLACED, flip.verdict(ScanType.INTERLACED))
+        assertEquals(ScanType.PROGRESSIVE, flip.verdict())
+    }
+
+    @Test
+    fun interlacedFrameRateReportsAreJudgedAtFieldRate() {
+        assertEquals(50f, expectedShownFps(ScanType.INTERLACED, 25f))
+        assertEquals(59.94f, expectedShownFps(ScanType.INTERLACED, 29.97f), 0.01f)
+        // Already field rate, progressive and unknown keep the stated rate.
+        assertEquals(50f, expectedShownFps(ScanType.INTERLACED, 50f))
+        assertEquals(25f, expectedShownFps(ScanType.PROGRESSIVE, 25f))
+        assertEquals(50f, expectedShownFps(ScanType.UNKNOWN, 50f))
     }
 }
 

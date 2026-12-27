@@ -508,9 +508,376 @@ class SilentAudioWatch(private val limitMs: Long = 6_000) {
     }
 }
 
-/** 1080-line broadcast at field rate (1080i50/60, reported 50/60 fps): the chip should deinterlace via tunneling from the start. */
-internal fun interlacedBroadcast(height: Int, frameRate: Float): Boolean =
-    height in 1_000..1_100 && frameRate in 48f..62f
+/**
+ * Whether a picture is interlaced or progressive, from evidence the stream
+ * itself carries -- never from size/rate alone. The old rule (1080 lines at
+ * 48-62 fps = interlaced) tunnelled every progressive 1080p50/60 channel
+ * from the start (chip path some firmware stutters on, and a learned entry
+ * that then stuck to the channel), and missed every 1080i channel whose
+ * extractor reports the frame rate (25/29.97) instead of the field rate,
+ * plus all 576i/480i. 720p/1080p/4K must not trip this, and 50i vs 25p/50p
+ * cannot be told apart by height+rate at all, so:
+ *
+ *  - H.264: the SPS in Format.initializationData (TS/HLS/MP4/FLV extractors
+ *    all surface SPS/PPS there), frame_mbs_only_flag. 0 = field/MBAFF
+ *    coding (broadcast 1080i/576i), 1 = progressive frames only.
+ *  - HEVC: the SPS profile_tier_level progressive/interlaced source flags.
+ *  - AVS+/AVS2/AVS3: the sequence header our own extractor puts in
+ *    initializationData, progressive_sequence (+ field_coded_sequence),
+ *    parsed by the existing per-kind parser.
+ *  - MPEG-2: sequence extension progressive_sequence, when present.
+ *  - AV1/VP8/VP9 have no interlaced coding: progressive.
+ *  - An explicit "1080i"/"576p" style label, when no bitstream evidence.
+ *
+ * Anything else is UNKNOWN: no tunneling from the start on a guess. The
+ * stutter watches (dropped frames, half-rate picture, out-of-order fields)
+ * still rescue a genuinely interlaced channel whose SPS never surfaced,
+ * and that rescue is what learns tunneling for it.
+ */
+internal enum class ScanType { INTERLACED, PROGRESSIVE, UNKNOWN }
+
+/**
+ * One piece of scan evidence and how much it counts, the idet idea mapped
+ * to what live playback can afford: FFmpeg's idet filter classifies each
+ * decoded frame (field difference / combing) and tallies TFF/BFF/
+ * Progressive/Undetermined over many frames before deciding. Decoding
+ * frames in software just to analyse them would steal the CPU the chip
+ * deinterlacer exists to save, so the tally here is over the evidence
+ * playback already produces -- bitstream flags, the label, the reported
+ * field rate, and the stutter watches (dropped frames, half-rate picture,
+ * out-of-order fields) -- and the decision it gates is still the chip's:
+ * hardware tunneling deinterlace, never a software deinterlacer.
+ *
+ * Weights: a bitstream flag (or a codec with no interlaced coding) is
+ * strong enough alone, as before, so a proved 1080i still tunnels from
+ * the start. Everything weaker must accumulate: a label alone, field
+ * rate alone, or dropped frames alone (network and decoder trouble look
+ * the same) stay Undetermined and open nothing; label + field rate, or
+ * half-rate + field rate, or dropped + half-rate cross the threshold.
+ * Out-of-order fields are specific enough to count alone. Behaviour can
+ * outvote a lying flag (progressive_sequence set on interlaced content
+ * is exactly what idet exists to catch), but reversing a verdict this
+ * tune already acted on needs a higher score and margin, so the path
+ * cannot oscillate between plain and tunnelled on alternating evidence.
+ */
+internal enum class ScanEvidenceSource(val weight: Int, val label: String) {
+    BITSTREAM(70, "bitstream"),
+    CODEC(70, "codec"),
+    LABEL(35, "label"),
+    FIELD_RATE(25, "field-rate"),
+    OUT_OF_ORDER(60, "out-of-order-fields"),
+    HALF_RATE(50, "half-rate-picture"),
+    DROPPED(30, "dropped-frames"),
+}
+
+internal data class ScanEvidence(val scan: ScanType, val source: ScanEvidenceSource)
+
+/**
+ * Every static piece of evidence the format itself carries (bitstream/
+ * codec plus label, both when both speak: a label contradicting the SPS
+ * is a vote against, not something to silently drop). Rescue evidence
+ * from the stutter watches is added to [ScanVote] by the engine.
+ */
+internal fun scanEvidence(
+    mimeType: String?,
+    label: String?,
+    codecs: String?,
+    initializationData: List<ByteArray>,
+): List<ScanEvidence> {
+    val out = mutableListOf<ScanEvidence>()
+    val avsKind = TvAvs.kindForFormat(label, mimeType, codecs)
+    if (avsKind != null) {
+        for (data in initializationData) {
+            AvsStartCodes.sequenceHeader(data, avsKind)?.let {
+                out += ScanEvidence(
+                    if (it.progressive) ScanType.PROGRESSIVE else ScanType.INTERLACED,
+                    ScanEvidenceSource.BITSTREAM,
+                )
+                break
+            }
+        }
+    } else {
+        val bitstream = when (mimeType) {
+            MimeTypes.VIDEO_H264 -> initializationData.firstNotNullOfOrNull { h264SpsScanType(it) }
+            MimeTypes.VIDEO_H265, MimeTypes.VIDEO_DOLBY_VISION ->
+                initializationData.firstNotNullOfOrNull { hevcSpsScanType(it) }
+            MimeTypes.VIDEO_MPEG2 -> initializationData.firstNotNullOfOrNull { mpeg2ScanType(it) }
+            else -> null
+        }
+        if (bitstream != null) {
+            out += ScanEvidence(bitstream, ScanEvidenceSource.BITSTREAM)
+        } else if (mimeType == MimeTypes.VIDEO_AV1 || mimeType == MimeTypes.VIDEO_VP9 ||
+            mimeType == MimeTypes.VIDEO_VP8 ||
+            codecs?.substringBefore('.')?.lowercase() in setOf("av01", "vp09", "vp08")
+        ) {
+            out += ScanEvidence(ScanType.PROGRESSIVE, ScanEvidenceSource.CODEC)
+        }
+    }
+    // A variant/playlist label that names the scan outright ("1080i50",
+    // "576p25"): bounded, so a channel number or year cannot trip it.
+    label?.let {
+        Regex("""(?i)(?:^|[^0-9])(?:480|576|720|1080|2160)([ip])(?:[^a-z]|$)""")
+            .find(it)?.let { m ->
+                out += ScanEvidence(
+                    if (m.groupValues[1].equals("i", ignoreCase = true)) {
+                        ScanType.INTERLACED
+                    } else ScanType.PROGRESSIVE,
+                    ScanEvidenceSource.LABEL,
+                )
+            }
+    }
+    return out
+}
+
+/** The strongest single piece of evidence, for callers that only need the scan. */
+internal fun detectScanType(
+    mimeType: String?,
+    label: String?,
+    codecs: String?,
+    initializationData: List<ByteArray>,
+): ScanType = scanEvidence(mimeType, label, codecs, initializationData)
+    .maxByOrNull { it.source.weight }?.scan ?: ScanType.UNKNOWN
+
+/**
+ * A broadcast height reported at field rate (1080 lines at 50/59.94,
+ * 576/480 at 50/59.94) leans interlaced but proves nothing alone --
+ * 1080p50/60 and 576p50 are real -- so it is a weak vote that only
+ * counts beside a label or a rescue signal. Frame-rate reports
+ * (25/29.97 at 1080 lines) vote neither way: 25p and 1080i25 are
+ * indistinguishable without looking at the picture, which is the
+ * Undetermined case.
+ */
+internal fun fieldRateEvidence(height: Int, frameRate: Float): ScanEvidence? =
+    if (frameRate in 48f..62f && (height in 1000..1100 || height in 540..600 || height in 460..500)) {
+        ScanEvidence(ScanType.INTERLACED, ScanEvidenceSource.FIELD_RATE)
+    } else null
+
+/**
+ * The idet-style tally for one tune. Each source votes once (the tick
+ * re-reading the same SPS every second must not inflate the score);
+ * static sources are replaced as the format changes (an ABR variant
+ * switch), rescue votes accumulate for the tune. [verdict] is
+ * Undetermined ([ScanType.UNKNOWN]) below [THRESHOLD]; reversing the
+ * [incumbent] verdict a tune already acted on needs [REVERSAL_THRESHOLD]
+ * and a [REVERSAL_MARGIN] lead, or the incumbent stands.
+ */
+internal class ScanVote {
+    private val votes = mutableMapOf<ScanEvidenceSource, ScanType>()
+
+    fun reset() = votes.clear()
+
+    /** Replace the format-carried votes, keeping rescue votes. */
+    fun setStatic(evidence: List<ScanEvidence>) {
+        votes.keys.removeAll(STATIC_SOURCES)
+        evidence.forEach { votes[it.source] = it.scan }
+    }
+
+    fun add(source: ScanEvidenceSource, scan: ScanType) {
+        votes[source] = scan
+    }
+
+    /** Interlaced score to progressive score. */
+    fun scores(): Pair<Int, Int> {
+        var interlaced = 0
+        var progressive = 0
+        for ((source, scan) in votes) {
+            when (scan) {
+                ScanType.INTERLACED -> interlaced += source.weight
+                ScanType.PROGRESSIVE -> progressive += source.weight
+                ScanType.UNKNOWN -> Unit
+            }
+        }
+        return interlaced to progressive
+    }
+
+    fun verdict(incumbent: ScanType = ScanType.UNKNOWN): ScanType {
+        val (interlaced, progressive) = scores()
+        val winner = when {
+            interlaced > progressive && interlaced >= THRESHOLD -> ScanType.INTERLACED
+            progressive > interlaced && progressive >= THRESHOLD -> ScanType.PROGRESSIVE
+            else -> ScanType.UNKNOWN
+        }
+        if (winner == ScanType.UNKNOWN) return incumbent // acted-on path stands
+        if (incumbent == ScanType.UNKNOWN || winner == incumbent) return winner
+        // Reversing an acted-on verdict: demand more than the first decision did.
+        val winnerScore = if (winner == ScanType.INTERLACED) interlaced else progressive
+        val loserScore = if (winner == ScanType.INTERLACED) progressive else interlaced
+        return if (winnerScore >= REVERSAL_THRESHOLD && winnerScore >= loserScore + REVERSAL_MARGIN) {
+            winner
+        } else incumbent
+    }
+
+    /** For the event log: verdict, scores, share of evidence, and who voted. */
+    fun describe(incumbent: ScanType = ScanType.UNKNOWN): String {
+        val (interlaced, progressive) = scores()
+        val total = interlaced + progressive
+        val share = if (total == 0) 0 else maxOf(interlaced, progressive) * 100 / total
+        val verdict = when (verdict(incumbent)) {
+            ScanType.INTERLACED -> "interlaced"
+            ScanType.PROGRESSIVE -> "progressive"
+            ScanType.UNKNOWN -> "undetermined"
+        }
+        val who = if (votes.isEmpty()) "no evidence" else votes.entries
+            .sortedByDescending { it.key.weight }
+            .joinToString(", ") { "${it.key.label}=${it.value.name.lowercase()}" }
+        return "$verdict (interlaced $interlaced vs progressive $progressive, " +
+            "$share% of evidence, threshold $THRESHOLD): $who"
+    }
+
+    companion object {
+        const val THRESHOLD = 60
+        const val REVERSAL_THRESHOLD = 90
+        const val REVERSAL_MARGIN = 20
+        private val STATIC_SOURCES = setOf(
+            ScanEvidenceSource.BITSTREAM, ScanEvidenceSource.CODEC,
+            ScanEvidenceSource.LABEL, ScanEvidenceSource.FIELD_RATE,
+        )
+    }
+}
+
+/**
+ * The rate pictures should be shown at. An interlaced stream reported at
+ * frame rate (1080i50 as 25 fps) is deinterlaced to field rate by the
+ * chip; a half-rate deinterlacer showing 25 against that 50 is exactly the
+ * slow-lips shape LowFrameRateWatch exists for, but its 40 fps floor meant
+ * a 25 fps report never armed it. Already-field-rate reports (50/59.94)
+ * and progressive/unknown pictures keep their stated rate.
+ */
+internal fun expectedShownFps(scan: ScanType, frameRate: Float): Float =
+    if (scan == ScanType.INTERLACED && frameRate in 20f..31f) frameRate * 2f else frameRate
+
+/** [data] without an Annex-B start code, emulation prevention undone. */
+private fun rbsp(data: ByteArray): ByteArray {
+    var start = 0
+    if (data.size >= 4 && data[0].toInt() == 0 && data[1].toInt() == 0 &&
+        data[2].toInt() == 0 && data[3].toInt() == 1
+    ) start = 4 else if (data.size >= 3 && data[0].toInt() == 0 &&
+        data[1].toInt() == 0 && data[2].toInt() == 1
+    ) start = 3
+    val out = java.io.ByteArrayOutputStream(data.size - start)
+    var zeros = 0
+    for (i in start until data.size) {
+        val b = data[i].toInt() and 0xFF
+        if (zeros >= 2 && b == 3) { zeros = 0; continue }
+        out.write(b)
+        zeros = if (b == 0) zeros + 1 else 0
+    }
+    return out.toByteArray()
+}
+
+/** Bounds-checked Exp-Golomb reader; null past the end, never a guess. */
+private class SpsBits(private val data: ByteArray, startByte: Int) {
+    private var bit = startByte * 8
+    fun u(count: Int): Int? {
+        if (bit + count > data.size * 8) return null
+        var value = 0
+        repeat(count) {
+            value = (value shl 1) or ((data[bit / 8].toInt() shr (7 - bit % 8)) and 1)
+            bit++
+        }
+        return value
+    }
+    fun ue(): Int? {
+        var zeros = 0
+        while (true) {
+            val b = u(1) ?: return null
+            if (b == 1) break
+            if (++zeros > 31) return null
+        }
+        val suffix = if (zeros == 0) 0 else u(zeros) ?: return null
+        return (1 shl zeros) - 1 + suffix
+    }
+    fun se(): Int? {
+        val code = ue() ?: return null
+        return if (code % 2 == 1) (code + 1) / 2 else -code / 2
+    }
+}
+
+/** H.264 SPS (NAL type 7) frame_mbs_only_flag, or null if not a readable SPS. */
+private fun h264SpsScanType(data: ByteArray): ScanType? {
+    val nal = rbsp(data)
+    if (nal.size < 4 || nal[0].toInt() and 0x1F != 7) return null
+    val bits = SpsBits(nal, 1)
+    val profile = bits.u(8) ?: return null
+    bits.u(16) ?: return null // constraint flags + level
+    bits.ue() ?: return null // seq_parameter_set_id
+    if (profile in setOf(100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135)) {
+        val chroma = bits.ue() ?: return null
+        if (chroma == 3) bits.u(1) ?: return null // separate_colour_plane_flag
+        bits.ue() ?: return null // bit_depth_luma_minus8
+        bits.ue() ?: return null // bit_depth_chroma_minus8
+        bits.u(1) ?: return null // qpprime_y_zero_transform_bypass_flag
+        if ((bits.u(1) ?: return null) == 1) { // seq_scaling_matrix_present_flag
+            val lists = if (chroma == 3) 12 else 8
+            for (i in 0 until lists) {
+                if ((bits.u(1) ?: return null) == 1) {
+                    var last = 8
+                    var next = 8
+                    repeat(if (i < 6) 16 else 64) {
+                        if (next != 0) {
+                            val delta = bits.se() ?: return null
+                            next = (last + delta + 256) % 256
+                        }
+                        last = if (next == 0) last else next
+                    }
+                }
+            }
+        }
+    }
+    bits.ue() ?: return null // log2_max_frame_num_minus4
+    when (bits.ue() ?: return null) { // pic_order_cnt_type
+        0 -> bits.ue() ?: return null
+        1 -> {
+            bits.u(1) ?: return null
+            bits.se() ?: return null
+            bits.se() ?: return null
+            repeat(bits.ue() ?: return null) { bits.se() ?: return null }
+        }
+    }
+    bits.ue() ?: return null // max_num_ref_frames
+    bits.u(1) ?: return null // gaps_in_frame_num_value_allowed_flag
+    bits.ue() ?: return null // pic_width_in_mbs_minus1
+    bits.ue() ?: return null // pic_height_in_map_units_minus1
+    return when (bits.u(1) ?: return null) { // frame_mbs_only_flag
+        1 -> ScanType.PROGRESSIVE
+        else -> ScanType.INTERLACED
+    }
+}
+
+/** HEVC SPS (NAL type 33) general_progressive/interlaced_source_flag. */
+private fun hevcSpsScanType(data: ByteArray): ScanType? {
+    val nal = rbsp(data)
+    // 2-byte NAL header, then sps_video_parameter_set_id(4) +
+    // sps_max_sub_layers_minus1(3) + nesting(1), profile_space(2) +
+    // tier(1) + profile_idc(5), compatibility flags(32), then
+    // progressive_source_flag, interlaced_source_flag, ...
+    if (nal.size < 8 || (nal[0].toInt() shr 1) and 0x3F != 33) return null
+    val flags = nal[7].toInt() and 0xFF
+    val progressive = flags and 0x80 != 0
+    val interlaced = flags and 0x40 != 0
+    return when {
+        interlaced && !progressive -> ScanType.INTERLACED
+        progressive && !interlaced -> ScanType.PROGRESSIVE
+        else -> null // both/neither stated: no evidence either way
+    }
+}
+
+/** MPEG-2 sequence extension (00 00 01 B5, identifier 1) progressive_sequence. */
+private fun mpeg2ScanType(data: ByteArray): ScanType? {
+    for (i in 0..data.size - 6) {
+        if (data[i].toInt() == 0 && data[i + 1].toInt() == 0 &&
+            data[i + 2].toInt() == 1 && (data[i + 3].toInt() and 0xFF) == 0xB5 &&
+            (data[i + 4].toInt() shr 4) and 0xF == 1
+        ) {
+            // identifier(4) + profile_and_level(8) puts progressive_sequence
+            // at bit 12 of the extension, i.e. 0x08 of the second byte.
+            return if (data[i + 5].toInt() and 0x08 != 0) {
+                ScanType.PROGRESSIVE
+            } else ScanType.INTERLACED
+        }
+    }
+    return null
+}
 
 /** One sound track as the multi-audio guard sees it (Now News with four sound tracks played silent). */
 internal data class AudioTrackChoice(
