@@ -60,20 +60,29 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
      * main thread, where it stalled the zap itself.
      */
     suspend fun start(url: String, userAgent: String, headers: Map<String, String>): String? = withContext(Dispatchers.IO) {
-        stop()
-        synchronized(lock) {
+        // Claim the new generation first, under the lock: two starts racing
+        // (a fast zap while the first is still setting up on IO) used to
+        // both read the post-stop generation, so the loser's fill was never
+        // cancelled and its call held the account's one connection beside
+        // the winner's. Now the later claim invalidates the earlier fill,
+        // and every get() below refuses to open a call for a stale gen.
+        val gen = synchronized(lock) {
+            ++generation
+            job?.cancel(); job = null
+            currentCall?.cancel(); currentCall = null
+            alive = false
             segments.clear()
             nextSequence = 0
             droppedDiscontinuities = 0
             init = null
             newConnection = false
             dir.deleteRecursively()
+            generation
         }
+        if (generation != gen) return@withContext null
         if (!dir.mkdirs() || dir.usableSpace < MIN_FREE) return@withContext null
         val ready = CompletableDeferred<Boolean>()
-        val gen = generation
-        alive = true
-        job = scope.launch {
+        val fillJob = scope.launch {
             try {
                 fill(url, userAgent, headers, gen) { if (synchronized(lock) { segments.size } >= START_READY) ready.complete(true) }
             } catch (e: IOException) {
@@ -83,8 +92,13 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
                 ready.complete(false)
             }
         }
+        synchronized(lock) {
+            if (generation == gen) { job = fillJob; alive = true } else fillJob.cancel()
+        }
+        if (generation != gen) return@withContext null
         if (withTimeoutOrNull(START_TIMEOUT_MS) { ready.await() } != true) {
-            stop()
+            // Only stop our own fill: a newer start may already own the buffer.
+            if (generation == gen) stop()
             return@withContext null
         }
         File(dir, PLAYLIST).toURI().toString()
@@ -92,13 +106,15 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
 
     /** Stops taking the stream in; [clear] also deletes what was kept. */
     fun stop() {
-        generation++
-        job?.cancel()
-        job = null
-        alive = false
-        // Release the provider connection now, not when the blocked read times out.
-        currentCall?.cancel()
-        currentCall = null
+        synchronized(lock) {
+            generation++
+            job?.cancel()
+            job = null
+            alive = false
+            // Release the provider connection now, not when the blocked read times out.
+            currentCall?.cancel()
+            currentCall = null
+        }
     }
 
     fun clear() {
@@ -112,7 +128,7 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
     }
 
     private suspend fun fill(url: String, userAgent: String, headers: Map<String, String>, gen: Long, onAdded: () -> Unit) {
-        val first = get(url, userAgent, headers)
+        val first = get(url, userAgent, headers, gen)
         val source = first.body.source()
         source.request(16)
         val headBytes = source.buffer.snapshot(minOf(16L, source.buffer.size).toInt()).toByteArray()
@@ -142,7 +158,7 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         val bytes = ByteArray(64 * 1024)
         while (true) {
             coroutineContext.ensureActive()
-            val r = response ?: runCatching { get(url, userAgent, headers) }.getOrNull()
+            val r = response ?: runCatching { get(url, userAgent, headers, gen) }.getOrNull()
             response = null
             var got = 0L
             if (r != null) {
@@ -178,7 +194,7 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
             // to pick. Such a channel plays as usual, without Rewind.
             if (Hls.separateAudio(text)) throw IOException("Separate audio isn't kept")
             playlistUrl = Hls.bestVariant(text, url) ?: throw IOException("No variant")
-            text = get(playlistUrl, userAgent, headers).use { it.body.string() }
+            text = get(playlistUrl, userAgent, headers, gen).use { it.body.string() }
         }
         var last = -1L
         var failures = 0
@@ -201,17 +217,17 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
                 last = take[take.size - START_READY - 1].sequence
             }
             if (media.encrypted) throw IOException("Encrypted streams aren't kept")
-            media.init?.let { uri -> if (init == null && generation == gen) { File(dir, "init.mp4").writeBytes(get(uri, userAgent, headers).use { it.body.bytes() }); if (generation == gen) init = "init.mp4" } }
+            media.init?.let { uri -> if (init == null && generation == gen) { File(dir, "init.mp4").writeBytes(get(uri, userAgent, headers, gen).use { it.body.bytes() }); if (generation == gen) init = "init.mp4" } }
             for (s in take) {
                 if (s.sequence <= last) continue
                 last = s.sequence
-                val data = runCatching { get(s.uri, userAgent, headers).use { it.body.bytes() } }.getOrNull() ?: continue
+                val data = runCatching { get(s.uri, userAgent, headers, gen).use { it.body.bytes() } }.getOrNull() ?: continue
                 if (add(if (media.init != null) "m4s" else "ts", s.durationMs * 1000, gen) { out -> out.write(data) }) onAdded()
             }
             if (media.ended) return
             delay((media.targetDurationMs / 2).coerceIn(1_000, 6_000))
             text = try {
-                get(playlistUrl, userAgent, headers).use { it.body.string() }.also { failures = 0 }
+                get(playlistUrl, userAgent, headers, gen).use { it.body.string() }.also { failures = 0 }
             } catch (e: IOException) {
                 if (++failures > MAX_FAILURES) throw e
                 text
@@ -260,11 +276,19 @@ class LiveBuffer(private val dir: File, private val http: OkHttpClient, val wind
         if (!tmp.renameTo(list)) { list.delete(); tmp.renameTo(list) }
     }
 
-    private fun get(url: String, userAgent: String, headers: Map<String, String>): Response {
+    private fun get(url: String, userAgent: String, headers: Map<String, String>, gen: Long): Response {
+        // A stale fill (zapped away, timed out) must never open a new call:
+        // it would hold the single-connection account beside the direct
+        // playback that replaced it, until a read timeout freed it. The
+        // checks bracket assigning currentCall, closing the race where
+        // stop() read currentCall just before this call was published.
+        if (generation != gen) throw IOException("buffer superseded")
         val request = Request.Builder().url(url).header("User-Agent", userAgent).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
         val call = http.newCall(request)
         currentCall = call
+        if (generation != gen) { call.cancel(); throw IOException("buffer superseded") }
         val response = call.execute()
+        if (generation != gen) { response.close(); throw IOException("buffer superseded") }
         if (!response.isSuccessful) {
             response.close()
             throw IOException("HTTP ${response.code}")

@@ -131,14 +131,23 @@ internal object TvHdr {
      * first within each kind as the platform lists them. Names only; whether a name can take a
      * given stream is decided again by the selector at playback time.
      */
-    fun decoderNames(video: Boolean): List<String> = runCatching {
-        val prefix = if (video) "video/" else "audio/"
-        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-            .filter { !it.isEncoder && it.supportedTypes.any { type -> type.lowercase().startsWith(prefix) } }
-            .map { it.name }
-            .distinct()
-            .sortedBy { name -> !isHardwareName(name) }
-    }.getOrDefault(emptyList())
+    /** Registered names by kind, probed once: the registry is static at
+     *  runtime and the settings picker asks on every visit. */
+    private val decoderNamesCache = mutableMapOf<Boolean, List<String>>()
+
+    fun decoderNames(video: Boolean): List<String> =
+        synchronized(decoderNamesCache) {
+            decoderNamesCache.getOrPut(video) {
+                runCatching {
+                    val prefix = if (video) "video/" else "audio/"
+                    MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+                        .filter { !it.isEncoder && it.supportedTypes.any { type -> type.lowercase().startsWith(prefix) } }
+                        .map { it.name }
+                        .distinct()
+                        .sortedBy { name -> !isHardwareName(name) }
+                }.getOrDefault(emptyList())
+            }
+        }
 
     /** Platform software codecs name themselves (`c2.android.*`, `OMX.google.*`); the rest is the chip's. */
     internal fun isHardwareName(name: String): Boolean {
@@ -170,7 +179,19 @@ internal object TvHdr {
      * the track selector then picks a non-DV rendition when the manifest has one, and the
      * base-layer fallback in the selector covers the single-rendition compatible profiles.
      */
-    fun dolbyVisionDecoders(policy: app.tiviate.data.DolbyVisionPolicy, secure: Boolean, tunneling: Boolean): List<MediaCodecInfo> {
+    /** DV decoder lists by (policy, secure, tunneling): queried on every
+     *  player build (and every multi-view tile), registry static. */
+    private val dvDecodersCache =
+        mutableMapOf<Triple<app.tiviate.data.DolbyVisionPolicy, Boolean, Boolean>, List<MediaCodecInfo>>()
+
+    fun dolbyVisionDecoders(policy: app.tiviate.data.DolbyVisionPolicy, secure: Boolean, tunneling: Boolean): List<MediaCodecInfo> =
+        synchronized(dvDecodersCache) {
+            dvDecodersCache.getOrPut(Triple(policy, secure, tunneling)) {
+                dolbyVisionDecodersUncached(policy, secure, tunneling)
+            }
+        }
+
+    private fun dolbyVisionDecodersUncached(policy: app.tiviate.data.DolbyVisionPolicy, secure: Boolean, tunneling: Boolean): List<MediaCodecInfo> {
         if (policy == app.tiviate.data.DolbyVisionPolicy.ASSUME_UNSUPPORTED) return emptyList()
         val registered = runCatching {
             MediaCodecUtil.getDecoderInfos(MimeTypes.VIDEO_DOLBY_VISION, secure, tunneling)
