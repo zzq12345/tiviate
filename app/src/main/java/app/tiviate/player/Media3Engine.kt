@@ -1388,7 +1388,7 @@ class Media3Engine(
         // would invalidate the playing channel's selection on the zap path).
         val tunneling = effectiveTunneling(s) && !TvAvs.anySoftwareForced()
         trackSelector?.takeIf { it.parameters.tunnelingEnabled != tunneling }
-            ?.setParameters(it.buildUponParameters().setTunnelingEnabled(tunneling))
+            ?.let { selector -> selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(tunneling)) }
     }
 
     /** TV decoder choice; null on the phone build, which keeps its own switches. */
