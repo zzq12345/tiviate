@@ -9,6 +9,7 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 本分支取消即時語音翻譯：設定一級無「即時翻譯」、底部菜單無翻譯按鈕、無 sherpa-onnx/字幕翻譯引擎，workflow 不編譯 sherpa。舊設定值保留相容但無消費者、不生效。逐檔見分支提交說明。
 
 - `app/build.gradle.kts`：修建置錯誤 `line 212 Expecting '}'`——移除 sherpa jar 引入時檔案在第 212 行被截斷（dependencies 後段與 KSP 串行段全失）；補回後段，只保留移除 sherpa 註解與 fileTree jar 引入，其餘與 main 一致。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：修 `compileBoxReleaseKotlin` 失敗——移除翻譯重建判定行時留下懸空 `||`（`hlsAllAudio` 行尾），刪去；靜態審計其餘改動檔無殘留翻譯類引用。
 - `CHANGELOG.md`：本條逐檔說明。
 
 ### 2026-12-27 三種建置：Xivimate手機／Xivimate電視／Xivimate機頂盒

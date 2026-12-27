@@ -1367,7 +1367,7 @@ class Media3Engine(
             newSettings.videoTextureView != settings.videoTextureView ||
             // The subtitle clock is chosen when the media source is built: rebuild to apply it now.
             newSettings.syncDvbSubtitles != settings.syncDvbSubtitles ||
-            newSettings.hlsAllAudio != settings.hlsAllAudio ||
+            newSettings.hlsAllAudio != settings.hlsAllAudio
         val prefsChanged = newSettings.preferAac != settings.preferAac ||
             newSettings.preferredAudioLanguage != settings.preferredAudioLanguage ||
             newSettings.subtitlesForAll != settings.subtitlesForAll ||
