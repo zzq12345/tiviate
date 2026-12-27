@@ -111,14 +111,17 @@ internal object Hls {
             when {
                 line == "#EXT-X-DISCONTINUITY" -> discontinuity = true
                 line.startsWith("#EXT-X-MEDIA-SEQUENCE:") -> sequence = line.substringAfter(':').trim().toLongOrNull() ?: 0
-                line.startsWith("#EXT-X-TARGETDURATION:") -> target = ((line.substringAfter(':').trim().toDoubleOrNull() ?: 6.0) * 1000).toLong()
+                // Clamped: a stated 0/negative target made live-list followers
+                // re-ask for the list in a tight loop (no wait at all), and a
+                // bogus huge one stalled them for its whole span.
+                line.startsWith("#EXT-X-TARGETDURATION:") -> target = ((line.substringAfter(':').trim().toDoubleOrNull() ?: 6.0) * 1000).toLong().coerceIn(1_000, 120_000)
                 line.startsWith("#EXT-X-ENDLIST") -> ended = true
-                line.startsWith("#EXT-X-SERVER-CONTROL:") -> holdBack = attribute(line, "HOLD-BACK")?.toDoubleOrNull()?.let { (it * 1000).toLong() }
+                line.startsWith("#EXT-X-SERVER-CONTROL:") -> holdBack = attribute(line, "HOLD-BACK")?.toDoubleOrNull()?.let { (it * 1000).toLong().coerceAtLeast(0) }
                 line.startsWith("#EXT-X-MAP:") -> init = Regex("""URI="([^"]+)"""").find(line)?.groupValues?.get(1)?.let { resolve(base, it) }
                 line.startsWith("#EXT-X-KEY:") -> encrypted = !line.contains("METHOD=NONE")
                 line.startsWith("#EXTINF") -> {
                     inSegment = true
-                    duration = ((line.substringAfter(':').substringBefore(',').trim().toDoubleOrNull() ?: 0.0) * 1000).toLong()
+                    duration = ((line.substringAfter(':').substringBefore(',').trim().toDoubleOrNull() ?: 0.0) * 1000).toLong().coerceIn(0, 3_600_000)
                 }
                 line.isEmpty() || line.startsWith("#") -> Unit
                 inSegment -> {

@@ -180,7 +180,7 @@ internal class TsScrambleFilter {
  */
 internal class TsScrambleProxy(private val context: Context, private val http: OkHttpClient) {
     @Volatile private var server: ServerSocket? = null
-    @Volatile private var client: Socket? = null
+    @Volatile private var session: ProxySession? = null
     @Volatile private var source: Triple<String, Map<String, String>, String>? = null
 
     @Synchronized
@@ -208,30 +208,44 @@ internal class TsScrambleProxy(private val context: Context, private val http: O
     private fun acceptLoop(srv: ServerSocket, wanted: Triple<String, Map<String, String>, String>) {
         while (!srv.isClosed) {
             val socket = try { srv.accept() } catch (e: Exception) { return }
-            client?.let { runCatching { it.close() } }
-            client = socket
-            Thread({ serve(socket, wanted) }, "ts-scramble-client").apply { isDaemon = true; start() }
+            // Swap under the same lock stop() takes, so a client accepted
+            // as the proxy stops cannot install a session stop() missed.
+            val mine = synchronized(this) {
+                if (srv.isClosed || server !== srv) null else {
+                    // The previous client goes whole (socket and upstream
+                    // stream), not just its socket: its serve thread may be
+                    // parked reading the provider, holding the account's
+                    // one connection beside the new client's.
+                    session?.close()
+                    ProxySession().also { session = it; it.track(socket) }
+                }
+            } ?: run { runCatching { socket.close() }; return }
+            Thread({ serve(socket, wanted, mine) }, "ts-scramble-client").apply { isDaemon = true; start() }
         }
     }
 
-    private fun serve(socket: Socket, wanted: Triple<String, Map<String, String>, String>) {
+    private fun serve(socket: Socket, wanted: Triple<String, Map<String, String>, String>, session: ProxySession) {
         val (url, headers, userAgent) = wanted
         try {
             socket.soTimeout = 15_000
             val reader = java.io.BufferedReader(java.io.InputStreamReader(socket.getInputStream()))
             reader.readLine() ?: return
             var rangeStart = 0L
+            var headerLines = 0
             while (true) {
                 val line = reader.readLine() ?: break
-                if (line.isEmpty()) break
+                if (line.isEmpty() || ++headerLines > 64) break
                 if (line.startsWith("Range:", ignoreCase = true)) {
                     rangeStart = Regex("""bytes=(\d+)-""").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
                 }
             }
-            val input = openSource(url, headers, userAgent, rangeStart) ?: run {
+            val opened = openSource(url, headers, userAgent, rangeStart) ?: run {
                 socket.getOutputStream().write("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n".toByteArray())
                 return
             }
+            // Tracked so stop/replacement closes the upstream read too;
+            // refused (already stopped) means close it here and end.
+            val input = session.track(opened) ?: run { runCatching { opened.close() }; return }
             val out = socket.getOutputStream()
             out.write(
                 ("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n" +
@@ -240,13 +254,17 @@ internal class TsScrambleProxy(private val context: Context, private val http: O
             out.flush()
             val filter = TsScrambleFilter()
             val buffer = ByteArray(65_536)
-            input.use { stream ->
+            try {
+              input.use { stream ->
                 while (!socket.isClosed) {
                     val read = stream.read(buffer)
                     if (read < 0) break
                     val clear = filter.process(buffer, read)
                     if (clear.isNotEmpty()) out.write(clear)
                 }
+              }
+            } finally {
+                session.untrack(input)
             }
             if (filter.droppedPackets > 0) {
                 app.tiviate.data.EventLog.note(
@@ -277,7 +295,7 @@ internal class TsScrambleProxy(private val context: Context, private val http: O
                     if (!response.isSuccessful) {
                         response.close()
                         null
-                    } else response.body?.byteStream()
+                    } else response.body?.byteStream() ?: run { response.close(); null }
                 }
                 "file" -> FileInputStream(File(Uri.parse(url).path ?: return null)).also { skipFully(it, rangeStart) }
                 "content" -> context.contentResolver.openInputStream(Uri.parse(url))?.also { skipFully(it, rangeStart) }
@@ -304,8 +322,8 @@ internal class TsScrambleProxy(private val context: Context, private val http: O
     fun stop() = stopLocked()
 
     private fun stopLocked() {
-        client?.let { runCatching { it.close() } }
-        client = null
+        session?.close()
+        session = null
         server?.let { runCatching { it.close() } }
         server = null
         source = null

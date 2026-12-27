@@ -3,6 +3,7 @@ package app.tiviate.player
 import android.content.Context
 import android.net.wifi.WifiManager
 import java.io.BufferedReader
+import java.io.Closeable
 import java.io.InputStreamReader
 import java.net.DatagramPacket
 import java.net.InetAddress
@@ -53,12 +54,42 @@ internal fun rtpPayload(data: ByteArray, length: Int): IntRange? {
     return if (end > offset) offset until end else null
 }
 
+/**
+ * The resources of one localhost-proxy client (its socket, the group socket
+ * or upstream stream it opened). Closing the client socket alone does not
+ * unblock a serve thread parked in a group receive or an upstream read, so
+ * a replaced/stopped client kept its multicast join / provider connection
+ * alive beside the next client's -- two connections on a single-connection
+ * account, and a leaked thread per reconnect. Everything a serve thread
+ * opens is tracked here and closed together; tracking after close refuses
+ * (and the caller closes the resource itself).
+ */
+internal class ProxySession {
+    private val lock = Any()
+    private val resources = mutableSetOf<Closeable>()
+    private var closed = false
+
+    /** [resource] when tracked, null when this session already closed. */
+    fun <T : Closeable> track(resource: T): T? = synchronized(lock) {
+        if (closed) null else resource.also { resources += it }
+    }
+
+    fun untrack(resource: Closeable) = synchronized(lock) { resources -= resource }
+
+    fun close() {
+        val copy = synchronized(lock) {
+            closed = true
+            resources.toList().also { resources.clear() }
+        }
+        copy.forEach { runCatching { it.close() } }
+    }
+}
+
 internal class MulticastProxy(context: Context) {
     private val appContext = context.applicationContext
     @Volatile private var server: ServerSocket? = null
     @Volatile private var target: MulticastTarget? = null
-    @Volatile private var client: Socket? = null
-    @Volatile private var groupSocket: MulticastSocket? = null
+    @Volatile private var session: ProxySession? = null
     private var lock: WifiManager.MulticastLock? = null
 
     @Synchronized
@@ -96,21 +127,31 @@ internal class MulticastProxy(context: Context) {
     private fun acceptLoop(srv: ServerSocket, wanted: MulticastTarget) {
         while (!srv.isClosed) {
             val socket = try { srv.accept() } catch (e: Exception) { return }
-            client?.let { runCatching { it.close() } }
-            client = socket
-            Thread({ serve(socket, wanted) }, "multicast-client").apply { isDaemon = true; start() }
+            // Swap under the same lock stop() takes, so a client accepted
+            // as the proxy stops cannot install a session stop() missed.
+            val mine = synchronized(this) {
+                if (srv.isClosed || server !== srv) null else {
+                    // The previous client goes whole (socket and group
+                    // join), not just its socket: its serve thread may be
+                    // parked in receive().
+                    session?.close()
+                    ProxySession().also { session = it; it.track(socket) }
+                }
+            } ?: run { runCatching { socket.close() }; return }
+            Thread({ serve(socket, wanted, mine) }, "multicast-client").apply { isDaemon = true; start() }
         }
     }
 
-    private fun serve(socket: Socket, wanted: MulticastTarget) {
+    private fun serve(socket: Socket, wanted: MulticastTarget, session: ProxySession) {
         var joined: MulticastSocket? = null
         try {
             socket.soTimeout = 10_000
             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
             reader.readLine() ?: return
+            var headerLines = 0
             while (true) {
                 val line = reader.readLine() ?: break
-                if (line.isEmpty()) break
+                if (line.isEmpty() || ++headerLines > 64) break
             }
             val group = InetAddress.getByName(wanted.group)
             joined = MulticastSocket(null).apply {
@@ -120,7 +161,7 @@ internal class MulticastProxy(context: Context) {
                 soTimeout = 10_000
                 joinGroup(InetSocketAddress(group, wanted.port), null)
             }
-            groupSocket = joined
+            if (session.track(joined) == null) return // stopped/replaced while joining
             val out = socket.getOutputStream()
             out.write(
                 ("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n" +
@@ -147,10 +188,10 @@ internal class MulticastProxy(context: Context) {
             // ending the HTTP body lets the player's own recovery decide.
         } finally {
             joined?.let { ms ->
+                session.untrack(ms)
                 runCatching { ms.leaveGroup(InetSocketAddress(InetAddress.getByName(wanted.group), wanted.port), null) }
                 runCatching { ms.close() }
             }
-            if (groupSocket === joined) groupSocket = null
             runCatching { socket.close() }
         }
     }
@@ -159,8 +200,7 @@ internal class MulticastProxy(context: Context) {
     fun stop() = stopLocked()
 
     private fun stopLocked() {
-        runCatching { client?.close() }; client = null
-        runCatching { groupSocket?.close() }; groupSocket = null
+        session?.close(); session = null
         runCatching { server?.close() }; server = null
         target = null
         runCatching { if (lock?.isHeld == true) lock?.release() }
