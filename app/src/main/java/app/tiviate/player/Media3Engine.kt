@@ -334,6 +334,32 @@ class Media3Engine(
     private val tunnelingChannels: MutableSet<String> =
         java.util.Collections.synchronizedSet(settings.tunnelingChannels.toMutableSet())
     private var tunnelingForced = false
+    /** [tunnelingForced] came from the learned set at tune start, not from a
+     * stutter/frozen rescue this tune: a picture now proved progressive
+     * unlearns it (the old 1080-line rule learned progressive 1080p50/60
+     * channels), while a rescue this tune reaffirms it via forceTunneling. */
+    private var tunnelingLearnedAtStart = false
+    /** Last scan verdict logged, so the tick notes it once per channel/shape. */
+    private var scanNotedKey: String? = null
+    /** Latest scan verdict, for forceTunneling's bookkeeping below. */
+    private var lastScan = ScanType.UNKNOWN
+    /** This tune's idet-style scan tally (see ScanVote): static evidence is
+     *  re-read each tick, rescue signals accumulate; tunneling opens only
+     *  at the threshold, Undetermined opens nothing. */
+    private val scanVote = ScanVote()
+    /** The scan verdict this tune already acted on (tunnelled, or unlearned
+     *  tunneling): reversing it needs the vote's higher reversal bar, so
+     *  alternating evidence cannot oscillate the path. Inherited learned
+     *  tunneling is not an incumbent: a proved-progressive picture still
+     *  unlearns an old-rule entry on first evidence. */
+    private var scanActed = ScanType.UNKNOWN
+    /** Progressive channels whose learned tunneling was unlearned this run,
+     * and those a later rescue proved need it after all: without this, a
+     * progressive channel that genuinely freezes untunnelled would unlearn,
+     * freeze, relearn and unlearn again on every zap. Session-only: the
+     * next run re-tests once, which is how an old-rule entry finally clears. */
+    private val progressiveUnlearnedKeys = mutableSetOf<String>()
+    private val progressiveTunnelingKeptKeys = mutableSetOf<String>()
     private var stallNoted = false
     private var droppedFrames = 0
     private var playingSinceMs = 0L
@@ -880,6 +906,23 @@ class Media3Engine(
                         }
                     }
                 }
+                // Automatic interlaced/progressive identification, idet-style
+                // (see ScanVote): evidence the stream and the stutter watches
+                // already produce is tallied, never height+rate alone and
+                // never a software frame analysis -- the chip deinterlaces
+                // via tunneling once the vote crosses its threshold, and
+                // Undetermined opens nothing. Static evidence is re-read
+                // each tick (an ABR variant can change it); each source
+                // votes once, so re-reading cannot inflate the score.
+                val scanEvidenceNow = video?.let {
+                    scanEvidence(it.sampleMimeType, it.label, it.codecs, it.initializationData) +
+                        listOfNotNull(fieldRateEvidence(it.height, it.frameRate))
+                }.orEmpty()
+                scanVote.setStatic(scanEvidenceNow)
+                val scan = scanEvidenceNow.maxByOrNull { it.source.weight }?.scan ?: ScanType.UNKNOWN
+                lastScan = scan
+                val scanVerdict = scanVote.verdict(scanActed)
+                if (video != null) noteScanVote()
                 // 1080i50 stutter with data buffered: decoder/deinterlace path, not network.
                 // Also watched while a software decoder is in use: that is exactly the slideshow
                 // (Sony, Hong Kong DTMB), and stutterFallback routes back to the chip from there.
@@ -888,21 +931,57 @@ class Media3Engine(
                 if (video != null && !(settings.useTunneling && !TvAvs.anySoftwareForced()) && !settings.preferSoftwareVideo) {
                     val shown = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount.toLong() }
                     if (shown != null && droppedWatch.onSample(SystemClock.elapsedRealtime(), p.isPlaying, droppedFrames, shown, p.totalBufferedDuration)) {
-                        stutterFallback("dropped $droppedFrames frames with ${p.totalBufferedDuration} ms buffered")
+                        stutterFallback(
+                            "dropped $droppedFrames frames with ${p.totalBufferedDuration} ms buffered",
+                            ScanEvidenceSource.DROPPED,
+                        )
                     }
                 }
-                // 1080i50/60 broadcast (Hong Kong DTMB): tunnel from the start so the chip
-                // deinterlaces at field rate; waiting for stutter left lips moving slowly
-                // against the sound at half rate. Once per channel; a frozen tunnelled
-                // picture unlearns it above. Progressive 1080p50/60 tunnels too (chip path).
+                // Proved progressive but starting tunnelled only because an
+                // earlier rule/rescue learned this channel: unlearn it, or
+                // every zap re-enters a chip path this picture never needed
+                // (and some firmware stutters on). The viewer's own global
+                // tunneling switch is untouched, and a rescue later this
+                // tune can still force tunneling again. DASH/DRM never
+                // inherit learned tunneling in the first place.
+                if (video != null && scanVerdict == ScanType.PROGRESSIVE &&
+                    tunnelingForced && (tunnelingLearnedAtStart || scanActed == ScanType.INTERLACED) &&
+                    request?.channelKey !in progressiveTunnelingKeptKeys &&
+                    !isDashRequest() && request?.drm == null
+                ) {
+                    tunnelingForced = false
+                    tunnelingLearnedAtStart = false
+                    scanActed = ScanType.PROGRESSIVE
+                    interlacedTriedKey = null // a later reversal over the higher bar may tunnel again
+                    request?.channelKey?.let(progressiveUnlearnedKeys::add)
+                    if (request?.channelKey?.let(tunnelingChannels::remove) == true) persistLearned()
+                    app.tiviate.data.EventLog.note(
+                        "Player",
+                        "Progressive picture: learned tunneling unlearned for this channel (plain surface path); " +
+                            "scan vote ${scanVote.describe(scanActed)}",
+                    )
+                    applyPreferences(settings, keepOverrides = true)
+                }
+                // Interlaced broadcast (Hong Kong DTMB 1080i50, 576i/480i):
+                // tunnel from the start so the chip deinterlaces at field
+                // rate; waiting for stutter left lips moving slowly against
+                // the sound at half rate. Once per channel; a frozen
+                // tunnelled picture unlearns it above. AVS still tunnels
+                // only where the component declares it (forceTunneling's
+                // capability/MStar gate: plain-path chip deinterlace or the
+                // native route otherwise), and DASH/DRM/film never enter.
+                // Marked tried only on success: a refusal that is temporary
+                // (volume boost/night mode holding tunnelingAllowed off)
+                // must not spend the one attempt for the whole tune.
                 if (video != null && BuildConfig.FORM_FACTOR == "tv" && p.isPlaying &&
+                    scanVerdict == ScanType.INTERLACED &&
                     !(settings.useTunneling && !TvAvs.anySoftwareForced()) && !settings.preferSoftwareVideo &&
                     settings.tunnelingAllowed && request?.film != true &&
-                    interlacedBroadcast(video.height, video.frameRate) &&
-                    interlacedTriedKey != request?.channelKey
+                    request?.drm == null && !isDashRequest() &&
+                    interlacedTriedKey != request?.channelKey &&
+                    forceTunneling("interlaced broadcast, chip deinterlace from the start")
                 ) {
                     interlacedTriedKey = request?.channelKey
-                    forceTunneling("1080-line field-rate broadcast, chip deinterlace from the start")
                 }
                 // A channel learned tunnelled before the capability gate existed:
                 // unlearn it once the AVS picture is known and its selected
@@ -945,8 +1024,15 @@ class Media3Engine(
                 // deinterlace counts no drops): same hardware route.
                 if (video != null && !(settings.useTunneling && !TvAvs.anySoftwareForced()) && !settings.preferSoftwareVideo) {
                     val shown = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount.toLong() }
-                    if (shown != null && lowRateWatch.onSample(SystemClock.elapsedRealtime(), p.isPlaying, shown, p.totalBufferedDuration, video.frameRate)) {
-                        stutterFallback("picture shown far slower than ${video.frameRate} fps with ${p.totalBufferedDuration} ms buffered")
+                    // Interlaced reported at frame rate (25) is shown at
+                    // field rate (50) once deinterlaced: judge against 50,
+                    // or the half-rate shape never arms this watch.
+                    val expectedFps = expectedShownFps(scan, video.frameRate)
+                    if (shown != null && lowRateWatch.onSample(SystemClock.elapsedRealtime(), p.isPlaying, shown, p.totalBufferedDuration, expectedFps)) {
+                        stutterFallback(
+                            "picture shown far slower than $expectedFps fps with ${p.totalBufferedDuration} ms buffered",
+                            ScanEvidenceSource.HALF_RATE,
+                        )
                     }
                 }
                 // Picture playing, sound decoder fed but rendering nothing (Android 7, Now
@@ -1975,6 +2061,7 @@ class Media3Engine(
         // crossing between tunnelled/plain and DASH/other channels no longer rebuilds the
         // player (release + surface rebind) on every such zap.
         tunnelingForced = channelKey in tunnelingChannels && !isDashRequest(request)
+        tunnelingLearnedAtStart = tunnelingForced
         val enableAudio = soundOff
         soundOff = false
         applyPreferences(settings, enableAudio = enableAudio) // a new channel starts from the "for all channels" choices
@@ -1982,6 +2069,10 @@ class Media3Engine(
         failedAudioSignatures.clear()
         droppedWatch.reset()
         lowRateWatch.reset()
+        scanVote.reset()
+        scanActed = ScanType.UNKNOWN
+        scanNotedKey = null
+        lastScan = ScanType.UNKNOWN
         silentAudioWatch.reset()
         interlacedTriedKey = null
         // avs4kTriedKeys deliberately survives a channel change (A->B->A).
@@ -2469,7 +2560,8 @@ class Media3Engine(
     private var avsStuckNotedKey: String? = null
 
     /** The video decoder gave its pictures out of order (1080i50 fields): next decoder, or tunneling. */
-    private fun decoderOutOfOrder() = stutterFallback("pictures out of order")
+    private fun decoderOutOfOrder() =
+        stutterFallback("pictures out of order", ScanEvidenceSource.OUT_OF_ORDER)
 
     /**
      * Force tunneling for this channel (chip deinterlaces and orders the pictures), learned
@@ -2496,8 +2588,20 @@ class Media3Engine(
             TvAvs.clearSoftwareForced()
         }
         tunnelingForced = true
+        tunnelingLearnedAtStart = false // forced on evidence this tune, not inherited
+        // A rescue on a proved-progressive channel that was unlearned this
+        // run: it really needs the chip path, keep it for the rest of the run.
+        if (lastScan == ScanType.PROGRESSIVE) {
+            request?.channelKey?.takeIf { it in progressiveUnlearnedKeys }
+                ?.let(progressiveTunnelingKeptKeys::add)
+        }
         if (request?.channelKey?.let(tunnelingChannels::add) == true) persistLearned()
-        app.tiviate.data.EventLog.note("Player", "Stutter ($reason) on ${videoDecoderName ?: "?"}: tunneling for this channel (chip deinterlaces)")
+        app.tiviate.data.EventLog.note(
+            "Player",
+            "Stutter ($reason) on ${videoDecoderName ?: "?"}: tunneling for this channel " +
+                "(chip deinterlaces); scan vote ${scanVote.describe(scanActed)}",
+        )
+        scanActed = ScanType.INTERLACED
         // In place, keeping the source, its buffer and the channel's track picks: the old
         // rebuild released the player and re-downloaded manifest and segment, so a channel
         // that had just pictured (1080-line rule) spun again before it settled tunnelled.
@@ -2512,9 +2616,40 @@ class Media3Engine(
      * use goes straight back to the chip. Only stutter that survives tunneling tries the
      * next hardware decoder; software is substituted only when no hardware decoder exists.
      */
-    private fun stutterFallback(reason: String) {
+    /** Log the scan tally when it changes: verdict, confidence and evidence,
+     *  Undetermined included, once per change rather than once per tick. */
+    private fun noteScanVote() {
+        val video = player.videoFormat
+        val noted = "${request?.channelKey}|${scanVote.describe(scanActed)}|" +
+            "${video?.width}x${video?.height}"
+        if (noted == scanNotedKey) return
+        scanNotedKey = noted
+        app.tiviate.data.EventLog.note(
+            "Player",
+            "Scan vote: ${scanVote.describe(scanActed)} " +
+                "(${video?.sampleMimeType} ${video?.width}x${video?.height} ${video?.frameRate}fps)",
+        )
+    }
+
+    private fun stutterFallback(reason: String, source: ScanEvidenceSource? = null) {
         val name = videoDecoderName ?: return
         if (settings.preferSoftwareVideo) return
+        // The rescue signal is a vote, not a verdict (idet-style): dropped
+        // frames alone stay Undetermined and open no tunneling and avoid no
+        // decoder -- network trouble looks the same, and each watch reports
+        // once, so a second signal can still accumulate and cross the
+        // threshold. DASH never votes and the phone build keeps its
+        // upstream rescue: DASH dropped frames are the network
+        // or an adaptive switch, and its path does not change. A proved-
+        // progressive picture skips tunneling but may still avoid a bad
+        // decoder below; stutter surviving tunneling likewise.
+        val voteSource = source?.takeIf { BuildConfig.FORM_FACTOR == "tv" && !isDashRequest() }
+        if (voteSource != null) {
+            scanVote.add(voteSource, ScanType.INTERLACED)
+            noteScanVote()
+        }
+        val verdict = scanVote.verdict(scanActed)
+        val mayTunnel = voteSource == null || verdict == ScanType.INTERLACED
         val mime = player.videoFormat?.sampleMimeType
         val decoders = mime?.let {
             runCatching { MediaCodecUtil.getDecoderInfos(it, request?.drm != null, false) }.getOrDefault(emptyList())
@@ -2531,14 +2666,22 @@ class Media3Engine(
                 "Player",
                 "Stutter ($reason) on software decoder $name: back to hardware ${hardware.first().name} for this channel",
             )
-            if (!forceTunneling(reason)) rebuildAndResume()
+            if (!mayTunnel || !forceTunneling(reason)) rebuildAndResume()
             return
         }
         // DASH dropped frames are the network/adaptive switch, not a decoder to avoid: avoiding
         // the chip decoder is learned globally and broke later MPDs. Previous behaviour: play on.
         if (isDashRequest()) return
         val effectiveTunneling = settings.useTunneling && !TvAvs.anySoftwareForced()
-        if (!effectiveTunneling && forceTunneling(reason)) return
+        if (!effectiveTunneling && mayTunnel && forceTunneling(reason)) return
+        if (!effectiveTunneling && voteSource != null && verdict == ScanType.UNKNOWN) {
+            app.tiviate.data.EventLog.note(
+                "Player",
+                "Stutter ($reason) on $name: scan undetermined, no tunneling yet; " +
+                    "waiting for more evidence (${scanVote.describe(scanActed)})",
+            )
+            return
+        }
         // Native hardware first: another chip decoder is preferred below, but
         // a software decoder stays available as the Media3 fallback.
         val alternatives = decoders.filter { it.name != name && it.name !in avoidedDecoders }.filter {

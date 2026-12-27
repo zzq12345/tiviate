@@ -5,6 +5,24 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 ## Xivimate 自訂版更新說明
 - `app/src/main/java/app/tiviate/player/Media3Engine.kt`：修 tunneling 更新 `it` 未解析（safe-call 鏈外無隱式 it），改 `let { selector -> ... }`。
 
+### 2026-12-27 隔行識別改 idet 式多證據投票：Undetermined 不開 tunneling、達閾值才硬解去隔行
+
+參考 FFmpeg idet 原理（逐幀場差/梳狀分析、多幀統計 TFF/BFF/Progressive/Undetermined）但直播不做軟解逐幀分析、不搶 CPU：把逐幀統計映射為多證據投票，決定仍交晶片硬解 tunneling 去隔行。審計現本地改動真缺口：單證據即觸發——標籤明示 1080i（弱證據）開播即 tunneling 並學習、標籤 1080p 即解除學習；救援監察（掉幀/半速/亂序場）任一單發即 tunneling 並學習，掉幀與網絡/解碼器故障同形；碼流 flag 與標籤矛盾時標籤被靜默丟棄；場率（1080 線 50/59.94）不作證據、UNKNOWN 不入事件日誌、無置信度；已作用判定被交替證據反轉無更高門檻（振盪只靠 progressive 解除/保留集合部分防）。已查不改：SPS/序列頭解析與 expectedShownFps 場率換算（半速監察以最強證據判定期望值、標籤隔行 25fps 仍以 50 判定故半速可累積）、凍結/卡住/4K AVS 能力 tunneling（解碼路徑救援非掃描判定，不受投票閘門）、MStar AVS2 守衛與 AVS tunneling 能力閘門、DASH/DRM/film 不進、手機版救援維持上游（投票閘門只電視版）、1080 線 25fps 無 SPS 時半速監察不武裝（25p 與 1080i25 無畫面分析不可分，屬 Undetermined 本義，靠掉幀+亂序累積）。本地兩樹（main＋無翻譯）同步、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/Recovery.kt`：新增 `ScanEvidenceSource` 權重（bitstream/codec 70 單獨達閾、亂序場 60 單獨達閾、半速 50、標籤 35、掉幀 30、場率 25，閾值 60）、`ScanEvidence`、`scanEvidence`（碼流/codec 與標籤同時投票、矛盾不丟棄，AVS 無序列頭亦可標籤投票）、`fieldRateEvidence`（1080/576/480 線 48–62fps 弱投票，幀率報告不投票、720p 不投票）、`ScanVote`（每來源只投一次、靜態證據隨格式更換、救援證據本台累積、Undetermined 低於閾值、反轉已作用判定需 90 分且領先 20 防振盪、`describe` 輸出判定/雙分/證據占比/閾值/各來源投票供日誌）；`detectScanType` 改為最強證據包裝、語意不變。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：tick 改投票判定（靜態證據每秒重讀不灌分、判定變化才記一行 `Scan vote: undetermined/interlaced/progressive (interlaced X vs progressive Y, Z% of evidence, threshold 60): 來源=投票…`，Undetermined 亦記）；開播 tunneling 與逐行解除學習改以投票判定（標籤單獨不再觸發任一、標籤+場率達閾才 tunneling、弱逐行標籤不解除學習；解除學習亦可反轉本台投票 tunneling 並清單次嘗試鍵）；救援監察改傳證據來源（掉幀/半速/亂序場累積投票，Undetermined 不 tunneling 不避解碼器並記日誌等更多證據、證明逐行跳過 tunneling 但仍可避壞解碼器、軟體解碼幻燈片仍回硬解但 Undetermined 不帶 tunneling；DASH 不投票、手機版不閘門）；新增 `scanVote`/`scanActed`/`noteScanVote`，換台重置投票（重連同台累積保留），forceTunneling 日誌附投票置信度/證據並標記已作用判定（繼承學習不算 incumbent，舊規則學習仍可被逐行證據一次解除）。
+- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：新增 `scanVoteNeedsAccumulatedEvidenceBelowBitstreamStrength`（標籤單獨 Undetermined、標籤+場率達閾、場率單獨不觸、25fps/720p 不投票、掉幀等半速累積、亂序單獨達閾、重讀不灌分、碼流與矛盾標籤雙投與 describe 內容、弱逐行標籤不解除）與 `scanVoteReversalNeedsMoreThanTheFirstDecision`（行為證據推翻假逐行 flag 需反轉門檻、交替證據低於門檻保留 incumbent）。
+- `CHANGELOG.md`：本條逐檔說明。
+
+### 2026-12-27 自動識別隔行/逐行掃描：SPS/序列頭正證據取代 1080 線+幀率猜測
+
+審計真缺陷：舊判定 `interlacedBroadcast(height 1000..1100, fps 48..62)` 把逐行 1080p50/60 誤判隔行、開播即強制 tunneling 並學習到頻道（之後每台都進晶片路徑、部分固件卡頓），同時漏判以幀率報告的 1080i（25/29.97fps，香港地面波形狀之一）與全部 576i/480i；50i 與 25p/50p 只看高度+幀率本就分不出。另 LowFrameRateWatch 以報告幀率 25 為期望值且有 40fps 下限，半速去隔行（嘴唇慢）永不觸發。已查不改：卡頓救援（掉幀/半速/亂序場）仍不分掃描觸發並學習 tunneling、4K AVS 能力閘門 tunneling（非隔行誤判）、原生路線 codec-first 邊界、MStar AVS2 守衛、軟解無 deinterlace 選項可開（FFmpeg 軟解只作兜底、隔行優先晶片）。本地兩樹（main＋無翻譯）同步、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/Recovery.kt`：刪 `interlacedBroadcast`，新增 `ScanType`/`detectScanType`/`expectedShownFps` 與 H.264 SPS（frame_mbs_only_flag，含 scaling list 跳過、emulation prevention、Annex-B 前綴）、HEVC SPS（progressive/interlaced source flags，雙標/皆無=未知）、MPEG-2 sequence extension（progressive_sequence）解析；AVS+/AVS2/AVS3 複用既有序列頭解析的 progressive/field_coded；AV1/VP8/VP9 逐行；無碼流證據時只認標籤明示的 480/576/720/1080/2160 i/p，其餘 UNKNOWN 不猜（720p/1080p/4K 不誤觸、未知靠卡頓監察救援學習）；`expectedShownFps` 把隔行幀率報告（20–31）換算場率（×2）供半速監察。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：tick 以 `Format.initializationData`+mime/label/codecs 判定掃描並逐頻道記一行事件日誌（Scan: interlaced/progressive …）；只有正證據隔行才開播 tunneling（電視版直播、非 film、非 DASH、無 DRM，AVS 仍過 forceTunneling 能力/MStar 閘門，拒絕不消耗單次嘗試、臨時關閉 tunnelingAllowed 恢復後可再試）；證明逐行且 tunneling 僅來自開台學習集時解除學習回普通 surface（用戶全域 tunneling 開關不動、本台卡頓救援仍可再強制）；LowFrameRateWatch 改以 `expectedShownFps` 判定；新增 `tunnelingLearnedAtStart`/`scanNotedKey`/`lastScan` 欄位與逐行解除學習的防振盪集合（解除後本輪救援證明仍需 tunneling 者本次運行保留、不再反覆解除/凍結/重學），forceTunneling 成功時標記為本台證據強制。
+- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：`interlacedBroadcastShape` 換 `scanTypeComesFromTheBitstreamNotTheShape`（手工 SPS 1080i/1080p 向量、Annex-B 前綴、無 SPS=UNKNOWN、HEVC 旗標三態、AVS+ 序列頭、MPEG-2 擴展、AV1/VP9、標籤明示）與 `interlacedFrameRateReportsAreJudgedAtFieldRate`（25→50、29.97→59.94、逐行/未知不換算）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 修編譯錯誤：setTunnelingEnabled unresolved（Media3Engine.kt:1356）
 
 CI compile gate 三 flavor 同錯：`setTunnelingEnabled` 只在 `DefaultTrackSelector.Parameters.Builder`，不在 `player.trackSelectionParameters.buildUpon()` 的基礎 `TrackSelectionParameters.Builder`。本地兩樹（main＋無翻譯）同步、未推送、未編譯、未實機驗證。逐檔：
