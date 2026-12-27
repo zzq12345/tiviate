@@ -210,3 +210,66 @@ dependencies {
     implementation(libs.paging.compose)
     implementation(libs.okhttp)
     implementation(libs.commons.compress)
+    implementation(libs.work.runtime)
+    implementation(libs.datastore.preferences)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.exoplayer.hls)
+    // rtsp:// channels (IP cameras, some providers): report #132 crashed on one.
+    implementation(libs.media3.exoplayer.rtsp)
+    // DASH (.mpd): most DRM-protected channels (Widevine, ClearKey, PlayReady) come this way.
+    implementation(libs.media3.exoplayer.dash)
+    implementation(libs.media3.datasource.okhttp)
+    implementation(libs.media3.ui)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
+    implementation(libs.coil.svg)
+    // Recordings copied to a network folder (Settings → Recording) and played from it.
+    implementation(libs.smbj)
+
+    debugImplementation(libs.compose.ui.tooling)
+    debugImplementation(libs.compose.ui.test.manifest)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.snakeyaml)
+    testImplementation(libs.swagger.parser)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.test.junit)
+    testImplementation(libs.coroutines.test)
+    testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.work.testing)
+
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.uiautomator)
+    // Compose's test library brings Espresso 3.5, which fails on Android 16 phones; 3.7 works on both.
+    androidTestImplementation(libs.androidx.test.espresso)
+    androidTestImplementation(libs.okhttp.mockwebserver)
+    androidTestImplementation(libs.coroutines.test)
+    androidTestUtil(libs.androidx.test.orchestrator)
+    androidTestUtil(libs.androidx.test.services)
+}
+
+// OpenApiSpecTest reads docs/openapi.yaml, outside the module: Gradle must re-run the tests when it changes,
+// or a spec-only edit would keep the last, now stale, results.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    inputs.file(rootProject.file("docs/openapi.yaml"))
+}
+
+// Room exports the schema to one shared folder; phone and tv KSP running in
+// parallel can read 15.json while the other variant is still writing it
+// (truncated JSON, JsonDecodingException). Run the KSP tasks one at a time.
+val kspTaskNames = listOf(
+    "kspPhoneDebugKotlin", "kspTvDebugKotlin", "kspBoxDebugKotlin",
+    "kspPhoneReleaseKotlin", "kspTvReleaseKotlin", "kspBoxReleaseKotlin",
+    "kspPhoneDebugAndroidTestKotlin", "kspTvDebugAndroidTestKotlin", "kspBoxDebugAndroidTestKotlin",
+    "kspPhoneReleaseAndroidTestKotlin", "kspTvReleaseAndroidTestKotlin", "kspBoxReleaseAndroidTestKotlin",
+    "kspPhoneDebugUnitTestKotlin", "kspTvDebugUnitTestKotlin", "kspBoxDebugUnitTestKotlin",
+    "kspPhoneReleaseUnitTestKotlin", "kspTvReleaseUnitTestKotlin", "kspBoxReleaseUnitTestKotlin",
+)
+kspTaskNames.zipWithNext().forEach { (before, after) ->
+    tasks.matching { it.name == after }.configureEach { mustRunAfter(before) }
+}
