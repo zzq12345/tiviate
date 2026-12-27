@@ -4,6 +4,14 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-27 編譯修復（續）：補推 Recovery.kt／TvNativePlayer.kt 配套定義
+
+CI compilePhoneReleaseKotlin 報 Unresolved reference 'failureWorthLearning'／'RouteEngine'（Media3Engine.kt:3266）與 'NATIVE_LEARNED_SILENT_ROUNDS'（TvAvs2NativeRoute.kt:210）。本地兩樹定義都在且同 package（app.tiviate.player）：RouteEngine／failureWorthLearning 在 Recovery.kt、NATIVE_LEARNED_SILENT_ROUNDS 在 TvNativePlayer.kt，屬先前推送漏了配套檔、遠端仍是舊版。補推這兩檔（兩樹內容一致）即應消除；Media3Engine.kt／TvAvs2NativeRoute.kt 不用再推。未編譯、未實機驗證，推送後 Run 驗證 compile gate。逐檔：
+
+- `app/src/main/java/app/tiviate/player/Recovery.kt`：補推現行版，含 RouteEngine、LearnedRoute／RouteVerdicts、encode/decodeLearnedRoutes／decodeFailedRoutes、routeScore、failureWorthLearning、SilentBudget 等 Media3Engine 已呼叫的定義。
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：補推現行版，含 NATIVE_LEARNED_SILENT_ROUNDS／NATIVE_UNLEARNED_SILENT_ROUNDS 與 nativeSilentRetryAllowed 等 TvAvs2NativeRoute／Media3Engine 已呼叫的定義。
+- `CHANGELOG.md`：本條逐檔說明。
+
 ### 2026-12-27 編譯修復（續）：AppSettings 再分組 SyncPrefs／AppearancePrefs，234 → 190 參數
 
 上一條 AiPrefs 分組後 AppSettings 234 參數，CI 仍在 SyncingScreen.kt:79 的 copy() 報同樣推論錯誤（Cannot infer K, V／ExperimentalStdlibApi opt-in），即 234 仍太接近上限。照既有 SportsPrefs／NasPrefs／AvsPrefs／AiPrefs 模式再分兩組，大幅留餘裕：同步 15 欄移入 SyncPrefs、外觀 31 欄移入 AppearancePrefs，AppSettings 234 − 46 + 2 = 190 參數（4 個 Long 共 194 槽，copy$default 約 201 槽，離 255 上限尚有約 54 槽）。讀取維持平坦（AppSettings body 同名 computed property 轉 sync.*／appearance.*，全樹讀取點不改），寫入改 sync.copy(...)／appearance.copy(...)（混合平坦欄的 copy 正確拆分，接收者皆為 it／s 簡單變數、無重複求值問題），DataStore 鍵名與存值不變（舊設定照讀）。另修一處既有真缺陷：turnOnNewDefaults 的 runCatching 防護多一個 `}`（括號平衡檢查發現，會提前關閉 SettingsStore），移除後恢復原意。已本地修改、未推送、未編譯（本機無 JDK／完整 Gradle 快取）、未實機驗證；靜態核對：參數計數、全樹 copy／建構子掃描無殘留平坦寫入（剩餘同名 copy 皆為巢狀 sync.copy／appearance.copy，及 3 處 TextStyle.copy(fontSize) 與設定無關）、變更檔括號平衡。推送後 Run 驗證 compile gate。逐檔：
