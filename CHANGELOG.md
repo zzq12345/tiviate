@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-28 國內盒子分支編譯錯誤修復
+
+用戶 Run cn-box workflow #1 回報 LocalTranslation.kt:390 Unresolved reference 'clone'（ORT 1.32 OnnxTensor 無 clone 方法）。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/LocalTranslation.kt`：present.* KV 張量改用自寫 cloneTensor（複製 floatBuffer＋shape 建新張量）脫離 Result，解碼邏輯不變。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-28 國內盒子分支：OPUS-MT 本地翻譯，不靠 Google（未推送）
 
 用戶原話：「增加一个分支，用于国内盒子不能下谷歌的语音翻译」。本分支（xivimate-cn-box）完全去掉 ML Kit/Google 依賴，本地離線翻譯換 OPUS-MT 英→中 ONNX 模型（Helsinki-NLP，CC-BY-4.0，onnx-community 匯出）在盒子本機以 ONNX Runtime 1.32.0 推論；後端仍叫「本地離線翻譯」預設，fallback 本地→自定義大模型，碎片合併/快取/三模式不變。第一版僅英→中（簡體輸出，繁體目標 ICU 轉繁）；其他方向明示不支援走大模型。模型六檔合計 249,525,652 bytes（約 238 MiB，decoder int8 仍 184 MiB 因詞嵌入未量化），大小/SHA256 以 HF API LFS oid 查證寫入 manifest 校驗。取得兩路：設定頁從 HuggingFace 下載到 filesDir/opus-mt-en-zh/（進度百分比、失敗清半成品），或手動放 Download/Xivimate/models/opus-mt-en-zh/ 同名檔案（U 盤/手機傳入，大小+SHA256 校驗後直接用，刪除模型不刪手動檔）。貪心解碼 merged decoder KV cache、禁 pad、單句 4 秒逾時走 fallback。未編譯、未實機驗證（N1 32 位效能/記憶體、HF 國內可達性、手動路徑權限待測）。逐檔：

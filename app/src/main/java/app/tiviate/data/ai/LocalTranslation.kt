@@ -387,7 +387,7 @@ object LocalTranslation {
                                         val name = "past_key_values.$layer.$kind.$kv"
                                         // Detach present.* from the Result so it survives close().
                                         newPast[name] =
-                                            (out.get("present.$layer.$kind.$kv").get() as OnnxTensor).clone()
+                                            cloneTensor(env, out.get("present.$layer.$kind.$kv").get() as OnnxTensor)
                                     }
                                 }
                             }
@@ -490,4 +490,14 @@ object LocalTranslation {
             engineInstance = null
         }
     }
+    /** Copy a float tensor so it survives its Result closing (ORT 1.32 OnnxTensor has no clone()). */
+    private fun cloneTensor(env: OrtEnvironment, tensor: OnnxTensor): OnnxTensor {
+        val shape = tensor.info.shape
+        val src = tensor.floatBuffer
+        val copy = FloatBuffer.allocate(src.remaining())
+        copy.put(src.duplicate())
+        copy.flip()
+        return OnnxTensor.createTensor(env, copy, shape)
+    }
+
 }
