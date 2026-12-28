@@ -82,22 +82,22 @@ android {
             dimension = "form"
             // app.xivimate.custom.phone / .tv: phone and TV builds can also coexist on one device.
             // Play keeps its single published package, so no suffix there.
-            if (!play) applicationIdSuffix = ".ntphone"
+            if (!play) applicationIdSuffix = ".phone"
             versionNameSuffix = "-phone"
             buildConfigField("String", "FORM_FACTOR", "\"phone\"")
             // Three builds (owner, 27 Dec): phone needs no AVS2 at all.
             buildConfigField("String", "AVS2_ROUTE", "\"none\"")
-            if (!play) resValue("string", "app_name", "Xivimate手機無翻譯")
+            if (!play) resValue("string", "app_name", "Xivimate手機")
         }
         create("tv") {
             dimension = "form"
-            if (!play) applicationIdSuffix = ".nttv"
+            if (!play) applicationIdSuffix = ".tv"
             versionNameSuffix = "-tv"
             buildConfigField("String", "FORM_FACTOR", "\"tv\"")
             // TV build: the firmware's private route first (system player,
             // e.g. TCL/MStar), Media3 (public library) as silent fallback.
             buildConfigField("String", "AVS2_ROUTE", "\"private\"")
-            if (!play) resValue("string", "app_name", "Xivimate電視無翻譯")
+            if (!play) resValue("string", "app_name", "Xivimate電視")
         }
         create("box") {
             dimension = "form"
@@ -107,11 +107,11 @@ android {
             // public library first -- Media3 with the chip's native hardware
             // decoder -- and only falls back to the system player when that
             // cannot show the picture.
-            if (!play) applicationIdSuffix = ".ntbox"
+            if (!play) applicationIdSuffix = ".box"
             versionNameSuffix = "-box"
             buildConfigField("String", "FORM_FACTOR", "\"tv\"")
             buildConfigField("String", "AVS2_ROUTE", "\"public\"")
-            if (!play) resValue("string", "app_name", "Xivimate機頂盒無翻譯")
+            if (!play) resValue("string", "app_name", "Xivimate機頂盒")
         }
     }
     splits {

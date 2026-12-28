@@ -1,7 +1,9 @@
-### 2026-12-28 無翻譯三分支：xivimate-no-live-translation（本地準備，未推送/未編譯）
-- `app/build.gradle.kts`：共存包名後綴 {'.phone': '.ntphone', '.tv': '.nttv', '.box': '.ntbox'}、應用名加無翻譯標識；同分支同固定簽名覆蓋舊版，與有翻譯三版及彼此共存。
-- `CHANGELOG.md`：本條。
-- 功能落點：國產盒子主線：無 DIYP 探測、無所有芯片自動適應（現行無翻譯樹原樣，force_native_avs2＋codec-first 保留）。
+### 2026-12-28 恢復至今早 08:58 前代碼
+
+用戶定案不折騰三分支/六分支，無翻譯分支恢復拆分前原樣（包名改回拆分前、同固定簽名可覆蓋舊版）。逐檔：
+
+- `CHANGELOG.md`：還原拆分前版並補本條恢復說明。
+- `app/build.gradle.kts`：包名/應用名改回拆分前（撤銷 .ntbox 改名）。
 
 # Changelog
 
