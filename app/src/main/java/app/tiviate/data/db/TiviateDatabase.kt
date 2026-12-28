@@ -37,7 +37,6 @@ abstract class TiviateDatabase : RoomDatabase() {
                 .addMigrations(*Migrations.ALL)
                 // Only a downgrade (older app over newer data) may start fresh; upgrades always migrate.
                 .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
-                .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
     }
 }

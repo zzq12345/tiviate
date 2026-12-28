@@ -322,8 +322,6 @@ object StalkerLinks {
 
     /** A live portal link failed before playing: true when the other kind of link is to be tried, once per channel. */
     fun failed(link: String): Boolean {
-        resolvedLinks.remove(link)
-        resolvedHeaders.remove(link)
         val l = link(link)?.takeIf { it.kind == "live" && ownLink(it.cmd) != null } ?: return false
         if (l.cmd in swapped || l.playlistId in swappedPlaylists) {
             // The other one failed too: back to the first, and the portal no longer starts with the other.
@@ -349,36 +347,6 @@ object StalkerLinks {
      * as referrer (reports #135 #136: the stream server reset every connection that came without them; TiviMate played).
      */
     @Volatile var headers: (String) -> Map<String, String> = { emptyMap() }
-
-    // A progressive film/archive (and a live TS) is opened several times
-    // before the first picture: sniff at 0, seek to the MP4 moov / MKV
-    // cues, seek back to the first sample. Each reopen used to ask the
-    // portal for a fresh create_link (and re-read the playlist row for the
-    // headers) -- serial round trips in front of the picture, with a token
-    // that could rotate under the extractor. A reopen at a position reuses
-    // the link minted for this tune; an open at 0 (a new tune or a
-    // reconnect) always asks afresh, so a refused or expired link is never
-    // retried from cache, and failed() drops both caches at once.
-    private val resolvedLinks = ConcurrentHashMap<String, Pair<String, Long>>()
-    private val resolvedHeaders = ConcurrentHashMap<String, Pair<Map<String, String>, Long>>()
-
-    /** [resolve] for a player open at [position]: a reopen past 0 reuses this tune's link (see above). */
-    fun resolveForOpen(link: String, position: Long, nowMs: Long = System.currentTimeMillis()): String? {
-        if (position > 0) resolvedLinks[link]?.takeIf { nowMs - it.second < RESOLVE_CACHE_MS }?.let { return it.first }
-        val fresh = resolve(link)
-        if (fresh != null) resolvedLinks[link] = fresh to nowMs else resolvedLinks.remove(link)
-        return fresh
-    }
-
-    /** [headers] with the playlist-row lookup cached briefly (the same reopens as above). */
-    fun headersCached(link: String, nowMs: Long = System.currentTimeMillis()): Map<String, String> {
-        resolvedHeaders[link]?.takeIf { nowMs - it.second < RESOLVE_CACHE_MS }?.let { return it.first }
-        val fresh = headers(link)
-        if (fresh.isNotEmpty()) resolvedHeaders[link] = fresh to nowMs
-        return fresh
-    }
-
-    private const val RESOLVE_CACHE_MS = 60_000L
 
     fun boxHeaders(portal: String, mac: String, zone: String = java.util.TimeZone.getDefault().id): Map<String, String> = mapOf(
         "X-User-Agent" to "Model: MAG250; Link: WiFi",

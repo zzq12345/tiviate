@@ -65,20 +65,11 @@ internal class HlsAsTsDataSource(
         // A live list starts where players join (HOLD-BACK, else three target durations from its end), an ended one at its start.
         last = (if (media.ended) media.segments.first().sequence else Hls.startOf(media, media.holdBackMs ?: (3 * media.targetDurationMs))) - 1
         add(media)
-        val first = queue.removeFirstOrNull() ?: throw refused("no segments to serve")
-        try {
-            upstream.open(DataSpec(Uri.parse(first.uri)))
-            reading = true
-            val probe = ByteArray(1)
-            if (upstream.read(probe, 0, 1) != 1 || probe[0] != TS_SYNC) throw refused("segments that aren't MPEG-TS")
-        } catch (e: Exception) {
-            // A refused/failed open must not leave the segment connection
-            // open: the caller may never close a source whose open threw,
-            // and that connection is the account's one stream.
-            reading = false
-            runCatching { upstream.close() }
-            throw e
-        }
+        val first = queue.removeFirst()
+        upstream.open(DataSpec(Uri.parse(first.uri)))
+        reading = true
+        val probe = ByteArray(1)
+        if (upstream.read(probe, 0, 1) != 1 || probe[0] != TS_SYNC) throw refused("segments that aren't MPEG-TS")
         syncPending = true
         return C.LENGTH_UNSET.toLong()
     }
