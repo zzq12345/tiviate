@@ -19,7 +19,7 @@ import app.tiviate.data.DecoderMode
  * MediaCodec path cannot show.
  *
  * Some TV firmware (TCL/MStar is the reported case) decodes AVS2 in its own
- * native player while exposing
+ * native player -- the path DIYP's "native" choice takes -- while exposing
  * no AVS2 component to third-party apps through MediaCodecList, or exposing
  * one that opens and shows nothing. Android's public [MediaPlayer] is the
  * same system framework that native player sits on (Stagefright/NuPlayer
@@ -56,14 +56,11 @@ internal fun nativeAvsUrlOk(url: String, hasUdpProxy: Boolean = false): Boolean 
  */
 /**
  * The original multicast behind an rtp2http/udpxy-style unicast link
- * (`http://host:5140/rtp/239.77.1.16:5146`), or null. The firmware's native
- * path pictures the raw `rtp://` group on TCL/MStar while the http unicast
- * form can come up audio-only: MStar AVS2 hands the group to the system
- * player first and keeps the unicast as fallback; other native pictures try
- * the unicast first and retry the group on a no-picture verdict. The form
- * that actually pictured a channel is remembered and tried first on a
- * switch back ([nativeAttemptsPicturedFirst]) -- no form leads
- * unconditionally. Pure, for tests.
+ * (`http://host:5140/rtp/239.77.1.16:5146`), or null. DIYP's native path
+ * pictures the raw `rtp://` group on TCL/MStar while the http unicast form
+ * can come up audio-only: MStar AVS2 hands the group to the system player
+ * first and keeps the unicast as fallback; other native pictures try the
+ * unicast first and retry the group on a no-picture verdict. Pure, for tests.
  */
 internal fun originalMulticastFromRtp2Http(url: String): String? {
     val scheme = url.substringBefore("://", "").lowercase()
@@ -103,6 +100,16 @@ internal fun nativeAttemptsPicturedFirst(attempts: List<String>, picturedUrl: St
     if (picturedUrl != null && picturedUrl in attempts) listOf(picturedUrl) + attempts.filter { it != picturedUrl }
     else attempts
 
+/**
+ * Final native attempt order. When [multicastFirst] holds, the original
+ * group leads unconditionally: a channel that once pictured through the
+ * slow http form must not keep re-trying http first and waiting out the
+ * no-picture verdict on every zap (that memory was overriding the LAN
+ * multicast-first rule). Other routes keep pictured-form-first. Pure.
+ */
+internal fun nativeAttemptOrder(attempts: List<String>, picturedUrl: String?, multicastFirst: Boolean): List<String> =
+    if (multicastFirst) attempts else nativeAttemptsPicturedFirst(attempts, picturedUrl)
+
 /** Whether a native retry link is the raw multicast form (needs the multicast eligibility grant). Pure. */
 internal fun nativeIsRawMulticast(url: String): Boolean =
     url.substringBefore("://", "").lowercase() in setOf("rtp", "udp")
@@ -124,6 +131,19 @@ internal fun nativeAvsEligible(
         !hasDrm && !isDash && !isArchive && !hasExternalSubtitle &&
         nativeAvsUrlOk(url, hasUdpProxy)
 
+/** Live-channel shape of [nativeAvsEligible]: same gates, no codec known yet. Pure, for tests. */
+internal fun nativeLiveEligible(
+    mode: DecoderMode?,
+    hasDrm: Boolean,
+    isDash: Boolean,
+    hasExternalSubtitle: Boolean,
+    url: String,
+    hasUdpProxy: Boolean = false,
+): Boolean =
+    mode != DecoderMode.SOFTWARE && mode != DecoderMode.EXTERNAL &&
+        !hasDrm && !isDash && !hasExternalSubtitle &&
+        nativeAvsUrlOk(url, hasUdpProxy)
+
 internal enum class NativeFailure { NETWORK, FORMAT, SERVER_DIED }
 
 /** No-picture verdict after prepared+started: 4 s, not 10 -- TCL black-with-sound
@@ -132,8 +152,40 @@ internal enum class NativeFailure { NETWORK, FORMAT, SERVER_DIED }
  *  delays the fresh-player retry that actually fixes the display-plane race. */
 internal const val NATIVE_RENDER_TIMEOUT_MS = 3_000L
 
-/** Prepare verdict for one native attempt. */
+/** Prepare verdict when no alternate link form is waiting (see [nativeAttemptTimeouts]). */
 internal const val NATIVE_PREPARE_TIMEOUT_MS = 8_000L
+
+/**
+ * LAN multicast form order. A known AVS2/AVS3 picture, and -- under global
+ * native decoding (DIYP mode) -- any live channel on firmware whose AVS2
+ * component is MStar's, takes the original rtp/udp group first: that is the
+ * form the firmware private chain pictures at once, while the rtp2http /
+ * local-proxy http form can prepare, play sound and stay black until the
+ * no-picture verdict expires (the reported "at least 3 s" on the LAN).
+ * The http form stays as the one silent fallback. Ordinary channels on
+ * other firmware keep http first, so a box whose system player cannot
+ * join a group is not made slower. Pure, for tests.
+ */
+internal fun nativeLanMulticastFirst(
+    globalNativeOn: Boolean,
+    kind: TvAvs.Kind?,
+    mStarAvs2Firmware: Boolean,
+): Boolean = kind == TvAvs.Kind.AVS2 || kind == TvAvs.Kind.AVS3 ||
+    (globalNativeOn && mStarAvs2Firmware && kind == null)
+
+/**
+ * (prepare, rendering) verdicts for one native attempt. When the alternate
+ * LAN form (original group vs http unicast/proxy) is waiting behind this
+ * attempt, split the verdict: prepare fast (firmware that refuses the
+ * group form says so quickly, hand over to http), but give rendering a
+ * full AVS2 GOP (broadcast GOPs run 1-2 s; judging at 1.5 s killed
+ * attempts whose first I-frame had not arrived yet and forced a slower
+ * form switch + fresh player). With no alternate form
+ * the settled patient verdicts stay. Pure, for tests.
+ */
+internal fun nativeAttemptTimeouts(hasAlternateForm: Boolean): Pair<Long, Long> =
+    if (hasAlternateForm) 1_500L to 2_500L
+    else NATIVE_PREPARE_TIMEOUT_MS to NATIVE_RENDER_TIMEOUT_MS
 
 /** Fresh-player same-link retries after a no-picture verdict before giving up
  *  (learned channels then keep retrying silently instead of an error card). */
@@ -327,12 +379,12 @@ internal class NativeAvsPlayer(
      * accepts them), seeking to [startAtMs] once prepared. False when the
      * player could not even be created or fed the link.
      */
-    fun start(url: String, headers: Map<String, String>, userAgent: String, startAtMs: Long, playWhenReady: Boolean): Boolean {
+    fun start(url: String, headers: Map<String, String>, userAgent: String, startAtMs: Long, playWhenReady: Boolean, prepareTimeoutMs: Long = NATIVE_PREPARE_TIMEOUT_MS, renderTimeoutMs: Long = NATIVE_RENDER_TIMEOUT_MS): Boolean {
         // Reuse the one MediaPlayer across zaps (reset, never release+recreate):
         // recreating it -- and handing the surface back to Media3 and grabbing
         // it again -- is the slow, racy part of a channel switch on vendor
         // firmware; a native player that keeps its player and display plane
-        // tunes in a fraction of the time. Failure paths still
+        // (DIYP's shape) tunes in a fraction of the time. Failure paths still
         // release through stop(), so a no-picture retry really is a fresh
         // player, and a reset that throws falls back to a new instance.
         val mine = ++session
@@ -379,8 +431,8 @@ internal class NativeAvsPlayer(
                     // Prepared is not a picture: TCL firmware can prepare, play
                     // sound and stay black. Only rendering-start proves video.
                     main.postAtTime(
-                        { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player prepared but showed no picture in ${NATIVE_RENDER_TIMEOUT_MS / 1000.0} s") },
-                        mine, android.os.SystemClock.uptimeMillis() + NATIVE_RENDER_TIMEOUT_MS,
+                        { if (mine == session && !rendering) fail(mine, NativeFailure.FORMAT, "system player prepared but showed no picture in ${renderTimeoutMs / 1000.0} s") },
+                        mine, android.os.SystemClock.uptimeMillis() + renderTimeoutMs,
                     )
                 }
                 preparedWidth = width
@@ -437,7 +489,7 @@ internal class NativeAvsPlayer(
             mp.prepareAsync()
             // A native player that neither prepares nor errors must not spin
             // forever holding the account's one connection.
-            main.postAtTime({ if (mine == session && !prepared) fail(mine, NativeFailure.NETWORK, "system player did not prepare in ${NATIVE_PREPARE_TIMEOUT_MS / 1000.0} s") }, mine, android.os.SystemClock.uptimeMillis() + NATIVE_PREPARE_TIMEOUT_MS)
+            main.postAtTime({ if (mine == session && !prepared) fail(mine, NativeFailure.NETWORK, "system player did not prepare in ${prepareTimeoutMs / 1000.0} s") }, mine, android.os.SystemClock.uptimeMillis() + prepareTimeoutMs)
             true
         } catch (e: Exception) {
             app.tiviate.data.EventLog.problem(

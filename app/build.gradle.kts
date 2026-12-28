@@ -18,7 +18,7 @@ android {
     defaultConfig {
         // Custom builds are Xivimate, with their own package so they install alongside the
         // original Tiviate (app.tiviate) instead of replacing it; the phone/tv flavors add
-        // their suffix below (app.xivimate.custom.phone / .box). The namespace/code package
+        // their suffix below (app.xivimate.custom.phone / .tv). The namespace/code package
         // stays app.tiviate -- only the installed identity changes, and the FileProvider
         // authority follows via ${applicationId}.files in the manifest.
         applicationId = if (play) "com.amitdevstudio.couchwave" else "app.xivimate.custom"
@@ -80,19 +80,17 @@ android {
     productFlavors {
         create("phone") {
             dimension = "form"
-            // app.xivimate.custom.phone / .box: phone and TV builds can also coexist on one device.
+            // app.xivimate.custom.phone / .tv: phone and TV builds can also coexist on one device.
             // Play keeps its single published package, so no suffix there.
             if (!play) applicationIdSuffix = ".phone"
             versionNameSuffix = "-phone"
             buildConfigField("String", "FORM_FACTOR", "\"phone\"")
-            if (!play) resValue("string", "app_name", "Xivimate")
         }
         create("tv") {
             dimension = "form"
-            if (!play) applicationIdSuffix = ".box"
-            versionNameSuffix = "-box"
+            if (!play) applicationIdSuffix = ".tv"
+            versionNameSuffix = "-tv"
             buildConfigField("String", "FORM_FACTOR", "\"tv\"")
-            if (!play) resValue("string", "app_name", "Xivimate Box")
         }
     }
     splits {

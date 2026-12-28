@@ -283,16 +283,16 @@ data class NasPrefs(
 )
 
 /**
- * Settings → Playback → Decoder: the force-system-player-for-AVS2 switch and what this
+ * Settings → Playback → Decoder: the global native decoding (DIYP mode) switch and what this
  * box learned. A nested class keeps [AppSettings]' constructor under the JVM's 255-parameter limit.
  */
 data class AvsPrefs(
-    /** Force the system player for AVS2, on by default on TV (off on phone, and its row is
-     *  TV-only): once demux identifies AVS2, the channel is handed to the system MediaPlayer
-     *  (the firmware's own decoder chain) first; if that fails, Media3 (the public library)
-     *  takes over silently. Off: Media3 first, and only learned or MStar AVS2 channels use
-     *  the system player (TvAvs2NativeRoute.kt). No other codec is forced native. */
-    val forceNativeAvs2: Boolean = BuildConfig.FORM_FACTOR == "tv",
+    /** Global native decoding (DIYP mode), on by default on TV (off on phone, and its row is
+     *  TV-only): every live channel change is handed straight to the system MediaPlayer (the
+     *  firmware's own decoder chain), whatever the codec, with no Media3 identification first;
+     *  if that fails, Media3 (the public library) takes over silently. Off: Media3 first, and
+     *  only learned or MStar AVS2 channels use the system player (TvAvs2NativeRoute.kt). */
+    val globalNativeDecoding: Boolean = BuildConfig.FORM_FACTOR == "tv",
     /** Off by default: after the system player fails (format/no picture), try the named AVS2 MediaCodec component directly (Avs2CodecFallback.kt). Video only. */
     val tryNamedAvs2Decoder: Boolean = false,
     /** Channel keys whose picture only the system player could show; kept on this box across restarts. */
@@ -825,17 +825,18 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             ) {
                 p[DECODER_MODE] = DecoderMode.HARDWARE.name
             }
-            // Owner (27 Dec): on TV the AVS2 system-player switch is on by
-            // default: an identified AVS2 channel goes to the system player
-            // (the firmware's own decoder chain, e.g. TCL's) first, and only
-            // falls back to Media3 (the public library) when that cannot
-            // show it. An earlier install saved the switch off with every
-            // other setting, so it is turned on once here; turning it off
-            // afterwards stays off. Phone untouched. (A value stored under
-            // the later global-native key is read as this switch, see read().)
+            // Owner (27 Dec): on TV global native decoding (DIYP mode) is on
+            // by default: every live zap goes to the system player (the
+            // firmware's own decoder chain, e.g. TCL's) first, whatever the
+            // codec, and only falls back to Media3 (the public library) when
+            // that cannot show it. An earlier install saved the switch off
+            // with every other setting, so it is turned on once here; turning
+            // it off afterwards stays off. Phone untouched. (The switch was
+            // renamed from force_native_avs2; a value stored under the old
+            // key is read as this switch, see read().)
             if (version < 5 && BuildConfig.FORM_FACTOR == "tv") {
-                p[FORCE_NATIVE_AVS2] = true
-                p.remove(GLOBAL_NATIVE_DECODING_LEGACY)
+                p[GLOBAL_NATIVE_DECODING] = true
+                p.remove(FORCE_NATIVE_AVS2_LEGACY)
             }
             // Owner (27 Dec): channel numbers are not shown by default on TV.
             // An earlier install saved the switch on with every other setting,
@@ -882,8 +883,8 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[TUNNELING] = next.tunneling
             p[AVOIDED_DECODERS] = next.avoidedDecoders
             p[TUNNELING_CHANNELS] = next.tunnelingChannels
-            p[FORCE_NATIVE_AVS2] = next.avs.forceNativeAvs2
-            p.remove(GLOBAL_NATIVE_DECODING_LEGACY) // restored switch: the later key's value now lives above
+            p[GLOBAL_NATIVE_DECODING] = next.avs.globalNativeDecoding
+            p.remove(FORCE_NATIVE_AVS2_LEGACY) // renamed switch: the old key's value now lives above
             p[TRY_NAMED_AVS2_DECODER] = next.avs.tryNamedAvs2Decoder
             p[NATIVE_AVS2_CHANNELS] = next.avs.nativeAvs2Channels
             p[HIGHEST_QUALITY] = next.highestQuality
@@ -1173,12 +1174,10 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         avoidedDecoders = p[AVOIDED_DECODERS] ?: emptySet(),
         tunnelingChannels = p[TUNNELING_CHANNELS] ?: emptySet(),
         avs = AvsPrefs(
-            // Restored switch: a value stored under the later global-native key (an install
-            // that ran that build, or a backup from one) is this switch's value and wins when
-            // both keys exist, so the viewer's latest choice survives the restore; the next
-            // save writes force_native_avs2 and drops the later key. No stored choice at
-            // all: TV defaults on, phone stays off.
-            forceNativeAvs2 = p[GLOBAL_NATIVE_DECODING_LEGACY] ?: p[FORCE_NATIVE_AVS2]
+            // Renamed switch: a value stored under the old force_native_avs2 key (an earlier
+            // install, or a backup from one) is this switch's value, so the viewer's choice
+            // survives the rename. No stored choice at all: TV defaults on, phone stays off.
+            globalNativeDecoding = p[GLOBAL_NATIVE_DECODING] ?: p[FORCE_NATIVE_AVS2_LEGACY]
                 ?: (BuildConfig.FORM_FACTOR == "tv"),
             tryNamedAvs2Decoder = p[TRY_NAMED_AVS2_DECODER] ?: false,
             nativeAvs2Channels = p[NATIVE_AVS2_CHANNELS] ?: emptySet(),
@@ -1481,9 +1480,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val TUNNELING = booleanPreferencesKey("tunneling")
         private val AVOIDED_DECODERS = stringSetPreferencesKey("avoided_decoders")
         private val TUNNELING_CHANNELS = stringSetPreferencesKey("tunneling_channels")
-        private val FORCE_NATIVE_AVS2 = booleanPreferencesKey("force_native_avs2")
-        /** The same switch under its later global-native name; read-only migration, removed on the next save. */
-        private val GLOBAL_NATIVE_DECODING_LEGACY = booleanPreferencesKey("global_native_decoding")
+        private val GLOBAL_NATIVE_DECODING = booleanPreferencesKey("global_native_decoding")
+        /** The same switch under its old name (force system player first / AVS2); read-only migration, removed on the next save. */
+        private val FORCE_NATIVE_AVS2_LEGACY = booleanPreferencesKey("force_native_avs2")
         private val TRY_NAMED_AVS2_DECODER = booleanPreferencesKey("try_named_avs2_decoder")
         private val NATIVE_AVS2_CHANNELS = stringSetPreferencesKey("native_avs2_channels")
         private val HIGHEST_QUALITY = booleanPreferencesKey("highest_quality")
@@ -1620,7 +1619,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             "defaults_version", "skipped_update",
             // Reddit (n8th8n): what suits this box's decoders, screen and speakers. Tunnelling that fixed a Sony travelled to
             // an onn box, and synced back off again, bringing the stutter back.
-            "prefer_software_decoder", "prefer_software_audio", "tunneling", "force_native_avs2", "global_native_decoding", "try_named_avs2_decoder", "match_refresh_rate", "buffer_preset",
+            "prefer_software_decoder", "prefer_software_audio", "tunneling", "global_native_decoding", "force_native_avs2", "try_named_avs2_decoder", "match_refresh_rate", "buffer_preset",
             "audio_passthrough", "video_texture_view", "audio_offset_ms", "stereo_upmix", "stereo_upmix_mode", "prefer_surround",
             "volume_boost_db", "night_mode",
             // Notifications while closed are each device's own choice (a phone wants them, the TV it syncs with may not).

@@ -1704,10 +1704,10 @@
   "Signal %d%%": "信号 %d%%",
   "Signal %s dBm": "信号 %.1f dBm",
   "SNR %d%%": "信噪比 %d%%",
-  "Force system player for AVS2": "AVS2 强制使用系统播放器",
+  "Global native decoding (DIYP mode)": "全局原生解码（DIYP 模式）",
   "Try a named AVS2 decoder after the system player": "系统播放器失败后尝试命名 AVS2 解码器",
   "Off by default. If the system player cannot show an AVS2 channel, the named firmware decoder component is tried directly. Video only, no audio.": "默认关闭。系统播放器无法显示 AVS2 频道时，直接尝试固件命名的解码器组件。只有视频，没有声音。",
-  "On by default on TV. When a channel is identified as AVS2, it is handed to the system player (the firmware's own decoder chain) first; if that cannot show it, Media3 takes over silently, with no error card in between. Off: Media3 first, and only learned or MStar AVS2 channels use the system player. Other codecs, DASH/MPD, DRM, catch-up, films, external subtitles, software and external-player modes keep the Media3 route.": "电视版默认开启。频道被识别为 AVS2 时，先交给系统播放器（固件自带解码链）；它无法显示时，再静默换 Media3 接手，中间不弹错误卡。关闭时 Media3 优先，只有已学习或 MStar AVS2 频道走系统播放器。其他编码、DASH/MPD、DRM、回看、点播、外挂字幕、软解与外部播放器模式保持 Media3 路线。",
+  "On by default on TV. Every live channel change is handed straight to the system player (the firmware's own decoder chain), whatever the codec, with no Media3 identification first; if it cannot show the channel, Media3 takes over silently, with no error card in between. Off: Media3 first, and only learned or MStar AVS2 channels use the system player. DASH/MPD, DRM, catch-up, films, external subtitles, software and external-player modes keep the Media3 route.": "电视版默认开启。每次换台不论编码，直接交给系统播放器（固件自带解码链），不先经 Media3 识别；它无法显示时，再静默换 Media3 接手，中间不弹错误卡。关闭时 Media3 优先，只有已学习或 MStar AVS2 频道走系统播放器。DASH/MPD、DRM、回看、点播、外挂字幕、软解与外部播放器模式保持 Media3 路线。",
   "Subtitle translation": "字幕翻译",
   "Translation uses the AI service: choose one in Settings → AI assistant. Local recognition works without it and shows the words as recognised.": "翻译使用 AI 服务：在设置 → AI 助手中选择。本机识别无需 AI 服务，显示识别原文。",
   "Choose an AI service in Settings → AI assistant for cloud live subtitles, or switch the source to this device.": "在设置 → AI 助手中选择 AI 服务使用云端实时字幕，或把来源切换到本机。",
@@ -1737,5 +1737,7 @@
   "Works · %d ms · %s": "可用 · %d 毫秒 · %s",
   "Failed · %d ms · %s": "失败 · %d 毫秒 · %s",
   "Save and apply": "保存并应用",
-  "Saved and applied": "已保存并应用"
+  "Saved and applied": "已保存并应用",
+  "AVS2 route self-check (no ADB)": "AVS2 三路线自检（无需 ADB）",
+  "Shows the system-player, Media3 hardware and proxy routes on this TV: SoC, registered AVS decoders, switches and recent playback events. Screenshot it to report a problem.": "在本机显示系统播放器、Media3 硬解与代理三条路线：SoC、已注册 AVS 解码器、开关与最近播放事件。截图即可反馈问题。"
 }

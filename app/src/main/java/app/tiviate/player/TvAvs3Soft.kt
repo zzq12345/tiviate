@@ -20,7 +20,7 @@ import java.nio.ByteBuffer
 
 /**
  * AVS3 software decoding is cancelled (owner, 2026-12-24, after repeated
- * cross-compile failures): AVS3 is hardware-only, the third-party libuavs3d.so is
+ * cross-compile failures): AVS3 is hardware-only, the DIYP libuavs3d.so is
  * no longer packaged or linked, and this renderer is no longer installed
  * in either player. The class remains only so old references compile;
  * [available] is always false and it never claims a format.

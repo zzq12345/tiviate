@@ -116,6 +116,23 @@ class NativeAvsPlayerTest {
     }
 
     @Test
+    fun lanMulticastFirstAndFastVerdict() {
+        // Known AVS2/AVS3: original group first on any firmware.
+        assertTrue(nativeLanMulticastFirst(false, TvAvs.Kind.AVS2, false))
+        assertTrue(nativeLanMulticastFirst(false, TvAvs.Kind.AVS3, false))
+        // Generic zap (kind unknown) under global native on MStar-AVS2
+        // firmware: group first -- the first-tune case the old gate missed.
+        assertTrue(nativeLanMulticastFirst(true, null, true))
+        // Ordinary channel / other firmware / switch off: http first.
+        assertFalse(nativeLanMulticastFirst(true, null, false))
+        assertFalse(nativeLanMulticastFirst(false, null, true))
+        assertFalse(nativeLanMulticastFirst(true, TvAvs.Kind.AVS_PLUS, true))
+        // Alternate LAN form waiting: fast verdict; otherwise patient.
+        assertEquals(1_500L to 2_500L, nativeAttemptTimeouts(true))
+        assertEquals(NATIVE_PREPARE_TIMEOUT_MS to NATIVE_RENDER_TIMEOUT_MS, nativeAttemptTimeouts(false))
+    }
+
+    @Test
     fun picturedRouteFirstOnSwitchBack() {
         val unicast = "http://192.168.31.1:5140/rtp/239.77.1.16:5146"
         val group = "rtp://239.77.1.16:5146"
@@ -124,8 +141,9 @@ class NativeAvsPlayerTest {
         assertEquals(listOf(group, unicast), nativeAttemptsPicturedFirst(listOf(unicast, group), group))
         assertEquals(listOf(group, unicast), nativeAttemptsPicturedFirst(listOf(group, unicast), null))
         assertEquals(listOf(group, unicast), nativeAttemptsPicturedFirst(listOf(group, unicast), "http://other.test/x"))
-        // No form leads unconditionally: even on the MStar group-first
-        // order, a pictured http form leads on the switch back (above).
+        // Multicast-first route: pictured http memory must not override it.
+        assertEquals(listOf(group, unicast), nativeAttemptOrder(listOf(group, unicast), unicast, multicastFirst = true))
+        assertEquals(listOf(unicast, group), nativeAttemptOrder(listOf(group, unicast), unicast, multicastFirst = false))
         assertEquals(true, nativeIsRawMulticast(group))
         assertEquals(true, nativeIsRawMulticast("udp://239.0.0.1:1234"))
         assertEquals(false, nativeIsRawMulticast(unicast))

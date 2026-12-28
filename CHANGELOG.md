@@ -4,36 +4,30 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
-### 2026-12-28 三分支共存：主分支盒子版包名（本地準備，未推送）
+### 2026-12-28 恢復至今早 08:58 前代碼（提交 3ed2cc3）
 
-用戶定案三分支共存。本分支 `main` 與另兩分支同機共存互不覆蓋，清單/設定不互通。逐檔：
+用戶定案不折騰三分支/六分支，main 恢復拆分前全功能版：全局原生解碼（DIYP 模式，電視預設開）、所有芯片自動適應、三路線自檢、XML 宣告探測、裝置快照保留 30 天、字幕三模式、面板 610/680/650 全保留；tv 包名改回 app.xivimate.custom.tv、同固定簽名可覆蓋舊版。逐檔：
 
-- `app/build.gradle.kts`：tv flavor 包名改 `app.xivimate.custom.box`、phone 改 `app.xivimate.custom.phone`，版本後綴同步，tv 應用名 `Xivimate Box`。
-- `CHANGELOG.md`：補本條逐檔說明。
-
-### 2026-12-28 main（國產盒子）剝除 DIYP 探測／全局原生／全芯片自動適應（本地準備，未推送）
-
-main 分支定位國產盒子：不做 DIYP 探測、不做全局原生、不做所有芯片自動適應。刪除三路線自檢、裝置解碼快照、韌體 XML 宣告探測、SoC 身份判定（含 C3Q 屬性保險與 MT9653 閘門）、auto profile 自動套用；開關由「全局原生解碼」恢復為「AVS2 強制使用系統播放器」（force_native_avs2，電視預設開／手機預設關）：換台一律先 Media3 demux，只有識別出 AVS2 才先交系統播放器、失敗靜默換 Media3，未知編碼與其他編碼不直達原生；已學 AVS2 頻道直達原生、MStar 元件守衛（OMX.MS.*／c2.ms.* 永不開 MediaCodec、永不換 Media3）保留。原始組播不再恒定優先：只有 MStar AVS2 組播先行、其餘 http 先行，出圖過的形態切回時優先；原生判定恢復 prepare 8 秒／無畫 3 秒，不再 1.5s／2.5s 短判定。存值不丟：已存 global_native_decoding 映射為 force_native_avs2（兩 key 並存時後存的 global 值優先，下次存檔寫 force 並移除 global，兩 key 都保持 sync-local）。頻道面板 610/680/650 與停留預覽 220ms、字幕三模式原樣保留未動；包名共存不在本輪、build.gradle 未改。只改本地 main 樹，未推送、未建遠端分支、未編譯、未實機驗證。逐檔：
-
-- `app/src/main/java/app/tiviate/player/RouteSelfCheck.kt`：刪除（三路線自檢、XML 探測、auto profile、快照 init／讀寫、運行證據提取）。
-- `app/src/main/java/app/tiviate/player/DeviceCodecProfile.kt`：刪除（裝置解碼快照、30 天保留、CodecProfiler 路線決策）。
-- `app/src/test/java/app/tiviate/player/RouteSelfCheckTest.kt`：刪除（自檢／XML／快照／auto profile 測試）。
-- `app/src/main/java/app/tiviate/TiviateApp.kt`：移除啟動時快照 init。
-- `app/src/main/java/app/tiviate/data/Settings.kt`：AvsPrefs.globalNativeDecoding 改回 forceNativeAvs2（電視預設開／手機關）；read() 先讀已存 global_native_decoding 映射、再讀 force_native_avs2；edit() 與 defaults_version 5 步驟寫 force 並移除 global key；SYNC_LOCAL 兩 key 都留本機。
-- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：判定函數改回 forceNativeAvs2（只認已識別 AVS2）；刪 nativeLiveFirst 全局直達與 nativeMedia3FallbackAllowed 通用兜底，Media3 兜底只剩 AVS2 版 avs2Media3FallbackAllowed；診斷日誌改 force-system-player=、刪 SoC 欄位。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：刪換台／Try again 未知編碼直達原生、兩庫失敗靜默循環、Media3 無播放器時 generic 原生重試、pendingNativeGeneric／nativeLiveChannels；刪 auto profile 套用，avs2NativeFirst 改 force 開關或 MStar 守衛（新增 mStarAvs2NativeOnly 元件名判定）；startNative 只收已識別 AVS2/AVS3，組播先行只限 MStar AVS2、attempts 改出圖形態優先，判定改回預設 8s/3s；已學頻道直達與靜默重試保留。
-- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：刪 nativeAttemptOrder 恒定優先、nativeLanMulticastFirst、nativeAttemptTimeouts 短判定、nativeLiveEligible；NativeAvsPlayer.start 移除判定參數、固定 prepare 8 秒／無畫 3 秒；組播形態註解改 MStar 先行＋出圖形態優先。
-- `app/src/main/java/app/tiviate/player/TvAvs.kt`：isMStarDecoder 移除 MTK 擴展（omx.mtk.*／c2.mtk.*／mediatek／mtk），只認 omx.ms.*／c2.ms.*／mstar；刪 isMtkMStarSoc（Build＋ro.board.platform 等屬性）、socIdentityLines、systemProperty 與 SoC token 表；TV_VENDOR_TOKENS 移除 mediatek／mtk；移除 android.os.Build 匯入。
-- `app/src/main/java/app/tiviate/player/TvAvs3Soft.kt`：註解一詞改第三方 libuavs3d（行為不變，仍未打包）。
-- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：開關行改「Force system player for AVS2」、tag 改 setting_force_native_avs2、說明改 AVS2 識別後先原生；刪自檢入口 NavRow 與全屏對話框。
-- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：登記 id 改 setting_force_native_avs2，標題／說明／綁定同步 forceNativeAvs2。
-- `app/src/main/assets/i18n/zh.json`：開關標題「AVS2 强制使用系统播放器」與新說明簡體譯文；刪自檢標題與說明兩條。
-- `app/src/main/assets/i18n/zh-Hant.json`：開關標題「AVS2 強制使用系統播放器」與新說明繁體譯文；刪自檢標題與說明兩條。
-- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：測試改 force 欄位／key；遷移測試改 global 存值映射（開／關沿用、兩 key 並存 global 優先、存檔寫 force 移除 global、只有 force 也可讀）；預設與 sync-local 斷言同步。
-- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：改 forceNativeAvs2 判定與診斷字串；刪全局直達與通用兜底斷言，加未知編碼／AVS3／AVS+ 不強制、兜底只限 AVS2 斷言。
-- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：刪組播恒定優先與 1.5s/2.5s 短判定測試；保留出圖形態優先斷言並註明無形態恒定先行。
-- `app/src/test/java/app/tiviate/player/TvAvsTest.kt`：刪 MTK 元件命中與 SoC 身份斷言，改斷言 MTK 拼法不觸發 MStar 守衛、c2.ms.* 仍觸發；廠商拼法範例改 c2.vendor.*。
-- `CHANGELOG.md`：補本條逐檔說明（歷史條目保留原樣）。
+- `CHANGELOG.md`：還原至 3ed2cc3 版並補本條恢復說明（逐檔列明）。
+- `app/build.gradle.kts`：tv flavor 包名後綴 .box 改回 .tv（app.xivimate.custom.tv，可覆蓋舊版）、應用名改回拆分前。
+- `app/src/main/assets/i18n/zh-Hant.json`：還原全局原生/自檢等繁體字串。
+- `app/src/main/assets/i18n/zh.json`：還原全局原生/自檢等簡體字串。
+- `app/src/main/java/app/tiviate/TiviateApp.kt`：還原 RouteSelfCheck.init(filesDir) 快照初始化。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：還原 global_native_decoding 全局原生開關（電視預設開）。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：還原全局原生/自檢設定目錄登記。
+- `app/src/main/java/app/tiviate/player/DeviceCodecProfile.kt`：恢復被刪檔：裝置解碼快照（保留30天）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：還原全局原生+自動套用+組播優先判定。
+- `app/src/main/java/app/tiviate/player/RouteSelfCheck.kt`：恢復被刪檔：三路線自檢/XML探測/自動套用/快照。
+- `app/src/main/java/app/tiviate/player/TvAvs.kt`：還原 MTK/MStar 擴展與 C3Q 屬性保險。
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：還原全局原生路由判定。
+- `app/src/main/java/app/tiviate/player/TvAvs3Soft.kt`：還原拆分前版本。
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：還原組播恒定優先與 1.5s/2.5s 判定。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：還原全局原生開關與 AVS2 三路線自檢入口。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：還原全局原生預設/遷移斷言。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：還原全局原生路由斷言。
+- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：還原組播順序/判定時間斷言。
+- `app/src/test/java/app/tiviate/player/RouteSelfCheckTest.kt`：恢復被刪檔：自檢/XML/快照斷言。
+- `app/src/test/java/app/tiviate/player/TvAvsTest.kt`：還原 MT9653/C3Q 識別斷言。
 
 ### 2026-12-28 字幕三模式嚴格分流（未推送）
 
