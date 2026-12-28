@@ -4,6 +4,18 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-29 無翻譯分支新增機頂盒產出（box flavor）
+
+用戶要求無翻譯分支弄盒子和電視兩種產出。逐檔：
+
+- `app/build.gradle.kts`：新增 box flavor（界面同電視 FORM_FACTOR tv、包名 `app.xivimate.custom.box` 與 phone/tv 共存、versionNameSuffix -box、app 名 Xivimate機頂盒，play 變體不加後綴）；三 flavor 加 `AVS2_ROUTE` buildConfig（phone none／tv private／box public）與 app 名（Xivimate手機／Xivimate電視）；KSP 串行清單補 box 任務名。
+- `app/src/box/AndroidManifest.xml`（新增）：同 tv manifest，sensorLandscape。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：`forceNativeAvs2` 預設跟 flavor 走——tv（private）預設開先系統播放器固件私有庫、box（public）預設關先 Media3 公共庫＋晶片硬解失敗才切系統播放器、phone（none）不走原生；讀取缺 key 時同預設，已存值優先、不動 defaults 遷移。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：force 開關說明改電視版預設開、機頂盒版預設關。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+Workflow（樹外 `build-tiviate-no-translation.yml`，需上傳到該分支 `.github/workflows/` 覆蓋後 Run）：產出 phone/tv/box 各 armeabi-v7a/arm64-v8a 共 6 個 APK，檔名 `xivimate-{phone,tv,box}-{abi}.apk`，新增 APK 驗證（接受 leanback-launchable-activity、核對三包名），固定簽名與 checkout ref 不變。未編譯未實機驗證。
+
 ### 2026-12-28 無翻譯分支改以 042b327 成功建置版為底、去掉即時翻譯
 
 用戶決定：xivimate-no-live-translation 分支改用 2026-12-26 建置成功的 commit 042b327 為底（phone/tv 兩產出、無 box，包名 app.xivimate.custom.phone/.tv），去掉即時翻譯。此版原本只有 AI 雲端即時字幕（聲音送 AI 服務 speech-to-text）與 AI 字幕翻譯，沒有 sherpa 本地辨識、沒有底部即時翻譯按鈕；本輪把這兩項一併移除，AI 助理（Ask Tiviate）保留。Settings 欄位（aiSubtitles/aiLiveSubtitles 等）保留不刪，舊存值相容、無 UI 無引擎即惰性。未編譯、未實機驗證。逐檔：

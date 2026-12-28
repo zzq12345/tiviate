@@ -281,8 +281,11 @@ data class NasPrefs(
  * A nested class keeps [AppSettings]' constructor under the JVM's 255-parameter limit.
  */
 data class AvsPrefs(
-    /** Off by default: AVS2 goes to the system MediaPlayer as soon as demux identifies it (TvAvs2NativeRoute.kt). */
-    val forceNativeAvs2: Boolean = false,
+    /** TV build (AVS2_ROUTE "private") on by default: AVS2 goes to the system MediaPlayer
+     *  (the firmware's private decoder, e.g. TCL/MStar) as soon as demux identifies it.
+     *  Box build ("public") off: Media3 with the chip hardware decoder leads, the system
+     *  player is only the fallback. Phone ("none") never takes the native route. */
+    val forceNativeAvs2: Boolean = BuildConfig.AVS2_ROUTE == "private",
     /** Off by default: after the system player fails (format/no picture), try the named AVS2 MediaCodec component directly (Avs2CodecFallback.kt). Video only. */
     val tryNamedAvs2Decoder: Boolean = false,
     /** Channel keys whose picture only the system player could show; kept on this box across restarts. */
@@ -1102,7 +1105,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         avoidedDecoders = p[AVOIDED_DECODERS] ?: emptySet(),
         tunnelingChannels = p[TUNNELING_CHANNELS] ?: emptySet(),
         avs = AvsPrefs(
-            forceNativeAvs2 = p[FORCE_NATIVE_AVS2] ?: false,
+            forceNativeAvs2 = p[FORCE_NATIVE_AVS2] ?: (BuildConfig.AVS2_ROUTE == "private"),
             tryNamedAvs2Decoder = p[TRY_NAMED_AVS2_DECODER] ?: false,
             nativeAvs2Channels = p[NATIVE_AVS2_CHANNELS] ?: emptySet(),
         ),
