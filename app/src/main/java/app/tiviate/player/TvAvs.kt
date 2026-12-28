@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.MediaCodecList
-import android.os.Build
 import android.os.Handler
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -298,7 +297,7 @@ internal object TvAvs {
         // several instances of the same decoder (a 1080-capped one beside the
         // 4K one); choosing by list order alone sent a 3840x2160 AVS2 picture
         // to a component that cannot take it -- black on a set whose native
-        // player decodes the same stream (TCL 75V2, DIYP native).
+        // player decodes the same stream (TCL 75V2, system native).
         val maxSizes = mutableMapOf<String, Pair<Int, Int>>()
         val capabilityScores = mutableMapOf<String, Int>()
         for (info in codecInfos) {
@@ -530,69 +529,19 @@ internal object TvAvs {
         return null
     }
 
-    /** MStar-lineage component: OMX.MS.* / c2.ms.* on older TCL firmware, and
-     * OMX.MTK.* / c2.mtk.* / mediatek on the MediaTek TV line that absorbed
-     * MStar (Pentonic, e.g. MT9653 in the Thunderbird 鹏7 2025). Its AVS
-     * decoders declare requires-allocate-on-input/output-ports +
-     * requires-loaded-to-idle-after-allocation (media_codecs.xml, TCL 75V2:
+    /** MStar component: OMX.MS.* / c2.ms.* / mstar-spelled names on TCL
+     * firmware. Its AVS decoders declare
+     * requires-allocate-on-input/output-ports +
+     * requires-loaded-to-idle-after-allocation (TCL 75V2 firmware declaration:
      * OMX.MS.AVS2.Decoder video/avs2) and no tunneled playback; forcing the
      * tunnelled display-plane path on them is the suspected mediaserver
      * crash (SIGSEGV) in the owner's log. Never tunnel an AVS picture whose
-     * selected decoder is MStar-lineage, at any size. */
+     * selected decoder is MStar, at any size. Component-name based only:
+     * no SoC identity is consulted on this branch. */
     internal fun isMStarDecoder(name: String?): Boolean {
         val n = name?.lowercase() ?: return false
-        return n.startsWith("omx.ms.") || n.startsWith("c2.ms.") || "mstar" in n ||
-            n.startsWith("omx.mtk.") || n.startsWith("c2.mtk.") ||
-            "mediatek" in n || "mtk" in n
+        return n.startsWith("omx.ms.") || n.startsWith("c2.ms.") || "mstar" in n
     }
-
-    /** MediaTek/MStar-lineage TV SoCs (Pentonic family) whose firmware often
-     * registers no AVS2 MediaCodec component for third-party apps at all, so
-     * [selectedDecoderName] is null and the decoder-name gate alone never
-     * opens. Recognised from the Build identity fields instead: MT9653
-     * (鹏7 2025, Build.HARDWARE=mt9653, board platform mt5879), MT9652,
-     * MT9679, MT5895 and kin. Export firmware (e.g. TCL C3Q) often leaves
-     * Build.BOARD generic and writes the real platform only in
-     * ro.board.platform=mt5879, so the property values join the Build
-     * fields. Pure over the fields plus [properties], for tests. */
-    internal fun isMtkMStarSoc(
-        hardware: String?, device: String?, board: String?, product: String?,
-        properties: List<String?> = emptyList(),
-    ): Boolean {
-        val fields = (listOfNotNull(hardware, device, board, product) +
-            properties.filterNotNull()).map { it.lowercase() }
-        return MTK_MSTAR_SOC_TOKENS.any { token -> fields.any { token in it } }
-    }
-
-    /** [isMtkMStarSoc] for this device: Build fields plus the platform
-     * system properties, read reflectively (android.os.SystemProperties is
-     * hidden API); any failure just leaves that property out. */
-    internal fun isMtkMStarSoc(): Boolean = isMtkMStarSoc(
-        Build.HARDWARE, Build.DEVICE, Build.BOARD, Build.PRODUCT,
-        listOf("ro.board.platform", "ro.hardware", "ro.product.board")
-            .map { systemProperty(it) },
-    )
-
-    /** Raw identity values behind [isMtkMStarSoc], for the no-ADB route
-     *  self-check: export firmware (TCL C3Q) hides the platform in
-     *  ro.board.platform, so the viewer must see what was actually read. */
-    internal fun socIdentityLines(): List<String> = listOf(
-        "Build.HARDWARE=${Build.HARDWARE} BOARD=${Build.BOARD}",
-        "Build.DEVICE=${Build.DEVICE} PRODUCT=${Build.PRODUCT}",
-        "ro.board.platform=${systemProperty("ro.board.platform") ?: "-"} " +
-            "ro.hardware=${systemProperty("ro.hardware") ?: "-"} " +
-            "ro.product.board=${systemProperty("ro.product.board") ?: "-"}",
-    )
-
-    private fun systemProperty(key: String): String? = runCatching {
-        Class.forName("android.os.SystemProperties")
-            .getMethod("get", String::class.java, String::class.java)
-            .invoke(null, key, "") as? String
-    }.getOrNull()?.takeIf { it.isNotBlank() }
-
-    private val MTK_MSTAR_SOC_TOKENS = listOf(
-        "mt9653", "mt9652", "mt9679", "mt5895", "mt5879", "mt5876", "mt9618",
-    )
 
     /**
      * TCL/MStar AVS2 must not open through MediaCodec at all: on the owner's
@@ -639,7 +588,7 @@ internal object TvAvs {
      * [kind] (`MediaCodecUtil.getDecoderInfos(mime, secure=false, tunneling=true)`
      * filters by the component's tunneled-playback capability). Empty on
      * firmware with no tunneled AVS variant -- e.g. TCL 75V2 registers
-     * OMX.MS.AVS2.Decoder for plain `video/avs2` only (media_codecs.xml), so
+     * OMX.MS.AVS2.Decoder for plain `video/avs2` only (firmware declaration), so
      * the plain decoder is the route, never a forced tunnel. */
     internal fun tunneledDecoderNames(kind: Kind): Set<String> =
         synchronized(tunneledAvsCache) { tunneledAvsCache[kind] } ?: run {
@@ -672,7 +621,7 @@ internal object TvAvs {
 
     /** TV SoC vendors whose native player decodes AVS through a unified VPU component. */
     private val TV_VENDOR_TOKENS = listOf(
-        "mstar", "omx.ms", "c2.ms", "sigmastar", "mediatek", "mtk", "realtek", "tcl",
+        "mstar", "omx.ms", "c2.ms", "sigmastar", "realtek", "tcl",
         "hisilicon", "hisi", "novatek", "amlogic",
     )
 

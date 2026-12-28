@@ -309,7 +309,7 @@ class TvAvsTest {
         // component, not dropped as decoderless.
         val named = listOf("OMX.MSTAR.VIDEO.DECODER.AVS2" to listOf("video/avc", "video/hevc"))
         assertEquals("video/hevc" to "OMX.MSTAR.VIDEO.DECODER.AVS2", TvAvs.chooseDecoder(TvAvs.Kind.AVS2, named))
-        val spelled = listOf("c2.mtk.avs-2.decoder" to listOf("video/x-avs-2"))
+        val spelled = listOf("c2.vendor.avs-2.decoder" to listOf("video/x-avs-2"))
         assertEquals("video/x-avs-2", TvAvs.chooseMime(TvAvs.Kind.AVS2, spelled))
         // No AVS component exposed at all: on a television the vendor's
         // unified video decoder is tried under its HEVC type; off a
@@ -333,7 +333,7 @@ class TvAvsTest {
 
     @Test
     fun tcl4kAvs2PicksThe4kComponentAndTunnels() {
-        // TCL 75V2: DIYP's native path decodes AVS2 3840x2160, Xivimate
+        // TCL 75V2: the system native path decodes AVS2 3840x2160, Xivimate
         // showed nothing. The generic route must engage for MStar's actual
         // component spelling (OMX.MS.*, no "mstar" in the name), must pick
         // the 4K-capable instance over the 1080-capped one listed first,
@@ -378,30 +378,12 @@ class TvAvsTest {
         assertTrue(TvAvs.isMStarDecoder("OMX.MS.AVS2.Decoder"))
         assertEquals(false, TvAvs.isMStarDecoder("OMX.amlogic.avs2.decoder"))
         assertEquals(false, TvAvs.isMStarDecoder(null))
-        // MediaTek TV line (MStar absorbed): MT9653-class firmware names its
-        // components c2.mtk.* / OMX.MTK.* instead of OMX.MS.*.
-        assertTrue(TvAvs.isMStarDecoder("c2.mtk.avs2.decoder"))
-        assertTrue(TvAvs.isMStarDecoder("OMX.MTK.AVS2.Decoder"))
-        assertTrue(TvAvs.isMStarDecoder("c2.mediatek.avc.decoder"))
-        // SoC identity: MT9653 (鹏7 2025) often registers no AVS2 component
-        // for apps, so the gate must also open from Build fields alone.
-        assertTrue(TvAvs.isMtkMStarSoc("mt9653", "device", "mt5879", "product"))
-        assertTrue(TvAvs.isMtkMStarSoc("MT9679", null, null, null))
-        assertTrue(TvAvs.isMtkMStarSoc(null, null, "mt5895", null))
-        assertEquals(false, TvAvs.isMtkMStarSoc("amlogic", "n1", "s905", "n1"))
-        assertEquals(false, TvAvs.isMtkMStarSoc(null, null, null, null))
-        // Export firmware (TCL C3Q): Build fields generic, real platform
-        // only in ro.board.platform=mt5879 — properties must still hit.
-        assertTrue(
-            TvAvs.isMtkMStarSoc(
-                "generic", "c3q", "generic", "c3q",
-                listOf("mt5879", null, ""),
-            ),
-        )
-        assertEquals(
-            false,
-            TvAvs.isMtkMStarSoc("amlogic", "n1", "s905", "n1", listOf("s905x", null)),
-        )
+        // No MTK extension on this branch: MediaTek-spelled components are
+        // not MStar-guarded, and no SoC identity is consulted.
+        assertEquals(false, TvAvs.isMStarDecoder("c2.mtk.avs2.decoder"))
+        assertEquals(false, TvAvs.isMStarDecoder("OMX.MTK.AVS2.Decoder"))
+        assertEquals(false, TvAvs.isMStarDecoder("c2.mediatek.avc.decoder"))
+        assertTrue(TvAvs.isMStarDecoder("c2.ms.avs2.decoder"))
         // MStar AVS2 only: system player before MediaCodec (HAL crashes
         // mediaserver in configure/start). Amlogic and other kinds unchanged.
         assertTrue(TvAvs.mStarAvs2NativeOnly(TvAvs.Kind.AVS2, "OMX.MS.AVS2.Decoder"))

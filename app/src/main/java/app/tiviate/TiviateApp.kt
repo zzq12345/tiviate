@@ -22,7 +22,6 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
         app.tiviate.ui.I18n.current
         app.tiviate.data.Logs.keepCrashes(this)
         app.tiviate.data.EventLog.init(this)
-        app.tiviate.player.RouteSelfCheck.init(filesDir)
         graph = AppGraph(this)
         // Owner (0.7.7): useful features on by default, also for earlier installs, once.
         graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { graph.settings.turnOnNewDefaults() }

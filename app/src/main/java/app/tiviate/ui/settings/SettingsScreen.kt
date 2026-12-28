@@ -4274,57 +4274,16 @@ private fun PlayerSection() {
                     }
                 }
             }
-            // Global native decoding (DIYP mode), TV only: every live zap goes
-            // straight to the system player (the firmware's own decoder chain),
-            // whatever the codec; Media3 is the silent fallback. On by default
-            // on TV; the phone has no such row and keeps it off.
-            ToggleRow(t("Global native decoding (DIYP mode)"), settings.avs.globalNativeDecoding, { update { it.copy(avs = it.avs.copy(globalNativeDecoding = !it.avs.globalNativeDecoding)) } }, tag = "setting_global_native_decoding",
-                caption = t("On by default on TV. Every live channel change is handed straight to the system player (the firmware's own decoder chain), whatever the codec, with no Media3 identification first; if it cannot show the channel, Media3 takes over silently, with no error card in between. Off: Media3 first, and only learned or MStar AVS2 channels use the system player. DASH/MPD, DRM, catch-up, films, external subtitles, software and external-player modes keep the Media3 route."),
+            // Force the system player for AVS2, TV only: an identified AVS2
+            // channel goes to the system player (the firmware's own decoder
+            // chain) first; Media3 is the silent fallback. On by default on
+            // TV; the phone has no such row and keeps it off.
+            ToggleRow(t("Force system player for AVS2"), settings.avs.forceNativeAvs2, { update { it.copy(avs = it.avs.copy(forceNativeAvs2 = !it.avs.forceNativeAvs2)) } }, tag = "setting_force_native_avs2",
+                caption = t("On by default on TV. When a channel is identified as AVS2, it is handed to the system player (the firmware's own decoder chain) first; if that cannot show it, Media3 takes over silently, with no error card in between. Off: Media3 first, and only learned or MStar AVS2 channels use the system player. Other codecs, DASH/MPD, DRM, catch-up, films, external subtitles, software and external-player modes keep the Media3 route."),
             )
             ToggleRow(t("Try a named AVS2 decoder after the system player"), settings.avs.tryNamedAvs2Decoder, { update { it.copy(avs = it.avs.copy(tryNamedAvs2Decoder = !it.avs.tryNamedAvs2Decoder)) } }, tag = "setting_try_named_avs2_decoder",
                 caption = t("Off by default. If the system player cannot show an AVS2 channel, the named firmware decoder component is tried directly. Video only, no audio."),
             )
-            // No-ADB self-check (export TVs like TCL C3Q often have no ADB):
-            // all three AVS2 routes on one screenshot-able page. Read-only,
-            // so it is not a catalogue setting.
-            var routeCheckOpen by remember { mutableStateOf(false) }
-            NavRow(t("AVS2 route self-check (no ADB)"), { routeCheckOpen = true },
-                tag = "setting_route_self_check",
-                caption = t("Shows the system-player, Media3 hardware and proxy routes on this TV: SoC, registered AVS decoders, switches and recent playback events. Screenshot it to report a problem."),
-            )
-            if (routeCheckOpen) {
-                androidx.compose.ui.window.Dialog(
-                    { routeCheckOpen = false },
-                    androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-                ) {
-                    Box(
-                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).padding(24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            Modifier.width(760.dp).verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            val topFocus = remember { FocusRequester() }
-                            LaunchedEffect(Unit) { app.tiviate.ui.player.focusSoon(topFocus) }
-                            Spacer(Modifier.fillMaxWidth().height(1.dp).focusRequester(topFocus).focusable())
-                            Text(
-                                t("AVS2 route self-check (no ADB)") + "\n" + app.tiviate.player.RouteSelfCheck.deviceLabel(),
-                                style = TextStyle(color = Tokens.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold, lineHeight = 22.sp),
-                            )
-                            val checkLines = remember(settings.avs.globalNativeDecoding, settings.avs.tryNamedAvs2Decoder, settings.udpProxy) {
-                                app.tiviate.player.RouteSelfCheck.deviceLines(
-                                    settings.avs.globalNativeDecoding, settings.avs.tryNamedAvs2Decoder, settings.udpProxy,
-                                )
-                            }
-                            checkLines.forEach { line ->
-                                Text(line, style = TextStyle(color = Tokens.TextSecondary, fontSize = 13.sp, lineHeight = 17.sp))
-                            }
-                            ActionButton(t("Close"), { routeCheckOpen = false }, tag = "route_self_check_close")
-                        }
-                    }
-                }
-            }
             }
         }
         // HDR / Dolby Vision and decoder-by-name, phone and TV (the FongMi decoder panel's
