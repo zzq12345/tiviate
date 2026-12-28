@@ -85,10 +85,10 @@ class SubtitlesTest {
     fun aiSubtitlesShowTheOriginalAboveTheTranslation() {
         runBlocking {
             graph.settings.update {
-                it.copy(ai = it.ai.copy(
+                it.copy(
                     aiService = app.tiviate.data.ai.AiService.OTHER, aiAddress = fixtures.url("/ai/v1"), aiModel = "test",
                     aiSubtitles = true, aiSubtitlesBilingual = true,
-                ))
+                )
             }
         }
         play("/list.m3u")

@@ -68,9 +68,10 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
                 }
                 if (high && !said) {
                     val s = graph.settings.latest
+                    val engine = graph.player.engine
                     app.tiviate.data.EventLog.note(
-                        "Memory", "${used shr 20} of ${rt.maxMemory() shr 20} MB in use; playing=${graph.player.engineState.value?.isPlaying == true}, " +
-                            "buffered=${graph.player.bufferedMsOrNull?.div(1000)} s, " +
+                        "Memory", "${used shr 20} of ${rt.maxMemory() shr 20} MB in use; playing=${engine.state.value.isPlaying}, " +
+                            "buffered=${kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { runCatching { engine.stats().bufferedMs / 1000 }.getOrNull() }} s, " +
                             "rewind=${s.liveRewind}, buffer=${s.bufferPreset.name}",
                     )
                 }
