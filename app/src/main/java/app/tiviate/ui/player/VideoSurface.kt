@@ -135,24 +135,44 @@ private fun PlayerSurface(engine: PlaybackEngine, modifier: Modifier, blackOnSwi
         onRelease = { it.player = null },
     )
     }
-    val line = when {
-        // Local partials show at once; the translation of the final segment replaces them when it lands.
-        live && translating -> translated ?: heard
-        live -> heard
-        translating -> translated
-        else -> null
-    }
-    // Subtitle display (owner screenshot): bilingual keeps the original's small line on top with the
-    // translation under it; translation only drops the original; original only shows the recognised /
-    // channel line and no translation.
-    val heardOrOriginal = if (live) heard else original
-    val source = if (translating && settings.aiSubtitleDisplayMode == app.tiviate.data.SubtitleDisplayMode.BILINGUAL) heardOrOriginal else null
-    val main = when {
-        translating && settings.aiSubtitleDisplayMode == app.tiviate.data.SubtitleDisplayMode.ORIGINAL_ONLY -> heardOrOriginal
-        source != null -> line?.takeIf { it != source }
-        else -> line
-    }
+    // Subtitle display (owner, 28 Dec): translation only shows the true translation and nothing
+    // else — blank while it is on its way, never the English line first; bilingual is the original
+    // on top with the translation under it; original only is the original alone.
+    val (main, source) = subtitleDisplayLines(
+        settings.aiSubtitleDisplayMode, translating, live, heard, original, translated,
+    )
     if (main != null || source != null) TranslatedSubtitle(main, source, settings.subtitleSize, settings.subtitlePosition, settings.subtitleBackground, settings.aiTranslationColor)
+    }
+}
+
+/**
+ * Which lines the overlay shows, as (main, original-on-top). The three display modes are strict
+ * (owner, 28 Dec): translation only is the true translation alone — null (blank) while it is still
+ * being translated, never the recognised/channel original first; bilingual pairs the original that
+ * produced the translation on top with the translation under it (while waiting, the live partials
+ * show on top alone); original only is the original alone. [translated] is a true translation or
+ * null ([app.tiviate.data.ai.SubtitleTranslator.text] never carries the original), so no mode has
+ * to guess. A translation identical to its original (already in the target language) shows once.
+ */
+internal fun subtitleDisplayLines(
+    mode: app.tiviate.data.SubtitleDisplayMode,
+    translating: Boolean,
+    live: Boolean,
+    heard: String?,
+    original: String?,
+    translated: String?,
+): Pair<String?, String?> {
+    if (!translating) return (if (live) heard else null) to null
+    val heardOrOriginal = if (live) heard else original
+    return when (mode) {
+        app.tiviate.data.SubtitleDisplayMode.ORIGINAL_ONLY -> heardOrOriginal to null
+        app.tiviate.data.SubtitleDisplayMode.TRANSLATION_ONLY -> translated to null
+        app.tiviate.data.SubtitleDisplayMode.BILINGUAL -> {
+            // Pair the translation with the final segment that produced it, not the next
+            // segment's partials; while it is on its way the partials show on top alone.
+            val source = if (translated != null) original else heardOrOriginal
+            (translated?.takeIf { it != source }) to source
+        }
     }
 }
 

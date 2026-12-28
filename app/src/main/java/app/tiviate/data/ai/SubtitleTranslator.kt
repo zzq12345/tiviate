@@ -14,12 +14,18 @@ import kotlinx.coroutines.launch
 /**
  * AI subtitles (owner, 21 Dec 2026; Settings → AI assistant → "Translate subtitles with AI", off by default): each text
  * subtitle line the player shows is translated by the viewer's AI service and shown in its place. One short question per
- * new line (lines seen before come from memory); a failing service leaves the original lines for a minute, then tries again.
+ * new line (lines seen before come from memory); a failing service leaves the translation blank for a minute, then tries again.
  * Subtitles sent as pictures can't be read, so they stay as they are.
  */
 class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> Long = System::currentTimeMillis) {
     private val _text = MutableStateFlow<String?>(null)
-    /** The line to show now (translated, or the original while it is being translated or when that failed). */
+    /**
+     * The true translation of the current line, or null while it is still being translated, after a
+     * failure, or in original-only mode. Never the original dressed up as a translation: in
+     * translation-only display the original flashed first and the translation replaced it (owner,
+     * 28 Dec), which is exactly what that mode promises not to show. The display layer decides
+     * what a null means per mode (blank for translation only, original alone on top for bilingual).
+     */
     val text: StateFlow<String?> = _text
 
     private val _original = MutableStateFlow<String?>(null)
@@ -41,8 +47,10 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         job?.cancel()
         if (lines.isNullOrBlank()) { _text.value = null; return }
         cache.get(lines)?.let { _text.value = it; return }
-        // The original until the translation is back: a line never waits empty.
-        _text.value = lines
+        // Blank until the true translation lands — never the original first (see [text]).
+        _text.value = null
+        // Original only never shows a translation, so don't spend a backend call on one either.
+        if (graph.settings.latest.aiSubtitleDisplayMode == app.tiviate.data.SubtitleDisplayMode.ORIGINAL_ONLY) return
         if (clock() < pausedUntil) return
         job = graph.appScope.launch(Dispatchers.IO) {
             val translated = runCatching { translate(lines) }.getOrElse { e ->
@@ -96,8 +104,10 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         }
         val chat = newChat(graph.http, s, systemFor(languageName(tag)), emptyList())
         return when (val reply = chat.ask(lines)) {
-            is AiReply.Done -> reply.text.ifBlank { lines }
-            is AiReply.Tools -> lines
+            // A blank or tool reply is no translation at all; returning the original here would
+            // publish it as the translation (and cache it as one).
+            is AiReply.Done -> reply.text.ifBlank { throw AiException(AiException.Kind.OTHER, "empty translation") }
+            is AiReply.Tools -> throw AiException(AiException.Kind.OTHER, "no translation in reply")
         }
     }
 

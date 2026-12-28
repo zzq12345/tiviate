@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-28 字幕三模式嚴格分流（未推送）
+
+用戶實機回報：選「僅保留譯文」時畫面先英文一句、再中文一句，不是僅譯文；要求雙語原文在上譯文在下、僅原文只顯示原文。根因兩處：顯示層 live+翻譯時 `translated ?: heard` 把辨識原文當譯文未到時的填充；翻譯器 onCues 在翻譯中／失敗暫停時把原文塞進譯文流（頻道字幕路徑同樣先閃原文），AI 後端空回覆／工具回覆還把原文當譯文發佈並快取。修法：譯文流只放真譯文（翻譯中、失敗、僅原文模式一律 null），顯示層抽純函數 subtitleDisplayLines 按模式嚴格分流——僅譯文只出真譯文、未到就空白永不先閃原文；雙語原文上譯文下，譯文與產生它的 final 段配對（不配下一段 partial），等待時 partial 先在上行顯示、譯文到後落在下行，同文只顯示一次；僅原文只出原文且不再發翻譯請求（省後端呼叫）。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：text 改真譯文專用流（翻譯中／失敗暫停／僅原文模式為 null，不再塞原文）；onCues 僅原文模式跳過翻譯請求；AI 後端空回覆／工具回覆改拋錯，不再把原文當譯文發佈與快取。
+- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：刪 `translated ?: heard` 原文填充；新增純函數 subtitleDisplayLines 三模式嚴格分流（僅譯文空白等待、雙語原文上譯文下且 final 配對、僅原文單行），覆蓋層改用其結果。
+- `app/src/test/java/app/tiviate/ui/player/SubtitleDisplayModeTest.kt`：新增三模式斷言（僅譯文未到空白不閃原文、雙語配對與等待、同文去重、僅原文單行、無翻譯時辨識字照常）。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-28 裝置解碼快照持久保留 30 天（未推送）
 
 用戶定案：第一個頻道檢測，其他頻道用快照，快照能保留幾天就保留幾天。照做並修正貼來骨架兩處：有註冊元件不等於可開（MStar/MTK 元件永不開 MediaCodec、無元件 Media3 無 AVS2 畫面，兩者都走系統播放器；真正可開元件如晶晨才走 Media3 硬解）；tunneling 不按 SDK 版本猜，只認選中元件自己宣告 tunneled playback。快照 DeviceCodecProfile 持久化到 filesDir（原子寫入、損壞/版本不符自動重探）：首次需要路線的頻道探測註冊表＋韌體 XML＋SoC 身份＋EventLog 運行結果一次並存檔；其他頻道與之後每次啟動直接套用快照，不再探測註冊表/XML。保留 30 天；韌體指紋（Build.FINGERPRINT/廠商/型號/硬體/裝置/主板/產品/SDK＋SoC 屬性）改變即提前失效重探，OTA 後不吃舊答案；時鐘倒退超過一天也不信任。運行結果每進程合併一次（出圖/失敗次數取大、最快毫秒取小，日誌清除不抹除已證明證據），決策改變寫回快照但不延長探測日期。自檢頁改顯示快照年齡/保留期/路線/tunneling 宣告，開頁不再重探。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
