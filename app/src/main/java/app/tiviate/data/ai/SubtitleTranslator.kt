@@ -14,10 +14,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Subtitle translation, hybrid mode (owner, 28 Dec 2026): local offline translation is the
- * default backend; during playback a local failure (model not downloaded yet, weak box timing
- * out, unsupported language) falls back to Google free and then to the viewer's custom AI model
- * (the AI service, when one is set), so subtitles never just stop. The one-click test still
+ * Subtitle translation (owner, 28 Dec 2026): local offline translation is the default
+ * backend; during playback a local failure (model not downloaded yet, weak box timing out,
+ * unsupported language) falls back to the viewer's custom AI model (the AI service, when one
+ * is set), so subtitles never just stop. The free web backends were removed at the owner's
+ * request. The one-click test still
  * proves the chosen backend itself, with no fallback dressing a failure up as success.
  *
  * Fragments are merged into a full sentence before translating — channel cues and live-recognition
@@ -140,8 +141,8 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
     /**
      * One-click test (owner screenshot): really translate one sample line with the current backend
      * and target language, bypassing the cache, the fragment buffer and the failure pause, and
-     * time it. The test proves the chosen backend itself: local is tested as local only, the AI
-     * backend as AI only, a free backend as that free endpoint — no fallback in the test.
+     * time it. The test proves the chosen backend itself: local is tested as local only and
+     * the AI backend as AI only — no fallback in the test.
      */
     suspend fun test(): TranslationTest {
         val s = graph.settings.settings.first()
@@ -168,46 +169,35 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
                 if (!allowLocalFallback) {
                     LocalTranslation.translate(lines, s.aiLiveSubtitlePack, tag)
                 } else {
-                    // Hybrid chain, playback only: local → Google free → custom AI model (when
-                    // one is set). Each step that fails says why in the event log and hands over;
+                    // Fallback chain, playback only: local → custom AI model (when one is
+                    // set). Each step that fails says why in the event log and hands over;
                     // only when every step has failed does the error reach the 60 s pause.
                     try {
                         LocalTranslation.translate(lines, s.aiLiveSubtitlePack, tag)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
+                        if (s.aiService == AiService.OFF) throw e
                         EventLog.note(
                             "Assistant",
-                            "local offline translation failed (${reason(e)}), trying Google free",
+                            "local offline translation failed (${reason(e)}), trying AI service",
                         )
                         try {
-                            FreeTranslation.translate(graph.http, TranslationBackend.GOOGLE, lines, tag)
+                            aiTranslate(lines, s, tag)
                         } catch (e2: CancellationException) {
                             throw e2
                         } catch (e2: Exception) {
-                            if (s.aiService == AiService.OFF) throw e2
-                            EventLog.note(
-                                "Assistant",
-                                "Google free translation failed (${reason(e2)}), trying AI service",
-                            )
-                            try {
-                                aiTranslate(lines, s, tag)
-                            } catch (e3: CancellationException) {
-                                throw e3
-                            } catch (e3: Exception) {
-                                EventLog.note("Assistant", "AI service translation failed (${reason(e3)})")
-                                throw e3
-                            }
+                            EventLog.note("Assistant", "AI service translation failed (${reason(e2)})")
+                            throw e2
                         }
                     }
                 }
             }
             TranslationBackend.AI -> aiTranslate(lines, s, tag)
-            else -> FreeTranslation.translate(graph.http, s.aiTranslationBackend, lines, tag)
         }
     }
 
-    /** The custom AI model (AI service incl. OTHER OpenAI-compatible and Ollama), shared by the AI backend and the hybrid fallback. */
+    /** The custom AI model (AI service incl. OTHER OpenAI-compatible and Ollama), shared by the AI backend and the local fallback. */
     private suspend fun aiTranslate(lines: String, s: app.tiviate.data.AppSettings, tag: String): String {
         val chat = newChat(graph.http, s, systemFor(languageName(tag)), emptyList())
         return when (val reply = chat.ask(lines)) {

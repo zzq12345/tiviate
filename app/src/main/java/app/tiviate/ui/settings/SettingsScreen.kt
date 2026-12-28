@@ -1483,7 +1483,7 @@ private fun LiveTranslationSection() {
             ) { pickingLanguage = true }
         }
         ValueRow(t("Translation backend"), t(settings.aiTranslationBackend.english), "setting_ai_translation_backend") { pickingBackend = true }
-        Caption(t("Hybrid translation: local offline first (model downloads once, about 30 MB per language, then no network); if it fails, Google free and then your custom AI model (when set) take over. Fragments are merged into full sentences before translating, and repeated sentences come from cache."))
+        Caption(t("Local offline translation first (model downloads once, about 30 MB per language, then no network); if it fails, your custom AI model (when set) takes over. No free web backends. Fragments are merged into full sentences before translating, and repeated sentences come from cache."))
         if (settings.aiTranslationBackend == app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE) {
             // The pair follows the recognition pack and the target language above; the model
             // download really runs in appScope, so leaving Settings does not stop it, and the

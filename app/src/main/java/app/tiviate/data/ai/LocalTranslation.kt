@@ -21,14 +21,14 @@ import kotlinx.coroutines.withTimeout
 /**
  * Lightweight on-device subtitle translation (owner, 28 Dec 2026): ML Kit Translation runs the
  * model on the box/TV itself, so after the one-time model download (about 30 MB per language,
- * into app storage) translation needs no network and no key, unlike the free web endpoints.
+ * into app storage) translation needs no network and no key.
  *
  * Honest boundaries, not yet device-verified: the first download needs the network and Google's
  * model service to be reachable — on a box/TV where Google services are blocked or absent the
- * download fails and this backend cannot start; playback then runs on the hybrid fallback chain
- * (Google free, then the custom AI model; see SubtitleTranslator) and the one-click test reports
- * the failure as-is. Nothing here downloads a model silently during playback: the viewer
- * downloads it from Settings → Live translation. This is the default backend (hybrid mode,
+ * download fails and this backend cannot start; playback then falls back to the custom AI
+ * model when one is set (see SubtitleTranslator) and the one-click test reports the failure
+ * as-is. Nothing here downloads a model silently during playback: the viewer downloads it
+ * from Settings → Live translation. This is the default backend (owner, 28 Dec;
  * 28 Dec); one sentence gets [TRANSLATE_TIMEOUT_MS] on-device, so a weak box that cannot keep
  * up hands over to the fallback chain instead of dragging the subtitles.
  */

@@ -1720,12 +1720,6 @@
   "Subtitle translation language": "字幕翻譯語言",
   "Translation backend": "翻譯後端",
   "Translate subtitles": "翻譯字幕",
-  "Google free": "Google 免費",
-  "Youdao free": "有道免費",
-  "Bing free": "Bing 免費",
-  "DeepL free": "DeepL 免費",
-  "Tencent free": "騰訊免費",
-  "MyMemory free": "MyMemory 免費",
   "Recognises the playing audio on this device and shows subtitles at once, translated into the chosen language. Live playback starts recognition automatically; the sound is taken from the player, so passthrough and tunnelling cannot provide it.": "在本機辨識播放中的音訊，即時顯示字幕，並可翻譯成所選語言。直播播放時會自動開啟辨識；音訊取自播放器，音訊直通和隧道播放無法提供。",
   "Subtitle display": "字幕顯示",
   "Bilingual": "雙語",
@@ -1747,5 +1741,5 @@
   "Local translation model ready · works offline": "本地翻譯模型已就緒 · 可離線翻譯",
   "Local translation model download failed: %s": "本地翻譯模型下載失敗：%s",
   "Local offline translation does not support Cantonese recognition yet; choose another recognition language or backend.": "本地離線翻譯暫不支援粵語辨識；請選擇其他辨識語種或翻譯後端。",
-  "Hybrid translation: local offline first (model downloads once, about 30 MB per language, then no network); if it fails, Google free and then your custom AI model (when set) take over. Fragments are merged into full sentences before translating, and repeated sentences come from cache.": "混合翻譯：優先本地離線翻譯（模型只需下載一次，每種語言約 30 MB，之後不需要網路）；失敗時自動切到 Google 免費，再切到自訂大模型（如已設定）。碎片字幕會先合併成完整句子再翻譯，重複句直接用快取。"
+  "Local offline translation first (model downloads once, about 30 MB per language, then no network); if it fails, your custom AI model (when set) takes over. No free web backends. Fragments are merged into full sentences before translating, and repeated sentences come from cache.": "本地離線翻譯優先（模型只需下載一次，每種語言約 30 MB，之後不需要網路）；失敗時自動切到自訂大模型（如已設定）。沒有免費網頁後端。碎片字幕會先合併成完整句子再翻譯，重複句直接用快取。"
 }

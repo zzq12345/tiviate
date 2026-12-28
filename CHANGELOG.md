@@ -4,6 +4,22 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-28 去掉免費翻譯後端，只留本地＋自定義大模型（未推送）
+
+用戶原話：「去掉免费的语音翻译，都不好用」。照做：翻譯後端只保留「本地離線翻譯」（預設）與「AI 服務」（自定義大模型），Google／有道／Bing／DeepL／騰訊／MyMemory 六個免費網頁後端全部移除，設定頁後端列表只剩兩項。播放 fallback 鏈改為本地（4 秒逾時）→自定義大模型（AI 服務已設定時）→全部失敗走既有 60 秒暫停；本地模型未下載且沒設大模型時字幕譯文空白暫停重試，不再偷偷走免費。舊安裝存的免費後端名稱讀不到對應枚舉，自動落回本地離線。碎片合併、重複句快取、一鍵檢測只測所選後端、三模式不變。未編譯、未實機驗證（手機已實測本地模型可用；盒子/電視未測）。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/TranslationBackend.kt`：新增，枚舉只剩 LOCAL_OFFLINE 與 AI（原在 FreeTranslation.kt，隨該檔刪除搬出）。
+- `app/src/main/java/app/tiviate/data/ai/FreeTranslation.kt`：整檔刪除（六個免費端點實作與 targetCode 無呼叫者）。
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：fallback 鏈刪 Google 免費一級，改本地→自定義大模型，EventLog 文案同步；when 只剩本地/AI 兩分支 exhaustive；檔頭與 test() 註解更新。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：後端欄位與 defaults 遷移註解更新（舊存值落本地的行為本來就有：enumOr 找不到回 LOCAL_OFFLINE）。
+- `app/src/main/java/app/tiviate/data/ai/LocalTranslation.kt`：檔頭註解刪免費後端與 Google 免費 fallback 說法，改本地失敗切自定義大模型。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：翻譯後端說明改只留本地＋自定義大模型、無免費後端。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：即時翻譯 Caption 改新文案（本地優先、失敗切自定義大模型、無免費網頁後端、碎片合併/快取保留）。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：刪六個免費後端名稱與舊混合 Caption 譯文，加新 Caption 簡繁譯文；兩表各 1743 條、key 一致。
+- `app/src/test/java/app/tiviate/data/ai/FreeTranslationTest.kt`：隨 FreeTranslation 刪除一併刪。
+- `app/src/test/java/app/tiviate/data/ai/SubtitleTranslatorTest.kt`：cache key 後端區分斷言改用 AI 後端。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-28 混合模式編譯錯誤修復（二）
 
 用戶重新 Run v4 回報 FreeTranslation.kt:173 Syntax error: Expecting a top level declaration。根因 targetCode 函數多一個 `}`（第 72 行），object 提前關閉、檔尾 `}` 成孤兒。逐檔：
