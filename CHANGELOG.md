@@ -4,6 +4,17 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-29 國內盒子分支一鍵檢測閃退修復
+
+用戶實機回報：cn-box 編譯成功、手機安裝、OPUS 模型已下載完畢，按即時翻譯「一鍵檢測」app 閃退。根因（用真模型在桌面 ORT 1.32 實跑驗證）：merged decoder 在 step≥1 回傳的 present.*.encoder 形狀是垃圾值 (0,8,1,64)，原代碼每步把 encoder KV 一併替換，step 2 餵回去 ORT native 層出錯崩潰；encoder KV 只在 step 0 有效，之後必須保留 step 0 的。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/LocalTranslation.kt`：解碼迴圈只替換 decoder KV，encoder KV 保留 step 0 的（被替換的張量照常 close）；translate() 把 Throwable（含 UnsatisfiedLinkError/OutOfMemoryError 等 Error）轉成帶原因的 IOException 並清 engine 可重試、EventLog 記錄；engine() 建立前先 System.loadLibrary("onnxruntime") 探測、建立失敗關閉已開的 session 不留半成品快取。
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：一鍵檢測、播放 flush、本地→大模型 fallback 鏈的 catch 從 Exception 擴到 Throwable（CancellationException 照常拋），檢測失敗顯示錯誤類別＋訊息並記 EventLog，播放失敗走 60 秒暫停/fallback 不閃退。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：一鍵檢測 launch 加最後防線 try/catch Throwable＋finally 復位 testing，失敗在原位顯示原因。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+未編譯未實機驗證；桌面以真模型驗證修後貪心解碼可完整產出譯文。
+
 ### 2026-12-28 國內盒子分支編譯錯誤修復
 
 用戶 Run cn-box workflow #1 回報 LocalTranslation.kt:390 Unresolved reference 'clone'（ORT 1.32 OnnxTensor 無 clone 方法）。逐檔：

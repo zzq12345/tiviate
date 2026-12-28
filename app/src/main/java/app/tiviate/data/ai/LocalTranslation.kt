@@ -309,8 +309,20 @@ object LocalTranslation {
         if (source != "en") {
             throw IOException("local OPUS translation in this branch is English-to-Chinese only (source $source)")
         }
-        val out = withTimeout(TRANSLATE_TIMEOUT_MS + 2_000) {
-            withContext(Dispatchers.Default) { engine().translate(text) }
+        val out = try {
+            withTimeout(TRANSLATE_TIMEOUT_MS + 2_000) {
+                withContext(Dispatchers.Default) { engine().translate(text) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // ORT load/session/inference failures can be Errors (UnsatisfiedLinkError,
+            // OutOfMemoryError, NoClassDefFoundError), not Exceptions: convert so the
+            // test screen shows the reason and playback falls back instead of crashing.
+            closeEngine()
+            val reason = "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+            EventLog.note("Assistant", "OPUS local translation failed: $reason")
+            throw IOException("local OPUS translation failed ($reason)", e)
         }
         if (out.isBlank()) throw IOException("local OPUS translation returned empty translation")
         return if (isTraditional(targetTag)) toTraditional(out) else out
@@ -380,18 +392,30 @@ object LocalTranslation {
                         decoder.run(inputs).use { out ->
                             val logits = out.get("logits").get() as OnnxTensor
                             val next = argmaxLast(logits)
-                            val newPast = HashMap<String, OnnxTensor>()
+                            // Detach present.* from the Result so it survives close().
+                            // Encoder KV is only valid on step 0: on later steps the merged
+                            // decoder returns present.*.encoder with a garbage shape
+                            // (0,8,1,64) and feeding it back aborts ORT natively (owner
+                            // phone crash on one-click test, 29 Dec 2026; verified against
+                            // the real model). Keep step 0's encoder KV for every step,
+                            // replace only the decoder KV.
+                            val newPast = HashMap(past)
+                            val replaced = ArrayList<OnnxTensor>()
                             for (layer in 0 until DECODER_LAYERS) {
-                                for (kind in listOf("decoder", "encoder")) {
-                                    for (kv in listOf("key", "value")) {
-                                        val name = "past_key_values.$layer.$kind.$kv"
-                                        // Detach present.* from the Result so it survives close().
-                                        newPast[name] =
-                                            cloneTensor(env, out.get("present.$layer.$kind.$kv").get() as OnnxTensor)
+                                for (kv in listOf("key", "value")) {
+                                    val decName = "past_key_values.$layer.decoder.$kv"
+                                    past[decName]?.let { replaced += it }
+                                    newPast[decName] = cloneTensor(
+                                        env, out.get("present.$layer.decoder.$kv").get() as OnnxTensor)
+                                    if (step == 0) {
+                                        val encName = "past_key_values.$layer.encoder.$kv"
+                                        past[encName]?.let { replaced += it }
+                                        newPast[encName] = cloneTensor(
+                                            env, out.get("present.$layer.encoder.$kv").get() as OnnxTensor)
                                     }
                                 }
                             }
-                            past.values.forEach { runCatching { it.close() } }
+                            replaced.forEach { runCatching { it.close() } }
                             past = newPast
                             if (next == EOS_ID) return finish(generated)
                             generated += next
@@ -453,6 +477,13 @@ object LocalTranslation {
                     "local OPUS model is not downloaded (Settings -> Live translation -> " +
                         "Download local translation model, or place files in $MANUAL_RELATIVE_PATH/)")
             val dir = found.first
+            try {
+                System.loadLibrary("onnxruntime")
+            } catch (e: Throwable) {
+                throw IOException(
+                    "ONNX Runtime native library cannot load on this device " +
+                        "(${e.javaClass.simpleName}: ${e.message ?: "no message"})", e)
+            }
             val env = OrtEnvironment.getEnvironment()
             val options = OrtSession.SessionOptions().apply {
                 setIntraOpNumThreads(2)
@@ -468,16 +499,30 @@ object LocalTranslation {
                 vocab[piece] = id
                 idToPiece[id] = piece
             }
-            val created = Engine(
-                dir = dir,
-                env = env,
-                encoder = env.createSession(File(dir, "encoder_model_quantized.onnx").absolutePath, options),
-                decoder = env.createSession(File(dir, "decoder_model_merged_quantized.onnx").absolutePath, options),
-                sourceSpm = SentencePiece.fromModelProto(File(dir, "source.spm").readBytes()),
-                targetSpm = SentencePiece.fromModelProto(File(dir, "target.spm").readBytes()),
-                vocab = vocab,
-                idToPiece = idToPiece,
-            )
+            var encoderSession: OrtSession? = null
+            var decoderSession: OrtSession? = null
+            val created = try {
+                encoderSession = env.createSession(
+                    File(dir, "encoder_model_quantized.onnx").absolutePath, options)
+                decoderSession = env.createSession(
+                    File(dir, "decoder_model_merged_quantized.onnx").absolutePath, options)
+                Engine(
+                    dir = dir,
+                    env = env,
+                    encoder = encoderSession,
+                    decoder = decoderSession,
+                    sourceSpm = SentencePiece.fromModelProto(File(dir, "source.spm").readBytes()),
+                    targetSpm = SentencePiece.fromModelProto(File(dir, "target.spm").readBytes()),
+                    vocab = vocab,
+                    idToPiece = idToPiece,
+                )
+            } catch (e: Throwable) {
+                // No half-built engine may stay cached: close what opened, retry next time.
+                runCatching { encoderSession?.close() }
+                runCatching { decoderSession?.close() }
+                engineInstance = null
+                throw e
+            }
             engineInstance = created
             EventLog.note("Assistant", "OPUS local translation engine loaded from ${dir.absolutePath}")
             return created

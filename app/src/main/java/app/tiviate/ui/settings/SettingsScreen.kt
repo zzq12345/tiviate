@@ -1533,10 +1533,21 @@ private fun LiveTranslationSection() {
                 if (!testing) {
                     testing = true; testResult = null
                     scope.launch {
-                        val r = withContext(Dispatchers.IO) { graph.subtitleTranslator.test() }
-                        testing = false; testOk = r.ok
-                        testResult = if (r.ok) tf("Works · %d ms · %s", r.millis.toInt(), r.sample)
-                            else tf("Failed · %d ms · %s", r.millis.toInt(), r.detail)
+                        try {
+                            val r = withContext(Dispatchers.IO) { graph.subtitleTranslator.test() }
+                            testOk = r.ok
+                            testResult = if (r.ok) tf("Works · %d ms · %s", r.millis.toInt(), r.sample)
+                                else tf("Failed · %d ms · %s", r.millis.toInt(), r.detail)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            // Last line of defence: the test must report, never crash.
+                            testOk = false
+                            testResult = tf("Failed · %d ms · %s", 0,
+                                "${e.javaClass.simpleName}: ${e.message ?: "no message"}")
+                        } finally {
+                            testing = false
+                        }
                     }
                 }
             },

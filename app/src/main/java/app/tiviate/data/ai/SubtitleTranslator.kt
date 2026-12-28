@@ -110,7 +110,7 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
             translate(sentence)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             pausedUntil = clock() + 60_000
             EventLog.note("Assistant", "subtitle translation failed: ${(e as? AiException)?.kind ?: e.javaClass.simpleName}")
             return
@@ -151,8 +151,15 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         return try {
             val out = translate(sample, s, allowLocalFallback = false)
             TranslationTest(out.isNotBlank(), clock() - started, out, "")
-        } catch (e: Exception) {
-            TranslationTest(false, clock() - started, "", (e as? AiException)?.kind?.name ?: e.message ?: e.javaClass.simpleName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // Errors included: a native-library or OOM failure must read as a failed
+            // test with its reason, never crash the app (owner, 29 Dec 2026).
+            val detail = (e as? AiException)?.kind?.name
+                ?: "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+            EventLog.note("Assistant", "translation one-click test failed: $detail")
+            TranslationTest(false, clock() - started, "", detail)
         }
     }
 
@@ -176,7 +183,7 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
                         LocalTranslation.translate(lines, s.aiLiveSubtitlePack, tag)
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
                         if (s.aiService == AiService.OFF) throw e
                         EventLog.note(
                             "Assistant",
@@ -186,7 +193,7 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
                             aiTranslate(lines, s, tag)
                         } catch (e2: CancellationException) {
                             throw e2
-                        } catch (e2: Exception) {
+                        } catch (e2: Throwable) {
                             EventLog.note("Assistant", "AI service translation failed (${reason(e2)})")
                             throw e2
                         }
@@ -208,7 +215,7 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         }
     }
 
-    private fun reason(e: Exception): String =
+    private fun reason(e: Throwable): String =
         (e as? AiException)?.kind?.name ?: e.message ?: e.javaClass.simpleName
 
     companion object {
