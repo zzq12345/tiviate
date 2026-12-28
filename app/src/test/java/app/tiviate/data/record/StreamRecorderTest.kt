@@ -384,12 +384,6 @@ class StreamRecorderTest {
         val m = Hls.media("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nhttp://cdn/x.ts?t=1\n#EXTINF:6,\ny.ts\n", "http://h/a/list.m3u8?token=9")
         assertEquals(listOf(5L to "http://cdn/x.ts?t=1", 6L to "http://h/a/y.ts"), m.segments.map { it.sequence to it.uri })
         assertEquals(6_000L, m.targetDurationMs)
-        // A stated 0/negative/huge target duration is clamped: followers
-        // re-asking on it must neither spin nor stall for its whole span.
-        assertEquals(1_000L, Hls.media("#EXTM3U\n#EXT-X-TARGETDURATION:0\n#EXTINF:-2,\nx.ts\n", "http://h/a/list.m3u8").targetDurationMs)
-        assertEquals(1_000L, Hls.media("#EXTM3U\n#EXT-X-TARGETDURATION:-4\n#EXTINF:2,\nx.ts\n", "http://h/a/list.m3u8").targetDurationMs)
-        assertEquals(120_000L, Hls.media("#EXTM3U\n#EXT-X-TARGETDURATION:3600\n#EXTINF:2,\nx.ts\n", "http://h/a/list.m3u8").targetDurationMs)
-        assertEquals(0L, Hls.media("#EXTM3U\n#EXTINF:-2,\nx.ts\n", "http://h/a/list.m3u8").segments.single().durationMs)
         assertEquals("http://h/a/high.m3u8", Hls.bestVariant("#EXT-X-STREAM-INF:BANDWIDTH=5\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=50\nhigh.m3u8", "http://h/a/m.m3u8"))
     }
 

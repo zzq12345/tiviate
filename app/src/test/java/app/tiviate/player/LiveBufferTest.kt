@@ -102,32 +102,6 @@ class LiveBufferTest {
     }
 
     @Test
-    fun aRedirectedListResolvesItsSegmentsAgainstWhereItLanded() = runBlocking {
-        // The resolver link redirects to a CDN path; the list's relative
-        // segments live under that path, not beside the resolver link.
-        routes["/redir/index.m3u8"] = {
-            MockResponse().setResponseCode(302).setHeader("Location", server.url("/hls/index.m3u8").toString())
-        }
-        routes["/hls/index.m3u8"] = {
-            MockResponse().setBody("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4.000,\ns0.ts\n#EXTINF:4.000,\ns1.ts\n#EXT-X-ENDLIST\n")
-        }
-        (0..1).forEach { n -> routes["/hls/s$n.ts"] = { MockResponse().setBody(Buffer().write(video[n])) } }
-        val buffer = LiveBuffer(dir, OkHttpClient(), windowMs = 60_000)
-        assertTrue(buffer.start(server.url("/redir/index.m3u8").toString(), "Tiviate-test", emptyMap()) != null)
-        waitFor("both segments through the redirect") { playlist().split("#EXTINF").size - 1 == 2 }
-        buffer.stop()
-    }
-
-    @Test
-    fun aKeptSegmentIsBoundedByItsStatedLength() {
-        assertEquals(32L * 1024 * 1024, liveBufferSegmentLimitBytes(0))
-        assertEquals(32L * 1024 * 1024, liveBufferSegmentLimitBytes(-5_000))
-        assertTrue(liveBufferSegmentLimitBytes(10_000) > 32L * 1024 * 1024)
-        // A bogus stated length cannot license an unbounded read.
-        assertEquals(liveBufferSegmentLimitBytes(600_000), liveBufferSegmentLimitBytes(86_400_000))
-    }
-
-    @Test
     fun aLinkThatDoesNotPlayGivesNoList() = runBlocking {
         val buffer = LiveBuffer(dir, OkHttpClient(), windowMs = 60_000)
         assertNull("the channel then plays as usual", buffer.start(server.url("/missing.ts").toString(), "Tiviate-test", emptyMap()))

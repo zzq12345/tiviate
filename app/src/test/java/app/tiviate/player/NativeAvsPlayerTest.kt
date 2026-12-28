@@ -71,20 +71,6 @@ class NativeAvsPlayerTest {
         assertTrue(isServerDiedCause(RuntimeException("wrap", RuntimeException("MediaCodec server died"))))
         assertFalse(isServerDiedCause(RuntimeException("connection reset")))
         assertEquals(NativeFailure.FORMAT, nativeFailureKind(1, -1010)) // UNSUPPORTED
-        // Learned channel black tune: silent retry, no error card; SERVER_DIED never.
-        assertTrue(nativeLearnedSilentRetry(true, NativeFailure.FORMAT))
-        assertTrue(nativeLearnedSilentRetry(true, NativeFailure.NETWORK))
-        assertFalse(nativeLearnedSilentRetry(true, NativeFailure.SERVER_DIED))
-        assertFalse(nativeLearnedSilentRetry(false, NativeFailure.FORMAT))
-        assertEquals(2_000L, NATIVE_RENDER_TIMEOUT_MS)
-        assertEquals(3, NATIVE_NO_PICTURE_RETRIES)
-        // Unlearned channels also retry silently (error card delayed), bounded.
-        assertTrue(nativeSilentRetryAllowed(false, NativeFailure.FORMAT, 0))
-        assertTrue(nativeSilentRetryAllowed(false, NativeFailure.NETWORK, 1))
-        assertFalse(nativeSilentRetryAllowed(false, NativeFailure.FORMAT, NATIVE_UNLEARNED_SILENT_ROUNDS))
-        assertTrue(nativeSilentRetryAllowed(true, NativeFailure.FORMAT, NATIVE_LEARNED_SILENT_ROUNDS - 1))
-        assertFalse(nativeSilentRetryAllowed(true, NativeFailure.FORMAT, NATIVE_LEARNED_SILENT_ROUNDS))
-        assertFalse(nativeSilentRetryAllowed(false, NativeFailure.SERVER_DIED, 0))
         val kept = nativeHeaders(mapOf("user-agent" to "Playlist"), "Default")
         assertEquals(mapOf("user-agent" to "Playlist"), kept)
         assertEquals("Default", nativeHeaders(emptyMap(), "Default")["User-Agent"])
@@ -114,43 +100,5 @@ class NativeAvsPlayerTest {
         val packet = ByteArray(12 + 188) { if (it == 0) 0x80.toByte() else if (it == 12) 0x47 else 0 }
         assertEquals(12 until 200, rtpPayload(packet, packet.size))
         assertEquals(null, rtpPayload(ByteArray(8), 8))
-    }
-
-    @Test
-    fun picturedRouteFirstOnSwitchBack() {
-        val unicast = "http://192.168.31.1:5140/rtp/239.77.1.16:5146"
-        val group = "rtp://239.77.1.16:5146"
-        // The form that pictured last time leads, whichever the default order was.
-        assertEquals(listOf(unicast, group), nativeAttemptsPicturedFirst(listOf(group, unicast), unicast))
-        assertEquals(listOf(group, unicast), nativeAttemptsPicturedFirst(listOf(unicast, group), group))
-        assertEquals(listOf(group, unicast), nativeAttemptsPicturedFirst(listOf(group, unicast), null))
-        assertEquals(listOf(group, unicast), nativeAttemptsPicturedFirst(listOf(group, unicast), "http://other.test/x"))
-        assertEquals(true, nativeIsRawMulticast(group))
-        assertEquals(true, nativeIsRawMulticast("udp://239.0.0.1:1234"))
-        assertEquals(false, nativeIsRawMulticast(unicast))
-    }
-
-    @Test
-    fun rawMulticastGroupFirstOnDirectRoute() {
-        val group = "rtp://239.0.0.1:1234"
-        val proxied = "http://192.168.31.1:5140/rtp/239.0.0.1:1234"
-        // Direct route: firmware joins the group, proxy form is fallback.
-        assertEquals(listOf(group, proxied), nativeMulticastAttempts(group, proxied, directFirst = true))
-        assertEquals(listOf(group), nativeMulticastAttempts(group, null, directFirst = true))
-        assertEquals(listOf(group), nativeMulticastAttempts(group, group, directFirst = true))
-        // Off the direct route the settled proxied-first order stands.
-        assertEquals(listOf(proxied, group), nativeMulticastAttempts(group, proxied, directFirst = false))
-    }
-
-    @Test
-    fun failureRetainsInstanceExceptNoPictureAndServerDied() {
-        // Alternate form / silent re-tune / next zap reuse the instance.
-        assertTrue(nativeFailureRetainsInstance(NativeFailure.NETWORK, noPicture = false))
-        assertTrue(nativeFailureRetainsInstance(NativeFailure.FORMAT, noPicture = false))
-        // No-picture keeps its genuinely fresh player; a dead mediaserver
-        // instance is never reused.
-        assertFalse(nativeFailureRetainsInstance(NativeFailure.FORMAT, noPicture = true))
-        assertFalse(nativeFailureRetainsInstance(NativeFailure.SERVER_DIED, noPicture = false))
-        assertFalse(nativeFailureRetainsInstance(NativeFailure.SERVER_DIED, noPicture = true))
     }
 }

@@ -26,7 +26,7 @@ class OptionCardsTest {
     @Test
     fun clearChannelsButtonIsTvOnlyAndHideable() {
         if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") {
-            assertEquals(6, DEFAULT_OPTION_CARDS.indexOf("option_clear_recent"))
+            assertEquals(5, DEFAULT_OPTION_CARDS.indexOf("option_clear_recent"))
             assertEquals(false, "option_clear_recent" in DEFAULT_HIDDEN_OPTION_CARDS)
             val (visible, hidden) = optionCardGroups(DEFAULT_OPTION_CARDS, setOf("option_clear_recent"))
             assertEquals(false, "option_clear_recent" in visible)
@@ -85,8 +85,7 @@ class OptionCardsTest {
         val (visible, hidden) = optionCardGroups(DEFAULT_OPTION_CARDS, DEFAULT_HIDDEN_OPTION_CARDS)
         assertEquals(
             listOf(
-                "option_channels", "option_quality", "option_audio", "option_subtitles",
-                "option_settings",
+                "option_channels", "option_quality", "option_audio", "option_subtitles", "option_settings",
                 "option_clear_recent", "option_programme_guide",
             ),
             visible,

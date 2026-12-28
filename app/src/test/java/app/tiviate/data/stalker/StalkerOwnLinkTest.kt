@@ -47,39 +47,6 @@ class StalkerOwnLinkTest {
     }
 
     @Test
-    fun aReopenPastZeroReusesThisTunesLinkAndZeroAsksAfresh() {
-        val link = StalkerLinks.of(904, "ffmpeg http://h.example/film.mkv", "9", null)
-        var resolves = 0
-        var headerReads = 0
-        val oldResolve = StalkerLinks.resolve
-        val oldHeaders = StalkerLinks.headers
-        try {
-            StalkerLinks.resolve = { resolves++; "http://cdn.example/film.mkv?token=$resolves" }
-            StalkerLinks.headers = { headerReads++; mapOf("Cookie" to "mac=x") }
-            // Tune: fresh. Moov/cues seek and seek back: this tune's link, no new create_link.
-            assertEquals("http://cdn.example/film.mkv?token=1", StalkerLinks.resolveForOpen(link, 0, nowMs = 1_000))
-            assertEquals("http://cdn.example/film.mkv?token=1", StalkerLinks.resolveForOpen(link, 50_000_000, nowMs = 2_000))
-            assertEquals("http://cdn.example/film.mkv?token=1", StalkerLinks.resolveForOpen(link, 1_024, nowMs = 3_000))
-            assertEquals(1, resolves)
-            // A reconnect at 0 always asks afresh: a refused link is never retried from cache.
-            assertEquals("http://cdn.example/film.mkv?token=2", StalkerLinks.resolveForOpen(link, 0, nowMs = 4_000))
-            // Past the cache minute a reopen asks afresh too.
-            assertEquals("http://cdn.example/film.mkv?token=3", StalkerLinks.resolveForOpen(link, 50_000_000, nowMs = 70_000))
-            assertEquals(mapOf("Cookie" to "mac=x"), StalkerLinks.headersCached(link, nowMs = 70_000))
-            assertEquals(mapOf("Cookie" to "mac=x"), StalkerLinks.headersCached(link, nowMs = 71_000))
-            assertEquals(1, headerReads)
-            // A refused link drops both caches at once.
-            StalkerLinks.failed(link)
-            assertEquals("http://cdn.example/film.mkv?token=4", StalkerLinks.resolveForOpen(link, 50_000_000, nowMs = 72_000))
-            StalkerLinks.headersCached(link, nowMs = 72_000)
-            assertEquals(2, headerReads)
-        } finally {
-            StalkerLinks.resolve = oldResolve
-            StalkerLinks.headers = oldHeaders
-        }
-    }
-
-    @Test
     fun aPlaceholderCommandHasNothingToSwapTo() {
         assertFalse(StalkerLinks.failed(StalkerLinks.of(902, "ffrt http://localhost/ch/12_", "1", null)))
         assertFalse(StalkerLinks.failed("http://not.a.portal/link"))

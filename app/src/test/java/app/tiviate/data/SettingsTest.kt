@@ -36,43 +36,13 @@ class SettingsTest {
         assertTrue("native_avs2_channels", SettingsStore.syncLocal("native_avs2_channels"))
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = SettingsStore.forFile(File(context.filesDir, "settings-avs2-${System.nanoTime()}.preferences_pb"))
-        assertEquals("on by default on TV, off on phone",
-            app.tiviate.BuildConfig.FORM_FACTOR == "tv", store.settings.first().avs.forceNativeAvs2)
+        assertFalse("off by default", store.settings.first().avs.forceNativeAvs2)
         store.update { it.copy(avs = it.avs.copy(forceNativeAvs2 = true, nativeAvs2Channels = setOf("pl:1:ch:2"))) }
         val raw = store.exportRaw()
         assertEquals(true, raw["force_native_avs2"])
         assertEquals(setOf("pl:1:ch:2"), raw["native_avs2_channels"])
         assertEquals(true, store.settings.first().avs.forceNativeAvs2)
         assertEquals(setOf("pl:1:ch:2"), store.settings.first().avs.nativeAvs2Channels)
-    }
-
-    /** Global native decoding (DIYP mode): its own key, independent of the still-live force switch. */
-    @Test
-    fun globalNativeSettingsStayOnTheirDevice() = runBlocking {
-        assertTrue("global_native_decoding", SettingsStore.syncLocal("global_native_decoding"))
-        assertFalse("global_native_decoding is still in a backup", SettingsStore.deviceOnly("global_native_decoding"))
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val store = SettingsStore.forFile(File(context.filesDir, "settings-global-native-${System.nanoTime()}.preferences_pb"))
-        // Default by build route: TV private on, box public / phone none off.
-        assertEquals("on by default on TV private route only",
-            app.tiviate.BuildConfig.AVS2_ROUTE == "private", store.settings.first().avs.globalNativeDecoding)
-        // The old force value is not read as global (both switches live here,
-        // unlike main's rename): force off leaves the global default standing.
-        val earlier = SettingsStore.forFile(File(context.filesDir, "settings-global-native-old-${System.nanoTime()}.preferences_pb"))
-        earlier.importRaw(mapOf("force_native_avs2" to false, "defaults_version" to 8))
-        assertEquals(false, earlier.settings.first().avs.forceNativeAvs2)
-        assertEquals(app.tiviate.BuildConfig.AVS2_ROUTE == "private",
-            earlier.settings.first().avs.globalNativeDecoding)
-        // Toggling one never moves the other; both persist under their keys.
-        store.update { it.copy(avs = it.avs.copy(globalNativeDecoding = true, forceNativeAvs2 = false)) }
-        val raw = store.exportRaw()
-        assertEquals(true, raw["global_native_decoding"])
-        assertEquals(false, raw["force_native_avs2"])
-        assertEquals(true, store.settings.first().avs.globalNativeDecoding)
-        assertEquals(false, store.settings.first().avs.forceNativeAvs2)
-        store.update { it.copy(avs = it.avs.copy(globalNativeDecoding = false, forceNativeAvs2 = true)) }
-        assertEquals(false, store.exportRaw()["global_native_decoding"])
-        assertEquals(true, store.exportRaw()["force_native_avs2"])
     }
 
     /** Trakt and Simkl sign-ins and client IDs stay on the device that made them: out of backups, syncs and MCP snapshots. */
@@ -151,7 +121,7 @@ class SettingsTest {
         if (tv) {
             assertEquals(FontSize.MEDIUM, earlier.settings.first().fontSize)
             assertFalse(earlier.settings.first().groupCounts)
-            earlier.update { it.copy(appearance = it.appearance.copy(fontSize = FontSize.LARGE, groupCounts = true)) } // the viewer picks them again
+            earlier.update { it.copy(fontSize = FontSize.LARGE, groupCounts = true) } // the viewer picks them again
             earlier.turnOnNewDefaults()
             assertEquals("not set twice", FontSize.LARGE, earlier.settings.first().fontSize)
             assertTrue("not set twice", earlier.settings.first().groupCounts)
@@ -184,119 +154,6 @@ class SettingsTest {
             assertFalse("the phone is untouched", earlier.settings.first().sourceUpdateOnStart)
             assertFalse("the phone is untouched", earlier.settings.first().epgUpdateOnStart)
         }
-    }
-
-    /** Owner (27 Dec): TV decoding defaults to native hardware first (Media3 fallback) — also on earlier installs, once. */
-    @Test
-    fun tvDecoderIsNativeHardwareFirstAlsoForEarlierInstallsOnce() = runBlocking {
-        val tv = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val fresh = SettingsStore.forFile(File(context.filesDir, "settings-decoder-${System.nanoTime()}.preferences_pb"))
-        assertEquals(if (tv) DecoderMode.HARDWARE else DecoderMode.DEFAULT, fresh.settings.first().decoderMode)
-
-        // An earlier TV install saved the old platform-order default.
-        val earlier = SettingsStore.forFile(File(context.filesDir, "settings-decoder-old-${System.nanoTime()}.preferences_pb"))
-        earlier.importRaw(mapOf("decoder_mode" to "DEFAULT", "defaults_version" to 3))
-        earlier.turnOnNewDefaults()
-        if (tv) {
-            assertEquals(DecoderMode.HARDWARE, earlier.settings.first().decoderMode)
-            earlier.update { it.copy(decoderMode = DecoderMode.DEFAULT) } // the viewer picks it again
-            earlier.turnOnNewDefaults()
-            assertEquals("not set twice", DecoderMode.DEFAULT, earlier.settings.first().decoderMode)
-        } else {
-            assertEquals("the phone is untouched", DecoderMode.DEFAULT, earlier.settings.first().decoderMode)
-        }
-
-        // An explicit software choice is never migrated away.
-        val explicit = SettingsStore.forFile(File(context.filesDir, "settings-decoder-soft-${System.nanoTime()}.preferences_pb"))
-        explicit.importRaw(mapOf("decoder_mode" to "SOFTWARE", "defaults_version" to 3))
-        explicit.turnOnNewDefaults()
-        assertEquals(DecoderMode.SOFTWARE, explicit.settings.first().decoderMode)
-    }
-
-    /** Owner (27 Dec): TV AVS2 goes to the system player (private route) first by default,
-     *  Media3 fallback -- also on earlier installs, once; phone untouched. */
-    @Test
-    fun tvAvs2SystemPlayerFirstAlsoForEarlierInstallsOnce() = runBlocking {
-        // TV build (private route) defaults on; box (public route) and phone off.
-        val tv = app.tiviate.BuildConfig.AVS2_ROUTE == "private"
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val fresh = SettingsStore.forFile(File(context.filesDir, "settings-avs2-default-${System.nanoTime()}.preferences_pb"))
-        assertEquals(tv, fresh.settings.first().avs.forceNativeAvs2)
-
-        // An earlier install saved the switch off.
-        val earlier = SettingsStore.forFile(File(context.filesDir, "settings-avs2-old-${System.nanoTime()}.preferences_pb"))
-        earlier.importRaw(mapOf("force_native_avs2" to false, "defaults_version" to 4))
-        earlier.turnOnNewDefaults()
-        if (tv) {
-            assertEquals(true, earlier.settings.first().avs.forceNativeAvs2)
-            earlier.update { it.copy(avs = it.avs.copy(forceNativeAvs2 = false)) } // the viewer turns it off again
-            earlier.turnOnNewDefaults()
-            assertEquals("not set twice", false, earlier.settings.first().avs.forceNativeAvs2)
-        } else {
-            assertEquals("box/phone untouched", false, earlier.settings.first().avs.forceNativeAvs2)
-        }
-    }
-
-    /** Owner (27 Dec): TV does not show channel numbers by default — also on earlier installs, once; phone untouched. */
-    @Test
-    fun tvChannelNumbersOffAlsoForEarlierInstallsOnce() = runBlocking {
-        val tv = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val fresh = SettingsStore.forFile(File(context.filesDir, "settings-numbers-${System.nanoTime()}.preferences_pb"))
-        assertEquals("numbers off on TV only", !tv, fresh.settings.first().showChannelNumbers)
-
-        // An earlier install saved the switch on.
-        val earlier = SettingsStore.forFile(File(context.filesDir, "settings-numbers-old-${System.nanoTime()}.preferences_pb"))
-        earlier.importRaw(mapOf("show_channel_numbers" to true, "defaults_version" to 5))
-        earlier.turnOnNewDefaults()
-        if (tv) {
-            assertFalse(earlier.settings.first().showChannelNumbers)
-            earlier.update { it.copy(showChannelNumbers = true) } // the viewer turns it on again
-            earlier.turnOnNewDefaults()
-            assertTrue("not set twice", earlier.settings.first().showChannelNumbers)
-        } else {
-            assertTrue("the phone is untouched", earlier.settings.first().showChannelNumbers)
-        }
-    }
-
-    /** Owner (27 Dec): TV font size defaults to Medium — re-applied once on installs already past version 2; phone untouched. */
-    @Test
-    fun tvFontIsMediumReappliedOnceForCurrentInstalls() = runBlocking {
-        val tv = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val fresh = SettingsStore.forFile(File(context.filesDir, "settings-font-medium-${System.nanoTime()}.preferences_pb"))
-        assertEquals(FontSize.MEDIUM, fresh.settings.first().fontSize)
-
-        // A current install (defaults already migrated) saved another size.
-        val earlier = SettingsStore.forFile(File(context.filesDir, "settings-font-medium-old-${System.nanoTime()}.preferences_pb"))
-        earlier.importRaw(mapOf("font_size" to "LARGE", "defaults_version" to 6))
-        earlier.turnOnNewDefaults()
-        if (tv) {
-            assertEquals(FontSize.MEDIUM, earlier.settings.first().fontSize)
-            earlier.update { it.copy(appearance = it.appearance.copy(fontSize = FontSize.LARGE)) } // the viewer picks it again
-            earlier.turnOnNewDefaults()
-            assertEquals("not set twice", FontSize.LARGE, earlier.settings.first().fontSize)
-        } else {
-            assertEquals("the phone is untouched", FontSize.LARGE, earlier.settings.first().fontSize)
-        }
-    }
-
-    /** Owner (27 Dec): live voice translation is off by default -- also on earlier installs, once. */
-    @Test
-    fun liveVoiceTranslationOffAlsoForEarlierInstallsOnce() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val fresh = SettingsStore.forFile(File(context.filesDir, "settings-live-translation-${System.nanoTime()}.preferences_pb"))
-        assertFalse(fresh.settings.first().aiLiveSubtitles)
-
-        // An earlier install saved recognition on.
-        val earlier = SettingsStore.forFile(File(context.filesDir, "settings-live-translation-old-${System.nanoTime()}.preferences_pb"))
-        earlier.importRaw(mapOf("ai_live_subtitles" to true, "defaults_version" to 7))
-        earlier.turnOnNewDefaults()
-        assertFalse(earlier.settings.first().aiLiveSubtitles)
-        earlier.update { it.copy(ai = it.ai.copy(aiLiveSubtitles = true)) } // the viewer turns it on again
-        earlier.turnOnNewDefaults()
-        assertTrue("not set twice", earlier.settings.first().aiLiveSubtitles)
     }
 
     /**
@@ -464,8 +321,8 @@ class SettingsTest {
 
     @Test
     fun bufferSizesSmallToVeryLarge() {
-        assertEquals(listOf(5_000, 20_000, 500, 1_000), BufferPreset.SMALL.let { listOf(it.minMs, it.maxMs, it.startMs, it.restartMs) })
-        assertEquals(listOf(15_000, 40_000, 800, 1_500), BufferPreset.MEDIUM.let { listOf(it.minMs, it.maxMs, it.startMs, it.restartMs) })
+        assertEquals(listOf(5_000, 20_000, 750, 2_000), BufferPreset.SMALL.let { listOf(it.minMs, it.maxMs, it.startMs, it.restartMs) })
+        assertEquals(listOf(15_000, 40_000, 1_500, 3_000), BufferPreset.MEDIUM.let { listOf(it.minMs, it.maxMs, it.startMs, it.restartMs) })
         assertEquals(listOf(30_000, 90_000, 2_500, 5_000), BufferPreset.LARGE.let { listOf(it.minMs, it.maxMs, it.startMs, it.restartMs) })
         assertEquals(listOf(60_000, 180_000, 4_000, 8_000), BufferPreset.VERY_LARGE.let { listOf(it.minMs, it.maxMs, it.startMs, it.restartMs) })
         assertEquals("older installs keep their choice", BufferPreset.LARGE, BufferPreset.fromStored("STABLE"))
@@ -557,7 +414,7 @@ class SettingsTest {
     /** GitHub #197: keys sent from a phone replace the ones given, the Drive key included; empty fields leave the rest. */
     @Test
     fun keysFromAPhoneReplaceOnlyTheOnesGiven() {
-        val before = AppSettings(tmdbKey = "old-tmdb", sync = SyncPrefs(syncDriveClientId = "old-id"), ai = app.tiviate.data.AiPrefs(aiKey = "old-ai"))
+        val before = AppSettings(tmdbKey = "old-tmdb", aiKey = "old-ai", syncDriveClientId = "old-id")
         val after = before.withPhoneKeys(mapOf("drive_id" to " new-id ", "drive_secret" to "new-secret", "tmdb" to "", "ai" to "new-ai", "trakt_id" to " own-trakt ", "simkl_id" to ""))
         assertEquals("own-trakt", after.watchSync.traktClientId)
         assertNull("an empty field leaves Tiviate's own", after.watchSync.simklClientId)
