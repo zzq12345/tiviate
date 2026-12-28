@@ -4,73 +4,131 @@ import android.util.LruCache
 import app.tiviate.AppGraph
 import app.tiviate.data.EventLog
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * AI subtitles (owner, 21 Dec 2026; Settings → AI assistant → "Translate subtitles with AI", off by default): each text
- * subtitle line the player shows is translated by the viewer's AI service and shown in its place. One short question per
- * new line (lines seen before come from memory); a failing service leaves the translation blank for a minute, then tries again.
- * Subtitles sent as pictures can't be read, so they stay as they are.
+ * Subtitle translation, hybrid mode (owner, 28 Dec 2026): local offline translation is the
+ * default backend; during playback a local failure (model not downloaded yet, weak box timing
+ * out, unsupported language) falls back to Google free and then to the viewer's custom AI model
+ * (the AI service, when one is set), so subtitles never just stop. The one-click test still
+ * proves the chosen backend itself, with no fallback dressing a failure up as success.
+ *
+ * Fragments are merged into a full sentence before translating — channel cues and live-recognition
+ * finals both arrive in pieces, and translating piece by piece reads badly. An incomplete
+ * fragment waits a short window ([FRAGMENT_WAIT_MS]) for its continuation, bounded by
+ * [MAX_MERGE_CHARS] / [MAX_MERGE_WAIT_MS]; a complete or long sentence translates at once.
+ * Repeated sentences come from an LRU cache keyed by normalised text + backend + target language
+ * + recognition pack, so switching language or backend never serves a stale translation.
+ * A failing chain leaves the translation blank for a minute, then tries again. Subtitles sent
+ * as pictures can't be read, so they stay as they are.
  */
 class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> Long = System::currentTimeMillis) {
     private val _text = MutableStateFlow<String?>(null)
     /**
-     * The true translation of the current line, or null while it is still being translated, after a
-     * failure, or in original-only mode. Never the original dressed up as a translation: in
-     * translation-only display the original flashed first and the translation replaced it (owner,
-     * 28 Dec), which is exactly what that mode promises not to show. The display layer decides
-     * what a null means per mode (blank for translation only, original alone on top for bilingual).
+     * The true translation of the current (merged) sentence, or null while it is still being
+     * translated, after a failure, or in original-only mode. Never the original dressed up as a
+     * translation: in translation-only display the original flashed first and the translation
+     * replaced it (owner, 28 Dec), which is exactly what that mode promises not to show. The
+     * display layer decides what a null means per mode (blank for translation only, original
+     * alone on top for bilingual).
      */
     val text: StateFlow<String?> = _text
 
     private val _original = MutableStateFlow<String?>(null)
-    /** The line as the channel sends it, for "Show the original above the translation" (discussion #175). */
+    /** The merged original sentence, for bilingual display above its translation (discussion #175). */
     val original: StateFlow<String?> = _original
 
-    private val cache = LruCache<String, String>(400)
+    private val cache = LruCache<String, String>(1000)
     private var job: Job? = null
-    private var current: String? = null
+    /** Last normalised cue seen, so the player's repeats of one line don't restart anything (#175). */
+    private var lastCue: String? = null
+    /** The incomplete sentence still collecting fragments; null once it has been sent to translate. */
+    private var buffer: String? = null
+    private var bufferSinceMs = 0L
+    private var generation = 0L
     private var pausedUntil = 0L
 
     /** From the player, on its thread, each time the subtitle lines change ([lines] null: none shown). */
     fun onCues(lines: String?) {
-        // The player repeats a line while it shows; starting its translation again each time, a service slower than the
-        // repeats never answered (discussion #175).
-        if (lines == current) return
-        current = lines
-        _original.value = lines?.takeIf { it.isNotBlank() }
+        val cue = lines?.let { normalize(it) }.orEmpty()
+        if (cue.isEmpty()) {
+            // A gap between cues: an incomplete sentence still waiting keeps its short window
+            // (the continuation may be the next cue); otherwise the shown line goes away.
+            if (buffer == null) {
+                lastCue = null
+                _original.value = null
+                _text.value = null
+            }
+            return
+        }
+        if (cue == lastCue) return
+        lastCue = cue
+        generation++
         job?.cancel()
-        if (lines.isNullOrBlank()) { _text.value = null; return }
-        cache.get(lines)?.let { _text.value = it; return }
+        val merged = buffer?.let { mergeFragments(it, cue) } ?: cue
+        if (buffer == null) bufferSinceMs = clock()
+        buffer = merged
+        _original.value = merged
         // Blank until the true translation lands — never the original first (see [text]).
         _text.value = null
-        // Original only never shows a translation, so don't spend a backend call on one either.
-        if (graph.settings.latest.aiSubtitleDisplayMode == app.tiviate.data.SubtitleDisplayMode.ORIGINAL_ONLY) return
-        if (clock() < pausedUntil) return
+        // Original only never shows a translation, so don't spend a backend call on one either;
+        // the buffer still merges fragments for display, then lets go of the finished sentence.
+        val originalOnly =
+            graph.settings.latest.aiSubtitleDisplayMode == app.tiviate.data.SubtitleDisplayMode.ORIGINAL_ONLY
+        val waitMs = if (isCompleteSentence(merged) || merged.length >= MAX_MERGE_CHARS) 0L
+            else minOf(FRAGMENT_WAIT_MS, (bufferSinceMs + MAX_MERGE_WAIT_MS - clock()).coerceAtLeast(0L))
+        val mine = generation
         job = graph.appScope.launch(Dispatchers.IO) {
-            val translated = runCatching { translate(lines) }.getOrElse { e ->
-                pausedUntil = clock() + 60_000
-                EventLog.note("Assistant", "subtitle translation failed: ${(e as? AiException)?.kind ?: e.javaClass.simpleName}")
-                null
-            } ?: return@launch
-            cache.put(lines, translated)
-            if (current == lines) _text.value = translated
+            if (waitMs > 0) delay(waitMs)
+            if (mine != generation) return@launch
+            val sentence = buffer ?: return@launch
+            buffer = null
+            bufferSinceMs = 0L
+            if (originalOnly) return@launch
+            flush(sentence, mine)
         }
+    }
+
+    /** Translates one merged sentence (cache first) and shows it if it is still the current one. */
+    private suspend fun flush(sentence: String, mine: Long) {
+        val s = graph.settings.latest
+        val key = cacheKey(sentence, s.aiTranslationBackend, s.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current, s.aiLiveSubtitlePack)
+        cache.get(key)?.let {
+            if (mine == generation) _text.value = it
+            return
+        }
+        if (clock() < pausedUntil) return
+        val translated = try {
+            translate(sentence)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            pausedUntil = clock() + 60_000
+            EventLog.note("Assistant", "subtitle translation failed: ${(e as? AiException)?.kind ?: e.javaClass.simpleName}")
+            return
+        }
+        cache.put(key, translated)
+        if (mine == generation) _text.value = translated
     }
 
     fun clear() {
         job?.cancel()
-        current = null
+        generation++
+        lastCue = null
+        buffer = null
+        bufferSinceMs = 0L
         _original.value = null
         _text.value = null
     }
 
-    /** Save and apply: forget cached lines and any failure pause, so the new backend/language take effect at once. */
+    /** Save and apply: forget cached lines, any buffered fragment and any failure pause, so the new backend/language take effect at once. */
     fun applySettings() {
         clear()
         cache.evictAll()
@@ -81,15 +139,15 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
 
     /**
      * One-click test (owner screenshot): really translate one sample line with the current backend
-     * and target language, bypassing the cache and the failure pause, and time it.
+     * and target language, bypassing the cache, the fragment buffer and the failure pause, and
+     * time it. The test proves the chosen backend itself: local is tested as local only, the AI
+     * backend as AI only, a free backend as that free endpoint — no fallback in the test.
      */
     suspend fun test(): TranslationTest {
         val s = graph.settings.settings.first()
         val sample = "Hello, welcome to the evening news."
         val started = clock()
         return try {
-            // The test must prove the chosen backend itself: local offline is tested as local
-            // only, with no silent Google fallback dressing a failure up as success.
             val out = translate(sample, s, allowLocalFallback = false)
             TranslationTest(out.isNotBlank(), clock() - started, out, "")
         } catch (e: Exception) {
@@ -105,26 +163,52 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         allowLocalFallback: Boolean = true,
     ): String {
         val tag = s.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current
-        if (s.aiTranslationBackend == TranslationBackend.LOCAL_OFFLINE) {
-            return try {
-                LocalTranslation.translate(lines, s.aiLiveSubtitlePack, tag)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!allowLocalFallback) throw e
-                // Playback must not lose subtitles because the local model is missing or Google
-                // services are unreachable on this box: fall back to Google free silently and
-                // leave the reason in the event log. The one-click test does not fall back.
-                EventLog.note(
-                    "Assistant",
-                    "local offline translation failed, using Google free: ${e.message ?: e.javaClass.simpleName}",
-                )
-                FreeTranslation.translate(graph.http, TranslationBackend.GOOGLE, lines, tag)
+        return when (s.aiTranslationBackend) {
+            TranslationBackend.LOCAL_OFFLINE -> {
+                if (!allowLocalFallback) {
+                    LocalTranslation.translate(lines, s.aiLiveSubtitlePack, tag)
+                } else {
+                    // Hybrid chain, playback only: local → Google free → custom AI model (when
+                    // one is set). Each step that fails says why in the event log and hands over;
+                    // only when every step has failed does the error reach the 60 s pause.
+                    try {
+                        LocalTranslation.translate(lines, s.aiLiveSubtitlePack, tag)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        EventLog.note(
+                            "Assistant",
+                            "local offline translation failed (${reason(e)}), trying Google free",
+                        )
+                        try {
+                            FreeTranslation.translate(graph.http, TranslationBackend.GOOGLE, lines, tag)
+                        } catch (e2: CancellationException) {
+                            throw e2
+                        } catch (e2: Exception) {
+                            if (s.aiService == AiService.OFF) throw e2
+                            EventLog.note(
+                                "Assistant",
+                                "Google free translation failed (${reason(e2)}), trying AI service",
+                            )
+                            try {
+                                aiTranslate(lines, s, tag)
+                            } catch (e3: CancellationException) {
+                                throw e3
+                            } catch (e3: Exception) {
+                                EventLog.note("Assistant", "AI service translation failed (${reason(e3)})")
+                                throw e3
+                            }
+                        }
+                    }
+                }
             }
+            TranslationBackend.AI -> aiTranslate(lines, s, tag)
+            else -> FreeTranslation.translate(graph.http, s.aiTranslationBackend, lines, tag)
         }
-        if (s.aiTranslationBackend != TranslationBackend.AI) {
-            return FreeTranslation.translate(graph.http, s.aiTranslationBackend, lines, tag)
-        }
+    }
+
+    /** The custom AI model (AI service incl. OTHER OpenAI-compatible and Ollama), shared by the AI backend and the hybrid fallback. */
+    private suspend fun aiTranslate(lines: String, s: app.tiviate.data.AppSettings, tag: String): String {
         val chat = newChat(graph.http, s, systemFor(languageName(tag)), emptyList())
         return when (val reply = chat.ask(lines)) {
             // A blank or tool reply is no translation at all; returning the original here would
@@ -134,7 +218,77 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         }
     }
 
+    private fun reason(e: Exception): String =
+        (e as? AiException)?.kind?.name ?: e.message ?: e.javaClass.simpleName
+
     companion object {
+        /** How long an incomplete fragment waits for its continuation before translating as-is. */
+        internal const val FRAGMENT_WAIT_MS = 700L
+        /** A merged sentence this long translates at once, complete or not. */
+        internal const val MAX_MERGE_CHARS = 220
+        /** Total time fragments may keep collecting before the sentence translates as-is. */
+        internal const val MAX_MERGE_WAIT_MS = 2_500L
+
+        /**
+         * One line, tidy spacing: line breaks and runs of whitespace collapse to single spaces,
+         * and no space is left before closing punctuation or after an opening bracket.
+         */
+        internal fun normalize(text: String): String = text
+            .replace(Regex("\\s+"), " ")
+            .replace(Regex(" +([,.!?;:%，。！？；：、)）\]】」』])"), "$1")
+            .replace(Regex("([（【「『(]) +"), "$1")
+            .replace(Regex("([，。！？；：、]) +"), "$1")
+            .trim()
+
+        /** Ends a sentence: terminal punctuation, optionally followed by a closing quote/bracket. */
+        internal fun isCompleteSentence(text: String): Boolean {
+            val t = text.trim().trimEnd('"', '\'', '”', '’', ')', '）', '】', '」', '』')
+            return t.isNotEmpty() && t.last() in ".!?。！？…"
+        }
+
+        /**
+         * Joins the next fragment onto the buffered incomplete sentence. Rolling captions repeat
+         * the tail: when [next] already contains [buffer], or starts with the buffer's tail, only
+         * the new part is appended. Otherwise the fragment is appended with a space, except
+         * across CJK text, punctuation or a hyphenated word split, where no space belongs.
+         */
+        internal fun mergeFragments(buffer: String, next: String): String {
+            val b = normalize(buffer)
+            val n = normalize(next)
+            if (b.isEmpty()) return n
+            if (n.isEmpty() || b == n || b.endsWith(n)) return b
+            if (n.startsWith(b)) return n
+            // Largest word-boundary overlap: buffer's tail == next's head (rolling captions).
+            var overlap = 0
+            for (k in minOf(b.length, n.length) downTo 3) {
+                if (!b.endsWith(n.substring(0, k))) continue
+                val beforeOk = b.length == k || b[b.length - k - 1] == ' '
+                val afterOk = k == n.length || n[k] == ' ' || n[k] in ",.!?;:，。！？；：、"
+                if (beforeOk && afterOk) { overlap = k; break }
+            }
+            if (overlap > 0) {
+                val rest = n.substring(overlap).trimStart()
+                return if (rest.isEmpty()) b else join(b, rest)
+            }
+            return join(b, n)
+        }
+
+        private fun join(first: String, second: String): String {
+            val noSpace = first.endsWith('-') ||
+                second.first() in ",.!?;:%)，。！？；：、）】」』" ||
+                isCjk(first.last()) || isCjk(second.first())
+            return if (noSpace) first + second else "$first $second"
+        }
+
+        private fun isCjk(ch: Char): Boolean =
+            ch.code in 0x4E00..0x9FFF || ch.code in 0x3400..0x4DBF ||
+                ch.code in 0x3040..0x30FF || ch.code in 0xAC00..0xD7AF
+
+        /** Repeated-sentence cache key: normalised text, scoped to backend, target language and recognition pack. */
+        internal fun cacheKey(text: String, backend: TranslationBackend, targetTag: String, packCode: String): String =
+            listOf(backend.name, targetTag, packCode, normalize(text).lowercase(Locale.ROOT))
+                .joinToString("\u0001")
+
         internal fun systemFor(language: String) =
             "You translate TV subtitles into $language. Reply with only the translation of the text the user sends, keeping its line breaks, " +
                 "with no notes, quotes or explanations. If it is already in $language, reply with it unchanged."

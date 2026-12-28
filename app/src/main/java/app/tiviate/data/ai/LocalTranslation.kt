@@ -25,9 +25,12 @@ import kotlinx.coroutines.withTimeout
  *
  * Honest boundaries, not yet device-verified: the first download needs the network and Google's
  * model service to be reachable — on a box/TV where Google services are blocked or absent the
- * download fails and this backend cannot start; playback then falls back to Google free (see
- * SubtitleTranslator) and the one-click test reports the failure as-is. Nothing here downloads a
- * model silently during playback: the viewer downloads it from Settings → Live translation.
+ * download fails and this backend cannot start; playback then runs on the hybrid fallback chain
+ * (Google free, then the custom AI model; see SubtitleTranslator) and the one-click test reports
+ * the failure as-is. Nothing here downloads a model silently during playback: the viewer
+ * downloads it from Settings → Live translation. This is the default backend (hybrid mode,
+ * 28 Dec); one sentence gets [TRANSLATE_TIMEOUT_MS] on-device, so a weak box that cannot keep
+ * up hands over to the fallback chain instead of dragging the subtitles.
  */
 object LocalTranslation {
 
@@ -277,7 +280,8 @@ object LocalTranslation {
         addOnCanceledListener { cont.cancel() }
     }
 
-    private const val TRANSLATE_TIMEOUT_MS = 10_000L
+    /** One sentence on-device; past this the hybrid fallback chain takes over (weak boxes). */
+    private const val TRANSLATE_TIMEOUT_MS = 4_000L
     private const val DOWNLOAD_TIMEOUT_MS = 10 * 60_000L
 
     /** ML Kit Translate language tags (TranslateLanguage.fromLanguageTag values). */

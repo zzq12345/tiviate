@@ -1747,5 +1747,5 @@
   "Local translation model ready · works offline": "本地翻译模型已就绪 · 可离线翻译",
   "Local translation model download failed: %s": "本地翻译模型下载失败：%s",
   "Local offline translation does not support Cantonese recognition yet; choose another recognition language or backend.": "本地离线翻译暂不支持粤语识别；请选择其他识别语种或翻译后端。",
-  "Local offline translation runs on this device after a one-time model download (about 30 MB per language) and then needs no network. Free backends (Youdao, Bing, DeepL, Tencent, Google, MyMemory) are unofficial free web interfaces: no key, but they may rate-limit or stop working. On failure the recognised words show as they are.": "本地离线翻译在本机运行，模型只需下载一次（每种语言约 30 MB），之后不需要网络。免费后端（有道、Bing、DeepL、腾讯、Google、MyMemory）为非官方免费界面、免金钥，可能限流或失效；失效时显示识别原文。"
+  "Hybrid translation: local offline first (model downloads once, about 30 MB per language, then no network); if it fails, Google free and then your custom AI model (when set) take over. Fragments are merged into full sentences before translating, and repeated sentences come from cache.": "混合翻译：优先本地离线翻译（模型只需下载一次，每种语言约 30 MB，之后不需要网络）；失败时自动切到 Google 免费，再切到自定大模型（如已设置）。碎片字幕会先合并成完整句子再翻译，重复句直接用缓存。"
 }

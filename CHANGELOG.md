@@ -4,6 +4,20 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-28 即時翻譯混合模式：預設本地＋fallback 鏈＋碎片合併＋重複句快取（未推送）
+
+用戶拍板混合模式：「預設本地翻譯，失敗才切免費或自定義大模型；同時把碎片字幕合併成完整句子再翻譯，並快取重複句」。照做：翻譯後端預設改本地離線（defaults_version 8→9 一次性遷移把既有安裝後端設為本地一次、手機電視都套用，之後用戶改回免費/AI 不再被覆蓋）；播放中本地失敗（模型未下載、弱盒子逾時、不支援語種）依序切 Google 免費→自定義大模型（AI 服務，含 OTHER OpenAI 相容與 Ollama，僅已設定時嘗試），每級失敗寫 EventLog 原因與下一級，全部失敗才走既有 60 秒暫停；一鍵檢測仍只測所選後端本身（本地只測本地、AI 只測 AI、免費只測該免費，不 fallback）。本地單句逾時由 10 秒收緊到 4 秒，弱盒子本地卡住即切 fallback，不拖字幕。碎片合併在 SubtitleTranslator 層（頻道字幕與 live final 都受益，不動辨識邏輯）：正規化（多行/多餘空白合併、標點間距修正）、滾動字幕重疊去重（新行含舊行或以舊行尾部重疊開頭只接新部分）；上一句未以句末標點結束時先等 700ms 等下一碎片合併成完整句再翻，合併上限 220 字元／總等待上限 2.5 秒先到先翻，完整句或長句立即翻，逾時翻現有內容不讓僅譯文長時間空白；原文顯示合併後完整句與譯文配對，三模式（僅譯文不閃原文、雙語原文上譯文下、僅原文不發請求）不變。重複句快取 key＝正規化文本＋後端＋目標語言＋辨識包，容量 400→1000，命中直接顯示不呼叫後端。誠實邊界：本地模型仍需在設定頁手動下載一次（約 30MB/語言），未下載時播放自動走 fallback 鏈；未編譯、未實機驗證，不宣稱盒子跑得動或效果已提升。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：aiTranslationBackend 預設與 read() fallback 改 LOCAL_OFFLINE；turnOnNewDefaults defaults_version 8→9，version<9 一次性把後端設為本地（手機電視都套用，之後改回不覆蓋）。
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：混合 fallback 鏈（本地→Google 免費→AI 服務，逐級 EventLog，AI 翻譯抽共用函數供 AI 後端與 fallback 共用，test() 只測所選後端）；碎片合併（正規化、完整句判定、重疊合併純函數，700ms 窗口／220 字元／2.5 秒上限，原文顯示合併句配對，clear/applySettings 清緩衝）；快取 key 加後端＋目標語言＋辨識包、容量 1000。
+- `app/src/main/java/app/tiviate/data/ai/LocalTranslation.kt`：單句翻譯逾時 10 秒→4 秒（逾時走 fallback 鏈）；檔頭註解更正預設本地與混合 fallback 說明。
+- `app/src/main/java/app/tiviate/data/ai/FreeTranslation.kt`：註解更正 LOCAL_OFFLINE 為預設後端（混合模式），刪「預設仍 GOOGLE」舊說法。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：翻譯後端設定說明改混合模式（預設本地、失敗切免費/自定義大模型、碎片合併、重複句快取）。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：即時翻譯 Caption 改混合模式說明（預設本地、失敗切 Google 免費與自定義大模型、碎片合併、重複句快取）。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：新 Caption 簡繁譯文，刪被取代的舊 Caption key，兩表 key 一致。
+- `app/src/test/java/app/tiviate/data/ai/SubtitleTranslatorTest.kt`：新增正規化、完整句判定、重疊合併（滾動字幕/含舊行/重複尾/CJK/標點/連字號）、cache key 區分後端/語言/辨識包斷言；defaults 遷移在 DataStore 內、無單元測試基礎設施，未測。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-28 輕量本地離線翻譯（ML Kit，未推送）
 
 用戶回報免費語音翻譯不好用，拍板先給 Xivimate 加輕量本地翻譯。辨識本來就是 sherpa-onnx 本地運行，弱的是翻譯後端；新增「本地離線翻譯」後端（列表首位，既有存值與預設仍 Google 不變）：ML Kit on-device Translation，模型首次在設定頁手動下載（每種語言約 30 MB、英文內建、電視有線網路不要求 Wi-Fi），之後離線翻譯不用網路不用 key。播放中本地失敗或模型未下載時靜默 fallback Google 免費並寫 EventLog，字幕不中斷；一鍵檢測只測本地、失敗如實顯示不 fallback。源語言依辨識包＋文字系統判定（假名→日、諺文→韓、漢字→中、拉丁依包或英文），已是目標語言直接回原文；繁體目標用 ML Kit zh 模型譯後以平台 ICU 轉繁體；粵語辨識無 ML Kit 模型，設定頁明示不支援。誠實邊界：模型首次下載需聯網且 Google 模型服務可達，Google 服務被擋或缺失的盒子/電視下載會失敗；未編譯、未實機驗證，不宣稱 N1/電視可用。逐檔：

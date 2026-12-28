@@ -15,7 +15,8 @@ import org.json.JSONObject
 /**
  * Subtitle translation backend (owner screenshot, 26 Dec 2026): the on-device ML Kit model
  * first (28 Dec, see LocalTranslation), then free key-less web endpoints, or the AI service.
- * The stored default stays GOOGLE; LOCAL_OFFLINE only runs when the viewer chooses it.
+ * LOCAL_OFFLINE is the default (hybrid mode, 28 Dec): during playback its failure falls back
+ * to Google free and then the custom AI model; see SubtitleTranslator.
  */
 enum class TranslationBackend(override val english: String) : Labelled {
     LOCAL_OFFLINE("Local offline translation"),

@@ -656,8 +656,8 @@ data class AppSettings(
     val aiSubtitles: Boolean = false,
     /** The language they're translated into; null = the app's language. */
     val aiSubtitleLanguage: String? = null,
-    /** Translation backend: free key-less endpoints by default (Google), or the AI service. */
-    val aiTranslationBackend: app.tiviate.data.ai.TranslationBackend = app.tiviate.data.ai.TranslationBackend.GOOGLE,
+    /** Translation backend: local offline by default (hybrid: Google free, then the custom AI model, take over on failure), a free key-less endpoint, or the AI service. */
+    val aiTranslationBackend: app.tiviate.data.ai.TranslationBackend = app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE,
     /** The original line above the translation (discussion #175); kept in step with [aiSubtitleDisplayMode]. */
     val aiSubtitlesBilingual: Boolean = true,
     /** Subtitle display: bilingual (default, owner screenshot), translation only, or original only. */
@@ -793,7 +793,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
     suspend fun turnOnNewDefaults() {
         store.edit { p ->
             val version = p[DEFAULTS_VERSION] ?: 0
-            if (version >= 8) return@edit
+            if (version >= 9) return@edit
             if (version < 1) {
                 for (key in listOf(SEARCH_FAVORITES_FIRST, SHOW_CATCHUP, PLAIN_NAMES, LOOSE_GUIDE, SPORTS_BEST_QUALITY, HOME_WATCH_NEXT, FILM_SPEED, DOWNLOADS)) p[key] = true
             }
@@ -860,7 +860,17 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             if (version < 8) {
                 p[AI_LIVE_SUBTITLES] = false
             }
-            p[DEFAULTS_VERSION] = 8
+            // Owner (28 Dec): hybrid translation — local offline is the default
+            // backend (phone and TV), with Google free and then the custom AI
+            // model taking over when local fails. An earlier install saved a
+            // free/AI backend with every other setting, so it is moved to
+            // local once here; picking another backend afterwards stays. The
+            // local model still downloads once by hand in Settings; until
+            // then playback simply runs on the fallback chain.
+            if (version < 9) {
+                p[AI_TRANSLATION_BACKEND] = app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE.name
+            }
+            p[DEFAULTS_VERSION] = 9
         }
     }
 
@@ -1391,7 +1401,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         aiChangesSettings = p[AI_CHANGES] ?: true,
         aiSubtitles = p[AI_SUBTITLES] ?: false,
         aiSubtitleLanguage = p[AI_SUBTITLE_LANGUAGE],
-        aiTranslationBackend = enumOr(p[AI_TRANSLATION_BACKEND], app.tiviate.data.ai.TranslationBackend.GOOGLE),
+        aiTranslationBackend = enumOr(p[AI_TRANSLATION_BACKEND], app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE),
         aiSubtitlesBilingual = p[AI_SUBTITLES_BILINGUAL] ?: true,
         // Older installs only saved the bilingual switch: on = bilingual, off = translation only.
         aiSubtitleDisplayMode = enumOr(p[AI_SUBTITLE_DISPLAY_MODE], if (p[AI_SUBTITLES_BILINGUAL] == false) SubtitleDisplayMode.TRANSLATION_ONLY else SubtitleDisplayMode.BILINGUAL),
