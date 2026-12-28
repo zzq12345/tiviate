@@ -1705,6 +1705,8 @@
 "Signal %s dBm": "信号 %.1f dBm",
 "SNR %d%%": "信噪比 %d%%",
 "Force system player first on channel change": "换台优先强制使用系统播放器",
+"Global native decoding (DIYP mode)": "全局原生解码（DIYP 模式）",
+"TV build on by default, box build off, phone never. On: every eligible live channel change goes straight to the system player (the firmware's own decoder chain), whatever the codec, with no Media3 identification first; if it cannot show the channel, Media3 takes over silently, with no error card in between and no bounce back this tune. Off: the codec-first route is unchanged, and the AVS2 switch below still applies on its own. DASH/MPD, DRM, catch-up, films, external subtitles, Rewind live TV, software and external-player modes keep the Media3 route.": "电视版默认开启，机顶盒版默认关闭，手机版永不启用。开启时每次符合条件的直播换台不论编码，直接交给系统播放器（固件自带解码链），不先经 Media3 识别；它无法显示时，再静默换 Media3 接手，中间不弹错误卡，本次调台也不回跳原生。关闭时维持原有先识别编码的路线，下面的 AVS2 开关仍独立生效。DASH/MPD、DRM、回看、点播、外挂字幕、直播回看缓冲、软解与外部播放器模式保持 Media3 路线。",
 "Try a named AVS2 decoder after the system player": "系统播放器失败后尝试命名 AVS2 解码器",
 "Off by default. If the system player cannot show an AVS2 channel, the named firmware decoder component is tried directly. Video only, no audio.": "默认关闭。系统播放器无法显示 AVS2 频道时，直接尝试固件命名的解码器组件。只有视频，没有声音。",
 "On by default on TV. Every live channel change goes straight to the TV's own player (the firmware's private decoder) first; if it cannot show the channel, Media3 (the public library) takes over silently, with no error card in between. DASH/DRM and catch-up keep the Media3 route.": "电视版默认开启。每次换台先直接交给电视自带播放器（固件私有解码器）播放；它无法显示时，再静默换 Media3 公共库接手，中间不弹错误卡。DASH/DRM 与回看保持 Media3 路线。",

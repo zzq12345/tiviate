@@ -4063,6 +4063,13 @@ private fun PlayerSection() {
             // AVS2 has no software decoder: on firmware that only decodes it in the
             // system player, Media3 can never name the component. On by default on
             // TV (private route first, Media3 fallback); the phone keeps it off.
+            // Global native decoding (DIYP mode), TV interface only (box
+            // included, phone never): every eligible live zap straight to
+            // the system player, any codec. Independent of the AVS2 force
+            // switch below; TV private-route defaults on, box off.
+            ToggleRow(t("Global native decoding (DIYP mode)"), settings.avs.globalNativeDecoding, { update { it.copy(avs = it.avs.copy(globalNativeDecoding = !it.avs.globalNativeDecoding)) } }, tag = "setting_global_native_decoding",
+                caption = t("TV build on by default, box build off, phone never. On: every eligible live channel change goes straight to the system player (the firmware's own decoder chain), whatever the codec, with no Media3 identification first; if it cannot show the channel, Media3 takes over silently, with no error card in between and no bounce back this tune. Off: the codec-first route is unchanged, and the AVS2 switch below still applies on its own. DASH/MPD, DRM, catch-up, films, external subtitles, Rewind live TV, software and external-player modes keep the Media3 route."),
+            )
             ToggleRow(t("Force system player first on channel change"), settings.avs.forceNativeAvs2, { update { it.copy(avs = it.avs.copy(forceNativeAvs2 = !it.avs.forceNativeAvs2)) } }, tag = "setting_force_native_avs2",
                 caption = t(if (app.tiviate.BuildConfig.AVS2_ROUTE == "public")
                     "Off by default on the box build. Media3 (the public library) with the chip's native hardware decoder plays AVS2 first; only when it cannot show the channel does the system player take over silently. Turn this on to hand every channel change to the system player (the firmware's private decoder) first instead. DASH/DRM and catch-up keep the Media3 route."

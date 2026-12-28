@@ -292,6 +292,12 @@ data class AvsPrefs(
      *  decoder) as soon as demux identifies it; if that fails, Media3 (the public library) takes over
      *  (TvAvs2NativeRoute.kt). */
     val forceNativeAvs2: Boolean = BuildConfig.AVS2_ROUTE == "private",
+    /** Global native decoding (DIYP mode), independent of [forceNativeAvs2]: on by default only
+     *  on the TV private-route build (box public-route and phone default off). On: every eligible
+     *  live zap goes straight to the system MediaPlayer whatever the codec, with no Media3
+     *  identification first; failure falls back to Media3 silently. Off: the codec-first route
+     *  above is unchanged (TvAvs2NativeRoute.kt). */
+    val globalNativeDecoding: Boolean = BuildConfig.AVS2_ROUTE == "private",
     /** Off by default: after the system player fails (format/no picture), try the named AVS2 MediaCodec component directly (Avs2CodecFallback.kt). Video only. */
     val tryNamedAvs2Decoder: Boolean = false,
     /** Channel keys whose picture only the system player could show; kept on this box across restarts. */
@@ -998,6 +1004,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[LEARNED_ROUTES] = next.learnedRoutes
             p[HLS_READ_STREAM_CHANNELS] = next.hlsReadStreamChannels
             p[FORCE_NATIVE_AVS2] = next.avs.forceNativeAvs2
+            p[GLOBAL_NATIVE_DECODING] = next.avs.globalNativeDecoding
             p[TRY_NAMED_AVS2_DECODER] = next.avs.tryNamedAvs2Decoder
             p[NATIVE_AVS2_CHANNELS] = next.avs.nativeAvs2Channels
             p[HIGHEST_QUALITY] = next.highestQuality
@@ -1291,6 +1298,12 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         avs = AvsPrefs(
             // No stored choice yet: TV defaults to the system player first for AVS2, phone stays off.
             forceNativeAvs2 = p[FORCE_NATIVE_AVS2] ?: (BuildConfig.AVS2_ROUTE == "private"),
+            // No stored choice yet (new key; the old force_native_avs2 value is a
+            // different, still-live switch and is never read as this one): TV
+            // private-route defaults on, box/phone off. No defaults_version step
+            // is needed -- an absent key already reads as that default, and the
+            // first save persists it.
+            globalNativeDecoding = p[GLOBAL_NATIVE_DECODING] ?: (BuildConfig.AVS2_ROUTE == "private"),
             tryNamedAvs2Decoder = p[TRY_NAMED_AVS2_DECODER] ?: false,
             nativeAvs2Channels = p[NATIVE_AVS2_CHANNELS] ?: emptySet(),
         ),
@@ -1601,6 +1614,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val LEARNED_ROUTES = stringSetPreferencesKey("learned_routes")
         private val HLS_READ_STREAM_CHANNELS = stringSetPreferencesKey("hls_read_stream_channels")
         private val FORCE_NATIVE_AVS2 = booleanPreferencesKey("force_native_avs2")
+        private val GLOBAL_NATIVE_DECODING = booleanPreferencesKey("global_native_decoding")
         private val TRY_NAMED_AVS2_DECODER = booleanPreferencesKey("try_named_avs2_decoder")
         private val NATIVE_AVS2_CHANNELS = stringSetPreferencesKey("native_avs2_channels")
         private val HIGHEST_QUALITY = booleanPreferencesKey("highest_quality")
@@ -1737,7 +1751,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             "defaults_version", "skipped_update",
             // Reddit (n8th8n): what suits this box's decoders, screen and speakers. Tunnelling that fixed a Sony travelled to
             // an onn box, and synced back off again, bringing the stutter back.
-            "prefer_software_decoder", "prefer_software_audio", "tunneling", "force_native_avs2", "try_named_avs2_decoder", "match_refresh_rate", "buffer_preset",
+            "prefer_software_decoder", "prefer_software_audio", "tunneling", "force_native_avs2", "global_native_decoding", "try_named_avs2_decoder", "match_refresh_rate", "buffer_preset",
             "audio_passthrough", "video_texture_view", "audio_offset_ms", "stereo_upmix", "stereo_upmix_mode", "prefer_surround",
             "volume_boost_db", "night_mode",
             // Notifications while closed are each device's own choice (a phone wants them, the TV it syncs with may not).

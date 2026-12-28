@@ -46,6 +46,35 @@ class SettingsTest {
         assertEquals(setOf("pl:1:ch:2"), store.settings.first().avs.nativeAvs2Channels)
     }
 
+    /** Global native decoding (DIYP mode): its own key, independent of the still-live force switch. */
+    @Test
+    fun globalNativeSettingsStayOnTheirDevice() = runBlocking {
+        assertTrue("global_native_decoding", SettingsStore.syncLocal("global_native_decoding"))
+        assertFalse("global_native_decoding is still in a backup", SettingsStore.deviceOnly("global_native_decoding"))
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = SettingsStore.forFile(File(context.filesDir, "settings-global-native-${System.nanoTime()}.preferences_pb"))
+        // Default by build route: TV private on, box public / phone none off.
+        assertEquals("on by default on TV private route only",
+            app.tiviate.BuildConfig.AVS2_ROUTE == "private", store.settings.first().avs.globalNativeDecoding)
+        // The old force value is not read as global (both switches live here,
+        // unlike main's rename): force off leaves the global default standing.
+        val earlier = SettingsStore.forFile(File(context.filesDir, "settings-global-native-old-${System.nanoTime()}.preferences_pb"))
+        earlier.importRaw(mapOf("force_native_avs2" to false, "defaults_version" to 8))
+        assertEquals(false, earlier.settings.first().avs.forceNativeAvs2)
+        assertEquals(app.tiviate.BuildConfig.AVS2_ROUTE == "private",
+            earlier.settings.first().avs.globalNativeDecoding)
+        // Toggling one never moves the other; both persist under their keys.
+        store.update { it.copy(avs = it.avs.copy(globalNativeDecoding = true, forceNativeAvs2 = false)) }
+        val raw = store.exportRaw()
+        assertEquals(true, raw["global_native_decoding"])
+        assertEquals(false, raw["force_native_avs2"])
+        assertEquals(true, store.settings.first().avs.globalNativeDecoding)
+        assertEquals(false, store.settings.first().avs.forceNativeAvs2)
+        store.update { it.copy(avs = it.avs.copy(globalNativeDecoding = false, forceNativeAvs2 = true)) }
+        assertEquals(false, store.exportRaw()["global_native_decoding"])
+        assertEquals(true, store.exportRaw()["force_native_avs2"])
+    }
+
     /** Trakt and Simkl sign-ins and client IDs stay on the device that made them: out of backups, syncs and MCP snapshots. */
     @Test
     fun trackerSignInsStayOnTheirDevice() = runBlocking {

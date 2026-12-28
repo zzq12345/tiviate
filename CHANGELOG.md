@@ -12,6 +12,22 @@
 All notable changes to Tiviate. Versions follow `versionName` in `app/build.gradle.kts`.
 
 ## Xivimate 自訂版更新說明
+
+### 2026-12-28 全局原生解碼（DIYP 模式）開關移植到無翻譯分支（未編譯未實機驗證）
+
+自 main 樹移植「全局原生解碼（DIYP 模式）」到無翻譯樹，與既有「換台優先強制使用系統播放器」（forceNativeAvs2，codec-first：Media3 先辨識、AVS2/AVS3 才切系統播放器並學習）並存、互不刪除、互不阻擋：全局開時符合條件的直播換台不論編碼直交系統 MediaPlayer、不先辨識，失敗靜默交 Media3、不彈錯誤卡、本次調台不回跳原生（新換台再原生優先）；全局關時完全維持 codec-first，force 開仍照舊切 AVS2/AVS3，force 關也不擋全局。預設以 AVS2_ROUTE 判定（不用 FORM_FACTOR，box 也是電視界面）：電視 private 開、機頂盒 public 關（可手動開）、手機 none 關且永不走原生（存值/匯入為開也不走）。閘門全保留：MPD/DASH、DRM、回看/catchup、點播/VOD、外掛字幕、直播回看緩衝（liveRewind）、軟解/外部播放器模式不走原生，.mpd/.flv 連結形狀不交系統播放器，MStar AVS2 永不開 MediaCodec、SERVER_DIED 不交 Media3 的例外不變。持久化新 key `global_native_decoding`（與 main 同名，sync-local、備份保留）；舊 `force_native_avs2` 存值不動、不遷移覆寫（無翻譯樹 force 仍是活欄位，不照抄 main 的改名唯讀遷移）；defaults_version 不新增步驟——新 key 不存在時 read() 已按 flavor 預設（電視開/box·手機關），首次存檔即持久化，加版號只會誤觸既有遷移。無翻譯樹無 RouteSelfCheck.kt，自檢頁同步跳過。只改本地無翻譯樹、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：AvsPrefs 新增獨立欄位 globalNativeDecoding（預設 `AVS2_ROUTE == "private"`）；edit() 寫 `global_native_decoding`、read() 無存值時按 flavor 預設（不讀 force 舊值）、SYNC_LOCAL 加 `global_native_decoding`（deviceOnly 不加，備份保留，與 main 一致）；defaults_version 不動（現 8）。
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：新增純函數 globalNativeLiveFirst（換台判定：開關開＋route 非 NONE＋電視界面＋直播＋非 liveRewind＋nativeLiveEligible 全閘門）與 globalNativeAvs2（demux 已辨識 AVS2 時全局獨立生效）；nativeAvs2Diagnosis 加 globalNativeOn 參數、日誌加 `global-native-decoding=on/off`（force 段保留）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：directGenericNativeReason 先判全局（play 換台 zap=true 可繞本輪 media3AfterNativeKeys 降級記憶再原生優先，本輪 startCurrent/失敗回退不回跳；全局關時已證原生/原始組播行為不變）；play 註解同步；avs2NativeFirst 改 force 或全局任一開即辨識 AVS2 原生優先（MStar 守衛與不回跳記憶不變）、avsNativeFirst AVS3 加全局路徑（box 手動開含，liveRewind 閘門保留）；原生失敗靜默交 Media3 的三處判定（fastFail 預判、nativeFailed、startMedia3AfterNativeFailure）改 force||global（MStar/SERVER_DIED/已回退例外不變）；startNative 原始組播在全局通用原生時原始組直投、rtp2http 在全局＋MStar 固件未知編碼時原始組優先（http 備選保留）；reconfigure 全局切換只清降級記憶與已證通用集合、不清學習表；學習表還原/持久化改任一開關開即保留；診斷日誌傳全局狀態。gaveUp 雙路失敗靜默重調與 Media3 無播放器 catch 維持 force 閘門（全局失敗交 Media3 後不回跳）。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：設定→播放→解碼（僅電視界面，含 box；手機不顯示）在 force 開關行上方新增「Global native decoding (DIYP mode)」開關行（tag `setting_global_native_decoding`），說明寫明電視預設開/box 關/手機永不、開關行為與閘門。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：force 條目前新增 `setting_global_native_decoding` SettingInfo（Playback/Decoder，Change.Switch 綁 globalNativeDecoding）。
+- `app/src/main/assets/i18n/zh.json`：新增標題「全局原生解码（DIYP 模式）」與說明簡體譯文（1740→1742 key）。
+- `app/src/main/assets/i18n/zh-Hant.json`：新增標題「全局原生解碼（DIYP 模式）」與說明繁體譯文（1740→1742 key，兩表 key 數一致）。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：新增 globalNativeEveryEligibleLiveZap（未知編碼 m3u8 直達、force 關不擋、box 可開、三 flavor 預設、全局關 codec-first 不變、手機/全部閘門擋下、辨識 AVS2 全局獨立、失敗回退例外）；diagnosisNamesTheRoute 加 global-native-decoding 斷言；既有 force 用例不刪。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：新增 globalNativeSettingsStayOnTheirDevice（syncLocal/deviceOnly、AVS2_ROUTE 三 flavor 預設、force 舊存值不被讀成全局、兩開關互不影響且各自持久化）。
+- `CHANGELOG.md`：本條逐檔說明。
+
 - `app/src/main/java/app/tiviate/player/Media3Engine.kt`：修 tunneling 更新 `it` 未解析（safe-call 鏈外無隱式 it），改 `let { selector -> ... }`。
 
 ### 2026-12-27 隔行識別改 idet 式多證據投票：Undetermined 不開 tunneling、達閾值才硬解去隔行

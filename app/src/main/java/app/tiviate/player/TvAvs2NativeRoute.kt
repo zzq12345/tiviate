@@ -126,6 +126,60 @@ internal fun provenNativeDirect(
     (picturedThisRun || picturedForm == linkForm(url)) &&
     nativeLiveEligible(mode, hasDrm, isDash, hasExternalSubtitle, url, hasUdpProxy = true)
 
+/**
+ * Global native decoding (DIYP mode) at zap time, independent of the
+ * force-system-player switch above: with it on, every eligible live
+ * channel change goes straight to the system player before Media3 demux,
+ * whatever the codec turns out to be -- no identification first. Default
+ * on only on the TV private-route build; the box (public route) defaults
+ * off but may opt in, and the phone (route NONE) never takes it even if a
+ * stored/imported value says on. Same settled gates as the other native
+ * routes, plus live-rewind: TV-interface build, live only (no
+ * archive/catch-up/VOD), no DASH/MPD, DRM or external subtitle, no
+ * software/external decoder mode, a link shape the system player can be
+ * handed. With it off, nothing here widens the codec-first route: the
+ * force switch keeps deciding AVS2/AVS3 exactly as before, and turning
+ * the force switch off does not block this route. Pure, for tests.
+ */
+internal fun globalNativeLiveFirst(
+    settings: AppSettings,
+    route: Avs2Route,
+    tvBuild: Boolean,
+    mode: DecoderMode?,
+    isLive: Boolean,
+    hasDrm: Boolean,
+    isDash: Boolean,
+    hasExternalSubtitle: Boolean,
+    url: String,
+    hasUdpProxy: Boolean = false,
+    liveRewind: Boolean = false,
+): Boolean = settings.avs.globalNativeDecoding && route != Avs2Route.NONE &&
+    tvBuild && isLive && !liveRewind &&
+    nativeLiveEligible(mode, hasDrm, isDash, hasExternalSubtitle, url, hasUdpProxy)
+
+/**
+ * Global native decoding seen after demux has identified AVS2 (the zap
+ * itself was gated, e.g. a start position): the same independent switch,
+ * so an identified AVS2 picture still takes the system player even with
+ * the force switch off. Phone (route NONE) never; every other gate is
+ * [nativeAvsEligible]'s. Pure, for tests.
+ */
+internal fun globalNativeAvs2(
+    settings: AppSettings,
+    route: Avs2Route,
+    kind: TvAvs.Kind?,
+    tvBuild: Boolean,
+    mode: DecoderMode?,
+    hasDrm: Boolean,
+    isDash: Boolean,
+    isArchive: Boolean,
+    hasExternalSubtitle: Boolean,
+    url: String,
+    hasUdpProxy: Boolean = false,
+): Boolean = settings.avs.globalNativeDecoding && route != Avs2Route.NONE &&
+    kind == TvAvs.Kind.AVS2 &&
+    nativeAvsEligible(kind, tvBuild, mode, hasDrm, isDash, isArchive, hasExternalSubtitle, url, hasUdpProxy)
+
 internal fun forceNativeAvs2(
     settings: AppSettings,
     kind: TvAvs.Kind?,
@@ -142,8 +196,11 @@ internal fun forceNativeAvs2(
     nativeAvsEligible(kind, tvBuild, mode, hasDrm, isDash, isArchive, hasExternalSubtitle, url, hasUdpProxy)
 
 /** One line for EventLog: proves the route really was the system player, and what the firmware exposed. */
-internal fun nativeAvs2Diagnosis(decoderName: String?, url: String, forced: Boolean): String =
+internal fun nativeAvs2Diagnosis(
+    decoderName: String?, url: String, forced: Boolean, globalNativeOn: Boolean = false,
+): String =
     "AVS2 native route: force-system-player=${if (forced) "on" else "off"}, " +
+        "global-native-decoding=${if (globalNativeOn) "on" else "off"}, " +
         "MediaCodec component=${decoderName ?: "none registered for apps"}, " +
         "link=${url.substringBefore("://", "").lowercase()}; " +
         if (decoderName == null) {

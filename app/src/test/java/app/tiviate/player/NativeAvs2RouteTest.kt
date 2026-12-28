@@ -138,6 +138,10 @@ class NativeAvs2RouteTest {
     fun diagnosisNamesTheRoute() {
         val none = nativeAvs2Diagnosis(null, "http://example.test/live.ts", true)
         assertTrue(none, "force-system-player=on" in none)
+        assertTrue(none, "global-native-decoding=off" in none)
+        val global = nativeAvs2Diagnosis(null, "http://example.test/live.ts", false, globalNativeOn = true)
+        assertTrue(global, "force-system-player=off" in global)
+        assertTrue(global, "global-native-decoding=on" in global)
         assertTrue(none, "none registered for apps" in none)
         assertTrue(none, "system MediaPlayer" in none)
         val named = nativeAvs2Diagnosis("OMX.MS.AVS2.Decoder", "rtp://239.0.0.1:1234", false)
@@ -342,5 +346,86 @@ class NativeAvs2RouteTest {
         assertTrue(gate.tryRound("chan-a", nowMs = 62_000L))
         gate.clearAll()
         assertTrue(gate.tryRound("chan-b", nowMs = 62_000L))
+    }
+
+    /** Global native (DIYP mode): independent of the force switch; unknown codec straight native, gates intact, phone never. */
+    @Test
+    fun globalNativeEveryEligibleLiveZap() {
+        fun global(
+            on: Boolean = true, force: Boolean = false,
+            route: Avs2Route = Avs2Route.PRIVATE_FIRST, tvBuild: Boolean = true,
+            mode: DecoderMode? = DecoderMode.HARDWARE, isLive: Boolean = true,
+            hasDrm: Boolean = false, isDash: Boolean = false,
+            hasExternalSubtitle: Boolean = false,
+            url: String = "https://example.test/list.m3u8", liveRewind: Boolean = false,
+        ) = globalNativeLiveFirst(
+            AppSettings(avs = AvsPrefs(forceNativeAvs2 = force, globalNativeDecoding = on)),
+            route, tvBuild, mode, isLive, hasDrm, isDash, hasExternalSubtitle, url,
+            hasUdpProxy = true, liveRewind = liveRewind,
+        )
+        // Unknown codec (ordinary m3u8) straight native, force switch off
+        // does not block it; box may opt in.
+        assertTrue(global())
+        assertTrue(global(url = "http://example.test/live.ts"))
+        assertTrue(global(url = "rtp://239.0.0.1:1234"))
+        assertTrue(global(url = "rtsp://example.test/live"))
+        assertTrue("box opted in", global(route = Avs2Route.PUBLIC_FIRST))
+        // Default: TV private-route on, box/phone off.
+        assertEquals(app.tiviate.BuildConfig.AVS2_ROUTE == "private",
+            AppSettings().avs.globalNativeDecoding)
+        assertEquals(app.tiviate.BuildConfig.AVS2_ROUTE == "private",
+            globalNativeLiveFirst(AppSettings(), avs2Route(app.tiviate.BuildConfig.AVS2_ROUTE),
+                tvBuild = true, DecoderMode.HARDWARE, isLive = true, hasDrm = false,
+                isDash = false, hasExternalSubtitle = false,
+                url = "https://example.test/list.m3u8", hasUdpProxy = true))
+        // Off: codec-first unchanged -- unknown never probes, identified
+        // AVS2/AVS3 still cut over only through the force switch.
+        assertFalse(global(on = false))
+        assertFalse(global(on = false, force = true))
+        assertTrue(nativeLiveFirst(
+            AppSettings(avs = AvsPrefs(forceNativeAvs2 = true, globalNativeDecoding = false)),
+            TvAvs.Kind.AVS2, true, DecoderMode.HARDWARE, true,
+            hasDrm = false, isDash = false, hasExternalSubtitle = false,
+            url = "http://example.test/live.ts", hasUdpProxy = true))
+        assertFalse("global off does not widen unknown codec", nativeLiveFirst(
+            AppSettings(avs = AvsPrefs(forceNativeAvs2 = true, globalNativeDecoding = false)),
+            null, true, DecoderMode.HARDWARE, true,
+            hasDrm = false, isDash = false, hasExternalSubtitle = false,
+            url = "https://example.test/list.m3u8", hasUdpProxy = true))
+        // Phone never, even stored on; settled gates all hold.
+        assertFalse(global(route = Avs2Route.NONE))
+        assertFalse(global(tvBuild = false))
+        assertFalse(global(isLive = false))
+        assertFalse(global(liveRewind = true))
+        assertFalse(global(mode = DecoderMode.SOFTWARE))
+        assertFalse(global(mode = DecoderMode.EXTERNAL))
+        assertFalse(global(hasDrm = true))
+        assertFalse(global(isDash = true))
+        assertFalse(global(hasExternalSubtitle = true))
+        assertFalse(global(url = "http://example.test/manifest.mpd"))
+        assertFalse(global(url = "http://example.test/live.flv"))
+        assertFalse(global(url = "stalker://portal/channel"))
+        // Identified AVS2 after demux: global alone leads it, force off
+        // notwithstanding; AVS+/unknown/phone/gates never.
+        fun identified(kind: TvAvs.Kind? = TvAvs.Kind.AVS2, on: Boolean = true,
+                       route: Avs2Route = Avs2Route.PUBLIC_FIRST, isArchive: Boolean = false) =
+            globalNativeAvs2(
+                AppSettings(avs = AvsPrefs(forceNativeAvs2 = false, globalNativeDecoding = on)),
+                route, kind, tvBuild = true, DecoderMode.HARDWARE,
+                hasDrm = false, isDash = false, isArchive = isArchive,
+                hasExternalSubtitle = false, url = "http://example.test/live.ts",
+                hasUdpProxy = true)
+        assertTrue(identified())
+        assertFalse(identified(on = false))
+        assertFalse(identified(kind = TvAvs.Kind.AVS3))
+        assertFalse(identified(kind = null))
+        assertFalse(identified(route = Avs2Route.NONE))
+        assertFalse(identified(isArchive = true))
+        // Failure fallback: either switch on allows silent Media3 takeover;
+        // MStar/SERVER_DIED/already-fell-back never (engine passes force||global).
+        assertTrue(nativeMedia3FallbackAllowed(null, NativeFailure.FORMAT, true, false, false))
+        assertFalse(nativeMedia3FallbackAllowed(null, NativeFailure.SERVER_DIED, true, false, false))
+        assertFalse(nativeMedia3FallbackAllowed(TvAvs.Kind.AVS2, NativeFailure.FORMAT, true, true, false))
+        assertFalse(nativeMedia3FallbackAllowed(null, NativeFailure.FORMAT, true, false, true))
     }
 }
