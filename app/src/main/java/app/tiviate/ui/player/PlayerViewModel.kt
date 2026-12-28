@@ -232,17 +232,11 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
         val pid = channel.playlistId
         val category = _category.value
         warmJob = viewModelScope.launch {
-            // Wait for the picture (up to ~6 s), then warm at once: checking
-            // once at a fixed delay usually found the tune still buffering
-            // and gave up, so neighbours were never warmed before a zap.
-            var waitedMs = 0
-            while (true) {
-                delay(300); waitedMs += 300
-                if (controller.current.value?.id != channel.id) return@launch
-                val state = controller.engine.state.value
-                if (state.isPlaying && !state.isBuffering) break
-                if (waitedMs >= 6_000) return@launch
-            }
+            delay(3_000)
+            // Still on this channel and actually playing: warming under a stall or a zap is waste.
+            if (controller.current.value?.id != channel.id) return@launch
+            val state = controller.engine.state.value
+            if (!state.isPlaying || state.isBuffering) return@launch
             val neighbours = listOfNotNull(
                 runCatching { repo.neighbor(pid, category, channel, forward = true) }.getOrNull(),
                 runCatching { repo.neighbor(pid, category, channel, forward = false) }.getOrNull(),
@@ -250,17 +244,9 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
             if (neighbours.isEmpty()) return@launch
             loadNowNext(neighbours.mapNotNull { it.epgRef })
             val hosts = app.tiviate.player.NeighborWarm.hostsToWarm(channel.streamUrl, neighbours.map { it.streamUrl })
-            // Plus where this channel's redirects actually landed (the real CDN
-            // host:port): neighbours from the same provider usually land there too,
-            // while their playlist links name only the dispatcher host.
-            val endpoints = (app.tiviate.player.NeighborWarm.endpointsToWarm(channel.streamUrl, neighbours.map { it.streamUrl }) +
-                listOfNotNull(controller.engine.finalStreamEndpoint()))
-                .filter { it != app.tiviate.player.NeighborWarm.endpointOf(channel.streamUrl) }.distinct()
-            if (hosts.isNotEmpty() || endpoints.isNotEmpty()) {
+            if (hosts.isNotEmpty()) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     app.tiviate.player.NeighborWarm.resolve(hosts)
-                    // Bare TCP only (no HTTP request): warms the path, opens no stream session.
-                    app.tiviate.player.NeighborWarm.preconnect(endpoints)
                 }
             }
         }
@@ -311,7 +297,7 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
         return true
     }
 
-    /** Zaps within the current category. Rapid presses only move the banner; the stream follows 120 ms after the last press. */
+    /** Zaps within the current category. Rapid presses only move the banner; the stream follows 250 ms after the last press. */
     fun zap(forward: Boolean) {
         val pid = _playlist.value?.id ?: return
         viewModelScope.launch {
@@ -332,7 +318,7 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
             showBanner()
             tuneJob?.cancel()
             tuneJob = viewModelScope.launch {
-                delay(120)
+                delay(250)
                 tune(next)
             }
         }

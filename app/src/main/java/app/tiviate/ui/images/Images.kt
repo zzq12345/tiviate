@@ -17,18 +17,12 @@ import okio.Path.Companion.toOkioPath
 val IMAGE_USER_AGENT = "Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
 /**
- * Its own connection pool and dispatcher, always presenting a browser User-Agent: logo fetches
- * used to share the app pool, so a grid of logos evicted the idle playlist/guide connections a
- * zap or a sync then re-handshook for. Short timeouts so a dead logo URL falls through to the
- * next candidate quickly instead of leaving a tile empty.
+ * Shares the app's connection pool but always presents a browser User-Agent. Short timeouts so a
+ * dead logo URL falls through to the next candidate quickly instead of leaving a tile empty. Its own
+ * dispatcher keeps slow logo hosts from taking the per-host request slots the stream needs.
  */
 fun imageHttpClient(http: OkHttpClient): OkHttpClient = http.newBuilder()
-    // Its own dispatcher (above), with room for a poster/logo grid from one host:
-    // OkHttp's default five per host queued the rest of a grid behind the first
-    // five even when the network was idle. The TV fetcher threads still bound
-    // how many actually run there; phones use the wider lane.
-    .dispatcher(Dispatcher().apply { maxRequests = 32; maxRequestsPerHost = 10 })
-    .connectionPool(okhttp3.ConnectionPool(5, 5, java.util.concurrent.TimeUnit.MINUTES))
+    .dispatcher(Dispatcher())
     .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
     .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
     .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", IMAGE_USER_AGENT).build()) }

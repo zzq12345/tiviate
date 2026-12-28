@@ -602,18 +602,7 @@ private fun Tile(choice: TileChoice?, index: Int, selected: Boolean, sound: Bool
 @OptIn(UnstableApi::class)
 private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, channel: ChannelEntity, settings: app.tiviate.data.AppSettings): ExoPlayer {
     val decoderMode = settings.decoderMode
-    // A tile is live TV at 720p: the same fast-fail waits as the main player's
-    // live route (connect 5 s, silent read 10 s), except DASH/DRM tiles, which
-    // keep the shared client's settled waits.
-    val tileMime = StreamType.resolveMime(channel.streamUrl, manifestMime = app.tiviate.player.DrmSupport.mime(channel.manifestType, BuildConfig.FORM_FACTOR == "tv"), tv = BuildConfig.FORM_FACTOR == "tv")
-    val tileHttp = if (tileMime == MimeTypes.APPLICATION_MPD || app.tiviate.player.DrmSupport.of(channel) != null) http
-        else http.newBuilder()
-            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-            // Trickle-bound manifest only; no blanket callTimeout (progressive tiles).
-            .addInterceptor(HttpClients.manifestCallTimeout())
-            .build()
-    val network = OkHttpDataSource.Factory(tileHttp).setUserAgent(userAgent)
+    val network = OkHttpDataSource.Factory(http).setUserAgent(userAgent)
         .setDefaultRequestProperties(channel.requestHeaders())
     val selector = DefaultTrackSelector(context).apply { setParameters(buildUponParameters().setMaxVideoSize(1280, 720)) }
     val tv = BuildConfig.FORM_FACTOR == "tv"
@@ -638,10 +627,6 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
         DefaultExtractorsFactory()
     }
     val sources = if (tv) DefaultMediaSourceFactory(dataSource, tileExtractors) else DefaultMediaSourceFactory(dataSource)
-    // Live tiles: one load retry like the main player; DASH/DRM tiles keep defaults.
-    if (tileMime != MimeTypes.APPLICATION_MPD && app.tiviate.player.DrmSupport.of(channel) == null) {
-        sources.setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(1))
-    }
     app.tiviate.player.DrmSupport.of(channel)?.let { spec -> val manager = app.tiviate.player.DrmSupport.sessionManager(spec, network); sources.setDrmSessionManagerProvider { manager } }
     val renderers = object : DefaultRenderersFactory(context) {
         override fun buildAudioRenderers(
@@ -684,8 +669,6 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
                     out, context, mediaCodecSelector, enableDecoderFallback,
                     eventHandler, eventListener, allowedVideoJoiningTimeMs,
                     allowHardwareAvs = decoderMode != app.tiviate.data.DecoderMode.SOFTWARE,
-                    avs2Supported = BuildConfig.AVS2_ROUTE != "none",
-                    tvBuild = tv,
                 )
             }
             if (tv) {
@@ -699,8 +682,10 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
                 )
                 if (claimAll || app.tiviate.player.TvAvs.anySoftwareForced()) out.addAll(0, soft) else out.addAll(soft)
             }
-            // Same as the main player: native hardware first keeps the AVS+
-            // software renderer behind the chip decoder as Media3 fallback.
+            // Same as the main player: "always native hardware" never falls to FFmpeg software.
+            if (tv && decoderMode == app.tiviate.data.DecoderMode.HARDWARE) {
+                app.tiviate.player.TvAvs.stripSoftwareVideoRenderers(out)
+            }
         }
     }
         .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
@@ -714,8 +699,7 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
                 runCatching { MediaCodecUtil.getDecoderInfos(baseMime, secure, tunneling) }.getOrDefault(emptyList())
             }.distinctBy { it.name }
             val hardwareBase = if (tv && decoderMode == app.tiviate.data.DecoderMode.SOFTWARE) base.filterNot { it.hardwareAccelerated }
-                else if (tunneling) base.filter { it.hardwareAccelerated }.ifEmpty { base }
-                else base.sortedBy { !it.hardwareAccelerated }
+                else base.filter { it.hardwareAccelerated }.ifEmpty { base }
             return@setMediaCodecSelector app.tiviate.player.TvHdr.preferredFirst(hardwareBase, settings.preferredVideoDecoder)
         }
         val all = MediaCodecUtil.getDecoderInfos(mimeType, secure, tunneling)
@@ -723,32 +707,21 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
         // AVS: the vendor decoder is the chip decoder even when the
         // hardwareAccelerated flag misses it (E900V22C, Android 9), and a
         // tunneling query that comes back empty falls back to it untunnelled.
-        val pool = (if (tv && tunneling && all.isEmpty() && app.tiviate.player.TvAvs.isAvsMime(mimeType)) {
+        val pool = if (tv && tunneling && all.isEmpty() && app.tiviate.player.TvAvs.isAvsMime(mimeType)) {
             runCatching { MediaCodecUtil.getDecoderInfos(mimeType, secure, false) }.getOrDefault(emptyList())
-        } else all).let { candidates ->
-            // MStar AVS2 never opens through MediaCodec in a tile either
-            // (HAL crashes mediaserver; tiles have no system-player route,
-            // so the tile stays without that picture instead of crashing).
-            if (app.tiviate.player.TvAvs.kindForFormat(null, mimeType) == app.tiviate.player.TvAvs.Kind.AVS2) {
-                candidates.filterNot { app.tiviate.player.TvAvs.isMStarDecoder(it.name) }
-            } else candidates
-        }
+        } else all
         val chipAvs = { info: androidx.media3.exoplayer.mediacodec.MediaCodecInfo ->
             info.hardwareAccelerated || app.tiviate.player.TvAvs.isVendorDecoder(info.name)
         }
         val ordered = if (app.tiviate.player.TvAv3a.isAv3aMime(mimeType) || app.tiviate.player.TvDra.isDraMime(mimeType)) pool.sortedBy { !it.hardwareAccelerated }
         else if (tv && app.tiviate.player.TvAvs.isAvsMime(mimeType)) when {
-            decoderMode == app.tiviate.data.DecoderMode.HARDWARE ->
-                if (tunneling) pool.filter(chipAvs) else pool.sortedBy { !chipAvs(it) }
+            decoderMode == app.tiviate.data.DecoderMode.HARDWARE -> pool.filter(chipAvs)
             decoderMode == app.tiviate.data.DecoderMode.SOFTWARE -> pool.filterNot(chipAvs)
             else -> pool.sortedBy { !chipAvs(it) }
         }
         else if (!MimeTypes.isVideo(mimeType)) pool else when {
-            // Same choice as the main player: native hardware first with the
-            // Media3 list behind it (tunneling hardware-only); always
-            // software stays in kind.
-            tv && decoderMode == app.tiviate.data.DecoderMode.HARDWARE ->
-                if (tunneling) pool.filter { it.hardwareAccelerated } else pool.sortedBy { !it.hardwareAccelerated }
+            // Same choice as the main player: always native hardware / always software stay in kind.
+            tv && decoderMode == app.tiviate.data.DecoderMode.HARDWARE -> pool.filter { it.hardwareAccelerated }
             tv && decoderMode == app.tiviate.data.DecoderMode.SOFTWARE -> pool.filter { !it.hardwareAccelerated }
             else -> pool
         }
@@ -760,21 +733,9 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
     return ExoPlayer.Builder(context, renderers)
         .setMediaSourceFactory(sources)
         .setTrackSelector(selector)
-        // "Starts at once" needs saying: without a LoadControl a tile used
-        // Media3's defaults (2.5 s before first picture, 5 s after a stall,
-        // buffering towards 50 s), so four tiles each downloaded far ahead
-        // and competed with each other and the main picture. A tile starts
-        // on 500 ms and keeps at most 15 s.
-        .setLoadControl(
-            androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                .setBufferDurationsMs(5_000, 15_000, 500, 1_000)
-                .setTargetBufferBytes(16 shl 20)
-                .setPrioritizeTimeOverSizeThresholds(false)
-                .build(),
-        )
         .build()
         .apply {
-            val mime = StreamType.resolveMime(channel.streamUrl, manifestMime = app.tiviate.player.DrmSupport.mime(channel.manifestType, tv), tv = tv)
+            val mime = app.tiviate.player.DrmSupport.mime(channel.manifestType, tv) ?: StreamType.mimeFromUrl(channel.streamUrl, tv)
             val item = MediaItem.Builder().setUri(channel.streamUrl).setMimeType(mime).build()
             if (tv && mime == MimeTypes.APPLICATION_MPD) {
                 // Same sloppy-manifest repair as the main player (TvDashManifest.kt), with the
@@ -797,11 +758,6 @@ private fun tilePlayer(context: Context, http: OkHttpClient, userAgent: String, 
                 // DRM HLS (incl. SAMPLE-AES) keeps the extractor factory, with its session manager.
                 setMediaSource(
                     HlsMediaSource.Factory(dataSource)
-                        .apply {
-                            if (app.tiviate.player.DrmSupport.of(channel) == null) {
-                                setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(1))
-                            }
-                        }
                         .setExtractorFactory(SubtitleClockHlsExtractorFactory(tvAvs = true, guardSubtitles = false))
                         .apply {
                             app.tiviate.player.DrmSupport.of(channel)?.let { spec ->

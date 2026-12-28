@@ -67,7 +67,6 @@ import app.tiviate.ui.components.minutesLeft
 import app.tiviate.ui.components.progressOf
 import app.tiviate.ui.components.rememberNow
 import app.tiviate.ui.guide.FollowCustomGroup
-import app.tiviate.ui.guide.centerOnItem
 import app.tiviate.ui.guide.groupEntries
 import app.tiviate.ui.organise.ChannelSheet
 import app.tiviate.ui.organise.SheetTarget
@@ -382,19 +381,8 @@ private fun ThisChannel(
     val context = LocalContext.current
     val programmes = app.tiviate.ui.guide.rememberChannelProgrammes(channel, settings.epgPastDays, now, settings.catchupGuess)
     val state = rememberLazyListState()
-    // GitHub #213: what's on now sits in the middle of the list, and when it ends and the next
-    // programme starts the list follows it back to the middle. Keyed on the programme itself, not
-    // its index: the five-minute reload can drop past programmes and shift every index, and that
-    // alone must not drag the list away from where it was being read. [now] ticks every 30 s, so
-    // the follow happens within half a minute of the changeover.
-    val onAir = if (programmes.isEmpty()) -1 else app.tiviate.ui.guide.onAirIndex(programmes, now)
-    val onAirId = programmes.getOrNull(onAir)?.id
-    var centredChannel by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(channel?.stableKey, onAirId) {
-        if (onAir < 0 || onAirId == null) return@LaunchedEffect
-        // Opening (or switching channel) lands centred at once; a changeover on the same channel glides.
-        state.centerOnItem(onAir, animate = centredChannel == channel?.stableKey)
-        centredChannel = channel?.stableKey
+    LaunchedEffect(channel?.stableKey, programmes.isNotEmpty()) {
+        if (programmes.isNotEmpty()) state.scrollToItem((app.tiviate.ui.guide.onAirIndex(programmes, System.currentTimeMillis()) - 2).coerceAtLeast(0))
     }
     var details by remember { mutableStateOf<app.tiviate.ui.guide.FocusBlock?>(null) }
     val other = channel != null && channel.stableKey != playing?.stableKey

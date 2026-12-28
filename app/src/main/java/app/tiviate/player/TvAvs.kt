@@ -159,24 +159,13 @@ internal object TvAvs {
      * registered one unified `video/avs` decoder for every kind: the MIME type
      * alone cannot say whether this picture is AVS+ or AVS2.
      */
-    fun kindForFormat(label: String?, mimeType: String?, codecs: String? = null): Kind? {
+    fun kindForFormat(label: String?, mimeType: String?): Kind? {
         val name = label?.trim()?.uppercase()
         if (name != null) {
             if (name.startsWith("AVS2")) return Kind.AVS2
             if (name.startsWith("AVS3")) return Kind.AVS3
             if (name.startsWith("AVS+") || name.startsWith("CAVS")) return Kind.AVS_PLUS
         }
-        // Lightweight manifest identification: an HLS master playlist's
-        // CODECS attribute (Media3 surfaces it as Format.codecs, e.g.
-        // "avs2.04.10.L153.90,mp4a.40.2") names the codec before any
-        // segment is demuxed, so an AVS2 variant can cut to the system
-        // player on the manifest alone instead of after a segment read
-        // and a decoder-init attempt. Bounded tokens only: "xavs2y" and
-        // an audio codec string never match.
-        val codecTokens = codecs?.lowercase()?.split(Regex("[^a-z0-9]+"))?.toSet().orEmpty()
-        if ("avs3" in codecTokens || "cavs3" in codecTokens) return Kind.AVS3
-        if ("avs2" in codecTokens || "cavs2" in codecTokens) return Kind.AVS2
-        if ("avs" in codecTokens || "cavs" in codecTokens) return Kind.AVS_PLUS
         val mime = mimeType?.lowercase() ?: return null
         if (!isAvsMime(mime)) return null
         return when {
@@ -193,7 +182,7 @@ internal object TvAvs {
      */
     private val softwareForced = java.util.Collections.synchronizedSet(mutableSetOf<Kind>())
 
-    fun isSoftwareForced(kind: Kind?): Boolean = kind != null && kind in softwareForced
+    fun isSoftwareForced(kind: Kind): Boolean = kind in softwareForced
 
     fun anySoftwareForced(): Boolean = softwareForced.isNotEmpty()
 
@@ -273,6 +262,24 @@ internal object TvAvs {
             }
         }
         return probed[kind] ?: kind.canonicalMime
+    }
+
+    /**
+     * Removes the software extension video renderers (FFmpeg, libdav1d, libvpx) from [out]. Used by
+     * the "always native hardware" choice: with them present the track selector would hand an AVS
+     * picture the chip cannot decode to FFmpeg instead of failing, which that choice forbids.
+     */
+    // The AVS+ software renderer (TvAvsSoftRenderer) is deliberately not
+    // stripped: it claims only when the box has no hardware AVS+ decoder,
+    // or after that decoder failed and AVS+ was forced to software --
+    // hardware is always tried first either way. AVS2/AVS3 have no
+    // software renderer at all.
+    fun stripSoftwareVideoRenderers(out: MutableList<*>) {
+        out.removeAll {
+            val name = it?.javaClass?.name.orEmpty()
+            name.endsWith("FfmpegVideoRenderer") || name.endsWith("Libdav1dVideoRenderer") ||
+                name.endsWith("LibvpxVideoRenderer")
+        }
     }
 
     /**
@@ -418,35 +425,20 @@ internal object TvAvs {
         allowedVideoJoiningTimeMs: Long,
         allowHardwareAvs: Boolean = true,
         avoidedDecoders: () -> Set<String> = { emptySet() },
-        avs2Supported: Boolean = true,
-        /** TV/box build (FORM_FACTOR "tv"): the television identity is the
-         * build, not only what the firmware reports -- N1/E900-class boxes
-         * do not all report Leanback/UiMode television, and without the
-         * identity the generic vendor (chip) decoder fallback never ran
-         * on the very boxes the public-library route is for. */
-        tvBuild: Boolean = false,
+        mStarAvs2NativeOnly: () -> Boolean = { false },
     ) {
-        val knownTv = tvBuild ||
-            (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)?.currentModeType ==
+        tvDevice = (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)?.currentModeType ==
             Configuration.UI_MODE_TYPE_TELEVISION ||
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-        if (knownTv && !tvDevice) {
-            tvDevice = true
+        if (tvDevice) {
             // A probe that ran before the television was known (extractor or
             // settings first) cached "no decoder" without the generic vendor
             // fallback, and that answer stuck for the whole run: the AVS2
             // track stayed canonical and decoderless on a TV that decodes it.
-            // Forget the empty answers and every cache derived from them
-            // (decoderInfo / tunneled lists were computed against the
-            // canonical MIME); a found decoder stays found -- the exact
-            // spelling wins over the generic fallback either way. The
-            // registry caches (decodersFor / capabilities) do not depend on
-            // identity and stay.
+            // Forget only the empty answers; a found decoder stays found.
             synchronized(this) {
                 val empty = probed.filterValues { it == null }.keys.toList()
                 empty.forEach { probed.remove(it); probedDecoder.remove(it) }
-                decoderInfoCache.keys.removeAll { it.first in empty }
-                synchronized(tunneledAvsCache) { empty.forEach { tunneledAvsCache.remove(it) } }
             }
         }
         val index = out.indexOfFirst { it is MediaCodecVideoRenderer }
@@ -461,7 +453,7 @@ internal object TvAvs {
                 .setMaxDroppedFramesToNotify(50),
             allowHardwareAvs,
             avoidedDecoders,
-            avs2Supported,
+            mStarAvs2NativeOnly,
         )
     }
 
@@ -595,8 +587,7 @@ internal object TvAvs {
     }
 
     /** The component probed for [kind], for the event log and tunneling gate. */
-    fun selectedDecoderName(kind: Kind?): String? {
-        if (kind == null) return null
+    fun selectedDecoderName(kind: Kind): String? {
         mimeFor(kind)
         return probedDecoder[kind]
     }
@@ -639,8 +630,8 @@ internal object TvAvs {
         decoderName != null && !isMStarDecoder(decoderName) && decoderName in tunneledDecoders
 
     /** [avsTunnelingSupported] for the decoder actually selected for [kind]. */
-    internal fun avsTunnelingSupportedFor(kind: Kind?): Boolean =
-        kind != null && avsTunnelingSupported(selectedDecoderName(kind), tunneledDecoderNames(kind))
+    internal fun avsTunnelingSupportedFor(kind: Kind): Boolean =
+        avsTunnelingSupported(selectedDecoderName(kind), tunneledDecoderNames(kind))
 
     /** TV SoC vendors whose native player decodes AVS through a unified VPU component. */
     private val TV_VENDOR_TOKENS = listOf(
@@ -714,18 +705,9 @@ internal object TvAvs {
         return probed[kind]
     }
 
-    /** getDecoderInfos results by MIME: the codec registry does not change
-     *  at runtime, and the AV3A/DRA probes call this per registered type.
-     *  Empty answers are cached too (a type with no decoder stays so). */
-    private val decodersForCache = mutableMapOf<String, List<MediaCodecInfo>>()
-
-    fun decodersFor(mime: String): List<MediaCodecInfo> =
-        synchronized(decodersForCache) {
-            decodersForCache.getOrPut(mime) {
-                runCatching { MediaCodecUtil.getDecoderInfos(mime, false, false) }
-                    .getOrDefault(emptyList())
-            }
-        }
+    fun decodersFor(mime: String) = runCatching {
+        MediaCodecUtil.getDecoderInfos(mime, false, false)
+    }.getOrDefault(emptyList())
 
     fun hasSoftwareDecoder(mime: String?): Boolean =
         mime != null && decodersFor(mime).any { !it.hardwareAccelerated }
@@ -755,8 +737,8 @@ internal class TvAvsVideoRenderer(
     builder: Builder,
     private val allowHardwareAvs: Boolean = true,
     private val avoidedDecoders: () -> Set<String> = { emptySet() },
-    /** Phone build carries no AVS2 (owner, 27 Dec): the track is never claimed. */
-    private val avs2Supported: Boolean = true,
+    /** Current request may go to the system player (engine decides: TV, mode, no DRM/DASH/archive). */
+    private val mStarAvs2NativeOnly: () -> Boolean = { false },
 ) : MediaCodecVideoRenderer(builder) {
 
     /**
@@ -767,22 +749,14 @@ internal class TvAvsVideoRenderer(
      * its HAL crashes mediaserver inside configure/start.
      */
     private fun refuseMStarAvs2(kind: TvAvs.Kind?): Boolean =
-        // Unconditional: the crash is in the HAL open itself, so no route
-        // gate (request shape, DASH/DRM, archive, subtitle, decoder mode,
-        // multi-view tile) may re-admit this component to MediaCodec.
-        // Where the system player cannot take the channel either, the
-        // track stays unsupported instead of crashing mediaserver; the
-        // opt-in named-decoder second level is a separate direct player,
-        // never this renderer.
-        TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))
+        allowHardwareAvs && kind == TvAvs.Kind.AVS2 && !TvAvs.isSoftwareForced(kind) &&
+            mStarAvs2NativeOnly() &&
+            TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))
 
 
     protected override fun supportsFormat(mediaCodecSelector: MediaCodecSelector, format: Format): Int {
         val kind = TvAvs.kindForFormat(format.label, format.sampleMimeType)
         val mime = format.sampleMimeType
-        if (kind == TvAvs.Kind.AVS2 && !avs2Supported) {
-            return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
-        }
         if (kind != null && mime != null && !TvAvs.isSoftwareForced(kind)) {
             if (refuseMStarAvs2(kind)) {
                 return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)

@@ -195,46 +195,33 @@ fun categoryLabel(c: Category) = when (c) {
  * shrink together on a 960 dp TV so all four columns stay on screen; PlayerScreen sizes the
  * preview window from the same numbers (including whether the groups are showing). Focus on
  * the channels (second level) or the timetable (third) hides the groups (first level), and
- * the three visible columns split the screen 30 / 30 / 40 at both levels (groups / channels /
- * preview, then channels / timetable / preview), so the channel column keeps room for about
- * eight Han characters of the name (logo included), the timetable gets the width the wider
- * channel column used to take, and the preview column on the right is narrower than before.
+ * the three visible columns split the screen 20 / 35 / 45 at the first level (groups / channels /
+ * preview) and 25 / 30 / 45 deeper in (channels / timetable / preview), so channel names
+ * keep about six characters and the preview is a little narrower.
  */
 internal object TvChannelPanelLayout {
     data class Widths(val groups: androidx.compose.ui.unit.Dp, val channels: androidx.compose.ui.unit.Dp, val programmes: androidx.compose.ui.unit.Dp, val right: androidx.compose.ui.unit.Dp)
 
     fun widths(screenWidth: androidx.compose.ui.unit.Dp, programmes: Boolean, groupsVisible: Boolean = true): Widths {
         if (!programmes) {
-            val groups = if (groupsVisible) screenWidth * 0.30f else 0.dp
-            val channels = if (groupsVisible) screenWidth * 0.30f else screenWidth * 0.60f
+            val groups = if (groupsVisible) screenWidth * 0.20f else 0.dp
+            val channels = if (groupsVisible) screenWidth * 0.35f else screenWidth * 0.55f
             return Widths(groups, channels, 0.dp, screenWidth - groups - channels)
         }
-        // Groups showing: groups / channels / preview = 30 / 30 / 40, timetable hidden.
-        // Groups hidden: channels / timetable / preview = 30 / 30 / 40. The channel
-        // column keeps the same width at both levels, wide enough for about eight Han
-        // characters of the name beside its logo; the timetable takes the width the
-        // wider (ten-character) channel column and preview used to hold, and the
-        // preview column on the right narrows. On a 960 dp TV both splits are
-        // 288 / 288 / 384.
+        // Groups showing: groups / channels / preview = 20 / 35 / 45, timetable hidden.
+        // Groups hidden: channels / timetable / preview = 25 / 30 / 45, so the channel
+        // column keeps about six characters of the name and the preview is a little
+        // narrower. On a 960 dp TV: 192 / 336 / 432 and 240 / 288 / 432.
         if (groupsVisible) {
-            val groups = screenWidth * 0.30f
-            val channels = screenWidth * 0.30f
+            val groups = screenWidth * 0.20f
+            val channels = screenWidth * 0.35f
             // Remainder, so the three columns always add up to the full width (no rounding gap).
             return Widths(groups, channels, 0.dp, screenWidth - groups - channels)
         }
-        val channels = screenWidth * 0.30f
+        val channels = screenWidth * 0.25f
         val timetable = screenWidth * 0.30f
         return Widths(0.dp, channels, timetable, screenWidth - channels - timetable)
     }
-
-    /**
-     * Height reserved at the top of the right column for the preview picture: about 60% of
-     * the column's height (the 16:9 design canvas is screenWidth * 9/16 tall, so 324 dp of
-     * 540 dp on a 960 dp TV), leaving the lower 40% for the channel name and EPG details.
-     * PlayerScreen sizes the video window from this same number.
-     */
-    fun previewHeight(screenWidth: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp =
-        screenWidth * 9f / 16f * 0.60f
 }
 
 /**
@@ -751,9 +738,7 @@ fun ChannelPanel(
         // Settings at the top of the right-hand menu; Exit Tiviate is added at the very bottom below.
         val menuEntries = listOf(RailEntry.Settings, RailEntry.Search, RailEntry.Sports).filter { it in railEntries }
         val layout = TvChannelPanelLayout.widths(screenWidth, programmes, groupsVisible = categoriesFocused)
-        // The picture takes about 60% of the right column's height; the channel name and
-        // EPG details fill the lower 40% under it.
-        val previewHeight = TvChannelPanelLayout.previewHeight(screenWidth)
+        val previewHeight = 8.dp + (layout.right - 16.dp) * 9f / 16f + 8.dp
         Box(
             Modifier.fillMaxSize().testTag("channel_panel_tv")
                 .onFocusChanged { panelHasFocus = it.hasFocus },
@@ -1295,9 +1280,7 @@ private fun ProgrammeDetailsUnderPreview(
                 Text(t("No programme information"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
                 return@Column
             }
-            // Two lines at most: the details now hold the lower 40% under the picture,
-            // and the description below needs its room.
-            Text(p.title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(p.title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold), maxLines = 3, overflow = TextOverflow.Ellipsis)
             listOfNotNull(p.subtitle, p.episode, p.category).filter { it.isNotBlank() }.distinct().takeIf { it.isNotEmpty() }?.let {
                 Text(it.joinToString("  ·  "), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
             }

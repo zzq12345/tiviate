@@ -76,7 +76,7 @@ fun SyncingScreen(playlistId: Long, isEdit: Boolean = false) {
         }
         if (opened.await()) {
             try {
-                graph.settings.activatePlaylist(playlistId)
+                graph.settings.update { it.copy(activePlaylistId = playlistId, lastChannelKey = null, lastGroup = null) }
                 graph.player.stop()
                 nav.replaceAll(Screen.Player)
                 if (graph.settings.settings.first().let { !it.startFullscreen && it.guideScreen }) nav.push(Screen.Guide)

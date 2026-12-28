@@ -252,7 +252,7 @@ fun ChannelSheet(
                     app.tiviate.ui.player.Choice(guideTimeLabel(m), m == now) {
                         act {
                             graph.channels.shiftGuide(ref, now, m)
-                            graph.settings.update { it.copy(appearance = it.appearance.copy(guideOffsets = app.tiviate.data.GuideOffsets.with(it.guideOffsets, ref, m))) }
+                            graph.settings.update { it.copy(guideOffsets = app.tiviate.data.GuideOffsets.with(it.guideOffsets, ref, m)) }
                             onMessage(t("Guide time changed"))
                             onClose()
                         }
