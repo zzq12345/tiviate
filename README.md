@@ -20,15 +20,6 @@
 
 N1 / E900V22C 裝 armeabi-v7a，TCL / 雷鳥等電視裝 arm64-v8a。
 
-## MPD（DASH）如何解碼
-
-三個分支對 MPD 的處理一致，不因翻譯或全局原生開關而不同：
-
-- MPD 永遠走 Media3（ExoPlayer）公共庫解碼，**不走系統播放器原生路線**；全局原生解碼（DIYP 模式）與 AVS2 強制系統播放器兩個開關對 MPD 都不生效，MPD 閘門不動。
-- 視頻硬解優先（晶片解碼器排最前、軟解兜底）；MPD 不開 tunneling，避免多音軌與 DRM 路徑出問題。
-- 帶 DRM 的 MPD（Widevine）每次開播與按 Try again 都從 stage 0 開始，失敗才逐級重試（全新 player → 單 session → Widevine L3），不記住上次階段、不直接跳 L3（N1 實測直接 L3 會看不了）。
-- MPD 內若是 AVS 編碼，靠 Media3 公共庫＋晶片硬解識別；系統播放器私有庫路線不參與 MPD。
-
 ## AVS2 / AVS3 如何解碼
 
 三個分支的 AVS2/AVS3 路線一致（差別只在翻譯），全部硬解優先、無軟解：
