@@ -41,6 +41,7 @@ import app.tiviate.ui.tf
  * Loads the channels, then opens the player straight away; the TV guide keeps loading in the
  * background so the user is watching within seconds.
  */
+@OptIn(kotlin.ExperimentalStdlibApi::class)
 @Composable
 fun SyncingScreen(playlistId: Long, isEdit: Boolean = false) {
     val graph = LocalGraph.current
