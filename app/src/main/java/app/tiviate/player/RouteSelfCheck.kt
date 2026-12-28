@@ -31,6 +31,11 @@ import java.io.File
  * openable, still system-player-only; absent from both means AVS2
  * lives wholly in the firmware-private path. The registry, never the
  * XML, decides what may be opened.
+ *
+ * The probe result is persisted as a [DeviceCodecProfile] snapshot
+ * (30 days, firmware-fingerprint invalidated): the first channel that
+ * needs a route detects, every other channel -- and later launches --
+ * applies the snapshot with no registry/XML probing at all.
  */
 object RouteSelfCheck {
 
@@ -230,24 +235,84 @@ object RouteSelfCheck {
     }
 
     @Volatile private var cachedProfile: AutoProfile? = null
+    @Volatile private var cachedSnapshot: DeviceCodecProfile? = null
+    @Volatile private var snapshotDir: File? = null
 
-    /** This device's auto-applied profile, extracted once per process
-     *  (registry + SoC + diary) and logged once, so a report shows what
-     *  the player decided by itself. [refreshProfile] re-mines the
-     *  diary after playback (the self-check page does). */
-    fun deviceProfile(): AutoProfile = cachedProfile ?: refreshProfile()
+    /** Where the snapshot lives (app filesDir, set at startup). Without
+     *  it the profile is per-process only, as before. */
+    fun init(dir: File) { snapshotDir = dir }
 
-    fun refreshProfile(): AutoProfile {
-        val profile = autoProfile(
-            socHit = TvAvs.isMtkMStarSoc(),
-            avs2Decoder = TvAvs.selectedDecoderName(TvAvs.Kind.AVS2),
-            runtime = runtimeEvidence(EventLog.text()),
-            xml = deviceXmlEvidence(),
+    /** Firmware identity a snapshot is valid under: an OTA changing any
+     *  of these re-probes on the next channel instead of trusting the
+     *  old registry/XML answer for up to 30 days. */
+    private fun fingerprint(): String = listOf(
+        Build.FINGERPRINT, Build.MANUFACTURER, Build.MODEL, Build.HARDWARE,
+        Build.DEVICE, Build.BOARD, Build.PRODUCT, Build.VERSION.SDK_INT.toString(),
+    ).joinToString("|") + "|" + TvAvs.socIdentityLines().joinToString("|")
+
+    private fun snapshotFile(): File? = snapshotDir?.let { File(it, "device-codec-profile.txt") }
+
+    private fun loadSnapshot(): DeviceCodecProfile? =
+        snapshotFile()?.takeIf { it.exists() }
+            ?.let { runCatching { CodecProfiler.decode(it.readText()) }.getOrNull() }
+
+    private fun saveSnapshot(snapshot: DeviceCodecProfile) {
+        val file = snapshotFile() ?: return
+        runCatching {
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(CodecProfiler.encode(snapshot))
+            if (!tmp.renameTo(file)) { file.writeText(CodecProfiler.encode(snapshot)); tmp.delete() }
+        }
+    }
+
+    /** Diary outcomes only ever accumulate: merging by max (fastest by
+     *  min) means a cleared/rotated diary cannot erase what this box
+     *  already proved. Pure, for tests. */
+    internal fun mergeRuntime(a: RuntimeEvidence, b: RuntimeEvidence): RuntimeEvidence =
+        RuntimeEvidence(
+            multicastPictured = maxOf(a.multicastPictured, b.multicastPictured),
+            multicastFailed = maxOf(a.multicastFailed, b.multicastFailed),
+            nativePictured = maxOf(a.nativePictured, b.nativePictured),
+            fastestNativeMs = listOfNotNull(a.fastestNativeMs, b.fastestNativeMs).minOrNull(),
         )
+
+    private fun AutoProfile.toSnapshot(
+        socHit: Boolean, avs2Decoder: String?, runtime: RuntimeEvidence,
+        xml: XmlEvidence, probedAt: Long,
+    ) = DeviceCodecProfile(
+        hasAvs2Component = avs2Decoder != null,
+        avs2ComponentName = avs2Decoder,
+        isMtkMStarSoc = socHit,
+        xmlDeclaredAvs2 = xml.avs2Declared,
+        xmlScannedFiles = xml.scannedFiles,
+        xmlUnreadableFiles = xml.unreadableFiles,
+        xmlAvs2Components = xml.avs2Components,
+        xmlAvs2Files = xml.avs2Files,
+        supportsTunneling = TvAvs.avsTunnelingSupportedFor(TvAvs.Kind.AVS2),
+        nativePlayerAvailable = true,
+        multicastFirstFirmware = multicastFirstFirmware,
+        avs2NativeOnly = avs2NativeOnly,
+        namedFallbackUsable = namedFallbackUsable,
+        multicastProvenBad = multicastProvenBad,
+        reason = reason,
+        multicastPictured = runtime.multicastPictured,
+        multicastFailed = runtime.multicastFailed,
+        nativePictured = runtime.nativePictured,
+        fastestNativeMs = runtime.fastestNativeMs,
+        fingerprint = fingerprint(),
+        probedAt = probedAt,
+    )
+
+    private fun DeviceCodecProfile.toAutoProfile() = AutoProfile(
+        multicastFirstFirmware, avs2NativeOnly, namedFallbackUsable,
+        multicastProvenBad, reason,
+    )
+
+    private fun applyProfile(profile: AutoProfile, how: String): AutoProfile {
         if (profile != cachedProfile) {
             EventLog.note(
                 "Player",
-                "auto route profile applied: multicast-first=${profile.multicastFirstFirmware}, " +
+                "auto route profile applied ($how): multicast-first=${profile.multicastFirstFirmware}, " +
                     "avs2-native-only=${profile.avs2NativeOnly}, " +
                     "named-fallback-usable=${profile.namedFallbackUsable} (${profile.reason})",
             )
@@ -255,6 +320,89 @@ object RouteSelfCheck {
         cachedProfile = profile
         return profile
     }
+
+    /** This device's auto-applied profile. First channel detects
+     *  (registry + SoC + XML + diary) and persists the snapshot; other
+     *  channels and later launches reuse it for up to 30 days with no
+     *  probing, only merging fresh diary outcomes once per process.
+     *  [refreshProfile] forces a full re-probe (self-check page). */
+    @Synchronized
+    fun deviceProfile(): AutoProfile {
+        cachedProfile?.let { return it }
+        val now = System.currentTimeMillis()
+        val snapshot = loadSnapshot()
+        if (snapshot != null && CodecProfiler.isFresh(snapshot, fingerprint(), now)) {
+            cachedSnapshot = snapshot
+            cachedXml = XmlEvidence(
+                snapshot.xmlScannedFiles, snapshot.xmlUnreadableFiles,
+                snapshot.xmlAvs2Components, snapshot.xmlAvs2Files,
+            )
+            // Learn from playback since the probe without re-probing:
+            // merge diary outcomes; if the decision changes, persist it
+            // under the original probe date (retention not extended).
+            val merged = mergeRuntime(
+                RuntimeEvidence(
+                    snapshot.multicastPictured, snapshot.multicastFailed,
+                    snapshot.nativePictured, snapshot.fastestNativeMs,
+                ),
+                runtimeEvidence(EventLog.text()),
+            )
+            val profile = autoProfile(
+                snapshot.isMtkMStarSoc, snapshot.avs2ComponentName, merged,
+                XmlEvidence(
+                    snapshot.xmlScannedFiles, snapshot.xmlUnreadableFiles,
+                    snapshot.xmlAvs2Components, snapshot.xmlAvs2Files,
+                ),
+            )
+            if (profile != snapshot.toAutoProfile() ||
+                merged.multicastPictured != snapshot.multicastPictured ||
+                merged.multicastFailed != snapshot.multicastFailed
+            ) {
+                val updated = profile.toSnapshot(
+                    snapshot.isMtkMStarSoc, snapshot.avs2ComponentName, merged,
+                    XmlEvidence(
+                        snapshot.xmlScannedFiles, snapshot.xmlUnreadableFiles,
+                        snapshot.xmlAvs2Components, snapshot.xmlAvs2Files,
+                    ),
+                    snapshot.probedAt,
+                ).copy(supportsTunneling = snapshot.supportsTunneling)
+                cachedSnapshot = updated
+                saveSnapshot(updated)
+            }
+            return applyProfile(
+                profile,
+                "snapshot reused, age ${CodecProfiler.ageDays(snapshot, now)}d of 30d",
+            )
+        }
+        return refreshProfile()
+    }
+
+    /** Full re-probe and snapshot rewrite (first ever channel, expired
+     *  or firmware-changed snapshot, self-check page). */
+    @Synchronized
+    fun refreshProfile(): AutoProfile {
+        val socHit = TvAvs.isMtkMStarSoc()
+        val avs2Decoder = TvAvs.selectedDecoderName(TvAvs.Kind.AVS2)
+        val runtime = mergeRuntime(
+            // Runtime proof carries over a re-probe only under the same
+            // firmware; an OTA gets a clean slate.
+            loadSnapshot()?.takeIf { it.fingerprint == fingerprint() }?.let {
+                RuntimeEvidence(it.multicastPictured, it.multicastFailed, it.nativePictured, it.fastestNativeMs)
+            } ?: RuntimeEvidence(),
+            runtimeEvidence(EventLog.text()),
+        )
+        val xml = deviceXmlEvidence()
+        val profile = autoProfile(socHit, avs2Decoder, runtime, xml)
+        val snapshot = profile.toSnapshot(
+            socHit, avs2Decoder, runtime, xml, System.currentTimeMillis(),
+        )
+        cachedSnapshot = snapshot
+        saveSnapshot(snapshot)
+        return applyProfile(profile, "probed, snapshot saved for 30d")
+    }
+
+    /** Snapshot currently in force, for the self-check page. */
+    fun snapshot(): DeviceCodecProfile? = cachedSnapshot ?: loadSnapshot()
 
     /** Pure formatting, for tests. [decoders] maps kind label to the
      *  registered component name, or null when firmware registers none. */
@@ -268,6 +416,7 @@ object RouteSelfCheck {
         recentEvents: List<String>,
         runtime: RuntimeEvidence = RuntimeEvidence(),
         xml: XmlEvidence = XmlEvidence(),
+        snapshotLabel: String? = null,
     ): List<String> {
         val avs2 = decoders["AVS2"]
         val out = mutableListOf<String>()
@@ -332,6 +481,7 @@ object RouteSelfCheck {
         out += "  AVS2 system-player only: ${if (auto.avs2NativeOnly) "yes" else "no"}"
         out += "  named fallback usable: ${if (auto.namedFallbackUsable) "yes" else "no"}"
         out += "  evidence: ${auto.reason}"
+        snapshotLabel?.let { out += "  snapshot: $it" }
         out += "  runtime: native pictured ${runtime.nativePictured}x" +
             (runtime.fastestNativeMs?.let { ", fastest $it ms from tune" } ?: "") +
             ", multicast pictured ${runtime.multicastPictured}x / failed ${runtime.multicastFailed}x"
@@ -346,10 +496,13 @@ object RouteSelfCheck {
     /** This device's snapshot. Decoder probing is lazy in playback; asking
      *  here is what makes the registration visible without playing AVS. */
     fun deviceLines(globalNative: Boolean, namedFallback: Boolean, udpProxy: String?): List<String> {
-        // Opening the page re-mines the diary, so playback since the
-        // profile was first extracted is applied from here on too.
-        refreshProfile()
+        // The page shows the snapshot in force (first channel detected,
+        // retained 30 days); opening it does not re-probe the registry
+        // or XML tables. Diary outcomes still merge once per process.
+        deviceProfile()
         val text = EventLog.text()
+        val snap = snapshot()
+        val now = System.currentTimeMillis()
         return lines(
             globalNative = globalNative,
             namedFallback = namedFallback,
@@ -360,6 +513,11 @@ object RouteSelfCheck {
             recentEvents = recentRouteEvents(text),
             runtime = runtimeEvidence(text),
             xml = deviceXmlEvidence(),
+            snapshotLabel = snap?.let {
+                "probed ${CodecProfiler.ageDays(it, now)}d ago, retained 30d " +
+                    "(firmware change re-probes); AVS2 route=${CodecProfiler.routeForAvs2(it)}, " +
+                    "tunneling=${if (it.supportsTunneling) "declared" else "not declared"}"
+            },
         )
     }
 

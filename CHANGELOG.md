@@ -4,6 +4,16 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-28 裝置解碼快照持久保留 30 天（未推送）
+
+用戶定案：第一個頻道檢測，其他頻道用快照，快照能保留幾天就保留幾天。照做並修正貼來骨架兩處：有註冊元件不等於可開（MStar/MTK 元件永不開 MediaCodec、無元件 Media3 無 AVS2 畫面，兩者都走系統播放器；真正可開元件如晶晨才走 Media3 硬解）；tunneling 不按 SDK 版本猜，只認選中元件自己宣告 tunneled playback。快照 DeviceCodecProfile 持久化到 filesDir（原子寫入、損壞/版本不符自動重探）：首次需要路線的頻道探測註冊表＋韌體 XML＋SoC 身份＋EventLog 運行結果一次並存檔；其他頻道與之後每次啟動直接套用快照，不再探測註冊表/XML。保留 30 天；韌體指紋（Build.FINGERPRINT/廠商/型號/硬體/裝置/主板/產品/SDK＋SoC 屬性）改變即提前失效重探，OTA 後不吃舊答案；時鐘倒退超過一天也不信任。運行結果每進程合併一次（出圖/失敗次數取大、最快毫秒取小，日誌清除不抹除已證明證據），決策改變寫回快照但不延長探測日期。自檢頁改顯示快照年齡/保留期/路線/tunneling 宣告，開頁不再重探。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/player/DeviceCodecProfile.kt`：新增。DeviceCodecProfile 快照（元件/SoC/XML 宣告與檔案/tunneling 宣告/原生可用/四項路線決策/理由/運行統計/指紋/探測時間）、CodecProfiler（30 天保留、新鮮度判定、routeForAvs2 快照決策、URL 編碼行格式 encode/decode 損壞回 null）。
+- `app/src/main/java/app/tiviate/player/RouteSelfCheck.kt`：init(filesDir)；deviceProfile 改快照優先（新鮮直接套用＋合併日誌證據，過期/指紋變/無快照才 refreshProfile 全探測並存檔）；mergeRuntime 純函數；snapshot()；lines 加 snapshot 行；deviceLines 開頁不重探、顯示快照年齡與路線。
+- `app/src/main/java/app/tiviate/TiviateApp.kt`：啟動時 RouteSelfCheck.init(filesDir)。
+- `app/src/test/java/app/tiviate/player/RouteSelfCheckTest.kt`：新增快照編解碼往返與損壞回 null、30 天保留/到期/指紋失效/時鐘倒退、MStar/MTK 元件不開 MediaCodec 與可開元件走 Media3、運行證據合併不抹除斷言。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-28 補韌體 XML 宣告探測（media_codecs*.xml，未推送）
 
 三路線自檢的路線2 原本只看註冊表（MediaCodecList 對第三方 App 可見的元件），缺中間一層：韌體宣告表。兩層可以不一致——XML 宣告了 AVS2 元件但註冊表看不到，是被過濾／私有，第三方仍開不了；XML 與註冊表都沒有，AVS2 完全在韌體私有路徑。補上：讀 /vendor/etc、/odm/etc、/system/etc、/product/etc 下 media_codecs*.xml（performance 表只引用元件不算宣告、跳過；單檔上限 2MB、讀不到計數不崩、每進程快取一次），解析 AVS2 解碼器宣告（舊寫法 type="video/avs2" 與新寫法子元素 Type、廠商 MIME 拼法、元件名自帶 avs2 都算；通用 video/avst 單獨不算、編碼器與註解掉的宣告不算）。自檢頁路線2 新增掃描檔數、宣告元件與所在檔案、XML 對註冊表結論四種（宣告但未註冊＝filtered/private 只走系統播放器／宣告且已註冊／兩層都無＝韌體私有／XML 無宣告但已註冊以註冊表為準／無表可讀＝unknown 以註冊表為準）。自動套用的 AutoProfile 理由同步 sharpen：宣告但未註冊時明示該證據；宣告本身永遠不讓命名解碼器兜底變可用、不讓 AVS2 改走 Media3——能不能開只由註冊表決定。只改 tiviate-custom 一棵樹；無翻譯分支未動。已本地修改、未推送、未編譯、未實機驗證。逐檔：

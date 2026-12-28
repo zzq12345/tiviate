@@ -200,4 +200,87 @@ class RouteSelfCheckTest {
         assertTrue(recent.size == 12)
         assertTrue(recent.last().contains("line 30"))
     }
+
+    private fun snapshot(
+        component: String? = null,
+        nativeOnly: Boolean = true,
+        probedAt: Long = 1_000_000L,
+        fingerprint: String = "fp|mt9653",
+    ) = DeviceCodecProfile(
+        hasAvs2Component = component != null,
+        avs2ComponentName = component,
+        isMtkMStarSoc = true,
+        xmlDeclaredAvs2 = true,
+        xmlScannedFiles = 3,
+        xmlUnreadableFiles = 0,
+        xmlAvs2Components = listOf("c2.mtk.avs2.decoder"),
+        xmlAvs2Files = listOf("/vendor/etc/media_codecs_mtk.xml"),
+        supportsTunneling = false,
+        nativePlayerAvailable = true,
+        multicastFirstFirmware = true,
+        avs2NativeOnly = nativeOnly,
+        namedFallbackUsable = component != null,
+        multicastProvenBad = false,
+        reason = "declared but none registered for apps (filtered/private)",
+        multicastPictured = 2,
+        multicastFailed = 0,
+        nativePictured = 5,
+        fastestNativeMs = 900,
+        fingerprint = fingerprint,
+        probedAt = probedAt,
+    )
+
+    @Test
+    fun snapshotEncodeDecodeRoundTrip() {
+        val snap = snapshot()
+        assertEquals(snap, CodecProfiler.decode(CodecProfiler.encode(snap)))
+        assertEquals(null, CodecProfiler.decode("version=99\n"))
+        assertEquals(null, CodecProfiler.decode("garbage"))
+    }
+
+    @Test
+    fun snapshotRetainedThirtyDaysThenReprobes() {
+        val snap = snapshot()
+        val day = 24L * 60 * 60 * 1000
+        assertTrue(CodecProfiler.isFresh(snap, snap.fingerprint, snap.probedAt + 29 * day))
+        assertTrue(CodecProfiler.isFresh(snap, snap.fingerprint, snap.probedAt + 30 * day))
+        assertFalse(CodecProfiler.isFresh(snap, snap.fingerprint, snap.probedAt + 31 * day))
+        // Firmware OTA changed identity: re-probe even inside 30 days.
+        assertFalse(CodecProfiler.isFresh(snap, "fp|new-ota", snap.probedAt + day))
+        // Clock set far backwards: do not trust a future snapshot.
+        assertFalse(CodecProfiler.isFresh(snap, snap.fingerprint, snap.probedAt - 2 * day))
+        assertEquals(7L, CodecProfiler.ageDays(snap, snap.probedAt + 7 * day))
+    }
+
+    @Test
+    fun snapshotRouteNeverOpensMStarComponent() {
+        // No component (hidden/private): native.
+        assertEquals(Avs2Route.NATIVE_PLAYER, CodecProfiler.routeForAvs2(snapshot()))
+        // Registered MStar/MTK component: still native, never MediaCodec.
+        assertEquals(
+            Avs2Route.NATIVE_PLAYER,
+            CodecProfiler.routeForAvs2(snapshot(component = "OMX.MS.AVS2.Decoder", nativeOnly = false)),
+        )
+        assertEquals(
+            Avs2Route.NATIVE_PLAYER,
+            CodecProfiler.routeForAvs2(snapshot(component = "c2.mtk.avs2.decoder", nativeOnly = false)),
+        )
+        // Genuinely openable component stays Media3 hardware.
+        assertEquals(
+            Avs2Route.EXO_HARDWARE,
+            CodecProfiler.routeForAvs2(snapshot(component = "c2.amlogic.avs2.decoder", nativeOnly = false)),
+        )
+    }
+
+    @Test
+    fun runtimeMergeNeverErasesProof() {
+        val merged = RouteSelfCheck.mergeRuntime(
+            RouteSelfCheck.RuntimeEvidence(multicastPictured = 3, nativePictured = 5, fastestNativeMs = 900),
+            RouteSelfCheck.RuntimeEvidence(multicastFailed = 1, fastestNativeMs = 700),
+        )
+        assertEquals(3, merged.multicastPictured)
+        assertEquals(1, merged.multicastFailed)
+        assertEquals(5, merged.nativePictured)
+        assertEquals(700L, merged.fastestNativeMs)
+    }
 }
