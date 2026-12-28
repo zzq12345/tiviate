@@ -72,6 +72,16 @@ private fun PlayerSurface(engine: PlaybackEngine, modifier: Modifier, blackOnSwi
             onDispose { if (media3.onCueText === hook) { media3.onCueText = null; graph.subtitleTranslator.clear() } }
         }
     }
+    // Turning live recognition off must not leave the last translated line stuck on
+    // screen (owner, 29 Dec): clear recognised/translated overlay on the on->off edge.
+    val wasLive = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(live) }
+    androidx.compose.runtime.LaunchedEffect(live) {
+        if (wasLive.value && !live) {
+            app.tiviate.data.ai.LiveCaptions.clear()
+            graph.subtitleTranslator.clear()
+        }
+        wasLive.value = live
+    }
     val translated by graph.subtitleTranslator.text.collectAsStateWithLifecycle()
     val original by graph.subtitleTranslator.original.collectAsStateWithLifecycle()
     val heard by app.tiviate.data.ai.LiveCaptions.text.collectAsStateWithLifecycle()

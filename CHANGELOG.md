@@ -4,6 +4,17 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-29 即時翻譯關閉同步與殘字修復
+
+用戶實機回報：播放底部菜單關閉語音翻譯後翻譯字幕卡住不消失，右側即時翻譯菜單沒有跟著關閉。根因是底部按鈕與設定「啟用播放音訊辨識」只切 aiLiveSubtitles，設定「翻譯字幕」是另一個開關 aiSubtitles，覆蓋層在 aiSubtitles 開著時繼續顯示舊譯文且無人清除。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：底部「即時翻譯」改主開關，aiLiveSubtitles 與 aiSubtitles 同步寫入；關閉立即 LiveCaptions.clear()＋subtitleTranslator.clear()。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：設定辨識開關同為主開關同步兩 key、關閉清覆蓋層與進行中任務；「翻譯字幕」單獨關閉也清譯文覆蓋層。
+- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：live 由開轉關的邊緣清除辨識/譯文覆蓋層，不留殘字（碎片緩衝與待翻譯任務由 clear 一併取消）。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+未編譯、未實機驗證。
+
 ### 2026-12-28 README 補三分支 MPD＋AVS2/AVS3 解碼說明
 
 用戶要求介紹包括三個分支對 MPD、AVS2/AVS3 如何解碼。逐檔：

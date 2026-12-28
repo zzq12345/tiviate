@@ -441,7 +441,16 @@ fun PlayerScreen() {
             ) {
                 vm.lastOptionTag = "option_live_translation"
                 val turningOn = !settings.aiLiveSubtitles
-                graph.appScope.launch { graph.settings.update { it.copy(aiLiveSubtitles = turningOn) } }
+                // Master switch (owner, 29 Dec): recognition and subtitle translation move
+                // together, so Settings shows the same state; turning off clears the
+                // overlay and in-flight work at once instead of leaving a stuck line.
+                graph.appScope.launch {
+                    graph.settings.update { it.copy(aiLiveSubtitles = turningOn, aiSubtitles = turningOn) }
+                }
+                if (!turningOn) {
+                    app.tiviate.data.ai.LiveCaptions.clear()
+                    graph.subtitleTranslator.clear()
+                }
                 if (turningOn) {
                     val pack = app.tiviate.data.ai.SherpaLanguagePack.fromCode(settings.aiLiveSubtitlePack)
                     when {
