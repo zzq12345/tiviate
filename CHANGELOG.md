@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-28 main 分支新增 README 三分支用途說明
+
+用戶要求在 main 分支介紹三個分支用途。逐檔：
+
+- `README.md`（新增）：Xivimate 簡介與三分支用途表（main 完整版 ML Kit 本地翻譯／xivimate-cn-box 國內盒子 OPUS 不靠 Google／xivimate-no-live-translation 無翻譯輕量版）、同包名同簽名覆蓋保留設定、各分支 workflow 與裝置 ABI 對應。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-28 去掉免費翻譯後端，只留本地＋自定義大模型（未推送）
 
 用戶原話：「去掉免费的语音翻译，都不好用」。照做：翻譯後端只保留「本地離線翻譯」（預設）與「AI 服務」（自定義大模型），Google／有道／Bing／DeepL／騰訊／MyMemory 六個免費網頁後端全部移除，設定頁後端列表只剩兩項。播放 fallback 鏈改為本地（4 秒逾時）→自定義大模型（AI 服務已設定時）→全部失敗走既有 60 秒暫停；本地模型未下載且沒設大模型時字幕譯文空白暫停重試，不再偷偷走免費。舊安裝存的免費後端名稱讀不到對應枚舉，自動落回本地離線。碎片合併、重複句快取、一鍵檢測只測所選後端、三模式不變。未編譯、未實機驗證（手機已實測本地模型可用；盒子/電視未測）。逐檔：
