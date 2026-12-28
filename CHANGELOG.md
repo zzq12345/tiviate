@@ -13,6 +13,16 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-28 無翻譯分支 SyncingScreen copy 推論錯誤修復
+
+Actions run 52283621865（56a1d34）phone/tv/box 三 flavor 同一錯誤：SyncingScreen.kt:80 Cannot infer type for type parameter 'V'（上一輪同行先報 ExperimentalStdlibApi opt-in）。計數證據：無翻譯 AppSettings 190 參數（copy$default 約 202 槽）比 main 247 參數（約 262 槽）還少，非參數溢出；全樹 129 處 `settings.update { it.copy(...) }`、10 處同型 `copy(activePlaylistId = ...)` 均未報錯，Settings.kt 內 copy 亦正常，屬該呼叫點推論失敗。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：SettingsStore 新增 `activatePlaylist(playlistId)` 專用方法，copy 收回本檔執行，持久化 key 與預設不變。
+- `app/src/main/java/app/tiviate/ui/welcome/SyncingScreen.kt`：改呼叫 `activatePlaylist(playlistId)`，移除上一輪加的 @OptIn。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+未編譯、未實機驗證，待 Run 無翻譯 workflow 確認。
+
 ### 2026-12-28 全局原生解碼（DIYP 模式）開關移植到無翻譯分支（未編譯未實機驗證）
 
 自 main 樹移植「全局原生解碼（DIYP 模式）」到無翻譯樹，與既有「換台優先強制使用系統播放器」（forceNativeAvs2，codec-first：Media3 先辨識、AVS2/AVS3 才切系統播放器並學習）並存、互不刪除、互不阻擋：全局開時符合條件的直播換台不論編碼直交系統 MediaPlayer、不先辨識，失敗靜默交 Media3、不彈錯誤卡、本次調台不回跳原生（新換台再原生優先）；全局關時完全維持 codec-first，force 開仍照舊切 AVS2/AVS3，force 關也不擋全局。預設以 AVS2_ROUTE 判定（不用 FORM_FACTOR，box 也是電視界面）：電視 private 開、機頂盒 public 關（可手動開）、手機 none 關且永不走原生（存值/匯入為開也不走）。閘門全保留：MPD/DASH、DRM、回看/catchup、點播/VOD、外掛字幕、直播回看緩衝（liveRewind）、軟解/外部播放器模式不走原生，.mpd/.flv 連結形狀不交系統播放器，MStar AVS2 永不開 MediaCodec、SERVER_DIED 不交 Media3 的例外不變。持久化新 key `global_native_decoding`（與 main 同名，sync-local、備份保留）；舊 `force_native_avs2` 存值不動、不遷移覆寫（無翻譯樹 force 仍是活欄位，不照抄 main 的改名唯讀遷移）；defaults_version 不新增步驟——新 key 不存在時 read() 已按 flavor 預設（電視開/box·手機關），首次存檔即持久化，加版號只會誤觸既有遷移。無翻譯樹無 RouteSelfCheck.kt，自檢頁同步跳過。只改本地無翻譯樹、未推送、未編譯（本機無 JDK）、未實機驗證。逐檔：

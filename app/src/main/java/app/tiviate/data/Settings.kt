@@ -982,6 +982,16 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         } }
     }
 
+    /** Switch the active playlist and clear the last-channel memory. A dedicated
+     *  method because the inline `it.copy(activePlaylistId = ...)` at the
+     *  SyncingScreen call site failed to compile on this branch (ExperimentalStdlibApi
+     *  opt-in, then "Cannot infer type for type parameter 'V'") while the same copy
+     *  inside this file and at other call sites compiles; keeping the copy here
+     *  avoids that call-site inference failure. */
+    suspend fun activatePlaylist(playlistId: Long?) {
+        update { it.copy(activePlaylistId = playlistId, lastChannelKey = null, lastGroup = null) }
+    }
+
     suspend fun update(transform: (AppSettings) -> AppSettings) {
         // A full device can't save (ENOSPC, crash report on an H96 box): the change is lost, not the app.
         try { edit(transform) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { EventLog.note("Settings", "couldn't save: ${e.message}") }
