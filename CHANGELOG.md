@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-28 混合模式編譯錯誤修復（二）
+
+用戶重新 Run v4 回報 FreeTranslation.kt:173 Syntax error: Expecting a top level declaration。根因 targetCode 函數多一個 `}`（第 72 行），object 提前關閉、檔尾 `}` 成孤兒。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/FreeTranslation.kt`：刪 targetCode 多餘的 `}`，邏輯不變。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-28 混合模式編譯錯誤修復
 
 用戶 Run v4 回報 compilePhoneReleaseKotlin 失敗：SubtitleTranslator.kt:238 Unsupported escape sequence（正規化 Regex 字串裡 `\]` 在 Kotlin 字串是非法跳脫）。逐檔：

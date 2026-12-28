@@ -69,7 +69,6 @@ object FreeTranslation {
             TranslationBackend.GOOGLE, TranslationBackend.MYMEMORY -> if (traditional) "zh-TW" else "zh-CN"
             TranslationBackend.LOCAL_OFFLINE, TranslationBackend.AI, TranslationBackend.TENCENT -> "zh"
         }
-        }
     }
 
     private fun execute(client: OkHttpClient, request: Request, name: String): String {
