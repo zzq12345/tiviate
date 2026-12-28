@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-28 README 補三分支 MPD＋AVS2/AVS3 解碼說明
+
+用戶要求介紹包括三個分支對 MPD、AVS2/AVS3 如何解碼。逐檔：
+
+- `README.md`：新增「MPD（DASH）如何解碼」節——三分支一致走 Media3 公共庫、全局原生與 AVS2 強制系統播放器對 MPD 不生效、硬解優先、不開 tunneling、DRM 每次 stage 0 逐級重試不直接 L3、MPD 內 AVS 靠公共庫硬解；新增「AVS2 / AVS3 如何解碼」節——三分支路線一致硬解優先無軟解、電視版先系統播放器固件私有庫、機頂盒版先 Media3 公共庫＋晶片硬解、MStar/MTK 永不開 MediaCodec、組播原始優先、TS/PMT 識別。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-28 main 分支新增 README 三分支用途說明
 
 用戶要求在 main 分支介紹三個分支用途。逐檔：
