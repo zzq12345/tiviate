@@ -31,5 +31,5 @@
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 -dontwarn com.k2fsa.sherpa.onnx.**
 
-# ML Kit Translation (local offline subtitles) ships its own consumer R8 rules in the AAR;
-# no app-side keep rules are needed for com.google.mlkit:translate.
+# ONNX Runtime (OPUS local translation, domestic-box branch) ships its own consumer
+# R8 rules in the AAR; no app-side keep rules are needed for ai.onnxruntime.

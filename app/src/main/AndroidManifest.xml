@@ -240,5 +240,11 @@
             android:name=".player.BackgroundPlayback"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <!-- ONNX Runtime ships a telemetry initializer provider; the domestic-box
+             branch runs fully offline after the model download, so remove it. -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime-telemetry"
+            tools:node="remove" />
     </application>
 </manifest>

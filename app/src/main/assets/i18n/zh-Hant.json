@@ -1736,10 +1736,10 @@
   "Local offline translation": "本地離線翻譯",
   "Download local translation model": "下載本地翻譯模型",
   "Delete local translation model": "刪除本地翻譯模型",
-  "Downloading local translation model…": "正在下載本地翻譯模型…",
-  "Local translation model: not downloaded (download about 30 MB per language, then translation works offline)": "本地翻譯模型：未下載（每種語言下載約 30 MB，之後可離線翻譯）",
   "Local translation model ready · works offline": "本地翻譯模型已就緒 · 可離線翻譯",
   "Local translation model download failed: %s": "本地翻譯模型下載失敗：%s",
-  "Local offline translation does not support Cantonese recognition yet; choose another recognition language or backend.": "本地離線翻譯暫不支援粵語辨識；請選擇其他辨識語種或翻譯後端。",
-  "Local offline translation first (model downloads once, about 30 MB per language, then no network); if it fails, your custom AI model (when set) takes over. No free web backends. Fragments are merged into full sentences before translating, and repeated sentences come from cache.": "本地離線翻譯優先（模型只需下載一次，每種語言約 30 MB，之後不需要網路）；失敗時自動切到自訂大模型（如已設定）。沒有免費網頁後端。碎片字幕會先合併成完整句子再翻譯，重複句直接用快取。"
+  "Local offline translation first: OPUS-MT English-to-Chinese on this device, no Google services needed. If it fails or the language is not English-to-Chinese, your custom AI model (when set) takes over. Fragments are merged into full sentences before translating, and repeated sentences come from cache.": "優先本地離線翻譯：OPUS-MT 英譯中在本機運行，不需要 Google 服務。失敗或不是英譯中時，改用你設定的自定義大模型。碎片先合併成完整句子再翻譯，重複句走快取。",
+  "Downloading local translation model… %d%%": "正在下載本地翻譯模型… %d%%",
+  "Local translation model ready (manual files) · works offline": "本地翻譯模型已就緒（手動放置的檔案）· 可離線使用",
+  "OPUS English-to-Chinese model, about 238 MB from HuggingFace; or place the model files in Download/Xivimate/models/opus-mt-en-zh/ yourself": "OPUS 英譯中模型，約 238 MB，從 HuggingFace 下載；也可以自己把模型檔案放到 Download/Xivimate/models/opus-mt-en-zh/"
 }

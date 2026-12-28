@@ -80,6 +80,9 @@ class AppGraph(context: Context) {
         app.tiviate.data.ai.LiveCaptions.graph = this
         // On-device live subtitles: models live in filesDir/asr/<modelId>, downloaded on demand.
         app.tiviate.data.ai.SherpaModelManager.init(appContext.filesDir) { http }
+        // Domestic-box branch: OPUS-MT model lives in filesDir/opus-mt-en-zh (or
+        // Download/Xivimate/models/opus-mt-en-zh when placed manually).
+        app.tiviate.data.ai.LocalTranslation.init(appContext.filesDir) { http }
     }
     val meta: app.tiviate.data.MetaRepository by lazy {
         val version = runCatching { appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName }.getOrNull() ?: "1"

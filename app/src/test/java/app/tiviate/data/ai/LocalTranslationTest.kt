@@ -6,25 +6,18 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Pure language logic of the local offline backend; ML Kit/ICU calls are not exercised here. */
+/** Pure language/manifest logic of the OPUS local backend (domestic-box branch);
+ *  ONNX/ICU calls are not exercised here. */
 class LocalTranslationTest {
 
-    @Test fun languageMapping() {
-        assertEquals("zh", LocalTranslation.mlKitTag("zh"))
-        assertEquals("zh", LocalTranslation.mlKitTag("zh-Hant"))
-        assertEquals("zh", LocalTranslation.mlKitTag("zh-TW"))
-        assertEquals("en", LocalTranslation.mlKitTag("en"))
-        assertEquals("en", LocalTranslation.mlKitTag("en-US"))
-        assertEquals("ja", LocalTranslation.mlKitTag("ja"))
-        assertEquals("ko", LocalTranslation.mlKitTag("ko"))
-        assertEquals("fr", LocalTranslation.mlKitTag("fr"))
-        assertEquals("pt", LocalTranslation.mlKitTag("pt-BR"))
-        assertEquals("no", LocalTranslation.mlKitTag("nb"))
-        assertNull(LocalTranslation.mlKitTag("yue"))
-        assertNull(LocalTranslation.mlKitTag("yue-Hant-HK"))
-        assertNull(LocalTranslation.mlKitTag(""))
-        assertNull(LocalTranslation.mlKitTag(null))
-        assertNull(LocalTranslation.mlKitTag("xx"))
+    @Test fun chineseTargetDetection() {
+        assertTrue(LocalTranslation.isChineseTarget("zh"))
+        assertTrue(LocalTranslation.isChineseTarget("zh-Hant"))
+        assertTrue(LocalTranslation.isChineseTarget("zh-TW"))
+        assertFalse(LocalTranslation.isChineseTarget("en"))
+        assertFalse(LocalTranslation.isChineseTarget("ja"))
+        assertFalse(LocalTranslation.isChineseTarget(""))
+        assertFalse(LocalTranslation.isChineseTarget(null))
     }
 
     @Test fun traditionalDetection() {
@@ -49,26 +42,28 @@ class LocalTranslationTest {
         assertNull(LocalTranslation.detectSourceTag("12345 …", "zh-en"))
     }
 
-    @Test fun alreadyTargetReturnsUnchanged() {
+    @Test fun alreadyTargetOnlyForChinese() {
         assertTrue(LocalTranslation.alreadyTarget("晚上好", "zh-en", "zh"))
-        assertTrue(LocalTranslation.alreadyTarget("Hello there", "zh-en", "en"))
         assertFalse(LocalTranslation.alreadyTarget("Hello there", "zh-en", "zh"))
         assertFalse(LocalTranslation.alreadyTarget("晚上好", "zh-en", "en"))
         // Simplified into a Traditional target still wants character conversion.
         assertFalse(LocalTranslation.alreadyTarget("晚上好", "zh-en", "zh-Hant"))
     }
 
-    @Test fun settingsSourceFollowsPackAndTarget() {
-        assertEquals("en", LocalTranslation.settingsSourceTag("zh-en", "zh"))
-        assertEquals("zh", LocalTranslation.settingsSourceTag("zh-en", "en"))
-        assertEquals("en", LocalTranslation.settingsSourceTag("en", "zh-Hant"))
-        assertEquals("ja", LocalTranslation.settingsSourceTag("ja", "zh"))
-        assertNull(LocalTranslation.settingsSourceTag("yue", "zh"))
-    }
-
-    @Test fun englishModelIsBuiltIn() {
-        assertEquals(listOf("zh"), LocalTranslation.downloadable("en", "zh"))
-        assertEquals(listOf("ja", "zh"), LocalTranslation.downloadable("ja", "zh"))
-        assertEquals(emptyList<String>(), LocalTranslation.downloadable("en", "en"))
+    @Test fun modelManifestIsComplete() {
+        // onnx-community/opus-mt-en-zh, verified against the HF API 28 Dec 2026.
+        assertEquals(249_525_652L, LocalTranslation.MODEL_TOTAL_BYTES)
+        assertEquals(
+            listOf(
+                "encoder_model_quantized.onnx", "decoder_model_merged_quantized.onnx",
+                "source.spm", "target.spm", "vocab.json", "config.json",
+            ),
+            LocalTranslation.MODEL_FILES.map { it.name },
+        )
+        for (f in LocalTranslation.MODEL_FILES) {
+            assertTrue(f.name, f.size > 0)
+            assertTrue(f.name, f.sha256.matches(Regex("[0-9a-f]{64}")))
+        }
+        assertEquals("Download/Xivimate/models/opus-mt-en-zh", LocalTranslation.MANUAL_RELATIVE_PATH)
     }
 }

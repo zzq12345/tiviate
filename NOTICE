@@ -17,4 +17,8 @@ This product includes software developed by third parties:
 - Bouncy Castle Crypto (used by smbj) — MIT License — The Legion of the Bouncy Castle Inc.
 - MBassador (used by smbj) — MIT License — Benjamin Diedrichsen; SLF4J API — MIT License — QOS.ch
 
+- ONNX Runtime (OPUS local translation, domestic-box branch) — MIT License — Microsoft
+- OPUS-MT English-Chinese translation model (downloaded on demand, not bundled) —
+  CC-BY-4.0 — Helsinki-NLP / OPUS-MT (Tiedemann & Thottingal), ONNX export by onnx-community
+
 Tiviate does not contain code, images or text from TiviMate or any other proprietary player.

@@ -4,6 +4,24 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-28 國內盒子分支：OPUS-MT 本地翻譯，不靠 Google（未推送）
+
+用戶原話：「增加一个分支，用于国内盒子不能下谷歌的语音翻译」。本分支（xivimate-cn-box）完全去掉 ML Kit/Google 依賴，本地離線翻譯換 OPUS-MT 英→中 ONNX 模型（Helsinki-NLP，CC-BY-4.0，onnx-community 匯出）在盒子本機以 ONNX Runtime 1.32.0 推論；後端仍叫「本地離線翻譯」預設，fallback 本地→自定義大模型，碎片合併/快取/三模式不變。第一版僅英→中（簡體輸出，繁體目標 ICU 轉繁）；其他方向明示不支援走大模型。模型六檔合計 249,525,652 bytes（約 238 MiB，decoder int8 仍 184 MiB 因詞嵌入未量化），大小/SHA256 以 HF API LFS oid 查證寫入 manifest 校驗。取得兩路：設定頁從 HuggingFace 下載到 filesDir/opus-mt-en-zh/（進度百分比、失敗清半成品），或手動放 Download/Xivimate/models/opus-mt-en-zh/ 同名檔案（U 盤/手機傳入，大小+SHA256 校驗後直接用，刪除模型不刪手動檔）。貪心解碼 merged decoder KV cache、禁 pad、單句 4 秒逾時走 fallback。未編譯、未實機驗證（N1 32 位效能/記憶體、HF 國內可達性、手動路徑權限待測）。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/LocalTranslation.kt`：整檔重寫。刪 ML Kit 實作，換 OPUS 模型 manifest（六檔大小/SHA256）、HF 下載/手動路徑偵測與校驗、ONNX encoder+merged decoder 貪心解碼（KV cache、use_cache_branch、4 秒 deadline）、英→中方向閘門與源語言判定、ICU 轉繁、模型狀態流（下載百分比/手動就緒/失敗原因）。
+- `app/src/main/java/app/tiviate/data/ai/SentencePiece.kt`：新增。自寫 SentencePiece ModelProto protobuf 解析與 unigram Viterbi 分詞/detokenize（byte fallback、未知字元合併），不引入第三方 tokenizer 庫；precompiled_charsmap 未實作（全形/相容字元分詞可能不同）。
+- `app/src/main/java/app/tiviate/AppGraph.kt`：啟動時 LocalTranslation.init(filesDir, http)。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：即時翻譯 Caption 改 OPUS/不靠 Google 說明；模型行改下載百分比、約 238 MB 與手動路徑 caption、手動就緒狀態（不可刪手動檔），刪粵語/語言對舊邏輯。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：翻譯後端說明改 OPUS 英→中、約 238 MB、手動路徑、無 Google 服務。
+- `gradle/libs.versions.toml`／`app/build.gradle.kts`：刪 com.google.mlkit:translate，換 com.microsoft.onnxruntime:onnxruntime-android 1.32.0（armeabi-v7a/minSdk 24 實檔確認；sherpa 靜態連結不衝突）。
+- `app/src/main/AndroidManifest.xml`：移除 ONNX Runtime telemetry provider。
+- `app/proguard-rules.pro`：ML Kit 註解換 ONNX Runtime。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：刪 ML Kit 時代 Caption/粵語/30 MB 文案，加 OPUS Caption、下載百分比、手動就緒、238 MB 手動路徑簡繁譯文；兩表各 1743 條、key 一致。
+- `app/src/test/java/app/tiviate/data/ai/SentencePieceTest.kt`：新增解析/分詞/detokenize/未知字元/byte fallback 測試（手工 protobuf bytes）。
+- `app/src/test/java/app/tiviate/data/ai/LocalTranslationTest.kt`：改英→中方向判定與模型 manifest 完整性測試。
+- `NOTICE`：加 ONNX Runtime（MIT）與 OPUS-MT 模型（CC-BY-4.0）標示。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-28 去掉免費翻譯後端，只留本地＋自定義大模型（未推送）
 
 用戶原話：「去掉免费的语音翻译，都不好用」。照做：翻譯後端只保留「本地離線翻譯」（預設）與「AI 服務」（自定義大模型），Google／有道／Bing／DeepL／騰訊／MyMemory 六個免費網頁後端全部移除，設定頁後端列表只剩兩項。播放 fallback 鏈改為本地（4 秒逾時）→自定義大模型（AI 服務已設定時）→全部失敗走既有 60 秒暫停；本地模型未下載且沒設大模型時字幕譯文空白暫停重試，不再偷偷走免費。舊安裝存的免費後端名稱讀不到對應枚舉，自動落回本地離線。碎片合併、重複句快取、一鍵檢測只測所選後端、三模式不變。未編譯、未實機驗證（手機已實測本地模型可用；盒子/電視未測）。逐檔：

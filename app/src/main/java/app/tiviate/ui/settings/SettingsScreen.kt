@@ -1483,45 +1483,46 @@ private fun LiveTranslationSection() {
             ) { pickingLanguage = true }
         }
         ValueRow(t("Translation backend"), t(settings.aiTranslationBackend.english), "setting_ai_translation_backend") { pickingBackend = true }
-        Caption(t("Local offline translation first (model downloads once, about 30 MB per language, then no network); if it fails, your custom AI model (when set) takes over. No free web backends. Fragments are merged into full sentences before translating, and repeated sentences come from cache."))
+        Caption(t("Local offline translation first: OPUS-MT English-to-Chinese on this device, no Google services needed. If it fails or the language is not English-to-Chinese, your custom AI model (when set) takes over. Fragments are merged into full sentences before translating, and repeated sentences come from cache."))
         if (settings.aiTranslationBackend == app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE) {
-            // The pair follows the recognition pack and the target language above; the model
-            // download really runs in appScope, so leaving Settings does not stop it, and the
-            // result stays on this row. Playback never downloads a model by itself.
-            val targetTag = settings.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current
-            val localTarget = app.tiviate.data.ai.LocalTranslation.mlKitTag(targetTag)
-            val localSource = app.tiviate.data.ai.LocalTranslation.settingsSourceTag(settings.aiLiveSubtitlePack, targetTag)
-            if (localSource == null || localTarget == null) {
-                Caption(t("Local offline translation does not support Cantonese recognition yet; choose another recognition language or backend."))
-            } else {
-                val localState by app.tiviate.data.ai.LocalTranslation.state.collectAsStateWithLifecycle()
-                LaunchedEffect(localSource, localTarget) {
-                    app.tiviate.data.ai.LocalTranslation.refresh(localSource, localTarget)
-                }
-                val state = localState?.takeIf { it.source == localSource && it.target == localTarget }
-                NavRow(
+            // Domestic-box branch: the OPUS model downloads from HuggingFace into app
+            // storage, or is used in place from Download/Xivimate/models/opus-mt-en-zh/
+            // when the viewer placed it there. Download really runs in appScope, so
+            // leaving Settings does not stop it. Playback never downloads by itself.
+            val localState by app.tiviate.data.ai.LocalTranslation.state.collectAsStateWithLifecycle()
+            LaunchedEffect(Unit) { app.tiviate.data.ai.LocalTranslation.refresh() }
+            val state = localState
+            NavRow(
+                when (state) {
+                    is app.tiviate.data.ai.LocalTranslation.ModelState.Downloading ->
+                        tf("Downloading local translation model… %d%%",
+                            if (state.totalBytes > 0) (state.doneBytes * 100 / state.totalBytes).toInt() else 0)
+                    is app.tiviate.data.ai.LocalTranslation.ModelState.Ready ->
+                        if (state.manual) t("Local translation model ready (manual files) · works offline")
+                        else t("Delete local translation model")
+                    else -> t("Download local translation model")
+                },
+                {
                     when (state) {
-                        is app.tiviate.data.ai.LocalTranslation.ModelState.Downloading -> t("Downloading local translation model…")
-                        is app.tiviate.data.ai.LocalTranslation.ModelState.Ready -> t("Delete local translation model")
-                        else -> t("Download local translation model")
-                    },
-                    {
-                        when (state) {
-                            is app.tiviate.data.ai.LocalTranslation.ModelState.Downloading -> Unit
-                            is app.tiviate.data.ai.LocalTranslation.ModelState.Ready ->
-                                graph.appScope.launch { app.tiviate.data.ai.LocalTranslation.deleteModels(localSource, localTarget) }
-                            else -> graph.appScope.launch { app.tiviate.data.ai.LocalTranslation.downloadModels(localSource, localTarget) }
-                        }
-                    },
-                    tag = "setting_ai_local_translation_model",
-                    caption = when (state) {
-                        is app.tiviate.data.ai.LocalTranslation.ModelState.Downloading -> t("Downloading local translation model…")
-                        is app.tiviate.data.ai.LocalTranslation.ModelState.Ready -> t("Local translation model ready · works offline")
-                        is app.tiviate.data.ai.LocalTranslation.ModelState.Failed -> tf("Local translation model download failed: %s", state.message)
-                        else -> t("Local translation model: not downloaded (download about 30 MB per language, then translation works offline)")
-                    },
-                )
-            }
+                        is app.tiviate.data.ai.LocalTranslation.ModelState.Downloading -> Unit
+                        is app.tiviate.data.ai.LocalTranslation.ModelState.Ready ->
+                            if (!state.manual) graph.appScope.launch { app.tiviate.data.ai.LocalTranslation.deleteModels() }
+                        else -> graph.appScope.launch { app.tiviate.data.ai.LocalTranslation.downloadModels() }
+                    }
+                },
+                tag = "setting_ai_local_translation_model",
+                caption = when (state) {
+                    is app.tiviate.data.ai.LocalTranslation.ModelState.Downloading ->
+                        tf("Downloading local translation model… %d%%",
+                            if (state.totalBytes > 0) (state.doneBytes * 100 / state.totalBytes).toInt() else 0)
+                    is app.tiviate.data.ai.LocalTranslation.ModelState.Ready ->
+                        if (state.manual) t("Local translation model ready (manual files) · works offline")
+                        else t("Local translation model ready · works offline")
+                    is app.tiviate.data.ai.LocalTranslation.ModelState.Failed ->
+                        tf("Local translation model download failed: %s", state.message)
+                    else -> t("OPUS English-to-Chinese model, about 238 MB from HuggingFace; or place the model files in Download/Xivimate/models/opus-mt-en-zh/ yourself")
+                },
+            )
         }
         if (settings.aiTranslationBackend == app.tiviate.data.ai.TranslationBackend.AI && service == app.tiviate.data.ai.AiService.OFF) Caption(t("Translation uses the AI service: choose one in Settings → AI assistant. Local recognition works without it and shows the words as recognised."))
         // Screenshot tail: display mode, one-click test, save and apply — all really execute.

@@ -1,76 +1,244 @@
 package app.tiviate.data.ai
 
-import com.google.android.gms.tasks.Task
-import com.google.mlkit.common.model.DownloadConditions
-import com.google.mlkit.common.model.RemoteModelManager
-import com.google.mlkit.nl.translate.TranslateLanguage
-import com.google.mlkit.nl.translate.TranslateRemoteModel
-import com.google.mlkit.nl.translate.Translation
-import com.google.mlkit.nl.translate.Translator
-import com.google.mlkit.nl.translate.TranslatorOptions
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import android.os.Environment
+import app.tiviate.data.EventLog
+import java.io.File
 import java.io.IOException
+import java.nio.FloatBuffer
+import java.nio.LongBuffer
+import java.security.MessageDigest
 import java.util.Locale
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
 
 /**
- * Lightweight on-device subtitle translation (owner, 28 Dec 2026): ML Kit Translation runs the
- * model on the box/TV itself, so after the one-time model download (about 30 MB per language,
- * into app storage) translation needs no network and no key.
+ * Local offline subtitle translation for the domestic-box branch (owner, 28 Dec 2026):
+ * boxes/TVs without Google services cannot download the ML Kit model, so this branch
+ * runs OPUS-MT English->Chinese (Helsinki-NLP, CC-BY-4.0, onnx-community ONNX export)
+ * on the device with ONNX Runtime. No Google service is involved anywhere.
  *
- * Honest boundaries, not yet device-verified: the first download needs the network and Google's
- * model service to be reachable — on a box/TV where Google services are blocked or absent the
- * download fails and this backend cannot start; playback then falls back to the custom AI
- * model when one is set (see SubtitleTranslator) and the one-click test reports the failure
- * as-is. Nothing here downloads a model silently during playback: the viewer downloads it
- * from Settings → Live translation. This is the default backend (owner, 28 Dec;
- * 28 Dec); one sentence gets [TRANSLATE_TIMEOUT_MS] on-device, so a weak box that cannot keep
- * up hands over to the fallback chain instead of dragging the subtitles.
+ * The model (about 238 MiB in total; the int8 decoder is still large because the
+ * 65001x512 embedding is not quantized) is obtained one of two ways, both verified
+ * against the size/SHA256 manifest below (HuggingFace API LFS oids, 28 Dec 2026):
+ *  - Settings downloads it from HuggingFace into filesDir/opus-mt-en-zh/;
+ *  - or the viewer places the same files in Download/Xivimate/models/opus-mt-en-zh/
+ *    by USB/phone transfer and they are used in place.
+ * Playback never downloads by itself; a missing/unsupported direction throws and the
+ * hybrid chain in SubtitleTranslator falls back to the custom AI model.
+ *
+ * Only English->Chinese is supported in this branch. Other directions throw a clear
+ * error instead of pretending to work. Traditional Chinese targets get the Simplified
+ * model output converted with the platform ICU transliterator.
  */
 object LocalTranslation {
 
-    /** Model state for one language pair, for the Settings row. */
+    /** Model state for the Settings row. */
     sealed interface ModelState {
-        val source: String
-        val target: String
-
-        data class NotDownloaded(override val source: String, override val target: String) : ModelState
-        data class Downloading(override val source: String, override val target: String) : ModelState
-        data class Ready(override val source: String, override val target: String) : ModelState
-        data class Failed(override val source: String, override val target: String, val message: String) : ModelState
+        data object NotDownloaded : ModelState
+        data class Downloading(val doneBytes: Long, val totalBytes: Long) : ModelState
+        /** [manual] true when the files are used from Download/Xivimate/models/. */
+        data class Ready(val manual: Boolean) : ModelState
+        data class Failed(val message: String) : ModelState
     }
 
-    private val _state = MutableStateFlow<ModelState?>(null)
-    val state: StateFlow<ModelState?> = _state
+    private val _state = MutableStateFlow<ModelState>(ModelState.NotDownloaded)
+    val state: StateFlow<ModelState> = _state
 
-    // One Translator per language pair; switching pair closes the old client (ML Kit clients
-    // hold native resources and must be closed).
-    private var client: Translator? = null
-    private var clientPair: Pair<String, String>? = null
+    internal data class ModelFile(val name: String, val remotePath: String, val size: Long, val sha256: String)
+
+    /** onnx-community/opus-mt-en-zh @ 4dc37af, sizes/SHA256 from the HF API (LFS oids;
+     *  vocab/config hashes computed from the downloaded files, 28 Dec 2026). */
+    internal val MODEL_FILES = listOf(
+        ModelFile("encoder_model_quantized.onnx", "onnx/encoder_model_quantized.onnx", 52_875_078L,
+            "cb02c542d2ab3010766031f3ce04e9041ffb6bd2df15caa7c41f3aead7cfe6dc"),
+        ModelFile("decoder_model_merged_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx", 193_290_224L,
+            "c6fe901b5bae6235237f07ac0dfb421bf2a14aaaa02d4024bd1965be5b1d215e"),
+        ModelFile("source.spm", "source.spm", 806_435L,
+            "5775ddc9e3ff2fae91554da56468ad35ff56edaba870fea74447bc7234bfdaa8"),
+        ModelFile("target.spm", "target.spm", 804_600L,
+            "81dc94efa84e4025ef38d25d5d07429fe41e3eb29d44003f1db6fe98487b0052"),
+        ModelFile("vocab.json", "vocab.json", 1_747_795L,
+            "22c957348eed495ee925afc40a36da3e387c8a34a734c8486967c2dca271613e"),
+        ModelFile("config.json", "config.json", 1_520L,
+            "ed3129cecc03a7e8301def052c0f41a7ed709656dcfd68755b428ce4a0a60edc"),
+    )
+    internal val MODEL_TOTAL_BYTES: Long = MODEL_FILES.sumOf { it.size }
+    internal const val MODEL_DIR_NAME = "opus-mt-en-zh"
+    internal const val MANUAL_RELATIVE_PATH = "Download/Xivimate/models/opus-mt-en-zh"
+    private const val HF_BASE = "https://huggingface.co/onnx-community/opus-mt-en-zh/resolve/main/"
+
+    // config.json (verified 28 Dec 2026): Marian, d_model 512, 6+6 layers, 8 heads.
+    private const val PAD_ID = 65000
+    private const val EOS_ID = 0
+    private const val DECODER_START_ID = 65000
+    private const val DECODER_LAYERS = 6
+    private const val NUM_HEADS = 8
+    private const val HEAD_DIM = 64
+    private const val MAX_NEW_TOKENS = 160
+    private const val TRANSLATE_TIMEOUT_MS = 4_000L
+
+    @Volatile private var filesDir: File? = null
+    @Volatile private var http: (() -> OkHttpClient)? = null
+    private val downloading = AtomicBoolean(false)
+
+    fun init(filesDir: File, http: () -> OkHttpClient) {
+        this.filesDir = filesDir
+        this.http = http
+    }
+
+    private fun internalDir(): File? = filesDir?.let { File(it, MODEL_DIR_NAME) }
+
+    /** Download/Xivimate/models/opus-mt-en-zh — may be unreadable without storage
+     *  permission on Android 11+; every access is guarded and simply reports absent. */
+    private fun manualDir(): File? = runCatching {
+        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "Xivimate/models/$MODEL_DIR_NAME")
+    }.getOrNull()
+
+    private fun sizesMatch(dir: File?): Boolean = dir != null && MODEL_FILES.all { f ->
+        val file = File(dir, f.name)
+        runCatching { file.isFile && file.length() == f.size }.getOrDefault(false)
+    }
+
+    // Manual files are hash-verified once per process (238 MiB hashing on a weak box
+    // takes seconds; size+mtime key keeps repeat Settings visits cheap).
+    @Volatile private var manualVerifiedKey: String? = null
+
+    private fun manualKey(dir: File): String = MODEL_FILES.joinToString("|") { f ->
+        val file = File(dir, f.name)
+        "${f.name}:${runCatching { file.length() }.getOrDefault(-1)}:${runCatching { file.lastModified() }.getOrDefault(-1)}"
+    }
+
+    private fun hashesMatch(dir: File): Boolean = MODEL_FILES.all { f ->
+        runCatching { sha256(File(dir, f.name)) == f.sha256 }.getOrDefault(false)
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(256 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Where a usable model lives right now, or null. Internal download wins. */
+    private fun modelDirBlocking(verifyManualHash: Boolean): Pair<File, Boolean>? {
+        internalDir()?.takeIf { sizesMatch(it) }?.let { return it to false }
+        val manual = manualDir() ?: return null
+        if (!sizesMatch(manual)) return null
+        if (verifyManualHash && manualVerifiedKey != manualKey(manual)) {
+            if (!hashesMatch(manual)) return null
+            manualVerifiedKey = manualKey(manual)
+        }
+        return manual to true
+    }
+
+    /** Re-read the disk state for the Settings row (manual files are hash-checked). */
+    suspend fun refresh() {
+        if (_state.value is ModelState.Downloading) return
+        _state.value = withContext(Dispatchers.IO) {
+            val found = modelDirBlocking(verifyManualHash = true)
+            if (found != null) ModelState.Ready(found.second) else ModelState.NotDownloaded
+        }
+    }
 
     /**
-     * ML Kit language tag for an app tag (zh / zh-Hant / en / ja / …), or null when ML Kit has
-     * no model for it (Cantonese "yue" included). Traditional Chinese maps to ML Kit's "zh"
-     * model; the result is converted to Traditional afterwards (see [isTraditional]).
+     * Downloads the model from HuggingFace into app storage, verifying size and
+     * SHA256 per file; partial files are removed on failure. Runs in the caller's
+     * scope (Settings uses appScope, so leaving the page does not stop it).
      */
-    internal fun mlKitTag(appTag: String?): String? {
-        val tag = appTag?.trim()?.replace('_', '-')?.lowercase(Locale.ROOT).orEmpty()
-        if (tag.isEmpty()) return null
-        if (tag == "yue" || tag.startsWith("yue-")) return null
-        if (tag.startsWith("zh")) return TranslateLanguage.CHINESE
-        val primary = when (val p = tag.substringBefore('-')) {
-            "nb", "nn" -> "no"
-            "iw" -> "he"
-            "in" -> "id"
-            "fil" -> "tl"
-            else -> p
+    suspend fun downloadModels() {
+        if (!downloading.compareAndSet(false, true)) return
+        try {
+            withContext(Dispatchers.IO) {
+                val dir = internalDir() ?: throw IOException("No files directory")
+                if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Cannot create model directory")
+                val client = (http?.invoke() ?: throw IOException("No HTTP client")).newBuilder()
+                    .connectTimeout(30, TimeUnit.SECONDS)
+                    .readTimeout(60, TimeUnit.SECONDS)
+                    .callTimeout(0, TimeUnit.MILLISECONDS)
+                    .build()
+                var done = 0L
+                _state.value = ModelState.Downloading(0, MODEL_TOTAL_BYTES)
+                for (f in MODEL_FILES) {
+                    val target = File(dir, f.name)
+                    if (target.isFile && target.length() == f.size && sha256(target) == f.sha256) {
+                        done += f.size
+                        _state.value = ModelState.Downloading(done, MODEL_TOTAL_BYTES)
+                        continue
+                    }
+                    val part = File(dir, f.name + ".part")
+                    part.delete()
+                    try {
+                        client.newCall(Request.Builder().url(HF_BASE + f.remotePath).build()).execute().use { response ->
+                            if (!response.isSuccessful) throw IOException("${f.name} HTTP ${response.code}")
+                            val body = response.body ?: throw IOException("${f.name} has no body")
+                            body.byteStream().buffered().use { input ->
+                                part.outputStream().buffered().use { output ->
+                                    val buffer = ByteArray(256 * 1024)
+                                    var fileDone = 0L
+                                    while (true) {
+                                        val read = input.read(buffer)
+                                        if (read < 0) break
+                                        output.write(buffer, 0, read)
+                                        fileDone += read
+                                        _state.value = ModelState.Downloading(done + fileDone, MODEL_TOTAL_BYTES)
+                                    }
+                                }
+                            }
+                        }
+                        if (part.length() != f.size) throw IOException("${f.name} size ${part.length()} != ${f.size}")
+                        if (sha256(part) != f.sha256) throw IOException("${f.name} SHA256 mismatch")
+                        if (!part.renameTo(target)) throw IOException("Cannot move ${f.name} into place")
+                    } catch (e: Exception) {
+                        part.delete()
+                        throw e
+                    }
+                    done += f.size
+                    _state.value = ModelState.Downloading(done, MODEL_TOTAL_BYTES)
+                }
+                closeEngine()
+                _state.value = ModelState.Ready(manual = false)
+                EventLog.note("Assistant", "OPUS local translation model ready (downloaded)")
+            }
+        } catch (e: CancellationException) {
+            _state.value = ModelState.NotDownloaded
+            throw e
+        } catch (e: Exception) {
+            val message = e.message ?: e.javaClass.simpleName
+            _state.value = ModelState.Failed(message)
+            EventLog.note("Assistant", "OPUS model download failed: $message")
+        } finally {
+            downloading.set(false)
         }
-        return primary.takeIf { it in SUPPORTED }
+    }
+
+    /** Deletes the downloaded model from app storage. Manual files are the viewer's
+     *  own and are never deleted; if they exist the state stays Ready(manual). */
+    suspend fun deleteModels() {
+        withContext(Dispatchers.IO) {
+            closeEngine()
+            internalDir()?.deleteRecursively()
+            val manual = manualDir()?.takeIf { sizesMatch(it) }
+            _state.value = if (manual != null) ModelState.Ready(manual = true) else ModelState.NotDownloaded
+        }
     }
 
     /** Whether the app target tag asks for Traditional Chinese characters. */
@@ -79,12 +247,13 @@ object LocalTranslation {
         return tag == "zh-hant" || tag == "zh-tw" || tag == "zh-hk" || tag == "zh-mo"
     }
 
+    internal fun isChineseTarget(appTag: String?): Boolean =
+        appTag?.trim()?.replace('_', '-')?.lowercase(Locale.ROOT)?.startsWith("zh") == true
+
     /**
-     * Source language (ML Kit tag) for recognised/subtitle text: the script decides where it can
-     * (kana → Japanese, hangul → Korean, han → Chinese unless the recognition pack is Japanese,
-     * whose kanji-only lines are Japanese), Latin text follows the recognition pack
-     * ([packCode]: zh-en/zh/yue/en/fr/es/ja/de/ko) and defaults to English for the bilingual
-     * packs, whose Latin lines are the English half. Null when nothing usable is recognised.
+     * Source language for recognised/subtitle text, same script-first logic as the
+     * main branch: kana -> ja, hangul -> ko, han -> zh (ja pack kanji -> ja), Latin
+     * follows the recognition pack and defaults to English for bilingual packs.
      */
     internal fun detectSourceTag(text: String, packCode: String?): String? {
         val pack = packCode?.trim()?.lowercase(Locale.ROOT)
@@ -92,8 +261,8 @@ object LocalTranslation {
         var han = false
         for (ch in text) {
             when (ch.code) {
-                in 0x3040..0x30FF, in 0xFF66..0xFF9D -> return TranslateLanguage.JAPANESE
-                in 0xAC00..0xD7AF, in 0x1100..0x11FF -> return TranslateLanguage.KOREAN
+                in 0x3040..0x30FF, in 0xFF66..0xFF9D -> return "ja"
+                in 0xAC00..0xD7AF, in 0x1100..0x11FF -> return "ko"
                 in 0x0E00..0x0E7F -> return "th"
                 in 0x0400..0x04FF -> return "ru"
                 in 0x0600..0x06FF -> return "ar"
@@ -102,194 +271,223 @@ object LocalTranslation {
                 else -> if (ch in 'a'..'z' || ch in 'A'..'Z' || ch.code in 0x00C0..0x024F) latin = true
             }
         }
-        if (han) return if (pack == "ja") TranslateLanguage.JAPANESE else TranslateLanguage.CHINESE
+        if (han) return if (pack == "ja") "ja" else "zh"
         if (!latin) return null
         return when (pack) {
             "fr" -> "fr"
             "es" -> "es"
             "de" -> "de"
-            "ja" -> TranslateLanguage.JAPANESE
-            "ko" -> TranslateLanguage.KOREAN
-            else -> TranslateLanguage.ENGLISH // en, zh-en, zh, yue: Latin lines are English
+            "ja" -> "ja"
+            "ko" -> "ko"
+            else -> "en"
         }
     }
 
-    /**
-     * The source language the Settings download row manages: from the recognition pack, picking
-     * the pack language that is not already the target (zh-en pack + Chinese target → English).
-     * Null for Cantonese, which ML Kit cannot translate.
-     */
-    internal fun settingsSourceTag(packCode: String?, targetTag: String?): String? {
-        val target = mlKitTag(targetTag) ?: return null
-        val candidates = when (packCode?.trim()?.lowercase(Locale.ROOT)) {
-            "zh-en" -> listOf(TranslateLanguage.ENGLISH, TranslateLanguage.CHINESE)
-            "zh" -> listOf(TranslateLanguage.CHINESE)
-            "yue" -> return null
-            "en" -> listOf(TranslateLanguage.ENGLISH)
-            "fr" -> listOf("fr")
-            "es" -> listOf("es")
-            "ja" -> listOf(TranslateLanguage.JAPANESE)
-            "de" -> listOf("de")
-            "ko" -> listOf(TranslateLanguage.KOREAN)
-            else -> listOf(TranslateLanguage.ENGLISH)
-        }
-        return candidates.firstOrNull { it != target } ?: candidates.first()
-    }
-
-    /** True when [text] is already in the target language and needs no model at all. */
+    /** True when [text] is already Chinese and the target is Chinese. */
     internal fun alreadyTarget(text: String, packCode: String?, targetTag: String?): Boolean {
-        val target = mlKitTag(targetTag) ?: return false
-        val source = detectSourceTag(text, packCode) ?: return false
-        // Simplified Chinese into a Traditional target still wants the character conversion.
-        if (source == TranslateLanguage.CHINESE && target == TranslateLanguage.CHINESE && isTraditional(targetTag)) return false
-        return source == target
-    }
-
-    /** Languages of a pair that need a downloaded model (English is built into the SDK). */
-    internal fun downloadable(source: String, target: String): List<String> =
-        listOf(source, target).distinct().filter { it != TranslateLanguage.ENGLISH }
-
-    /** Re-read whether the pair's models are on the device; updates [state]. */
-    suspend fun refresh(source: String, target: String) {
-        if (_state.value is ModelState.Downloading) return
-        _state.value = try {
-            if (downloadable(source, target).all { isDownloaded(it) }) ModelState.Ready(source, target)
-            else ModelState.NotDownloaded(source, target)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            ModelState.Failed(source, target, e.message ?: e.javaClass.simpleName)
-        }
+        if (!isChineseTarget(targetTag)) return false
+        if (detectSourceTag(text, packCode) != "zh") return false
+        // Simplified into a Traditional target still wants the character conversion.
+        return !isTraditional(targetTag)
     }
 
     /**
-     * Really downloads the pair's models (about 30 MB per language) into app storage. No Wi-Fi
-     * requirement: a TV on wired ethernet has no Wi-Fi to require. Runs to completion in the
-     * caller's scope (Settings uses appScope, so leaving the page does not stop it); progress is
-     * the Downloading state — ML Kit reports no percentage.
-     */
-    suspend fun downloadModels(source: String, target: String) {
-        _state.value = ModelState.Downloading(source, target)
-        try {
-            val conditions = DownloadConditions.Builder().build()
-            for (language in downloadable(source, target)) {
-                withTimeout(DOWNLOAD_TIMEOUT_MS) {
-                    RemoteModelManager.getInstance()
-                        .download(TranslateRemoteModel.Builder(language).build(), conditions)
-                        .await()
-                }
-            }
-            _state.value = ModelState.Ready(source, target)
-        } catch (e: CancellationException) {
-            _state.value = ModelState.NotDownloaded(source, target)
-            throw e
-        } catch (e: Exception) {
-            _state.value = ModelState.Failed(source, target, e.message ?: e.javaClass.simpleName)
-        }
-    }
-
-    /** Deletes the pair's downloaded models (English is built in and stays). */
-    suspend fun deleteModels(source: String, target: String) {
-        try {
-            for (language in downloadable(source, target)) {
-                RemoteModelManager.getInstance()
-                    .deleteDownloadedModel(TranslateRemoteModel.Builder(language).build())
-                    .await()
-            }
-            closeClient()
-            _state.value = ModelState.NotDownloaded(source, target)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            _state.value = ModelState.Failed(source, target, e.message ?: e.javaClass.simpleName)
-        }
-    }
-
-    /**
-     * Translates [text] on-device into the app target tag. [packCode] is the recognition pack,
-     * used to judge the source language. Already-target text returns unchanged. Throws
-     * [IOException] when the language is unsupported or the model is not downloaded yet — it
-     * never downloads a model silently during playback.
+     * Translates English [text] to Chinese on-device. Throws [IOException] for any
+     * other direction or a missing model; never downloads during playback.
      */
     suspend fun translate(text: String, packCode: String?, targetTag: String?): String {
         if (text.isBlank()) return text
-        val target = mlKitTag(targetTag)
-            ?: throw IOException("local translation does not support target language $targetTag")
+        if (!isChineseTarget(targetTag)) {
+            throw IOException("local OPUS translation in this branch is English-to-Chinese only (target $targetTag)")
+        }
         val source = detectSourceTag(text, packCode)
             ?: throw IOException("local translation could not tell the source language")
-        if (alreadyTarget(text, packCode, targetTag)) return text
-        if (source == TranslateLanguage.CHINESE && target == TranslateLanguage.CHINESE) {
-            // Simplified → Traditional is a character conversion, no model needed.
-            return toTraditional(text)
+        if (source == "zh") {
+            // Already Chinese: only the Simplified->Traditional conversion may apply.
+            return if (isTraditional(targetTag)) toTraditional(text) else text
         }
-        for (language in downloadable(source, target)) {
-            if (!isDownloaded(language)) {
-                throw IOException(
-                    "local translation model for $language is not downloaded " +
-                        "(Settings → Live translation → Download local translation model)",
-                )
-            }
+        if (source != "en") {
+            throw IOException("local OPUS translation in this branch is English-to-Chinese only (source $source)")
         }
-        val translator = clientFor(source, target)
-        val out = withTimeout(TRANSLATE_TIMEOUT_MS) { translator.translate(text).await() }
-        if (out.isNullOrBlank()) throw IOException("local translation returned empty translation")
-        return if (target == TranslateLanguage.CHINESE && isTraditional(targetTag)) toTraditional(out) else out
+        val out = withTimeout(TRANSLATE_TIMEOUT_MS + 2_000) {
+            withContext(Dispatchers.Default) { engine().translate(text) }
+        }
+        if (out.isBlank()) throw IOException("local OPUS translation returned empty translation")
+        return if (isTraditional(targetTag)) toTraditional(out) else out
     }
 
-    private suspend fun isDownloaded(language: String): Boolean =
-        RemoteModelManager.getInstance()
-            .isModelDownloaded(TranslateRemoteModel.Builder(language).build())
-            .await() == true
-
-    @Synchronized
-    private fun clientFor(source: String, target: String): Translator {
-        val pair = source to target
-        client?.takeIf { clientPair == pair }?.let { return it }
-        closeClient()
-        val created = Translation.getClient(
-            TranslatorOptions.Builder()
-                .setSourceLanguage(source)
-                .setTargetLanguage(target)
-                .build(),
-        )
-        client = created
-        clientPair = pair
-        return created
-    }
-
-    @Synchronized
-    private fun closeClient() {
-        runCatching { client?.close() }
-        client = null
-        clientPair = null
-    }
-
-    /**
-     * Simplified → Traditional via the platform ICU transliterator (Android 7+ has
-     * android.icu; minSdk is 24). Any failure returns the text unchanged rather than losing
-     * the subtitle.
-     */
     private fun toTraditional(text: String): String = runCatching {
         android.icu.text.Transliterator.getInstance("Simplified-Traditional").transliterate(text)
     }.getOrDefault(text)
 
-    /** Task → coroutine without the coroutines-play-services dependency. */
-    private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { cont ->
-        addOnSuccessListener { if (cont.isActive) cont.resume(it) }
-        addOnFailureListener { if (cont.isActive) cont.resumeWithException(it) }
-        addOnCanceledListener { cont.cancel() }
+    // --- ONNX engine: lazy sessions, one translation at a time. ---
+
+    private class Engine(
+        val dir: File,
+        val env: OrtEnvironment,
+        val encoder: OrtSession,
+        val decoder: OrtSession,
+        val sourceSpm: SentencePiece,
+        val targetSpm: SentencePiece,
+        val vocab: Map<String, Int>,
+        val idToPiece: Map<Int, String>,
+    ) {
+        fun close() {
+            runCatching { encoder.close() }
+            runCatching { decoder.close() }
+        }
+
+        /** Greedy decode with the merged decoder's KV cache; deadline-checked per token. */
+        fun translate(text: String): String {
+            val deadline = System.currentTimeMillis() + TRANSLATE_TIMEOUT_MS
+            val unkId = vocab[sourceSpm.unknownPieceText] ?: vocab["<unk>"] ?: 1
+            val srcIds = sourceSpm.encodeIds(text, vocab, unkId) + EOS_ID
+            val srcLen = srcIds.size
+            val inputIds = OnnxTensor.createTensor(
+                env, LongBuffer.wrap(LongArray(srcLen) { srcIds[it].toLong() }), longArrayOf(1, srcLen.toLong()))
+            val attention = OnnxTensor.createTensor(
+                env, LongBuffer.wrap(LongArray(srcLen) { 1L }), longArrayOf(1, srcLen.toLong()))
+            try {
+                encoder.run(mapOf("input_ids" to inputIds, "attention_mask" to attention)).use { encOut ->
+                    val hidden = encOut.get("last_hidden_state").get() as OnnxTensor
+                    return decode(hidden, attention, deadline)
+                }
+            } finally {
+                inputIds.close()
+                attention.close()
+            }
+        }
+
+        private fun decode(hidden: OnnxTensor, attention: OnnxTensor, deadline: Long): String {
+            var past: Map<String, OnnxTensor> = emptyPast()
+            var lastToken = DECODER_START_ID
+            val generated = ArrayList<Int>()
+            try {
+                for (step in 0 until MAX_NEW_TOKENS) {
+                    if (System.currentTimeMillis() > deadline) {
+                        throw IOException("local OPUS translation timed out after ${TRANSLATE_TIMEOUT_MS}ms")
+                    }
+                    val ids = OnnxTensor.createTensor(
+                        env, LongBuffer.wrap(longArrayOf(lastToken.toLong())), longArrayOf(1, 1))
+                    val useCache = OnnxTensor.createTensor(env, booleanArrayOf(step > 0))
+                    try {
+                        val inputs = HashMap<String, OnnxTensor>(past.size + 4)
+                        inputs["input_ids"] = ids
+                        inputs["encoder_attention_mask"] = attention
+                        inputs["encoder_hidden_states"] = hidden
+                        inputs["use_cache_branch"] = useCache
+                        inputs.putAll(past)
+                        decoder.run(inputs).use { out ->
+                            val logits = out.get("logits").get() as OnnxTensor
+                            val next = argmaxLast(logits)
+                            val newPast = HashMap<String, OnnxTensor>()
+                            for (layer in 0 until DECODER_LAYERS) {
+                                for (kind in listOf("decoder", "encoder")) {
+                                    for (kv in listOf("key", "value")) {
+                                        val name = "past_key_values.$layer.$kind.$kv"
+                                        // Detach present.* from the Result so it survives close().
+                                        newPast[name] =
+                                            (out.get("present.$layer.$kind.$kv").get() as OnnxTensor).clone()
+                                    }
+                                }
+                            }
+                            past.values.forEach { runCatching { it.close() } }
+                            past = newPast
+                            if (next == EOS_ID) return finish(generated)
+                            generated += next
+                            lastToken = next
+                        }
+                    } finally {
+                        ids.close()
+                        useCache.close()
+                    }
+                }
+                return finish(generated)
+            } finally {
+                past.values.forEach { runCatching { it.close() } }
+            }
+        }
+
+        private fun finish(generated: List<Int>): String =
+            targetSpm.detokenizeIds(generated, idToPiece)
+
+        private fun emptyPast(): Map<String, OnnxTensor> {
+            val past = HashMap<String, OnnxTensor>()
+            for (layer in 0 until DECODER_LAYERS) {
+                for (kind in listOf("decoder", "encoder")) {
+                    for (kv in listOf("key", "value")) {
+                        past["past_key_values.$layer.$kind.$kv"] = OnnxTensor.createTensor(
+                            env, FloatBuffer.allocate(0),
+                            longArrayOf(1, NUM_HEADS.toLong(), 0, HEAD_DIM.toLong()))
+                    }
+                }
+            }
+            return past
+        }
+
+        /** Argmax over the last position's logits; pad is banned (generation_config). */
+        private fun argmaxLast(logits: OnnxTensor): Int {
+            val buffer = logits.floatBuffer
+            val vocabSize = logits.info.shape[2].toInt()
+            val offset = buffer.limit() - vocabSize
+            var best = EOS_ID
+            var bestValue = Float.NEGATIVE_INFINITY
+            for (i in 0 until vocabSize) {
+                if (i == PAD_ID) continue
+                val v = buffer.get(offset + i)
+                if (v > bestValue) { bestValue = v; best = i }
+            }
+            return best
+        }
     }
 
-    /** One sentence on-device; past this the hybrid fallback chain takes over (weak boxes). */
-    private const val TRANSLATE_TIMEOUT_MS = 4_000L
-    private const val DOWNLOAD_TIMEOUT_MS = 10 * 60_000L
+    @Volatile private var engineInstance: Engine? = null
+    private val engineLock = Any()
 
-    /** ML Kit Translate language tags (TranslateLanguage.fromLanguageTag values). */
-    private val SUPPORTED = setOf(
-        "af", "ar", "be", "bg", "bn", "ca", "cs", "cy", "da", "de", "el", "en", "eo", "es",
-        "et", "fa", "fi", "fr", "ga", "gl", "gu", "he", "hi", "hr", "ht", "hu", "id", "is",
-        "it", "ja", "ka", "kn", "ko", "lt", "lv", "mr", "ms", "mt", "nl", "no", "pl", "pt",
-        "ro", "ru", "sk", "sl", "sq", "sv", "sw", "ta", "te", "th", "tl", "tr", "uk", "ur",
-        "vi", "zh",
-    )
+    private fun engine(): Engine {
+        engineInstance?.let { return it }
+        synchronized(engineLock) {
+            engineInstance?.let { return it }
+            val found = modelDirBlocking(verifyManualHash = false)
+                ?: throw IOException(
+                    "local OPUS model is not downloaded (Settings -> Live translation -> " +
+                        "Download local translation model, or place files in $MANUAL_RELATIVE_PATH/)")
+            val dir = found.first
+            val env = OrtEnvironment.getEnvironment()
+            val options = OrtSession.SessionOptions().apply {
+                setIntraOpNumThreads(2)
+                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            }
+            val vocabJson = JSONObject(File(dir, "vocab.json").readText())
+            val vocab = HashMap<String, Int>(vocabJson.length() * 2)
+            val idToPiece = HashMap<Int, String>(vocabJson.length() * 2)
+            val keys = vocabJson.keys()
+            while (keys.hasNext()) {
+                val piece = keys.next()
+                val id = vocabJson.getInt(piece)
+                vocab[piece] = id
+                idToPiece[id] = piece
+            }
+            val created = Engine(
+                dir = dir,
+                env = env,
+                encoder = env.createSession(File(dir, "encoder_model_quantized.onnx").absolutePath, options),
+                decoder = env.createSession(File(dir, "decoder_model_merged_quantized.onnx").absolutePath, options),
+                sourceSpm = SentencePiece.fromModelProto(File(dir, "source.spm").readBytes()),
+                targetSpm = SentencePiece.fromModelProto(File(dir, "target.spm").readBytes()),
+                vocab = vocab,
+                idToPiece = idToPiece,
+            )
+            engineInstance = created
+            EventLog.note("Assistant", "OPUS local translation engine loaded from ${dir.absolutePath}")
+            return created
+        }
+    }
+
+    private fun closeEngine() {
+        synchronized(engineLock) {
+            engineInstance?.close()
+            engineInstance = null
+        }
+    }
 }
