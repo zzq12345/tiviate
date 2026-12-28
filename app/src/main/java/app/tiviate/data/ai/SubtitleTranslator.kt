@@ -235,7 +235,7 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
          */
         internal fun normalize(text: String): String = text
             .replace(Regex("\\s+"), " ")
-            .replace(Regex(" +([,.!?;:%，。！？；：、)）\]】」』])"), "$1")
+            .replace(Regex(" +([,.!?;:%，。！？；：、)）\\]】」』])"), "$1")
             .replace(Regex("([（【「『(]) +"), "$1")
             .replace(Regex("([，。！？；：、]) +"), "$1")
             .trim()

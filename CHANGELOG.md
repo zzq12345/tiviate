@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-28 混合模式編譯錯誤修復
+
+用戶 Run v4 回報 compilePhoneReleaseKotlin 失敗：SubtitleTranslator.kt:238 Unsupported escape sequence（正規化 Regex 字串裡 `\]` 在 Kotlin 字串是非法跳脫）。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：`normalize` 的標點 Regex 中 `\]` 改為 `\\]`，其餘邏輯不變；已掃描本輪新檔無其他非法跳脫。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-28 即時翻譯混合模式：預設本地＋fallback 鏈＋碎片合併＋重複句快取（未推送）
 
 用戶拍板混合模式：「預設本地翻譯，失敗才切免費或自定義大模型；同時把碎片字幕合併成完整句子再翻譯，並快取重複句」。照做：翻譯後端預設改本地離線（defaults_version 8→9 一次性遷移把既有安裝後端設為本地一次、手機電視都套用，之後用戶改回免費/AI 不再被覆蓋）；播放中本地失敗（模型未下載、弱盒子逾時、不支援語種）依序切 Google 免費→自定義大模型（AI 服務，含 OTHER OpenAI 相容與 Ollama，僅已設定時嘗試），每級失敗寫 EventLog 原因與下一級，全部失敗才走既有 60 秒暫停；一鍵檢測仍只測所選後端本身（本地只測本地、AI 只測 AI、免費只測該免費，不 fallback）。本地單句逾時由 10 秒收緊到 4 秒，弱盒子本地卡住即切 fallback，不拖字幕。碎片合併在 SubtitleTranslator 層（頻道字幕與 live final 都受益，不動辨識邏輯）：正規化（多行/多餘空白合併、標點間距修正）、滾動字幕重疊去重（新行含舊行或以舊行尾部重疊開頭只接新部分）；上一句未以句末標點結束時先等 700ms 等下一碎片合併成完整句再翻，合併上限 220 字元／總等待上限 2.5 秒先到先翻，完整句或長句立即翻，逾時翻現有內容不讓僅譯文長時間空白；原文顯示合併後完整句與譯文配對，三模式（僅譯文不閃原文、雙語原文上譯文下、僅原文不發請求）不變。重複句快取 key＝正規化文本＋後端＋目標語言＋辨識包，容量 400→1000，命中直接顯示不呼叫後端。誠實邊界：本地模型仍需在設定頁手動下載一次（約 30MB/語言），未下載時播放自動走 fallback 鏈；未編譯、未實機驗證，不宣稱盒子跑得動或效果已提升。逐檔：
