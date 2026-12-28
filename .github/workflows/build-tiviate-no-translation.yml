@@ -3,18 +3,19 @@ name: Build Xivimate APK no live translation (phone/tv/box 32/64-bit)
 on:
   workflow_dispatch:
 
-
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: xivimate-no-live-translation
 
       # APK icon (Xivimate TV/play art, text and watermark cropped out).
       # push-files only carries UTF-8, so the PNGs live base64-encoded
       # under icons/ mirroring their res paths; decode over the checkout
-      # so the built APK (phone and tv) carries this icon and banner.
+      # so the built APK (phone, tv and box) carries this icon and banner.
       - name: Decode APK icon
         run: |
           find icons -name '*.png.b64' | while read -r f; do
@@ -35,13 +36,6 @@ jobs:
           SDKMANAGER="$(ls $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | head -1)"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
-
-      # Fail fast on Kotlin type errors (e.g. nullable Kind passed where
-      # non-null was expected) before the long native builds below.
-      - name: Compile Kotlin first (fail fast)
-        run: |
-          chmod +x gradlew
-          ./gradlew :app:compilePhoneReleaseKotlin :app:compileTvReleaseKotlin :app:compileBoxReleaseKotlin --stacktrace
 
       # Minimal static FFmpeg with AVS+ (cavs) + DRA software decoders only
       # (AVS2/AVS3 software cancelled 2026-12-24, hardware-only), cached
@@ -74,7 +68,6 @@ jobs:
             done
           done
           ls -lh avs-ffmpeg/*/lib
-
 
       # Fixed signing so new builds overwrite-install over old ones.
       # Priority: repo secrets (private) > signing/release.keystore.b64 in
@@ -133,10 +126,25 @@ jobs:
           cp app/build/outputs/apk/box/release/*arm64-v8a*.apk out/xivimate-box-arm64-v8a.apk
           ls -lh out/
 
+      # TV/box APKs report leanback-launchable-activity in aapt badging,
+      # phone reports launchable-activity; accept either, and check each
+      # APK really is the package its filename claims.
+      - name: Verify APKs
+        run: |
+          AAPT="$(ls $ANDROID_HOME/build-tools/*/aapt | sort -V | tail -1)"
+          for apk in out/*.apk; do
+            badging="$("$AAPT" dump badging "$apk")"
+            echo "$badging" | grep -E "^package:|launchable-activity" || true
+            echo "$badging" | grep -qE "^(leanback-)?launchable-activity:" || { echo "NO LAUNCHABLE ACTIVITY $apk"; exit 1; }
+          done
+          "$AAPT" dump badging out/xivimate-phone-arm64-v8a.apk | grep -q "name='app.xivimate.custom.phone'"
+          "$AAPT" dump badging out/xivimate-tv-arm64-v8a.apk | grep -q "name='app.xivimate.custom.tv'"
+          "$AAPT" dump badging out/xivimate-box-arm64-v8a.apk | grep -q "name='app.xivimate.custom.box'"
+          echo "APK packages verified"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: xivimate-no-translation-apks
+          name: xivimate-apks
           path: out/*.apk
 
       - uses: actions/upload-artifact@v4
