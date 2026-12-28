@@ -1398,7 +1398,19 @@ private fun LiveTranslationSection() {
         Caption(t("Recognises the playing audio on this device and shows subtitles at once, translated into the chosen language. Live playback starts recognition automatically; the sound is taken from the player, so passthrough and tunnelling cannot provide it."))
         ToggleRow(
             t("Enable playback audio recognition"), settings.aiLiveSubtitles,
-            { scope.launch { graph.settings.update { it.copy(aiLiveSubtitles = !it.aiLiveSubtitles) } } },
+            {
+                // Master switch, same as the player's bottom-row button (owner, 29 Dec):
+                // recognition and subtitle translation move together and turning off
+                // clears the overlay/in-flight work immediately.
+                val turningOn = !settings.aiLiveSubtitles
+                scope.launch {
+                    graph.settings.update { it.copy(aiLiveSubtitles = turningOn, aiSubtitles = turningOn) }
+                }
+                if (!turningOn) {
+                    app.tiviate.data.ai.LiveCaptions.clear()
+                    graph.subtitleTranslator.clear()
+                }
+            },
             tag = "setting_ai_live_subtitles",
             caption = t("Turns what's said into subtitles. Cloud sends the channel's sound to the AI service's speech-to-text, a few seconds behind the speech; on this device the sound never leaves the box."),
         )
@@ -1467,7 +1479,11 @@ private fun LiveTranslationSection() {
         // AI subtitles: their own switch, off until turned on (owner: "give option to on off ai subtitle").
         ToggleRow(
             t("Translate subtitles"), settings.aiSubtitles,
-            { scope.launch { graph.settings.update { it.copy(aiSubtitles = !it.aiSubtitles) } } },
+            {
+                val turningOn = !settings.aiSubtitles
+                scope.launch { graph.settings.update { it.copy(aiSubtitles = turningOn) } }
+                if (!turningOn) graph.subtitleTranslator.clear()
+            },
             tag = "setting_ai_subtitles",
             caption = t("Subtitles that are on are translated as they appear. Each new line is one short question to the AI service, so a quick, cheap model is best. Subtitles sent as pictures stay as they are."),
         )
