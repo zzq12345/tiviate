@@ -88,7 +88,9 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         val sample = "Hello, welcome to the evening news."
         val started = clock()
         return try {
-            val out = translate(sample, s)
+            // The test must prove the chosen backend itself: local offline is tested as local
+            // only, with no silent Google fallback dressing a failure up as success.
+            val out = translate(sample, s, allowLocalFallback = false)
             TranslationTest(out.isNotBlank(), clock() - started, out, "")
         } catch (e: Exception) {
             TranslationTest(false, clock() - started, "", (e as? AiException)?.kind?.name ?: e.message ?: e.javaClass.simpleName)
@@ -97,8 +99,29 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
 
     private suspend fun translate(lines: String): String = translate(lines, graph.settings.settings.first())
 
-    private suspend fun translate(lines: String, s: app.tiviate.data.AppSettings): String {
+    private suspend fun translate(
+        lines: String,
+        s: app.tiviate.data.AppSettings,
+        allowLocalFallback: Boolean = true,
+    ): String {
         val tag = s.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current
+        if (s.aiTranslationBackend == TranslationBackend.LOCAL_OFFLINE) {
+            return try {
+                LocalTranslation.translate(lines, s.aiLiveSubtitlePack, tag)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!allowLocalFallback) throw e
+                // Playback must not lose subtitles because the local model is missing or Google
+                // services are unreachable on this box: fall back to Google free silently and
+                // leave the reason in the event log. The one-click test does not fall back.
+                EventLog.note(
+                    "Assistant",
+                    "local offline translation failed, using Google free: ${e.message ?: e.javaClass.simpleName}",
+                )
+                FreeTranslation.translate(graph.http, TranslationBackend.GOOGLE, lines, tag)
+            }
+        }
         if (s.aiTranslationBackend != TranslationBackend.AI) {
             return FreeTranslation.translate(graph.http, s.aiTranslationBackend, lines, tag)
         }

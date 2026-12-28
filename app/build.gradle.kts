@@ -174,6 +174,7 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.tv.material)
     implementation(libs.coroutines.android)
+    implementation(libs.mlkit.translate)
     implementation(libs.profileinstaller)
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)

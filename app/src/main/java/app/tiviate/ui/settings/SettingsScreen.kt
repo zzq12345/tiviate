@@ -1483,7 +1483,46 @@ private fun LiveTranslationSection() {
             ) { pickingLanguage = true }
         }
         ValueRow(t("Translation backend"), t(settings.aiTranslationBackend.english), "setting_ai_translation_backend") { pickingBackend = true }
-        Caption(t("Free backends (Youdao, Bing, DeepL, Tencent, Google, MyMemory) are unofficial free web interfaces: no key, but they may rate-limit or stop working. On failure the recognised words show as they are."))
+        Caption(t("Local offline translation runs on this device after a one-time model download (about 30 MB per language) and then needs no network. Free backends (Youdao, Bing, DeepL, Tencent, Google, MyMemory) are unofficial free web interfaces: no key, but they may rate-limit or stop working. On failure the recognised words show as they are."))
+        if (settings.aiTranslationBackend == app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE) {
+            // The pair follows the recognition pack and the target language above; the model
+            // download really runs in appScope, so leaving Settings does not stop it, and the
+            // result stays on this row. Playback never downloads a model by itself.
+            val targetTag = settings.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current
+            val localTarget = app.tiviate.data.ai.LocalTranslation.mlKitTag(targetTag)
+            val localSource = app.tiviate.data.ai.LocalTranslation.settingsSourceTag(settings.aiLiveSubtitlePack, targetTag)
+            if (localSource == null || localTarget == null) {
+                Caption(t("Local offline translation does not support Cantonese recognition yet; choose another recognition language or backend."))
+            } else {
+                val localState by app.tiviate.data.ai.LocalTranslation.state.collectAsStateWithLifecycle()
+                LaunchedEffect(localSource, localTarget) {
+                    app.tiviate.data.ai.LocalTranslation.refresh(localSource, localTarget)
+                }
+                val state = localState?.takeIf { it.source == localSource && it.target == localTarget }
+                NavRow(
+                    when (state) {
+                        is app.tiviate.data.ai.LocalTranslation.ModelState.Downloading -> t("Downloading local translation model…")
+                        is app.tiviate.data.ai.LocalTranslation.ModelState.Ready -> t("Delete local translation model")
+                        else -> t("Download local translation model")
+                    },
+                    {
+                        when (state) {
+                            is app.tiviate.data.ai.LocalTranslation.ModelState.Downloading -> Unit
+                            is app.tiviate.data.ai.LocalTranslation.ModelState.Ready ->
+                                graph.appScope.launch { app.tiviate.data.ai.LocalTranslation.deleteModels(localSource, localTarget) }
+                            else -> graph.appScope.launch { app.tiviate.data.ai.LocalTranslation.downloadModels(localSource, localTarget) }
+                        }
+                    },
+                    tag = "setting_ai_local_translation_model",
+                    caption = when (state) {
+                        is app.tiviate.data.ai.LocalTranslation.ModelState.Downloading -> t("Downloading local translation model…")
+                        is app.tiviate.data.ai.LocalTranslation.ModelState.Ready -> t("Local translation model ready · works offline")
+                        is app.tiviate.data.ai.LocalTranslation.ModelState.Failed -> tf("Local translation model download failed: %s", state.message)
+                        else -> t("Local translation model: not downloaded (download about 30 MB per language, then translation works offline)")
+                    },
+                )
+            }
+        }
         if (settings.aiTranslationBackend == app.tiviate.data.ai.TranslationBackend.AI && service == app.tiviate.data.ai.AiService.OFF) Caption(t("Translation uses the AI service: choose one in Settings → AI assistant. Local recognition works without it and shows the words as recognised."))
         // Screenshot tail: display mode, one-click test, save and apply — all really execute.
         ValueRow(t("Subtitle display"), t(settings.aiSubtitleDisplayMode.english), "setting_ai_subtitle_display") { pickingDisplay = true }

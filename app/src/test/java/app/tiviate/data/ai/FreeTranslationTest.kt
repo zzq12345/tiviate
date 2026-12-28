@@ -12,5 +12,7 @@ class FreeTranslationTest {
         assertEquals("zh-CHT", FreeTranslation.targetCode(TranslationBackend.YOUDAO, "zh-Hant"))
         assertEquals("en", FreeTranslation.targetCode(TranslationBackend.GOOGLE, "en"))
         assertEquals("JA", FreeTranslation.targetCode(TranslationBackend.DEEPL, "ja"))
+        assertEquals("zh", FreeTranslation.targetCode(TranslationBackend.LOCAL_OFFLINE, "zh-Hant"))
+        assertEquals("en", FreeTranslation.targetCode(TranslationBackend.LOCAL_OFFLINE, "en"))
     }
 }

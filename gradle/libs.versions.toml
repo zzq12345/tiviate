@@ -30,6 +30,7 @@ profileinstaller = "1.4.1"
 orchestrator = "1.6.1"
 testServices = "1.6.0"
 espresso = "3.7.0"
+mlkitTranslate = "17.0.3"
 uiautomator = "2.4.0"
 
 [libraries]
@@ -89,6 +90,8 @@ snakeyaml = { module = "org.yaml:snakeyaml", version = "2.6" }
 swagger-parser = { module = "io.swagger.parser.v3:swagger-parser", version = "2.1.49" }
 # QR codes on "Easier with your phone".
 zxing-core = { module = "com.google.zxing:core", version = "3.5.3" }
+# On-device subtitle translation (ML Kit): models download on demand (~30 MB/language), then offline.
+mlkit-translate = { module = "com.google.mlkit:translate", version.ref = "mlkitTranslate" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 androidx-test-core = { module = "androidx.test:core-ktx", version.ref = "androidxTestCore" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }

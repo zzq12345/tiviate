@@ -12,8 +12,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Subtitle translation backend (owner screenshot, 26 Dec 2026): free key-less web endpoints, or the AI service. */
+/**
+ * Subtitle translation backend (owner screenshot, 26 Dec 2026): the on-device ML Kit model
+ * first (28 Dec, see LocalTranslation), then free key-less web endpoints, or the AI service.
+ * The stored default stays GOOGLE; LOCAL_OFFLINE only runs when the viewer chooses it.
+ */
 enum class TranslationBackend(override val english: String) : Labelled {
+    LOCAL_OFFLINE("Local offline translation"),
     GOOGLE("Google free"),
     YOUDAO("Youdao free"),
     BING("Bing free"),
@@ -44,6 +49,7 @@ object FreeTranslation {
             TranslationBackend.TENCENT -> tencent(client, text, targetTag)
             TranslationBackend.MYMEMORY -> myMemory(client, text, targetTag)
             TranslationBackend.AI -> throw IOException("AI backend is not a free endpoint")
+            TranslationBackend.LOCAL_OFFLINE -> throw IOException("local offline backend is not a free endpoint")
         }.ifBlank { throw IOException("${backend.name} returned empty translation") }
     }
 
@@ -60,7 +66,8 @@ object FreeTranslation {
             TranslationBackend.DEEPL -> if (traditional) "ZH-HANT" else "ZH"
             TranslationBackend.YOUDAO -> if (traditional) "zh-CHT" else "zh-CHS"
             TranslationBackend.GOOGLE, TranslationBackend.MYMEMORY -> if (traditional) "zh-TW" else "zh-CN"
-            else -> "zh"
+            TranslationBackend.LOCAL_OFFLINE, TranslationBackend.AI, TranslationBackend.TENCENT -> "zh"
+        }
         }
     }
 

@@ -1727,7 +1727,6 @@
   "Tencent free": "腾讯免费",
   "MyMemory free": "MyMemory 免费",
   "Recognises the playing audio on this device and shows subtitles at once, translated into the chosen language. Live playback starts recognition automatically; the sound is taken from the player, so passthrough and tunnelling cannot provide it.": "在本机识别播放中的音频，即时显示字幕，并可翻译成所选语言。直播播放时会自动开启识别；音频取自播放器，音频直通和隧道播放无法提供。",
-  "Free backends (Youdao, Bing, DeepL, Tencent, Google, MyMemory) are unofficial free web interfaces: no key, but they may rate-limit or stop working. On failure the recognised words show as they are.": "预设提供几项免费翻译后端（有道、Bing、DeepL、腾讯、Google、MyMemory），为非官方免费界面、免金钥，可能限流或失效；失效时显示识别原文。",
   "Subtitle display": "字幕显示",
   "Bilingual": "双语",
   "Translation only": "仅译文",
@@ -1739,5 +1738,14 @@
   "Save and apply": "保存并应用",
   "Saved and applied": "已保存并应用",
   "AVS2 route self-check (no ADB)": "AVS2 三路线自检（无需 ADB）",
-  "Shows the system-player, Media3 hardware and proxy routes on this TV: SoC, registered AVS decoders, switches and recent playback events. Screenshot it to report a problem.": "在本机显示系统播放器、Media3 硬解与代理三条路线：SoC、已注册 AVS 解码器、开关与最近播放事件。截图即可反馈问题。"
+  "Shows the system-player, Media3 hardware and proxy routes on this TV: SoC, registered AVS decoders, switches and recent playback events. Screenshot it to report a problem.": "在本机显示系统播放器、Media3 硬解与代理三条路线：SoC、已注册 AVS 解码器、开关与最近播放事件。截图即可反馈问题。",
+  "Local offline translation": "本地离线翻译",
+  "Download local translation model": "下载本地翻译模型",
+  "Delete local translation model": "删除本地翻译模型",
+  "Downloading local translation model…": "正在下载本地翻译模型…",
+  "Local translation model: not downloaded (download about 30 MB per language, then translation works offline)": "本地翻译模型：未下载（每种语言下载约 30 MB，之后可离线翻译）",
+  "Local translation model ready · works offline": "本地翻译模型已就绪 · 可离线翻译",
+  "Local translation model download failed: %s": "本地翻译模型下载失败：%s",
+  "Local offline translation does not support Cantonese recognition yet; choose another recognition language or backend.": "本地离线翻译暂不支持粤语识别；请选择其他识别语种或翻译后端。",
+  "Local offline translation runs on this device after a one-time model download (about 30 MB per language) and then needs no network. Free backends (Youdao, Bing, DeepL, Tencent, Google, MyMemory) are unofficial free web interfaces: no key, but they may rate-limit or stop working. On failure the recognised words show as they are.": "本地离线翻译在本机运行，模型只需下载一次（每种语言约 30 MB），之后不需要网络。免费后端（有道、Bing、DeepL、腾讯、Google、MyMemory）为非官方免费界面、免金钥，可能限流或失效；失效时显示识别原文。"
 }

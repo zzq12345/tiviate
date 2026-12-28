@@ -4,30 +4,22 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
-### 2026-12-28 恢復至今早 08:58 前代碼（提交 3ed2cc3）
+### 2026-12-28 輕量本地離線翻譯（ML Kit，未推送）
 
-用戶定案不折騰三分支/六分支，main 恢復拆分前全功能版：全局原生解碼（DIYP 模式，電視預設開）、所有芯片自動適應、三路線自檢、XML 宣告探測、裝置快照保留 30 天、字幕三模式、面板 610/680/650 全保留；tv 包名改回 app.xivimate.custom.tv、同固定簽名可覆蓋舊版。逐檔：
+用戶回報免費語音翻譯不好用，拍板先給 Xivimate 加輕量本地翻譯。辨識本來就是 sherpa-onnx 本地運行，弱的是翻譯後端；新增「本地離線翻譯」後端（列表首位，既有存值與預設仍 Google 不變）：ML Kit on-device Translation，模型首次在設定頁手動下載（每種語言約 30 MB、英文內建、電視有線網路不要求 Wi-Fi），之後離線翻譯不用網路不用 key。播放中本地失敗或模型未下載時靜默 fallback Google 免費並寫 EventLog，字幕不中斷；一鍵檢測只測本地、失敗如實顯示不 fallback。源語言依辨識包＋文字系統判定（假名→日、諺文→韓、漢字→中、拉丁依包或英文），已是目標語言直接回原文；繁體目標用 ML Kit zh 模型譯後以平台 ICU 轉繁體；粵語辨識無 ML Kit 模型，設定頁明示不支援。誠實邊界：模型首次下載需聯網且 Google 模型服務可達，Google 服務被擋或缺失的盒子/電視下載會失敗；未編譯、未實機驗證，不宣稱 N1/電視可用。逐檔：
 
-- `CHANGELOG.md`：還原至 3ed2cc3 版並補本條恢復說明（逐檔列明）。
-- `app/build.gradle.kts`：tv flavor 包名後綴 .box 改回 .tv（app.xivimate.custom.tv，可覆蓋舊版）、應用名改回拆分前。
-- `app/src/main/assets/i18n/zh-Hant.json`：還原全局原生/自檢等繁體字串。
-- `app/src/main/assets/i18n/zh.json`：還原全局原生/自檢等簡體字串。
-- `app/src/main/java/app/tiviate/TiviateApp.kt`：還原 RouteSelfCheck.init(filesDir) 快照初始化。
-- `app/src/main/java/app/tiviate/data/Settings.kt`：還原 global_native_decoding 全局原生開關（電視預設開）。
-- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：還原全局原生/自檢設定目錄登記。
-- `app/src/main/java/app/tiviate/player/DeviceCodecProfile.kt`：恢復被刪檔：裝置解碼快照（保留30天）。
-- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：還原全局原生+自動套用+組播優先判定。
-- `app/src/main/java/app/tiviate/player/RouteSelfCheck.kt`：恢復被刪檔：三路線自檢/XML探測/自動套用/快照。
-- `app/src/main/java/app/tiviate/player/TvAvs.kt`：還原 MTK/MStar 擴展與 C3Q 屬性保險。
-- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：還原全局原生路由判定。
-- `app/src/main/java/app/tiviate/player/TvAvs3Soft.kt`：還原拆分前版本。
-- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：還原組播恒定優先與 1.5s/2.5s 判定。
-- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：還原全局原生開關與 AVS2 三路線自檢入口。
-- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：還原全局原生預設/遷移斷言。
-- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：還原全局原生路由斷言。
-- `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：還原組播順序/判定時間斷言。
-- `app/src/test/java/app/tiviate/player/RouteSelfCheckTest.kt`：恢復被刪檔：自檢/XML/快照斷言。
-- `app/src/test/java/app/tiviate/player/TvAvsTest.kt`：還原 MT9653/C3Q 識別斷言。
+- `app/src/main/java/app/tiviate/data/ai/LocalTranslation.kt`：新增。ML Kit 模型下載/刪除/查詢（RemoteModelManager，英文內建不下載、不要求 Wi-Fi）、語言對 Translator 快取與換對關閉、Task 以 suspendCancellableCoroutine 包裝（不新增 coroutines-play-services 依賴）、翻譯 10 秒逾時、模型未下載拋明確 IOException 不偷偷下載、語言映射/源語言判定/已是目標語言/設定頁源語言純函數、zh-Hant 映射 zh＋ICU Simplified-Traditional 轉換（失敗回原文）、StateFlow 模型狀態（未下載/下載中/已就緒/失敗）。
+- `app/src/main/java/app/tiviate/data/ai/FreeTranslation.kt`：TranslationBackend 新增 LOCAL_OFFLINE（"Local offline translation"）放首位、預設仍 GOOGLE；FreeTranslation.translate 對 LOCAL_OFFLINE 明確拋錯；targetCode 補 LOCAL_OFFLINE 分支保持 exhaustive。
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：LOCAL_OFFLINE 分派 LocalTranslation（源語言依 aiLiveSubtitlePack）；播放中失敗靜默 fallback Google 免費＋EventLog 記錄；test() 一鍵檢測 allowLocalFallback=false 只測本地；字幕三模式邏輯未動。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：即時翻譯段後端選本地離線時顯示下載/刪除本地翻譯模型 NavRow（appScope 真執行、離開設定不中斷、caption 顯示未下載約 30 MB/下載中/已就緒離線可用/失敗原因，源語言依辨識包＋目標語言，粵語明示不支援）；免費後端 Caption 文案提及本地離線。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：新增本地離線翻譯、下載/刪除/下載中、模型狀態、粵語不支援與新 Caption 簡繁譯文；刪除被取代的舊免費後端 Caption key。
+- `gradle/libs.versions.toml`：新增 mlkitTranslate 17.0.3 版本與 mlkit-translate 函式庫（com.google.mlkit:translate）。
+- `app/build.gradle.kts`：新增 implementation(libs.mlkit.translate)；minSdk 24 相容（ML Kit translate 要求 API 21+）。
+- `app/proguard-rules.pro`：註明 ML Kit AAR 自帶 consumer R8 rules，不需 app 側 keep。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：翻譯後端設定說明補本地離線翻譯（模型一次下載約 30 MB/語言、之後免網路）。
+- `app/src/test/java/app/tiviate/data/ai/LocalTranslationTest.kt`：新增語言映射（含 zh-Hant→zh、yue 不支援）、繁體判定、源語言判定、已是目標語言直回、設定頁源語言、英文模型內建斷言。
+- `app/src/test/java/app/tiviate/data/ai/FreeTranslationTest.kt`：補 LOCAL_OFFLINE targetCode 斷言。
+- `CHANGELOG.md`：補本條逐檔說明。
 
 ### 2026-12-28 字幕三模式嚴格分流（未推送）
 
