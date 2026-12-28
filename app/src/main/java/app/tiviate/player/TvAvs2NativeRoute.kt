@@ -34,9 +34,54 @@ internal fun forceNativeAvs2(
     kind == TvAvs.Kind.AVS2 &&
     nativeAvsEligible(kind, tvBuild, mode, hasDrm, isDash, isArchive, hasExternalSubtitle, url, hasUdpProxy)
 
+/**
+ * Global native decoding (DIYP mode) at zap time, independent of the
+ * force-system-player switch: every eligible live channel change goes
+ * straight to the system player before Media3 demux, whatever the codec.
+ * TV build on by default, box off (may opt in), phone (route "none")
+ * never. Gates: TV interface, live only (no archive/catch-up/VOD, no
+ * live-rewind buffer), no DASH/MPD, DRM or external subtitle, no
+ * software/external decoder mode, a link shape the system player can be
+ * handed. Pure, for tests.
+ */
+internal fun globalNativeLiveFirst(
+    settings: AppSettings,
+    route: String,
+    tvBuild: Boolean,
+    mode: DecoderMode?,
+    isLive: Boolean,
+    hasDrm: Boolean,
+    isDash: Boolean,
+    hasExternalSubtitle: Boolean,
+    url: String,
+    hasUdpProxy: Boolean = false,
+    liveRewind: Boolean = false,
+): Boolean = settings.avs.globalNativeDecoding && route != "none" &&
+    tvBuild && isLive && !liveRewind &&
+    nativeLiveEligible(mode, hasDrm, isDash, hasExternalSubtitle, url, hasUdpProxy)
+
+/** Global native seen after demux identified AVS2: the independent switch
+ * still takes the system player even with the force switch off. Pure. */
+internal fun globalNativeAvs2(
+    settings: AppSettings,
+    route: String,
+    kind: TvAvs.Kind?,
+    tvBuild: Boolean,
+    mode: DecoderMode?,
+    hasDrm: Boolean,
+    isDash: Boolean,
+    isArchive: Boolean,
+    hasExternalSubtitle: Boolean,
+    url: String,
+    hasUdpProxy: Boolean = false,
+): Boolean = settings.avs.globalNativeDecoding && route != "none" &&
+    kind == TvAvs.Kind.AVS2 &&
+    nativeAvsEligible(kind, tvBuild, mode, hasDrm, isDash, isArchive, hasExternalSubtitle, url, hasUdpProxy)
+
 /** One line for EventLog: proves the route really was the system player, and what the firmware exposed. */
-internal fun nativeAvs2Diagnosis(decoderName: String?, url: String, forced: Boolean): String =
+internal fun nativeAvs2Diagnosis(decoderName: String?, url: String, forced: Boolean, globalNativeOn: Boolean = false): String =
     "AVS2 native route: force-system-player=${if (forced) "on" else "off"}, " +
+        "global-native-decoding=${if (globalNativeOn) "on" else "off"}, " +
         "MediaCodec component=${decoderName ?: "none registered for apps"}, " +
         "link=${url.substringBefore("://", "").lowercase()}; " +
         if (decoderName == null) {

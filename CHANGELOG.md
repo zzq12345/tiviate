@@ -4,6 +4,22 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-29 無翻譯版新增全局原生解碼（DIYP 模式），電視版預設開
+
+用戶要求無翻譯電視版預設 DIYP 全局原生。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：AvsPrefs 新增 globalNativeDecoding（與 forceNativeAvs2 獨立），新 key global_native_decoding 寫入/讀取並加入 SYNC_LOCAL；預設 tv(private) 開、box(public) 關、phone(none) 關，已存值優先、不動 defaults 遷移。
+- `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：新增 nativeLiveEligible（未知編碼直播的原生閘門，同 nativeAvsEligible 去掉 AVS kind 要求）。
+- `app/src/main/java/app/tiviate/player/TvAvs2NativeRoute.kt`：新增 globalNativeLiveFirst／globalNativeAvs2 純函數，診斷日誌加 global-native-decoding=on/off。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：換台時全局原生開且合格直播直交系統 MediaPlayer 不先識別編碼；startNative 支援未知編碼（kind 可空）；全局失敗靜默交 Media3 不彈錯誤卡、本次調台不回跳（SERVER_DIED 不重試原生）；識別 AVS2 時全局開關獨立生效；原始組播形態不變；開關切換清回退記憶。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：設定→播放→解碼、僅電視界面（含 box，手機不顯示）在 AVS2 開關上方新增「全局原生解碼（DIYP 模式）」開關行。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：登記對應 SettingInfo。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：各加標題與說明簡繁譯文，兩表各 1673 條 key 一致。
+- `app/src/test/java/app/tiviate/player/NativeAvs2RouteTest.kt`：新增全局原生用例（未知編碼直達、box 可開、phone 永不、全部閘門擋下、與 force 開關獨立）。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+未編譯未實機驗證（本地無 JDK）。
+
 ### 2026-12-29 無翻譯分支新增機頂盒產出（box flavor）
 
 用戶要求無翻譯分支弄盒子和電視兩種產出。逐檔：

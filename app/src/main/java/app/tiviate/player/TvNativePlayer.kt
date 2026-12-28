@@ -108,6 +108,20 @@ internal fun nativeAvsEligible(
         !hasDrm && !isDash && !isArchive && !hasExternalSubtitle &&
         nativeAvsUrlOk(url, hasUdpProxy)
 
+/** Global-native eligibility for a live channel of unknown codec: same gates as
+ * [nativeAvsEligible] minus the AVS2/AVS3 kind requirement. Pure, for tests. */
+internal fun nativeLiveEligible(
+    mode: DecoderMode?,
+    hasDrm: Boolean,
+    isDash: Boolean,
+    hasExternalSubtitle: Boolean,
+    url: String,
+    hasUdpProxy: Boolean = false,
+): Boolean =
+    mode != DecoderMode.SOFTWARE && mode != DecoderMode.EXTERNAL &&
+        !hasDrm && !isDash && !hasExternalSubtitle &&
+        nativeAvsUrlOk(url, hasUdpProxy)
+
 internal enum class NativeFailure { NETWORK, FORMAT, SERVER_DIED }
 
 /**

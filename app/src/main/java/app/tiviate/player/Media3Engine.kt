@@ -153,7 +153,7 @@ class Media3Engine(
 
     private fun persistNativeAvs2() {
         // The switch is off by default: only a viewer who chose this route keeps its learned channels.
-        if (settings.avs.forceNativeAvs2) {
+        if (settings.avs.forceNativeAvs2 || settings.avs.globalNativeDecoding) {
             onLearnedNativeAvs2?.invoke(nativeChannels.keys.take(MAX_NATIVE_AVS2_CHANNELS).toSet())
         }
     }
@@ -320,6 +320,10 @@ class Media3Engine(
     private var nativePlayer: NativeAvsPlayer? = null
     private val multicastProxy = MulticastProxy(context)
     private var nativeKind: TvAvs.Kind? = null
+    /** The current native session is a global-native (unknown codec) attempt. */
+    private var nativeGlobalSession = false
+    /** Channels global native failed on this tune: Media3 owns them, no bounce back. */
+    private val media3AfterNativeKeys = mutableSetOf<String>()
     private var nativeWidth = 0
     private var nativeHeight = 0
     private var nativeRenderingNoted = false
@@ -328,7 +332,7 @@ class Media3Engine(
     /** Channels the system player actually showed a picture for: straight there next tune.
      * Restored from [AppSettings.avs] when the switch is on, so a restart does not re-learn them. */
     private val nativeChannels = HashMap<String, TvAvs.Kind>(
-        if (settings.avs.forceNativeAvs2) settings.avs.nativeAvs2Channels.associateWith { TvAvs.Kind.AVS2 }
+        if (settings.avs.forceNativeAvs2 || settings.avs.globalNativeDecoding) settings.avs.nativeAvs2Channels.associateWith { TvAvs.Kind.AVS2 }
         else emptyMap()
     )
     /** Channels the system player proved it cannot show this run: fail fast on re-tune. */
@@ -1273,6 +1277,9 @@ class Media3Engine(
         // The switch may arrive with the stored settings after the engine was built from the defaults:
         // restore its learned channels then, and whenever the viewer turns it on. Turning it off
         // clears them, so the whole route really is behind a setting that is off by default.
+        if (newSettings.avs.globalNativeDecoding != settings.avs.globalNativeDecoding) {
+            media3AfterNativeKeys.clear()
+        }
         if (newSettings.avs.forceNativeAvs2 != settings.avs.forceNativeAvs2) {
             nativeChannels.clear()
             if (newSettings.avs.forceNativeAvs2) {
@@ -1407,8 +1414,10 @@ class Media3Engine(
         // without the black-screen wait that proved it last time.
         val learned = nativeChannels[channelKey] ?: mStarNativeChannels[channelKey]
         val unavailable = nativeUnavailable[channelKey]
+        media3AfterNativeKeys.remove(channelKey) // a fresh zap may lead native again
         when {
             learned != null && startNative(learned, "this channel only played through the system player", force = true) -> Unit
+            learned == null && unavailable == null && globalNativeZap() -> Unit
             learned == null && unavailable != null -> {
                 app.tiviate.data.EventLog.problem("Player", "${unavailable.label}: system native player already proved it cannot show this channel")
                 gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, unavailable.label)
@@ -1451,6 +1460,20 @@ class Media3Engine(
      * The same gate (TV build, decoder mode, DASH/DRM/archive/subtitle, link
      * shape) applies to both, so the switch never widens an unsupported route.
      */
+    /** Global native (DIYP mode) at zap: eligible live straight to the system player. */
+    private fun globalNativeZap(): Boolean {
+        val r = request ?: return false
+        val isLive = archiveSpan == null && !r.film && r.startAtMs <= 0
+        if (!globalNativeLiveFirst(
+                settings, BuildConfig.AVS2_ROUTE, BuildConfig.FORM_FACTOR == "tv",
+                settings.tvDecoderMode, isLive, hasDrm = r.drm != null, isDash = isDashRequest(r),
+                hasExternalSubtitle = r.subtitle != null, url = r.url, hasUdpProxy = true,
+                liveRewind = settings.liveRewind,
+            )
+        ) return false
+        return startNative(null, "global native decoding (DIYP mode); system player before Media3, no codec identification", force = true, global = true)
+    }
+
     private fun avs2NativeFirst(kind: TvAvs.Kind?): Boolean {
         if (kind != TvAvs.Kind.AVS2 || !mStarAvs2NativeRoute()) return false
         val forced = forceNativeAvs2(
@@ -1459,7 +1482,13 @@ class Media3Engine(
             hasExternalSubtitle = request?.subtitle != null, url = request?.url.orEmpty(),
             hasUdpProxy = true,
         )
-        return forced || TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))
+        val global = globalNativeAvs2(
+            settings, BuildConfig.AVS2_ROUTE, kind, BuildConfig.FORM_FACTOR == "tv", settings.tvDecoderMode,
+            hasDrm = request?.drm != null, isDash = isDashRequest(), isArchive = archiveSpan != null,
+            hasExternalSubtitle = request?.subtitle != null, url = request?.url.orEmpty(),
+            hasUdpProxy = true,
+        )
+        return forced || global || TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))
     }
 
     /** Force the system player for an MStar AVS2 picture (or the switch's AVS2); false keeps the ordinary path. */
@@ -1896,9 +1925,10 @@ class Media3Engine(
     }
 
     private fun startNative(
-        kind: TvAvs.Kind,
+        kind: TvAvs.Kind?,
         reason: String,
         force: Boolean,
+        global: Boolean = false,
         urlOverride: String? = null,
         originalMulticastRetry: Boolean = false,
         httpFallbackRetry: Boolean = false,
@@ -1921,18 +1951,27 @@ class Media3Engine(
         // the group as its no-picture retry.
         val requestedUrl = urlOverride ?: playableUrl(r.url)
         val derived = if (urlOverride == null) originalMulticastFromRtp2Http(r.url) else null
-        val multicastFirst = derived != null &&
+        val multicastFirst = derived != null && kind != null &&
             TvAvs.mStarAvs2NativeOnly(kind, TvAvs.selectedDecoderName(kind))
         val attempts = nativeRtp2HttpAttempts(requestedUrl, derived, multicastFirst)
         val url = attempts.first()
         val proxied = requestedUrl != r.url && requestedUrl.startsWith("http", ignoreCase = true)
-        if (!nativeAvsEligible(
+        val eligible = if (global) {
+            BuildConfig.FORM_FACTOR == "tv" && archiveSpan == null &&
+                nativeLiveEligible(
+                    settings.tvDecoderMode, hasDrm = r.drm != null, isDash = isDashRequest(r),
+                    hasExternalSubtitle = r.subtitle != null, url = url,
+                    hasUdpProxy = proxied || originalMulticastRetry || multicastFirst,
+                )
+        } else {
+            kind != null && nativeAvsEligible(
                 kind, BuildConfig.FORM_FACTOR == "tv", settings.tvDecoderMode,
                 hasDrm = r.drm != null, isDash = isDashRequest(r), isArchive = archiveSpan != null,
                 hasExternalSubtitle = r.subtitle != null, url = url,
                 hasUdpProxy = proxied || originalMulticastRetry || multicastFirst,
             )
-        ) {
+        }
+        if (!eligible) {
             if (proxied) multicastProxy.stop()
             return false
         }
@@ -1948,7 +1987,7 @@ class Media3Engine(
                 val uri = runCatching { android.net.Uri.parse(r.url) }.getOrNull()
                 app.tiviate.data.EventLog.note(
                     "Player",
-                    "${kind.label}: original multicast ${uri?.scheme}://${uri?.host}:${uri?.port} " +
+                    "${kind?.label ?: "Live"}: original multicast ${uri?.scheme}://${uri?.host}:${uri?.port} " +
                         "rewritten to http for the system player",
                 )
             } else if (derived != null) {
@@ -1956,10 +1995,10 @@ class Media3Engine(
                 app.tiviate.data.EventLog.note(
                     "Player",
                     if (multicastFirst) {
-                        "${kind.label}: MStar rtp2http unicast; trying original multicast " +
+                        "${kind?.label ?: "Live"}: MStar rtp2http unicast; trying original multicast " +
                             "${uri?.scheme}://${uri?.host}:${uri?.port} directly first, http unicast kept as fallback"
                     } else {
-                        "${kind.label}: rtp2http unicast for the system player; " +
+                        "${kind?.label ?: "Live"}: rtp2http unicast for the system player; " +
                             "original multicast ${uri?.scheme}://${uri?.host}:${uri?.port} kept for a no-picture retry"
                     },
                 )
@@ -1968,14 +2007,14 @@ class Media3Engine(
             nativeHttpFallbackTried = true
             app.tiviate.data.EventLog.note(
                 "Player",
-                "${kind.label}: original multicast failed; trying rtp2http http unicast fallback",
+                "${kind?.label ?: "Live"}: original multicast failed; trying rtp2http http unicast fallback",
             )
         } else {
             nativeOriginalMulticastTried = true
             val uri = runCatching { android.net.Uri.parse(url) }.getOrNull()
             app.tiviate.data.EventLog.note(
                 "Player",
-                "${kind.label}: rewritten multicast failed; trying original ${uri?.scheme}://${uri?.host}:${uri?.port} directly",
+                "${kind?.label ?: "Live"}: rewritten multicast failed; trying original ${uri?.scheme}://${uri?.host}:${uri?.port} directly",
             )
         }
         if (!force && !nativeTriedKeys.add(r.channelKey)) return false
@@ -1995,6 +2034,7 @@ class Media3Engine(
         // sound with a black picture. Clear it while native owns the view.
         boundView?.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
         nativeKind = kind
+        nativeGlobalSession = global
         nativeWidth = 0
         nativeHeight = 0
         nativeRenderingNoted = false
@@ -2041,13 +2081,13 @@ class Media3Engine(
         _state.update { it.copy(isBuffering = true, isPlaying = false, issue = null, issueDetail = null, error = null, retrying = 0, notice = null) }
         app.tiviate.data.EventLog.note(
             "Player",
-            "${kind.label}: $reason (${videoDecoderName ?: "no MediaCodec decoder"}); " +
+            "${kind?.label ?: "Live"}: $reason (${videoDecoderName ?: "no MediaCodec decoder"}); " +
                 "system native player (MediaPlayer) for this channel",
         )
         if (kind == TvAvs.Kind.AVS2) {
             app.tiviate.data.EventLog.note(
                 "Player",
-                nativeAvs2Diagnosis(TvAvs.selectedDecoderName(kind), url, settings.avs.forceNativeAvs2),
+                nativeAvs2Diagnosis(TvAvs.selectedDecoderName(kind), url, settings.avs.forceNativeAvs2, settings.avs.globalNativeDecoding),
             )
         }
         if (!native.start(url, r.headers, r.userAgent, place, playWhenReady = pausedAtMs == null)) {
@@ -2056,13 +2096,13 @@ class Media3Engine(
             // back to the rtp2http http unicast it was derived from.
             val httpFallback = nativeHttpFallbackUrl
             if (!nativeHttpFallbackTried && httpFallback != null) {
-                return startNative(kind, "original multicast refused; rtp2http http unicast fallback", force = true, urlOverride = httpFallback, httpFallbackRetry = true)
+                return startNative(kind, "original multicast refused; rtp2http http unicast fallback", force = true, global = global, urlOverride = httpFallback, httpFallbackRetry = true)
             }
             // Rewritten multicast could not even be fed: one raw attempt
             // with the original rtp/udp link before giving the route up.
             val original = nativeOriginalUrl
             if (nativeRewrittenFromMulticast && !nativeOriginalMulticastTried && original != null) {
-                return startNative(kind, "rewritten multicast refused; original link", force = true, urlOverride = original, originalMulticastRetry = true)
+                return startNative(kind, "rewritten multicast refused; original link", force = true, global = global, urlOverride = original, originalMulticastRetry = true)
             }
             // Hand the surface back and let the caller's ordinary path
             // decide, as if this route did not exist.
@@ -2073,7 +2113,7 @@ class Media3Engine(
 
     private fun nativePrepared(width: Int, height: Int, durationMs: Long) {
         val r = request ?: return
-        val kind = nativeKind ?: return
+        val kind = nativeKind
         nativeWidth = width
         nativeHeight = height
         // Not learned yet: prepared can still be black; rendering-start records success.
@@ -2082,7 +2122,7 @@ class Media3Engine(
         request = r.copy(played = true, film = film)
         reconnector.onPlaying()
         if (tuneMs == null && requestedAtMs > 0) tuneMs = SystemClock.elapsedRealtime() - requestedAtMs
-        app.tiviate.data.EventLog.note("Player", "${kind.label}: system native player prepared ${width}x$height")
+        app.tiviate.data.EventLog.note("Player", "${kind?.label ?: "Live"}: system native player prepared ${width}x$height")
         _state.update {
             it.copy(
                 isPlaying = pausedAtMs == null, isBuffering = false, isPaused = pausedAtMs != null,
@@ -2094,6 +2134,7 @@ class Media3Engine(
     private fun nativeFailed(failure: NativeFailure, why: String) {
         val r = request ?: return
         val kind = nativeKind
+        val wasGlobal = nativeGlobalSession
         stopNative()
         // MStar AVS2 tried the original multicast first and it failed
         // (refused, no picture, network): one attempt on the rtp2http
@@ -2101,7 +2142,7 @@ class Media3Engine(
         val httpFallback = nativeHttpFallbackUrl
         if (failure != NativeFailure.SERVER_DIED && kind != null &&
             !nativeHttpFallbackTried && httpFallback != null &&
-            startNative(kind, "original multicast failed ($why); rtp2http http unicast fallback", force = true, urlOverride = httpFallback, httpFallbackRetry = true)
+            startNative(kind, "original multicast failed ($why); rtp2http http unicast fallback", force = true, global = wasGlobal, urlOverride = httpFallback, httpFallbackRetry = true)
         ) return
         // The rtp->http rewrite may be what the firmware private path does
         // not recognise: one attempt handing over the original multicast
@@ -2109,8 +2150,25 @@ class Media3Engine(
         val original = nativeOriginalUrl
         if (failure != NativeFailure.SERVER_DIED && kind != null &&
             nativeRewrittenFromMulticast && !nativeOriginalMulticastTried && original != null &&
-            startNative(kind, "rewritten multicast failed ($why); original link", force = true, urlOverride = original, originalMulticastRetry = true)
+            startNative(kind, "rewritten multicast failed ($why); original link", force = true, global = wasGlobal, urlOverride = original, originalMulticastRetry = true)
         ) return
+        if (wasGlobal && kind == null) {
+            // Global native could not show this unknown-codec channel: Media3
+            // takes over silently, no error card, no bounce back this tune.
+            // SERVER_DIED still never retries native (recorded below by the
+            // media3AfterNativeKeys gate until a fresh zap).
+            media3AfterNativeKeys.add(r.channelKey)
+            app.tiviate.data.EventLog.note(
+                "Player",
+                "Live: global native failed ($why); Media3 takes over silently",
+            )
+            if (failure == NativeFailure.SERVER_DIED) {
+                gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, null)
+            } else {
+                startCurrent()
+            }
+            return
+        }
         if (failure == NativeFailure.SERVER_DIED) {
             // mediaserver crashed under the system player too: record the
             // channel unavailable so a re-tune fails fast instead of
@@ -2203,6 +2261,7 @@ class Media3Engine(
 
     /** Stop the system player and give the surface back to Media3. */
     private fun stopNative() {
+        nativeGlobalSession = false
         stopCodecFallback()
         if (nativePlayer?.active != true && nativeKind == null) return
         nativePlayer?.stop()

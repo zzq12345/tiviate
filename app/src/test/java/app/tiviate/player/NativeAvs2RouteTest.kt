@@ -65,6 +65,49 @@ class NativeAvs2RouteTest {
         assertFalse("raw multicast still needs a proxy", forced(url = "rtp://239.0.0.1:1234", hasUdpProxy = false))
     }
 
+    private fun global(
+        on: Boolean = true,
+        route: String = "private",
+        tvBuild: Boolean = true,
+        mode: DecoderMode? = DecoderMode.HARDWARE,
+        isLive: Boolean = true,
+        hasDrm: Boolean = false,
+        isDash: Boolean = false,
+        hasExternalSubtitle: Boolean = false,
+        url: String = "http://example.test/list.m3u8",
+        liveRewind: Boolean = false,
+    ) = globalNativeLiveFirst(
+        AppSettings(avs = AvsPrefs(globalNativeDecoding = on)), route, tvBuild, mode,
+        isLive, hasDrm, isDash, hasExternalSubtitle, url, hasUdpProxy = true, liveRewind = liveRewind,
+    )
+
+    @Test
+    fun globalNativeUnknownCodecStraightToSystemPlayer() {
+        assertTrue(global())
+        assertTrue(global(route = "public")) // box may opt in
+        assertTrue(global(url = "rtp://239.0.0.1:1234"))
+        assertFalse(global(on = false))
+        assertFalse("phone never", global(route = "none"))
+        assertFalse(global(tvBuild = false))
+        assertFalse(global(isLive = false))
+        assertFalse(global(liveRewind = true))
+        assertFalse(global(mode = DecoderMode.SOFTWARE))
+        assertFalse(global(mode = DecoderMode.EXTERNAL))
+        assertFalse(global(hasDrm = true))
+        assertFalse(global(isDash = true))
+        assertFalse(global(hasExternalSubtitle = true))
+        assertFalse(global(url = "http://example.test/manifest.mpd"))
+    }
+
+    @Test
+    fun globalNativeAvs2IndependentOfForceSwitch() {
+        val settings = AppSettings(avs = AvsPrefs(forceNativeAvs2 = false, globalNativeDecoding = true))
+        assertTrue(globalNativeAvs2(settings, "private", TvAvs.Kind.AVS2, true, DecoderMode.HARDWARE,
+            false, false, false, false, "http://example.test/live.ts", true))
+        assertFalse(globalNativeAvs2(settings, "none", TvAvs.Kind.AVS2, true, DecoderMode.HARDWARE,
+            false, false, false, false, "http://example.test/live.ts", true))
+    }
+
     @Test
     fun diagnosisNamesTheRoute() {
         val none = nativeAvs2Diagnosis(null, "http://example.test/live.ts", true)
