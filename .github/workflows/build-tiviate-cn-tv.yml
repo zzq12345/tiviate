@@ -218,7 +218,7 @@ jobs:
             esac
             badging="$("$AAPT" dump badging "$apk")"
             echo "$badging" | grep -q "package: name='$pkg'" || { echo "WRONG PACKAGE $apk (want $pkg)"; echo "$badging" | head -3; exit 1; }
-            echo "$badging" | grep -q "launchable-activity:" || { echo "NO LAUNCHABLE ACTIVITY $apk"; exit 1; }
+            echo "$badging" | grep -q "leanback-launchable-activity:|launchable-activity:" || { echo "NO LAUNCHABLE ACTIVITY $apk"; exit 1; }
             unzip -l "$apk" | grep -q "lib/$abi/" || { echo "NO $abi NATIVE LIBS $apk"; exit 1; }
             echo "OK $apk $pkg $abi"
           done
