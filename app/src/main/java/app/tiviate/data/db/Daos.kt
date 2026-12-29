@@ -174,7 +174,7 @@ interface ChannelDao {
     @RawQuery(observedEntities = [ChannelEntity::class, GroupPrefEntity::class])
     fun pageChannelsRaw(query: SupportSQLiteQuery): PagingSource<Int, ChannelEntity>
 
-    @RawQuery suspend fun idsRaw(query: SupportSQLiteQuery): List<Long>
+    @Transaction @RawQuery suspend fun idsRaw(query: SupportSQLiteQuery): List<Long>
 
     /** One text column of a raw query (the guide links of a whole list, for EPG preload). */
     @RawQuery suspend fun stringsRaw(query: SupportSQLiteQuery): List<String?>
@@ -274,6 +274,18 @@ interface ChannelDao {
     @Query("SELECT c.* FROM channel c WHERE c.playlistId = :playlistId AND ${ChannelQuery.VISIBLE} AND c.name LIKE :pattern ORDER BY c.sortIndex LIMIT :limit")
     suspend fun searchContaining(playlistId: Long, pattern: String, limit: Int = 50): List<ChannelEntity>
 
+    /**
+     * Names holding [compact] (lower-case letters and digits only) once their spaces and marks are taken out: "Sportklub"
+     * for "Sport Klub", "USANetwork" for "USA Network" (report 480). A scan of the list: search asks it only when its index
+     * finds little.
+     */
+    @Query(
+        """SELECT c.* FROM channel c WHERE c.playlistId = :playlistId AND ${ChannelQuery.VISIBLE}
+           AND replace(replace(replace(replace(replace(replace(lower(c.name), ' ', ''), '-', ''), '.', ''), '_', ''), '+', ''), '|', '') LIKE '%' || :compact || '%'
+           ORDER BY length(c.name), c.sortIndex LIMIT :limit""",
+    )
+    suspend fun searchCompact(playlistId: Long, compact: String, limit: Int = 50): List<ChannelEntity>
+
     /** The names of a playlist's visible channels: search checks its index against them (GitHub #52). */
     @Query("SELECT c.name FROM channel c WHERE c.playlistId = :playlistId AND ${ChannelQuery.VISIBLE}")
     suspend fun visibleNames(playlistId: Long): List<String>
@@ -367,9 +379,9 @@ interface ChannelDao {
     )
     suspend fun qualityCopies(playlistId: Long, family: String, excludeId: Long): List<ChannelEntity>
 
-    /** Rows written before quality families were stored (GitHub #202): their rank is still 0. */
-    @Query("SELECT id, originalName, name, renamed FROM channel WHERE qualityRank = 0")
-    suspend fun unranked(): List<NameRow>
+    /** Rows written before quality families were stored, or before their rules changed (GitHub #202): their rank is 0. */
+    @Query("SELECT id, originalName, name, renamed FROM channel WHERE qualityRank = 0 LIMIT :limit")
+    suspend fun unranked(limit: Int): List<NameRow>
 
     @Query("UPDATE channel SET qualityFamily = :family, qualityRank = :rank WHERE id = :id")
     suspend fun setQuality(id: Long, family: String?, rank: Int)
@@ -622,7 +634,8 @@ interface EpgDao {
     suspend fun categoriesBetween(playlistId: Long, fromMs: Long, toMs: Long, nowMs: Long): List<String>
 
     /** Sports, step 2 (built in SportsFinder: Room's compile-time check of its many LIKEs never finishes). */
-    @RawQuery suspend fun programmesRaw(query: SupportSQLiteQuery): List<ProgrammeEntity>
+    // A transaction, as listRaw: a guide update deleting rows between cursor windows crashed the read (report 442).
+    @Transaction @RawQuery suspend fun programmesRaw(query: SupportSQLiteQuery): List<ProgrammeEntity>
 
     @Query("SELECT COUNT(*) FROM programme WHERE sourceId = :sourceId") suspend fun countProgrammes(sourceId: Long): Int
 
