@@ -3,6 +3,10 @@ name: Build Xivimate APK no live translation (phone/tv/box 32/64-bit)
 on:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -32,7 +36,7 @@ jobs:
         run: |
           mkdir -p app/src/main/res/font
           for f in montserrat_light montserrat_medium montserrat_regular montserrat_semibold; do
-            curl -fsSL "https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res/font/$f.ttf" -o "app/src/main/res/font/$f.ttf"
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res/font/$f.ttf" -o "app/src/main/res/font/$f.ttf"
             test -s "app/src/main/res/font/$f.ttf"
           done
 
@@ -42,10 +46,10 @@ jobs:
       - name: Fetch Tiviate icon alias art
         run: |
           base="https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res"
-          curl -fsSL "$base/drawable-xhdpi/banner_tiviate.png" -o app/src/main/res/drawable-xhdpi/banner_tiviate.png
+          curl -fsSL --retry 3 "$base/drawable-xhdpi/banner_tiviate.png" -o app/src/main/res/drawable-xhdpi/banner_tiviate.png
           for d in hdpi mdpi xhdpi xxhdpi xxxhdpi; do
             for f in ic_launcher_background ic_launcher_tiviate ic_launcher_tiviate_foreground; do
-              curl -fsSL "$base/mipmap-$d/$f.png" -o "app/src/main/res/mipmap-$d/$f.png"
+              curl -fsSL --retry 3 "$base/mipmap-$d/$f.png" -o "app/src/main/res/mipmap-$d/$f.png"
               test -s "app/src/main/res/mipmap-$d/$f.png"
             done
           done
@@ -56,11 +60,20 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - uses: gradle/actions/setup-gradle@v4
+
       - name: Install SDK 36
         run: |
           SDKMANAGER="$(ls $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | head -1)"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+
+
+      # Fail fast on Kotlin type errors before the long FFmpeg build below.
+      - name: Compile Kotlin first (fail fast)
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:compilePhoneReleaseKotlin :app:compileTvReleaseKotlin :app:compileBoxReleaseKotlin --stacktrace
 
       # Minimal static FFmpeg with AVS+ (cavs) + DRA software decoders only
       # (AVS2/AVS3 software cancelled 2026-12-24, hardware-only), cached
@@ -69,7 +82,7 @@ jobs:
         id: avs-ffmpeg-cache
         with:
           path: avs-ffmpeg
-          key: avs-ffmpeg-${{ hashFiles('tools/build-avs-ffmpeg.sh') }}
+          key: avs-ffmpeg-ndk26.1.10909125-${{ hashFiles('tools/build-avs-ffmpeg.sh') }}
       - name: Build AVS FFmpeg (both ABIs)
         if: steps.avs-ffmpeg-cache.outputs.cache-hit != 'true'
         run: |
@@ -171,6 +184,7 @@ jobs:
         with:
           name: xivimate-apks
           path: out/*.apk
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         if: always()

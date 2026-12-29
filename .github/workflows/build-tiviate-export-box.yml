@@ -9,6 +9,10 @@ env:
   SHERPA_ONNX_VERSION: v1.13.4
   SHERPA_NDK_VERSION: 28.2.13676358
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -38,14 +42,33 @@ jobs:
         run: |
           mkdir -p app/src/main/res/font
           for f in montserrat_light montserrat_medium montserrat_regular montserrat_semibold; do
-            curl -fsSL "https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res/font/$f.ttf" -o "app/src/main/res/font/$f.ttf"
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res/font/$f.ttf" -o "app/src/main/res/font/$f.ttf"
             test -s "app/src/main/res/font/$f.ttf"
           done
+
+
+      # The old Tiviate icon alias (upstream 1.6.0 manifest) needs its PNGs;
+      # binary files cannot ride push-files either, so fetch them too.
+      # The default Xivimate icon above is untouched. Without this step
+      # resource linking fails on @mipmap/ic_launcher_tiviate.
+      - name: Fetch Tiviate icon alias art
+        run: |
+          base="https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res"
+          curl -fsSL --retry 3 "$base/drawable-xhdpi/banner_tiviate.png" -o app/src/main/res/drawable-xhdpi/banner_tiviate.png
+          for d in hdpi mdpi xhdpi xxhdpi xxxhdpi; do
+            for f in ic_launcher_background ic_launcher_tiviate ic_launcher_tiviate_foreground; do
+              curl -fsSL --retry 3 "$base/mipmap-$d/$f.png" -o "app/src/main/res/mipmap-$d/$f.png"
+              test -s "app/src/main/res/mipmap-$d/$f.png"
+            done
+          done
+          test -s app/src/main/res/drawable-xhdpi/banner_tiviate.png
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
 
       - name: Install SDK 36
         run: |
@@ -67,7 +90,7 @@ jobs:
         id: avs-ffmpeg-cache
         with:
           path: avs-ffmpeg
-          key: avs-ffmpeg-${{ hashFiles('tools/build-avs-ffmpeg.sh') }}
+          key: avs-ffmpeg-ndk26.1.10909125-${{ hashFiles('tools/build-avs-ffmpeg.sh') }}
       - name: Build AVS FFmpeg (both ABIs)
         if: steps.avs-ffmpeg-cache.outputs.cache-hit != 'true'
         run: |
@@ -234,6 +257,7 @@ jobs:
         with:
           name: xivimate-export-apks
           path: out/*.apk
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         if: always()
