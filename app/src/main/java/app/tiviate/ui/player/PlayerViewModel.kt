@@ -219,37 +219,71 @@ class PlayerViewModel(private val graph: AppGraph) : ViewModel() {
     }
 
     /**
-     * TV neighbour warm-up (see [app.tiviate.player.NeighborWarm]): after the picture is steady,
-     * resolve the CH+/CH- neighbours' hosts and load their now/next. Never opens their streams —
-     * a single-connection provider must not see a second connection. Any new tune cancels it.
+     * Neighbour warm-up (see [app.tiviate.player.NeighborWarm] and
+     * [app.tiviate.player.ResolvePrewarm]): after the picture is steady, the channels two
+     * either side are prepared for a zap. On TV their hosts are resolved, their endpoints
+     * pre-connected (bare TCP) and their now/next loaded. On TV and phone alike, neighbours
+     * whose links are PHP-style resolvers (x.php?id=...) have the redirect followed and the
+     * final stream address kept, so zapping onto them skips the resolver wait; the stream
+     * itself is never opened early. Any new tune cancels the whole job, requests included.
      */
     private fun warmNeighbours(channel: ChannelEntity) {
         warmJob?.cancel()
-        if (app.tiviate.BuildConfig.FORM_FACTOR != "tv") return
         // A favourite from another playlist zaps in this playlist's category: its neighbours
         // there are not this channel's, so there is nothing correct to warm.
         if (channel.playlistId != _playlist.value?.id) return
         val pid = channel.playlistId
         val category = _category.value
+        val playlistUserAgent = _playlist.value?.userAgent
         warmJob = viewModelScope.launch {
             delay(1_500)
             // Still on this channel and actually playing: warming under a stall or a zap is waste.
             if (controller.current.value?.id != channel.id) return@launch
             val state = controller.engine.state.value
             if (!state.isPlaying || state.isBuffering) return@launch
+            // Two either side, in zap order; neighbor() wraps at the list ends, as CH+/CH- do.
+            suspend fun step(from: ChannelEntity, forward: Boolean) =
+                runCatching { repo.neighbor(pid, category, from, forward) }.getOrNull()
+            val next1 = step(channel, true)
+            val prev1 = step(channel, false)
             val neighbours = listOfNotNull(
-                runCatching { repo.neighbor(pid, category, channel, forward = true) }.getOrNull(),
-                runCatching { repo.neighbor(pid, category, channel, forward = false) }.getOrNull(),
+                next1, prev1,
+                next1?.let { step(it, true) },
+                prev1?.let { step(it, false) },
             ).filter { it.id != channel.id }.distinctBy { it.id }
             if (neighbours.isEmpty()) return@launch
-            loadNowNext(neighbours.mapNotNull { it.epgRef })
-            val hosts = app.tiviate.player.NeighborWarm.hostsToWarm(channel.streamUrl, neighbours.map { it.streamUrl })
-            val endpoints = app.tiviate.player.NeighborWarm.endpointsToWarm(channel.streamUrl, neighbours.map { it.streamUrl })
-            if (hosts.isNotEmpty() || endpoints.isNotEmpty()) {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    app.tiviate.player.NeighborWarm.resolve(hosts)
-                    // Bare TCP only (no HTTP request): warms the path, opens no stream session.
-                    app.tiviate.player.NeighborWarm.preconnect(endpoints)
+            if (app.tiviate.BuildConfig.FORM_FACTOR == "tv") {
+                loadNowNext(neighbours.mapNotNull { it.epgRef })
+                val hosts = app.tiviate.player.NeighborWarm.hostsToWarm(channel.streamUrl, neighbours.map { it.streamUrl })
+                val endpoints = app.tiviate.player.NeighborWarm.endpointsToWarm(channel.streamUrl, neighbours.map { it.streamUrl })
+                if (hosts.isNotEmpty() || endpoints.isNotEmpty()) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        app.tiviate.player.NeighborWarm.resolve(hosts)
+                        // Bare TCP only (no HTTP request): warms the path, opens no stream session.
+                        app.tiviate.player.NeighborWarm.preconnect(endpoints)
+                    }
+                }
+            }
+            // Resolver pre-warming, phone included (KSWEB on the phone is the common case).
+            // MPD/DRM channels keep their own route and are never resolved early.
+            val settings = graph.settings.settings.first()
+            if (!settings.avs.neighborResolvePrewarm) return@launch
+            val resolvers = neighbours.filter {
+                it.drmScheme == null && it.manifestType?.lowercase() !in setOf("mpd", "dash") &&
+                    app.tiviate.player.ResolvePrewarm.isResolverUrl(it.streamUrl)
+            }
+            if (resolvers.isEmpty()) return@launch
+            kotlinx.coroutines.coroutineScope {
+                resolvers.forEach { neighbour ->
+                    launch {
+                        app.tiviate.player.ResolvePrewarm.warm(
+                            graph.http,
+                            neighbour.streamUrl,
+                            neighbour.requestHeaders(),
+                            neighbour.userAgent ?: playlistUserAgent ?: settings.defaultUserAgent
+                                ?: app.tiviate.data.sync.HttpClients.defaultUserAgent,
+                        )
+                    }
                 }
             }
         }

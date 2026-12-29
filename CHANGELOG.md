@@ -4,6 +4,22 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-29 鄰台 PHP 解析預熱（同步自 main）
+
+把 main 的鄰台解析預熱同步到外貿盒子分支，只改本地、未推送。用戶 m3u 裡上千個頻道地址是 PHP 解析器（KSWEB/路由器腳本，302 跳轉到真實串流），換台等解析慢；播放穩定後提前解析當前頻道前後各兩台，換台直接用最終地址起播。分支差異保留：box flavor 與 AVS2_ROUTE（tv private／box public／phone none）、Settings 全局原生預設跟 AVS2_ROUTE 走（box 預設關先 Media3 公共庫、tv 預設開）、README 四分支說明均未動。逐檔：
+
+- `app/src/main/java/app/tiviate/player/ResolvePrewarm.kt`（新增，自 main 複製）：解析器地址判定（http(s)、.php 路徑或帶查詢參數；直連 .m3u8/.mpd/.ts/.flv 等不預熱）、手動跟隨重定向（最多 5 跳、body 不下載、落到直連串流地址即存不打開、不開串流會話）、記憶體快取（key 原地址、TTL 3 分鐘、LRU 上限 64 條）、同時最多 2 個預熱請求、取消協程即取消在途請求。
+- `app/src/main/java/app/tiviate/ui/player/PlayerViewModel.kt`：複用既有 warmNeighbours 觸發點（起播後 1.5 秒、仍在本台且播放中才跑，換台取消整個 job）；鄰台由前後各 1 台擴到各 2 台；DNS/TCP/now-next 維持 FORM_FACTOR tv（tv 與 box 都跑，box 界面同電視），解析預熱 phone/tv/box 都跑（手機 KSWEB 場景）；MPD/DRM 頻道不預熱，帶頻道 headers/UA。
+- `app/src/main/java/app/tiviate/player/PlayerController.kt`：起播先查快取，命中用最終地址起播（headers/UA 不變，MPD/DRM 不用）；快取地址播放失敗時清除該條、靜默回退原解析地址重試一次，之後才走既有 failover 鏈，不彈錯誤卡。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：AvsPrefs 新增 neighborResolvePrewarm（預設開，key neighbor_resolve_prewarm；放巢狀類避免 AppSettings 參數上限）；全局原生預設仍跟 AVS2_ROUTE、未改回 FORM_FACTOR。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：設定→播放→直播與回看新增「鄰台解析預熱」開關（setting_neighbor_resolve_prewarm）。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：登記對應 SettingInfo。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：各加開關標題與說明簡繁譯文兩條（各 1745 條、key 一致）。
+- `app/src/test/java/app/tiviate/player/ResolvePrewarmTest.kt`（新增，自 main 複製）：解析器判定、TTL、淘汰與 LRU 上限用例。
+- `CHANGELOG.md`：補本條逐檔說明，原外貿盒子分支條目保留在下方。
+
+未編譯、未實機驗證。已知風險：解析出的地址可能短時效或單次有效，預熱後換台太慢會過期（TTL 3 分鐘兜底，失敗自動回退原地址）；解析器若回 200 播放清單本體而非跳轉，不快取、照原路徑播放；預熱會提前請求鄰台解析器（只跟跳轉、不開串流），解析器若計次或限流可能受影響，設定可關。
+
 ### 2026-12-29 新增外貿盒子分支（box 產出＋谷歌語音翻譯）
 
 用戶明確要求增加外貿盒子版分支、支持谷歌語音翻譯（推翻先前外貿取消）。以 main 為底新增機頂盒產出，sherpa 辨識＋ML Kit 本地翻譯預設、自定義大模型、字幕三模式、開關同步修復全保留。逐檔：
