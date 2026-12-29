@@ -31,5 +31,10 @@
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 -dontwarn com.k2fsa.sherpa.onnx.**
 
-# ONNX Runtime (OPUS local translation, domestic-box branch) ships its own consumer
-# R8 rules in the AAR; no app-side keep rules are needed for ai.onnxruntime.
+# ONNX Runtime (OPUS local translation, domestic-box branch): the AAR's consumer
+# rules only keep telemetry classes. libonnxruntime4j_jni.so FindClass()es
+# ai/onnxruntime/* by name (OnnxTensor, OrtException, ...), so R8 renaming those
+# classes breaks JNI binding in release builds and aborts natively on first use
+# (owner phone one-click test crash, 29 Dec 2026; debug/desktop never rename).
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**

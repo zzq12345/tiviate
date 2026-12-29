@@ -4,6 +4,16 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-29 一鍵檢測閃退修復（R8 改名 ORT 類別）
+
+用戶實機（手機）OPUS 模型已就緒、語言包下載中，按一鍵檢測閃退；此前 encoder KV 修復與 Throwable 捕捉都在，仍閃退屬 native abort。審計證據：onnxruntime-android 1.32.0 AAR 的 consumer ProGuard 規則只 keep telemetry 類別，`libonnxruntime4j_jni.so` 以 `ai/onnxruntime/*` 原名 FindClass 綁定 JNI；release R8 改名後綁定失敗在 native 層 abort，捕捉不到，debug／桌面驗證不改名所以測不出。逐檔：
+
+- `app/proguard-rules.pro`：新增 `-keep class ai.onnxruntime.** { *; }` 與 `-dontwarn ai.onnxruntime.**`，更正原「AAR 自帶規則足夠」的錯誤註解。
+- `app/src/main/java/app/tiviate/data/ai/LocalTranslation.kt`：模型完整性——內部下載與手動檔案都必須大小＋SHA256 全過才標 Ready／建 session（每進程每目錄校驗一次，size+mtime 快取），同大小損壞檔不再進 ORT；推理加 Mutex 串行（一鍵檢測與播放字幕共用 session 不並行）；ORT 保守化（intra 2／inter 1／SEQUENTIAL／BASIC_OPT，棄 ALL_OPT layout transform）；vocab/SPM 純 Kotlin 先解析校驗再建 native session，兩 session 各用獨立 SessionOptions 並關閉；engine 載入／建 encoder／建 decoder／首次推理寫 EventLog 麵包屑，native abort 時可定位最後一步；logits／present tensor 形狀守衛改拋可捕捉 IOException。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+未編譯、未實機驗證。重 Run cn-box workflow 裝新版後一鍵檢測；若仍閃退，事件日誌最後一條 OPUS 麵包屑即崩點，並需 logcat FATAL 行。
+
 ### 2026-12-29 語言包下載卡 0% 修復（多源＋手動導入）
 
 用戶實機（電視）即時翻譯英文語言包 57MB「正在下載.. 0%」不動。審計下載實作：舊版邊下載邊 bzip2 解壓、readTimeout 60 秒、單一 GitHub 源、無停滯切源，連接卡住就一直 0% 無提示（用戶在台灣 GitHub 直連應通，屬實作無看門狗問題，不只是網絡）。逐檔：

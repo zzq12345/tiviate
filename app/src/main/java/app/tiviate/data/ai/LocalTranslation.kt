@@ -17,6 +17,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -95,6 +97,7 @@ object LocalTranslation {
     @Volatile private var filesDir: File? = null
     @Volatile private var http: (() -> OkHttpClient)? = null
     private val downloading = AtomicBoolean(false)
+    private val translateMutex = Mutex()
 
     fun init(filesDir: File, http: () -> OkHttpClient) {
         this.filesDir = filesDir
@@ -115,17 +118,26 @@ object LocalTranslation {
         runCatching { file.isFile && file.length() == f.size }.getOrDefault(false)
     }
 
-    // Manual files are hash-verified once per process (238 MiB hashing on a weak box
-    // takes seconds; size+mtime key keeps repeat Settings visits cheap).
-    @Volatile private var manualVerifiedKey: String? = null
+    // Model files are hash-verified once per process per directory (238 MiB hashing
+    // on a weak box takes seconds; size+mtime key keeps repeat visits cheap). Size
+    // alone is not enough: a same-size corrupt/truncated-then-padded file must never
+    // be marked Ready or handed to ORT, whose parser can abort natively on bad input
+    // instead of throwing (owner one-click crash, 29 Dec 2026).
+    @Volatile private var verifiedKeys: Set<String> = emptySet()
 
-    private fun manualKey(dir: File): String = MODEL_FILES.joinToString("|") { f ->
+    private fun dirKey(dir: File): String = dir.absolutePath + "|" + MODEL_FILES.joinToString("|") { f ->
         val file = File(dir, f.name)
         "${f.name}:${runCatching { file.length() }.getOrDefault(-1)}:${runCatching { file.lastModified() }.getOrDefault(-1)}"
     }
 
-    private fun hashesMatch(dir: File): Boolean = MODEL_FILES.all { f ->
-        runCatching { sha256(File(dir, f.name)) == f.sha256 }.getOrDefault(false)
+    private fun hashesMatch(dir: File): Boolean {
+        val key = dirKey(dir)
+        if (key in verifiedKeys) return true
+        val ok = MODEL_FILES.all { f ->
+            runCatching { sha256(File(dir, f.name)) == f.sha256 }.getOrDefault(false)
+        }
+        if (ok) verifiedKeys = verifiedKeys + key
+        return ok
     }
 
     private fun sha256(file: File): String {
@@ -141,23 +153,20 @@ object LocalTranslation {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    /** Where a usable model lives right now, or null. Internal download wins. */
-    private fun modelDirBlocking(verifyManualHash: Boolean): Pair<File, Boolean>? {
-        internalDir()?.takeIf { sizesMatch(it) }?.let { return it to false }
+    /** Where a usable model lives right now, or null. Internal download wins.
+     *  Both locations must pass size AND SHA256 before Ready/engine use. */
+    private fun modelDirBlocking(): Pair<File, Boolean>? {
+        internalDir()?.takeIf { sizesMatch(it) && hashesMatch(it) }?.let { return it to false }
         val manual = manualDir() ?: return null
-        if (!sizesMatch(manual)) return null
-        if (verifyManualHash && manualVerifiedKey != manualKey(manual)) {
-            if (!hashesMatch(manual)) return null
-            manualVerifiedKey = manualKey(manual)
-        }
+        if (!sizesMatch(manual) || !hashesMatch(manual)) return null
         return manual to true
     }
 
-    /** Re-read the disk state for the Settings row (manual files are hash-checked). */
+    /** Re-read the disk state for the Settings row (files are hash-checked). */
     suspend fun refresh() {
         if (_state.value is ModelState.Downloading) return
         _state.value = withContext(Dispatchers.IO) {
-            val found = modelDirBlocking(verifyManualHash = true)
+            val found = modelDirBlocking()
             if (found != null) ModelState.Ready(found.second) else ModelState.NotDownloaded
         }
     }
@@ -252,7 +261,7 @@ object LocalTranslation {
         withContext(Dispatchers.IO) {
             closeEngine()
             internalDir()?.deleteRecursively()
-            val manual = manualDir()?.takeIf { sizesMatch(it) }
+            val manual = manualDir()?.takeIf { sizesMatch(it) && hashesMatch(it) }
             _state.value = if (manual != null) ModelState.Ready(manual = true) else ModelState.NotDownloaded
         }
     }
@@ -327,7 +336,12 @@ object LocalTranslation {
         }
         val out = try {
             withTimeout(TRANSLATE_TIMEOUT_MS + 2_000) {
-                withContext(Dispatchers.Default) { engine().translate(text) }
+                // One inference at a time: the one-click test and playback subtitles
+                // share the sessions, and concurrent ORT runs on one session from
+                // two threads are not a supported pattern here.
+                translateMutex.withLock {
+                    withContext(Dispatchers.Default) { engine().translate(text) }
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -365,8 +379,14 @@ object LocalTranslation {
             runCatching { decoder.close() }
         }
 
+        @Volatile private var firstRunLogged = false
+
         /** Greedy decode with the merged decoder's KV cache; deadline-checked per token. */
         fun translate(text: String): String {
+            if (!firstRunLogged) {
+                firstRunLogged = true
+                EventLog.note("Assistant", "OPUS first inference start")
+            }
             val deadline = System.currentTimeMillis() + TRANSLATE_TIMEOUT_MS
             val unkId = vocab[sourceSpm.unknownPieceText] ?: vocab["<unk>"] ?: 1
             val srcIds = sourceSpm.encodeIds(text, vocab, unkId) + EOS_ID
@@ -468,7 +488,12 @@ object LocalTranslation {
         /** Argmax over the last position's logits; pad is banned (generation_config). */
         private fun argmaxLast(logits: OnnxTensor): Int {
             val buffer = logits.floatBuffer
-            val vocabSize = logits.info.shape[2].toInt()
+            val shape = logits.info.shape
+            if (shape.size < 3) throw IOException("local OPUS logits shape ${shape.contentToString()}")
+            val vocabSize = shape[2].toInt()
+            if (vocabSize <= 0 || buffer.limit() < vocabSize) {
+                throw IOException("local OPUS logits buffer ${buffer.limit()} < vocab $vocabSize")
+            }
             val offset = buffer.limit() - vocabSize
             var best = EOS_ID
             var bestValue = Float.NEGATIVE_INFINITY
@@ -488,11 +513,15 @@ object LocalTranslation {
         engineInstance?.let { return it }
         synchronized(engineLock) {
             engineInstance?.let { return it }
-            val found = modelDirBlocking(verifyManualHash = false)
+            val found = modelDirBlocking()
                 ?: throw IOException(
-                    "local OPUS model is not downloaded (Settings -> Live translation -> " +
-                        "Download local translation model, or place files in $MANUAL_RELATIVE_PATH/)")
+                    "local OPUS model is not downloaded or failed SHA256 verification " +
+                        "(Settings -> Live translation -> Download local translation model, " +
+                        "or place files in $MANUAL_RELATIVE_PATH/)")
             val dir = found.first
+            // Breadcrumbs: if a native step aborts the process, the event log shows
+            // exactly which step was last reached (29 Dec 2026 one-click crash).
+            EventLog.note("Assistant", "OPUS engine load start (${dir.absolutePath})")
             try {
                 System.loadLibrary("onnxruntime")
             } catch (e: Throwable) {
@@ -500,11 +529,8 @@ object LocalTranslation {
                     "ONNX Runtime native library cannot load on this device " +
                         "(${e.javaClass.simpleName}: ${e.message ?: "no message"})", e)
             }
-            val env = OrtEnvironment.getEnvironment()
-            val options = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(2)
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            }
+            // Parse the cheap pure-Kotlin inputs first: bad vocab/SPM fails here
+            // with a catchable error, before any native session exists.
             val vocabJson = JSONObject(File(dir, "vocab.json").readText())
             val vocab = HashMap<String, Int>(vocabJson.length() * 2)
             val idToPiece = HashMap<Int, String>(vocabJson.length() * 2)
@@ -515,20 +541,41 @@ object LocalTranslation {
                 vocab[piece] = id
                 idToPiece[id] = piece
             }
+            if (vocab.size < PAD_ID) {
+                throw IOException("local OPUS vocab.json is incomplete (${vocab.size} pieces)")
+            }
+            val sourceSpm = SentencePiece.fromModelProto(File(dir, "source.spm").readBytes())
+            val targetSpm = SentencePiece.fromModelProto(File(dir, "target.spm").readBytes())
+            val env = OrtEnvironment.getEnvironment()
+            fun sessionOptions() = OrtSession.SessionOptions().apply {
+                // Conservative: few threads, sequential execution, basic graph
+                // optimisation only. ALL_OPT layout transforms on the quantized
+                // merged decoder are an unneeded native-crash surface on boxes.
+                setIntraOpNumThreads(2)
+                setInterOpNumThreads(1)
+                setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
+                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
+            }
             var encoderSession: OrtSession? = null
             var decoderSession: OrtSession? = null
             val created = try {
-                encoderSession = env.createSession(
-                    File(dir, "encoder_model_quantized.onnx").absolutePath, options)
-                decoderSession = env.createSession(
-                    File(dir, "decoder_model_merged_quantized.onnx").absolutePath, options)
+                EventLog.note("Assistant", "OPUS creating encoder session")
+                sessionOptions().use { options ->
+                    encoderSession = env.createSession(
+                        File(dir, "encoder_model_quantized.onnx").absolutePath, options)
+                }
+                EventLog.note("Assistant", "OPUS creating decoder session")
+                sessionOptions().use { options ->
+                    decoderSession = env.createSession(
+                        File(dir, "decoder_model_merged_quantized.onnx").absolutePath, options)
+                }
                 Engine(
                     dir = dir,
                     env = env,
                     encoder = encoderSession,
                     decoder = decoderSession,
-                    sourceSpm = SentencePiece.fromModelProto(File(dir, "source.spm").readBytes()),
-                    targetSpm = SentencePiece.fromModelProto(File(dir, "target.spm").readBytes()),
+                    sourceSpm = sourceSpm,
+                    targetSpm = targetSpm,
                     vocab = vocab,
                     idToPiece = idToPiece,
                 )
@@ -554,6 +601,9 @@ object LocalTranslation {
     /** Copy a float tensor so it survives its Result closing (ORT 1.32 OnnxTensor has no clone()). */
     private fun cloneTensor(env: OrtEnvironment, tensor: OnnxTensor): OnnxTensor {
         val shape = tensor.info.shape
+        if (shape.any { it < 0 }) {
+            throw IOException("local OPUS present tensor shape ${shape.contentToString()}")
+        }
         val src = tensor.floatBuffer
         val copy = FloatBuffer.allocate(src.remaining())
         copy.put(src.duplicate())
