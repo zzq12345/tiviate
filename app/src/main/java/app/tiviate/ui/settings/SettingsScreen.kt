@@ -1474,7 +1474,7 @@ private fun LiveTranslationSection() {
             } else if (settings.aiLiveSubtitles && service.isClaude) {
                 InfoRow(t("Claude has no speech-to-text: choose OpenAI, Groq or another service for live subtitles."), color = Tokens.Danger)
             } else if (settings.aiLiveSubtitles && service == app.tiviate.data.ai.AiService.OFF) {
-                InfoRow(t("Choose an AI service in Settings → AI assistant for cloud live subtitles, or switch the source to this device."), color = Tokens.Danger)
+                InfoRow(t("Choose an AI service in Settings → About → More → AI assistant for cloud live subtitles, or switch the source to this device."), color = Tokens.Danger)
             } else if (settings.aiLiveSubtitles) {
                 var speech by remember(settings.aiSpeechModel) { mutableStateOf(settings.aiSpeechModel.orEmpty()) }
                 TvTextField(
@@ -1548,7 +1548,7 @@ private fun LiveTranslationSection() {
                 },
             )
         }
-        if (settings.aiTranslationBackend == app.tiviate.data.ai.TranslationBackend.AI && service == app.tiviate.data.ai.AiService.OFF) Caption(t("Translation uses the AI service: choose one in Settings → AI assistant. Local recognition works without it and shows the words as recognised."))
+        if (settings.aiTranslationBackend == app.tiviate.data.ai.TranslationBackend.AI && service == app.tiviate.data.ai.AiService.OFF) Caption(t("Translation uses the AI service: choose one in Settings → About → More → AI assistant. Local recognition works without it and shows the words as recognised."))
         // Screenshot tail: display mode, one-click test, save and apply — all really execute.
         ValueRow(t("Subtitle display"), t(settings.aiSubtitleDisplayMode.english), "setting_ai_subtitle_display") { pickingDisplay = true }
         NavRow(
@@ -1665,16 +1665,16 @@ internal fun filterModels(models: List<String>, filter: String): List<String> {
 
 /** An assistant problem in plain words (also on its screen). */
 internal fun aiProblem(e: app.tiviate.data.ai.AiException): String = when (e.kind) {
-    app.tiviate.data.ai.AiException.Kind.KEY -> t("The AI service didn't accept the key. Check it in Settings → AI assistant.")
+    app.tiviate.data.ai.AiException.Kind.KEY -> t("The AI service didn't accept the key. Check it in Settings → About → More → AI assistant.")
     // Report 320: OpenRouter's paid models need credits on the account; its ":free" ones don't.
     app.tiviate.data.ai.AiException.Kind.CREDIT -> {
         val d = e.detail.lowercase()
         when {
             "openrouter" in d && "credit" in d ->
-                t("OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → AI assistant → Model.")
+                t("OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.")
             // Reports 407, 412: "Insufficient Balance", "You have no credits remaining".
             listOf("credit", "balance", "billing", "payment", "insufficient", "exceeded your current quota").any { it in d } ->
-                t("Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → AI assistant.")
+                t("Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.")
             else -> t("Too many questions at once for this AI service. Wait a minute and ask again.")
         }
     }

@@ -66,11 +66,11 @@ class AppGraph(context: Context) {
     /** Movies & Series (Xtream). */
     val library: app.tiviate.data.LibraryRepository by lazy { app.tiviate.data.LibraryRepository(db, http, stalker) }
     val profiles: app.tiviate.data.Profiles by lazy { app.tiviate.data.Profiles(db, settings) }
-    /** "Ask Tiviate": the AI assistant with the viewer's own key (Settings → AI assistant). */
+    /** "Ask Tiviate": the AI assistant with the viewer's own key (Settings → About → More → AI assistant). */
     val assistant: app.tiviate.data.ai.Assistant by lazy { app.tiviate.data.ai.Assistant(this, appContext) }
-    /** Optional local MCP server for external AI assistants (Settings → AI assistant, off by default). */
+    /** Optional local MCP server for external AI assistants (Settings → About → More → AI assistant, off by default). */
     val mcp: McpServerManager by lazy { McpServerManager(this, appContext) }
-    /** AI subtitles: text subtitles translated by the viewer's AI service (Settings → AI assistant, off by default). */
+    /** AI subtitles: text subtitles translated by the viewer's AI service (Settings → About → More → AI assistant, off by default). */
     val subtitleTranslator: app.tiviate.data.ai.SubtitleTranslator by lazy { app.tiviate.data.ai.SubtitleTranslator(this) }
 
     init { hookLiveCaptions() }

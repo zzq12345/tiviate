@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 即時翻譯預設本機＋本地離線（一次性遷移 v10）
+- `app/src/main/java/app/tiviate/data/Settings.kt`：defaults_version 9→10，舊存值字幕來源雲端→本機（sherpa）、翻譯後端 AI 服務→本地離線，一次性；之後手動改回保留。新裝預設本來就是本機＋本地。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`、`app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：紅字/提示路徑改準確「設定 → 關於 → 更多 → AI 助手」（AI 助手在關於→更多下，一級菜單沒有）；紅字只在真選雲端且無 AI 服務時顯示（原條件不變）。
+- `app/src/main/assets/i18n/zh.json`、`zh-Hant.json`：上述路徑文案簡繁同步，key 一致。
+- 其餘含該路徑字串的註解/說明檔同步路徑文字，`SherpaModels.kt`/`LiveCaptions.kt` 過時「雲端預設」註解更正。
+
+
 ### 2026-12-29 R8/JNI keep 全樹複核（cn-box）
 
 ORT 一鍵檢測閃退後複核全樹其他庫同類缺口：onnxruntime keep 已在；sherpa-onnx（反射＋JNI 按名）與自有 AVS+/DRA/AVS3 JNI 橋已有 keep；Media3/Jellyfin FFmpeg 渲染器已有 keep、native 入口靠預設 optimize 規則的 native membernames；Room 2.8.5／WorkManager／DataStore 1.3.0／OkHttp・Okio／Coil／Coroutines／Compose・Lifecycle 等 AAR/jar consumer 規則足夠（ViewModel 為顯式 initializer 直構、Coil 組件顯式註冊）；Moshi 只用手寫 JsonReader、kotlinx-serialization 無 @Serializable 且未掛插件、無 Parcelize、enum 持久化靠 name() 字串字面量、smbj 的 BouncyCastle 為輕量 API 直調（非 JCA provider 按名查找）、commons-compress/XZ/ZXing 皆直調類別，均不加 blanket keep。唯一真缺口：FFmpeg JNI 回調。逐檔：

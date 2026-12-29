@@ -269,7 +269,7 @@ internal class OpenAiChat(
     }
 }
 
-/** A chat with the service the viewer chose in Settings → AI assistant; [AiException] when it isn't set up. */
+/** A chat with the service the viewer chose in Settings → About → More → AI assistant; [AiException] when it isn't set up. */
 internal fun newChat(http: OkHttpClient, s: app.tiviate.data.AppSettings, system: String, tools: List<AiTool>, history: JSONArray? = null): AiChat {
     val service = s.aiService
     if (service == AiService.OFF) throw AiException(AiException.Kind.KEY, "No AI service chosen")
