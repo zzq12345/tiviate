@@ -30,6 +30,16 @@ jobs:
           done
           ls -lh app/src/main/res/mipmap-xxxhdpi/ic_launcher*.png app/src/main/res/drawable-xhdpi/banner.png
 
+      # Montserrat fonts for the cable guide (upstream 1.6.0); binary files
+      # cannot ride push-files, so fetch them from upstream at build time.
+      - name: Fetch cable guide fonts
+        run: |
+          mkdir -p app/src/main/res/font
+          for f in montserrat_light montserrat_medium montserrat_regular montserrat_semibold; do
+            curl -fsSL "https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res/font/$f.ttf" -o "app/src/main/res/font/$f.ttf"
+            test -s "app/src/main/res/font/$f.ttf"
+          done
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
