@@ -157,7 +157,7 @@ val DEFAULT_OPTION_CARDS = if (BuildConfig.FORM_FACTOR == "tv") listOf(
     "option_channels", "option_guide", "option_exit", "option_library", "option_recordings", "option_archive", "option_start_over", "option_playpause", "option_reload", "option_previous", "option_audio", "option_speed", "option_subtitles", "option_display", "option_zoom",
     "option_quality", "option_audio_sync", "option_subtitle_sync", "option_stats", "option_sleep", "option_screen_off", "option_record", "option_multiview", "option_favorite", "option_channel", "option_pip",
     // GitHub #206 (zlxyc): Sources could be neither hidden nor moved; last, where it always showed.
-    "option_external", "option_search", "option_assistant", "option_settings", "option_this_game", "option_sources",
+    "option_external", "option_player", "option_search", "option_assistant", "option_settings", "option_this_game", "option_sources",
 )
 
 /** The TV default order before the bottom row followed the viewer's order; an untouched saved copy migrates. */
@@ -190,6 +190,10 @@ val NEWER_CARDS = mapOf("option_this_game" to "option_sources")
 /** The TV side menu's entries that can be hidden or moved, in their default order (GitHub #198). The playlist, the
  *  profile and Settings stay where they are. */
 val DEFAULT_MENU_ENTRIES = listOf("rail_search", "rail_assistant", "rail_tv", "rail_sports", "rail_radar", "rail_library", "rail_recordings")
+
+/** How the TV guide looks: Tiviate's own, or flat blue like a classic cable box. */
+/** ("Default", not the app's name: the Play build has another one.) */
+enum class GuideStyle(override val english: String) : Labelled { TIVIATE("Default"), CABLE("Classic cable box") }
 
 /** How the TV guide marks programmes on air. */
 enum class GuideHighlight(override val english: String) : Labelled { ON_AIR("On-air programmes"), PROGRESS("Progress only"), NONE("None") }
@@ -248,6 +252,8 @@ data class SportsPrefs(
     val sportsPreview: Boolean = false,
     /** Sports → "Live events only" (Reddit, flchamp89): what is on now and the provider's event channels, not what starts later. */
     val sportsLiveOnly: Boolean = false,
+    /** Discussion #184 (drnks1-rgb): games none of the viewer's channels shows stay out of the scores (finished ones stay). */
+    val sportsWithChannelOnly: Boolean = false,
     /** Choose a channel's remembered picks, each as [SportsPicks] keeps it. */
     val sportsPicks: Set<String> = emptySet(),
     /** Countries ("US", "GB") whose channels a game's list puts first; empty: none. */
@@ -316,6 +322,8 @@ data class AppSettings(
     /** Decoder component name to try first for video/audio; null = platform order. Never forces an incompatible codec. */
     val preferredVideoDecoder: String? = null,
     val preferredAudioDecoder: String? = null,
+    /** Settings → Playback: a channel the usual player can't play (its picture or format) is tried with mpv; on by default. */
+    val secondPlayer: Boolean = true,
     val tunneling: Boolean = false,
     /**
      * Learned on this device (GitHub #170), kept across restarts: video decoders that gave their pictures out of
@@ -419,6 +427,8 @@ data class AppSettings(
     /** The "Catch-up" badge in the corner while the archive plays (GitHub #105: some want it gone). */
     val catchupBadge: Boolean = true,
     val guideHighlight: GuideHighlight = GuideHighlight.ON_AIR,
+    /** Settings → Appearance → Guide style. */
+    val guideStyle: GuideStyle = GuideStyle.TIVIATE,
     /** Channel list and options close after this many idle seconds; 0 = stay until closed (10 by default: owner, discussion #42). */
     val panelTimeoutSec: Int = if (BuildConfig.FORM_FACTOR == "tv") 5 else 10,
     /** Display mode chosen for single channels ("<playlistId>:<stableKey>"), overriding [displayMode]. */
@@ -829,6 +839,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[DOLBY_VISION_POLICY] = next.dolbyVisionPolicy.name
             p.setOrRemove(PREFERRED_VIDEO_DECODER, next.preferredVideoDecoder)
             p.setOrRemove(PREFERRED_AUDIO_DECODER, next.preferredAudioDecoder)
+            p[SECOND_PLAYER] = next.secondPlayer
             p[TUNNELING] = next.tunneling
             p[AVOIDED_DECODERS] = next.avoidedDecoders
             p[TUNNELING_CHANNELS] = next.tunnelingChannels
@@ -897,6 +908,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[DETAILS_BESIDE_LIST] = next.detailsBesideList
             p[CATCHUP_BADGE] = next.catchupBadge
             p[GUIDE_HIGHLIGHT] = next.guideHighlight.name
+            p[GUIDE_STYLE] = next.guideStyle.name
             p[PANEL_TIMEOUT] = next.panelTimeoutSec
             p[CHANNEL_DISPLAY] = next.channelDisplayModes.map { (k, v) -> "${v.name}=$k" }.toSet()
             p[CHANNEL_SUBTITLE_OFFSETS] = next.channelSubtitleOffsets.map { (k, v) -> "$v=$k" }.toSet()
@@ -1055,6 +1067,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[SPORTS_HIDE_SCORES] = next.sports.sportsHideScores.name
             p[SPORTS_PREVIEW] = next.sports.sportsPreview
             p[SPORTS_LIVE_ONLY] = next.sports.sportsLiveOnly
+            p[SPORTS_WITH_CHANNEL_ONLY] = next.sports.sportsWithChannelOnly
             p[GOAL_ALERTS] = next.goalAlerts
             p[SPORTS_PICKS] = next.sports.sportsPicks
             p[SPORTS_COUNTRIES] = next.sports.sportsCountries
@@ -1116,6 +1129,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         dolbyVisionPolicy = enumOr(p[DOLBY_VISION_POLICY], DolbyVisionPolicy.AUTO),
         preferredVideoDecoder = p[PREFERRED_VIDEO_DECODER],
         preferredAudioDecoder = p[PREFERRED_AUDIO_DECODER],
+        secondPlayer = p[SECOND_PLAYER] ?: true,
         tunneling = p[TUNNELING] ?: false,
         avoidedDecoders = p[AVOIDED_DECODERS] ?: emptySet(),
         tunnelingChannels = p[TUNNELING_CHANNELS] ?: emptySet(),
@@ -1184,6 +1198,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         detailsBesideList = p[DETAILS_BESIDE_LIST] ?: true,
         catchupBadge = p[CATCHUP_BADGE] ?: true,
         guideHighlight = p[GUIDE_HIGHLIGHT]?.let { runCatching { GuideHighlight.valueOf(it) }.getOrNull() } ?: GuideHighlight.ON_AIR,
+        guideStyle = p[GUIDE_STYLE]?.let { runCatching { GuideStyle.valueOf(it) }.getOrNull() } ?: AppSettings().guideStyle,
         panelTimeoutSec = p[PANEL_TIMEOUT] ?: if (BuildConfig.FORM_FACTOR == "tv") 5 else 10,
         channelDisplayModes = p[CHANNEL_DISPLAY].orEmpty().mapNotNull { entry ->
             val mode = runCatching { DisplayMode.valueOf(entry.substringBefore('=')) }.getOrNull() ?: return@mapNotNull null
@@ -1382,6 +1397,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             sportsHideScores = enumOr(p[SPORTS_HIDE_SCORES], ScoreSpoilers.OFF),
             sportsPreview = p[SPORTS_PREVIEW] ?: false,
             sportsLiveOnly = p[SPORTS_LIVE_ONLY] ?: false,
+            sportsWithChannelOnly = p[SPORTS_WITH_CHANNEL_ONLY] ?: false,
             sportsPicks = p[SPORTS_PICKS] ?: emptySet(),
             sportsCountries = p[SPORTS_COUNTRIES] ?: emptySet(),
             sportsPlaylistId = p[SPORTS_PLAYLIST],
@@ -1415,6 +1431,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val DOLBY_VISION_POLICY = stringPreferencesKey("dolby_vision_policy")
         private val PREFERRED_VIDEO_DECODER = stringPreferencesKey("preferred_video_decoder")
         private val PREFERRED_AUDIO_DECODER = stringPreferencesKey("preferred_audio_decoder")
+        private val SECOND_PLAYER = booleanPreferencesKey("second_player")
         private val TUNNELING = booleanPreferencesKey("tunneling")
         private val AVOIDED_DECODERS = stringSetPreferencesKey("avoided_decoders")
         private val TUNNELING_CHANNELS = stringSetPreferencesKey("tunneling_channels")
@@ -1483,6 +1500,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val DETAILS_BESIDE_LIST = booleanPreferencesKey("details_beside_list")
         private val CATCHUP_BADGE = booleanPreferencesKey("catchup_badge")
         private val GUIDE_HIGHLIGHT = stringPreferencesKey("guide_highlight")
+        private val GUIDE_STYLE = stringPreferencesKey("guide_style")
         private val PANEL_TIMEOUT = intPreferencesKey("panel_timeout_sec")
         private val CHANNEL_DISPLAY = stringSetPreferencesKey("channel_display_modes")
         private val CHANNEL_SUBTITLE_OFFSETS = stringSetPreferencesKey("channel_subtitle_offsets")
@@ -1666,6 +1684,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val SPORTS_HIDE_SCORES = stringPreferencesKey("sports_hide_scores")
         private val SPORTS_PREVIEW = booleanPreferencesKey("sports_preview")
         private val SPORTS_LIVE_ONLY = booleanPreferencesKey("sports_live_only")
+        private val SPORTS_WITH_CHANNEL_ONLY = booleanPreferencesKey("sports_with_channel_only")
         private val GOAL_ALERTS = booleanPreferencesKey("goal_alerts")
         private val SPORTS_PICKS = stringSetPreferencesKey("sports_picks")
         private val SPORTS_COUNTRIES = stringSetPreferencesKey("sports_countries")
