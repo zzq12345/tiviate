@@ -1,0 +1,195 @@
+name: Build Xivimate APK no live translation (phone/tv/box 32/64-bit)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: xivimate-no-live-translation
+
+      # APK icon (Xivimate TV/play art, text and watermark cropped out).
+      # push-files only carries UTF-8, so the PNGs live base64-encoded
+      # under icons/ mirroring their res paths; decode over the checkout
+      # so the built APK (phone, tv and box) carries this icon and banner.
+      - name: Decode APK icon
+        run: |
+          find icons -name '*.png.b64' | while read -r f; do
+            out="${f#icons/}"; out="${out%.b64}"
+            mkdir -p "$(dirname "$out")"
+            base64 -d "$f" > "$out"
+            test -s "$out" || { echo "MISSING $out"; exit 1; }
+          done
+          ls -lh app/src/main/res/mipmap-xxxhdpi/ic_launcher*.png app/src/main/res/drawable-xhdpi/banner.png
+
+      # Montserrat fonts for the cable guide (upstream 1.6.0); binary files
+      # cannot ride push-files, so fetch them from upstream at build time.
+      - name: Fetch cable guide fonts
+        run: |
+          mkdir -p app/src/main/res/font
+          for f in montserrat_light montserrat_medium montserrat_regular montserrat_semibold; do
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res/font/$f.ttf" -o "app/src/main/res/font/$f.ttf"
+            test -s "app/src/main/res/font/$f.ttf"
+          done
+
+      # The old Tiviate icon alias (upstream 1.6.0 manifest) needs its PNGs;
+      # binary files cannot ride push-files either, so fetch them too.
+      # The default Xivimate icon above is untouched.
+      - name: Fetch Tiviate icon alias art
+        run: |
+          base="https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res"
+          curl -fsSL --retry 3 "$base/drawable-xhdpi/banner_tiviate.png" -o app/src/main/res/drawable-xhdpi/banner_tiviate.png
+          for d in hdpi mdpi xhdpi xxhdpi xxxhdpi; do
+            for f in ic_launcher_background ic_launcher_tiviate ic_launcher_tiviate_foreground; do
+              curl -fsSL --retry 3 "$base/mipmap-$d/$f.png" -o "app/src/main/res/mipmap-$d/$f.png"
+              test -s "app/src/main/res/mipmap-$d/$f.png"
+            done
+          done
+          test -s app/src/main/res/drawable-xhdpi/banner_tiviate.png
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install SDK 36
+        run: |
+          SDKMANAGER="$(ls $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | head -1)"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+
+
+      # Fail fast on Kotlin type errors before the long FFmpeg build below.
+      - name: Compile Kotlin first (fail fast)
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:compilePhoneReleaseKotlin :app:compileTvReleaseKotlin :app:compileBoxReleaseKotlin --stacktrace
+
+      # Minimal static FFmpeg with AVS+ (cavs) + DRA software decoders only
+      # (AVS2/AVS3 software cancelled 2026-12-24, hardware-only), cached
+      # by the build script's hash (first run ~15-30 min, then reused).
+      - uses: actions/cache@v4
+        id: avs-ffmpeg-cache
+        with:
+          path: avs-ffmpeg
+          key: avs-ffmpeg-ndk26.1.10909125-${{ hashFiles('tools/build-avs-ffmpeg.sh') }}
+      - name: Build AVS FFmpeg (both ABIs)
+        if: steps.avs-ffmpeg-cache.outputs.cache-hit != 'true'
+        run: |
+          set -o pipefail
+          # No apt/ninja/pkg-config: the script needs only curl/patch/make
+          # (preinstalled) and no external libraries. Pin the NDK installed
+          # above instead of "latest in the image" (that silently picked
+          # NDK 30 over the installed 26 in the 2026-12-24 log).
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.1.10909125"
+          test -x "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" 
+          for abi in armeabi-v7a arm64-v8a; do
+            bash tools/build-avs-ffmpeg.sh "$abi" "$PWD/avs-ffmpeg/$abi" 2>&1 | tee -a avs-ffmpeg.log
+          done
+      # Fail here, not in CMake, if the prefix is incomplete (e.g. a cache
+      # saved from a failed FFmpeg build). Runs on cache hits too.
+      - name: Verify AVS FFmpeg prefix
+        run: |
+          for abi in armeabi-v7a arm64-v8a; do
+            for lib in libavcodec.a libavutil.a libswscale.a libswresample.a; do
+              test -s "avs-ffmpeg/$abi/lib/$lib" || { echo "MISSING avs-ffmpeg/$abi/lib/$lib"; exit 1; }
+            done
+          done
+          ls -lh avs-ffmpeg/*/lib
+
+      # Fixed signing so new builds overwrite-install over old ones.
+      # Priority: repo secrets (private) > signing/release.keystore.b64 in
+      # this repo (personal use; anyone with repo access can sign with the
+      # same key, so only install APKs from your own Actions runs) > random.
+      - name: Prepare signing keystore (fixed)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+        run: |
+          STORE_TYPE=""
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            PASS="${STORE_PASSWORD:-$(openssl rand -hex 16)}"
+            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+          elif [ -f signing/release.keystore.b64 ]; then
+            PASS="xivimate-custom-fixed"
+            STORE_TYPE="PKCS12"
+            base64 -d signing/release.keystore.b64 > release.keystore
+          else
+            PASS="$(openssl rand -hex 16)"
+            keytool -genkeypair -v -keystore release.keystore -alias release \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" \
+              -dname "CN=Xivimate Custom, OU=Custom, O=Custom, L=Custom, S=Custom, C=TW"
+          fi
+          {
+            echo "storeFile=release.keystore"
+            echo "storePassword=$PASS"
+            if [ -n "$STORE_TYPE" ]; then echo "storeType=$STORE_TYPE"; fi
+            echo "keyAlias=release"
+            echo "keyPassword=$PASS"
+          } > keystore.properties
+          keytool -list -keystore release.keystore -storepass "$PASS" ${STORE_TYPE:+-storetype "$STORE_TYPE"} | grep -iE "release|SHA256" || true
+
+      - name: Build release APKs
+        run: |
+          chmod +x gradlew
+          for i in 1 2 3; do
+            ./gradlew :app:assemblePhoneRelease :app:assembleTvRelease :app:assembleBoxRelease -PavsFfmpegDir=$PWD/avs-ffmpeg --stacktrace 2>&1 | tee build.log
+            if [ ${PIPESTATUS[0]} -eq 0 ]; then break; fi
+            if grep -qiE "429|Too Many Requests|Could not GET|Could not resolve" build.log && [ $i -lt 3 ]; then
+              sleep $((i * 60)); continue
+            fi
+            exit 1
+          done
+          find app/build/outputs/apk -name "*.apk" -exec ls -lh {} \;
+
+      - name: Rename APKs
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/phone/release/*armeabi-v7a*.apk out/xivimate-no-live-translation-phone-armeabi-v7a.apk
+          cp app/build/outputs/apk/phone/release/*arm64-v8a*.apk out/xivimate-no-live-translation-phone-arm64-v8a.apk
+          cp app/build/outputs/apk/tv/release/*armeabi-v7a*.apk out/xivimate-no-live-translation-tv-armeabi-v7a.apk
+          cp app/build/outputs/apk/tv/release/*arm64-v8a*.apk out/xivimate-no-live-translation-tv-arm64-v8a.apk
+          cp app/build/outputs/apk/box/release/*armeabi-v7a*.apk out/xivimate-no-live-translation-box-armeabi-v7a.apk
+          cp app/build/outputs/apk/box/release/*arm64-v8a*.apk out/xivimate-no-live-translation-box-arm64-v8a.apk
+          ls -lh out/
+
+      # TV/box APKs report leanback-launchable-activity in aapt badging,
+      # phone reports launchable-activity; accept either, and check each
+      # APK really is the package its filename claims.
+      - name: Verify APKs
+        run: |
+          AAPT="$(ls $ANDROID_HOME/build-tools/*/aapt | sort -V | tail -1)"
+          for apk in out/*.apk; do
+            badging="$("$AAPT" dump badging "$apk")"
+            echo "$badging" | grep -E "^package:|launchable-activity" || true
+            echo "$badging" | grep -qE "^(leanback-)?launchable-activity:" || "$AAPT" dump xmltree "$apk" AndroidManifest.xml | grep -q "LEANBACK_LAUNCHER" || { echo "NO LAUNCHABLE ACTIVITY $apk"; exit 1; }
+          done
+          "$AAPT" dump badging out/xivimate-no-live-translation-phone-arm64-v8a.apk | grep -q "name='app.xivimate.custom.phone'"
+          "$AAPT" dump badging out/xivimate-no-live-translation-tv-arm64-v8a.apk | grep -q "name='app.xivimate.custom.tv'"
+          "$AAPT" dump badging out/xivimate-no-live-translation-box-arm64-v8a.apk | grep -q "name='app.xivimate.custom.box'"
+          echo "APK packages verified"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xivimate-no-live-translation-apks
+          path: out/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: |
+            build.log
+            avs-ffmpeg.log
