@@ -1439,6 +1439,7 @@ private fun LiveTranslationSection() {
                     when (state) {
                         is app.tiviate.data.ai.SherpaModelState.Downloading -> t("Cancel language pack download")
                         is app.tiviate.data.ai.SherpaModelState.Ready -> t("Delete language pack")
+                        is app.tiviate.data.ai.SherpaModelState.ManualFound -> t("Import language pack from Download")
                         else -> t("Download language pack")
                     },
                     {
@@ -1456,10 +1457,17 @@ private fun LiveTranslationSection() {
                     },
                     tag = "setting_ai_live_subtitle_model",
                     caption = when (state) {
-                        is app.tiviate.data.ai.SherpaModelState.Downloading -> tf("Downloading… %d%%", state.percent)
+                        is app.tiviate.data.ai.SherpaModelState.Downloading -> when {
+                            state.extracting -> t("Extracting language pack…")
+                            state.totalBytes > 0 -> tf("Downloading… %d%%", state.percent)
+                            else -> tf("Downloading… %d MB", state.downloadedBytes / 1_000_000)
+                        }
                         is app.tiviate.data.ai.SherpaModelState.Ready -> tf("Ready · %d MB on this device", state.installedBytes / 1_000_000)
                         is app.tiviate.data.ai.SherpaModelState.Failed -> tf("Download failed: %s", state.message)
-                        else -> tf("Language pack: not downloaded (download about %d MB)", pack.downloadBytes / 1_000_000)
+                        is app.tiviate.data.ai.SherpaModelState.ManualFound ->
+                            tf("Found %s in Download/Xivimate/models/ — import without network", pack.manualFileName)
+                        else -> tf("Language pack: not downloaded (download about %d MB, or place %s in Download/Xivimate/models/ yourself)",
+                            pack.downloadBytes / 1_000_000, pack.manualFileName)
                     },
                 )
                 Caption(t("Recognised on this device; only the words go to the AI service when subtitle translation is on. Without an AI service the words show as recognised."))

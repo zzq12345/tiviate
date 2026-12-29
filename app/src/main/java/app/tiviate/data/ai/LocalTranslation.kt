@@ -78,6 +78,9 @@ object LocalTranslation {
     internal const val MODEL_DIR_NAME = "opus-mt-en-zh"
     internal const val MANUAL_RELATIVE_PATH = "Download/Xivimate/models/opus-mt-en-zh"
     private const val HF_BASE = "https://huggingface.co/onnx-community/opus-mt-en-zh/resolve/main/"
+    // Public HF mirror, tried when huggingface.co stalls/fails; every file is
+    // still size+SHA256 verified, so the mirror is untrusted transport only.
+    private const val HF_MIRROR_BASE = "https://hf-mirror.com/onnx-community/opus-mt-en-zh/resolve/main/"
 
     // config.json (verified 28 Dec 2026): Marian, d_model 512, 6+6 layers, 8 heads.
     private const val PAD_ID = 65000
@@ -172,7 +175,7 @@ object LocalTranslation {
                 if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Cannot create model directory")
                 val client = (http?.invoke() ?: throw IOException("No HTTP client")).newBuilder()
                     .connectTimeout(30, TimeUnit.SECONDS)
-                    .readTimeout(60, TimeUnit.SECONDS)
+                    .readTimeout(20, TimeUnit.SECONDS)
                     .callTimeout(0, TimeUnit.MILLISECONDS)
                     .build()
                 var done = 0L
@@ -187,7 +190,12 @@ object LocalTranslation {
                     val part = File(dir, f.name + ".part")
                     part.delete()
                     try {
-                        client.newCall(Request.Builder().url(HF_BASE + f.remotePath).build()).execute().use { response ->
+                        var lastError: Exception? = null
+                        var fetched = false
+                        for (base in listOf(HF_BASE, HF_MIRROR_BASE)) {
+                            part.delete()
+                            try {
+                        client.newCall(Request.Builder().url(base + f.remotePath).build()).execute().use { response ->
                             if (!response.isSuccessful) throw IOException("${f.name} HTTP ${response.code}")
                             val body = response.body ?: throw IOException("${f.name} has no body")
                             body.byteStream().buffered().use { input ->
@@ -206,6 +214,14 @@ object LocalTranslation {
                         }
                         if (part.length() != f.size) throw IOException("${f.name} size ${part.length()} != ${f.size}")
                         if (sha256(part) != f.sha256) throw IOException("${f.name} SHA256 mismatch")
+                                fetched = true
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                lastError = e
+                            }
+                            if (fetched) break
+                        }
+                        if (!fetched) throw lastError ?: IOException("${f.name} download failed")
                         if (!part.renameTo(target)) throw IOException("Cannot move ${f.name} into place")
                     } catch (e: Exception) {
                         part.delete()

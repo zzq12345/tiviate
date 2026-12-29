@@ -4,6 +4,19 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-29 語言包下載卡 0% 修復（多源＋手動導入）
+
+用戶實機（電視）即時翻譯英文語言包 57MB「正在下載.. 0%」不動。審計下載實作：舊版邊下載邊 bzip2 解壓、readTimeout 60 秒、單一 GitHub 源、無停滯切源，連接卡住就一直 0% 無提示（用戶在台灣 GitHub 直連應通，屬實作無看門狗問題，不只是網絡）。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/SherpaModels.kt`：改兩階段——先下載壓縮檔到暫存檔（真實字節進度、20 秒無數據 socket 超時即切下一源）再解壓（顯示解壓中）；多源順序 GitHub 直連→gh-proxy.com→ghfast.top 鏡像前綴，鏡像只作傳輸，校驗靠大小粗帶（已知大小 0.5–2 倍）＋bzip2/tar 完整解壓＋必需模型檔齊全才寫 .complete；手動導入 Download/Xivimate/models/<modelId>.tar.bz2，偵測到優先離線導入解壓；總長未知時狀態 totalBytes=0 供 UI 顯示已下載 MB，不再假 0%；失敗顯示最後錯誤原因並記 EventLog 每源失敗。
+- `app/src/main/java/app/tiviate/data/ai/LocalTranslation.kt`：OPUS 模型每檔加 hf-mirror.com 鏡像 fallback（huggingface.co 失敗/停滯自動試鏡像，仍逐檔大小＋SHA256 校驗），readTimeout 60→20 秒。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：語言包行顯示解壓中／百分比／已下載 MB、手動檔找到時「從 Download 導入語言包」、未下載說明手動路徑與檔名。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：各加 5 條簡繁（各 1750 條、key 一致）。
+- `app/src/test/java/app/tiviate/data/ai/SherpaModelsTest.kt`：加下載源順序與手動檔名用例。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+未編譯、未實機驗證。鏡像為公開第三方代理、可用性不保證（gh-proxy.com 本地 HEAD 驗證回 200 且 Content-Length 正確，其餘未驗證）；手動路徑 Android 11+ 無儲存權限時偵測不到、顯示未下載。
+
 ### 2026-12-29 鄰台 PHP 解析預熱
 
 用戶 m3u 裡上千個頻道地址是 PHP 解析器（KSWEB/路由器腳本，302 跳轉到真實串流），換台等解析慢。新增鄰台解析預熱：播放穩定後提前解析當前頻道前後各兩台，換台直接用最終地址起播。本條由 main 分支同步到 cn-box（國內盒子 OPUS 分支），逐檔對照移植、不整檔覆蓋，OPUS 本地翻譯與 LocalTranslation 分支差異不動。逐檔：

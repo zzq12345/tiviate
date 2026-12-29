@@ -1743,5 +1743,10 @@
   "Local offline translation first: OPUS-MT English-to-Chinese on this device, no Google services needed. If it fails or the language is not English-to-Chinese, your custom AI model (when set) takes over. Fragments are merged into full sentences before translating, and repeated sentences come from cache.": "优先本地离线翻译：OPUS-MT 英译中在本机运行，不需要谷歌服务。失败或不是英译中时，改用你设置的自定义大模型。碎片先合并成完整句子再翻译，重复句走缓存。",
   "Downloading local translation model… %d%%": "正在下载本地翻译模型… %d%%",
   "Local translation model ready (manual files) · works offline": "本地翻译模型已就绪（手动放置的文件）· 可离线使用",
-  "OPUS English-to-Chinese model, about 238 MB from HuggingFace; or place the model files in Download/Xivimate/models/opus-mt-en-zh/ yourself": "OPUS 英译中模型，约 238 MB，从 HuggingFace 下载；也可以自己把模型文件放到 Download/Xivimate/models/opus-mt-en-zh/"
+  "OPUS English-to-Chinese model, about 238 MB from HuggingFace; or place the model files in Download/Xivimate/models/opus-mt-en-zh/ yourself": "OPUS 英译中模型，约 238 MB，从 HuggingFace 下载；也可以自己把模型文件放到 Download/Xivimate/models/opus-mt-en-zh/",
+  "Import language pack from Download": "从 Download 导入语言包",
+  "Extracting language pack…": "正在解压语言包…",
+  "Downloading… %d MB": "正在下载… %d MB",
+  "Found %s in Download/Xivimate/models/ — import without network": "在 Download/Xivimate/models/ 找到 %s，可离线导入",
+  "Language pack: not downloaded (download about %d MB, or place %s in Download/Xivimate/models/ yourself)": "语言包：未下载（下载约 %d MB，或把 %s 放到 Download/Xivimate/models/）"
 }
