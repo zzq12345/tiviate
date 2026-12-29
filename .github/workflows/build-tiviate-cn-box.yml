@@ -229,10 +229,10 @@ jobs:
       - name: Rename APKs
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/phone/release/*armeabi-v7a*.apk out/xivimate-phone-armeabi-v7a.apk
-          cp app/build/outputs/apk/phone/release/*arm64-v8a*.apk out/xivimate-phone-arm64-v8a.apk
-          cp app/build/outputs/apk/tv/release/*armeabi-v7a*.apk out/xivimate-cn-box-armeabi-v7a.apk
-          cp app/build/outputs/apk/tv/release/*arm64-v8a*.apk out/xivimate-cn-box-arm64-v8a.apk
+          cp app/build/outputs/apk/phone/release/*armeabi-v7a*.apk out/xivimate-cn-box-phone-armeabi-v7a.apk
+          cp app/build/outputs/apk/phone/release/*arm64-v8a*.apk out/xivimate-cn-box-phone-arm64-v8a.apk
+          cp app/build/outputs/apk/tv/release/*armeabi-v7a*.apk out/xivimate-cn-box-tv-armeabi-v7a.apk
+          cp app/build/outputs/apk/tv/release/*arm64-v8a*.apk out/xivimate-cn-box-tv-arm64-v8a.apk
           ls -lh out/
 
       - name: Verify sherpa + ONNX Runtime inside every APK, no ML Kit
