@@ -36,6 +36,19 @@ jobs:
           done
           ls -lh app/src/main/res/mipmap-xxxhdpi/ic_launcher*.png app/src/main/res/drawable-xhdpi/banner.png
 
+      # Classic cable box guide (upstream 1.6.0) uses Montserrat; the four
+      # TTFs are binary and not pushed to this branch, so fetch them from
+      # upstream at build time into res/font (CableGuide.kt R.font.*).
+      - name: Download Montserrat fonts (cable guide)
+        run: |
+          mkdir -p app/src/main/res/font
+          for w in light medium regular semibold; do
+            curl -fL --retry 3 -o "app/src/main/res/font/montserrat_${w}.ttf" \
+              "https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res/font/montserrat_${w}.ttf"
+            test -s "app/src/main/res/font/montserrat_${w}.ttf" || { echo "MISSING montserrat_${w}.ttf"; exit 1; }
+          done
+          ls -lh app/src/main/res/font/
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

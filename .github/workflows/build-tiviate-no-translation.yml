@@ -26,6 +26,31 @@ jobs:
           done
           ls -lh app/src/main/res/mipmap-xxxhdpi/ic_launcher*.png app/src/main/res/drawable-xhdpi/banner.png
 
+      # Montserrat fonts for the cable guide (upstream 1.6.0); binary files
+      # cannot ride push-files, so fetch them from upstream at build time.
+      - name: Fetch cable guide fonts
+        run: |
+          mkdir -p app/src/main/res/font
+          for f in montserrat_light montserrat_medium montserrat_regular montserrat_semibold; do
+            curl -fsSL "https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res/font/$f.ttf" -o "app/src/main/res/font/$f.ttf"
+            test -s "app/src/main/res/font/$f.ttf"
+          done
+
+      # The old Tiviate icon alias (upstream 1.6.0 manifest) needs its PNGs;
+      # binary files cannot ride push-files either, so fetch them too.
+      # The default Xivimate icon above is untouched.
+      - name: Fetch Tiviate icon alias art
+        run: |
+          base="https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res"
+          curl -fsSL "$base/drawable-xhdpi/banner_tiviate.png" -o app/src/main/res/drawable-xhdpi/banner_tiviate.png
+          for d in hdpi mdpi xhdpi xxhdpi xxxhdpi; do
+            for f in ic_launcher_background ic_launcher_tiviate ic_launcher_tiviate_foreground; do
+              curl -fsSL "$base/mipmap-$d/$f.png" -o "app/src/main/res/mipmap-$d/$f.png"
+              test -s "app/src/main/res/mipmap-$d/$f.png"
+            done
+          done
+          test -s app/src/main/res/drawable-xhdpi/banner_tiviate.png
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
