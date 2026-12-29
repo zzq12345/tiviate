@@ -251,7 +251,7 @@ class GuideViewModel(private val graph: AppGraph) : ViewModel() {
         viewModelScope.launch {
             // Background only: a failure must not crash the guide, and a later visit retries.
             runCatching {
-                val channels = repo.list(pid, Category.All).take(600)
+                val channels = repo.list(pid, Category.All, limit = 600)
                 app.tiviate.ui.components.prefetchLogos(context, channels, sizePx)
             }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; prefetched.remove(pid) }
         }
