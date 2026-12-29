@@ -572,8 +572,8 @@ object LocalTranslation {
                 Engine(
                     dir = dir,
                     env = env,
-                    encoder = encoderSession,
-                    decoder = decoderSession,
+                    encoder = encoderSession!!,
+                    decoder = decoderSession!!,
                     sourceSpm = sourceSpm,
                     targetSpm = targetSpm,
                     vocab = vocab,
