@@ -618,6 +618,8 @@
   "None yet: in Sports, hold OK on a game to follow a team.": "暫無：在“體育”中，在比賽上按住 OK 即可關注球隊。",
   "Not on your channels": "不在您的頻道中",
   "Play from another playlist when a channel can't play": "頻道無法播放時，從其他播放清單播放",
+  "Pre-resolve neighbouring channels": "鄰台解析預熱",
+  "While a channel plays, the two channels either side whose links go through a PHP resolver (x.php?id=...) are resolved in the background, so zapping onto them starts at once. Only the redirect is followed; their streams are not opened early.": "播放頻道時，提前在背景解析前後各兩台的 PHP 解析地址（x.php?id=...），換台直接起播。只跟隨跳轉，不提前打開串流。",
   "Playing from %s": "正在從 %s 播放",
   "Remove from Continue watching": "從“繼續觀看”中移除",
   "SHOWING IT": "確定播出",

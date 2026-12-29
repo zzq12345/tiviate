@@ -294,6 +294,13 @@ data class AvsPrefs(
     val globalNativeDecoding: Boolean = BuildConfig.AVS2_ROUTE == "private",
     /** Off by default: after the system player fails (format/no picture), try the named AVS2 MediaCodec component directly (Avs2CodecFallback.kt). Video only. */
     val tryNamedAvs2Decoder: Boolean = false,
+    /** Neighbour resolver pre-warming (Settings -> Playback): while a channel plays steadily, the
+     *  two channels either side whose links are PHP-style resolvers (x.php?id=...) have their
+     *  redirect followed in the background and the final stream address kept a few minutes, so
+     *  zapping onto them skips the resolver wait (ResolvePrewarm.kt). On by default on every
+     *  build, phone too (a phone running KSWEB is the common case). Kept in this nested class
+     *  only to hold [AppSettings]' constructor under the JVM parameter limit. */
+    val neighborResolvePrewarm: Boolean = true,
     /** Channel keys whose picture only the system player could show; kept on this box across restarts. */
     val nativeAvs2Channels: Set<String> = emptySet(),
 )
@@ -828,6 +835,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[FORCE_NATIVE_AVS2] = next.avs.forceNativeAvs2
             p[GLOBAL_NATIVE_DECODING] = next.avs.globalNativeDecoding
             p[TRY_NAMED_AVS2_DECODER] = next.avs.tryNamedAvs2Decoder
+            p[NEIGHBOR_RESOLVE_PREWARM] = next.avs.neighborResolvePrewarm
             p[NATIVE_AVS2_CHANNELS] = next.avs.nativeAvs2Channels
             p[HIGHEST_QUALITY] = next.highestQuality
             p[MATCH_REFRESH] = next.matchRefreshRate
@@ -1115,6 +1123,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             forceNativeAvs2 = p[FORCE_NATIVE_AVS2] ?: (BuildConfig.AVS2_ROUTE == "private"),
             globalNativeDecoding = p[GLOBAL_NATIVE_DECODING] ?: (BuildConfig.AVS2_ROUTE == "private"),
             tryNamedAvs2Decoder = p[TRY_NAMED_AVS2_DECODER] ?: false,
+            neighborResolvePrewarm = p[NEIGHBOR_RESOLVE_PREWARM] ?: true,
             nativeAvs2Channels = p[NATIVE_AVS2_CHANNELS] ?: emptySet(),
         ),
         highestQuality = p[HIGHEST_QUALITY] ?: true,
@@ -1412,6 +1421,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val FORCE_NATIVE_AVS2 = booleanPreferencesKey("force_native_avs2")
         private val GLOBAL_NATIVE_DECODING = booleanPreferencesKey("global_native_decoding")
         private val TRY_NAMED_AVS2_DECODER = booleanPreferencesKey("try_named_avs2_decoder")
+        private val NEIGHBOR_RESOLVE_PREWARM = booleanPreferencesKey("neighbor_resolve_prewarm")
         private val NATIVE_AVS2_CHANNELS = stringSetPreferencesKey("native_avs2_channels")
         private val HIGHEST_QUALITY = booleanPreferencesKey("highest_quality")
         private val MATCH_REFRESH = booleanPreferencesKey("match_refresh_rate")

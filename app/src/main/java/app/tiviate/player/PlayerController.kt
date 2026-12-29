@@ -73,6 +73,10 @@ class PlayerController(
     private val attempts = ArrayList<String>()
     private var ownIssue: PlaybackIssue? = null
     private var copies = 0
+    /** This tune started on a pre-warmed resolved address: original resolver link to its kept
+     *  final address (ResolvePrewarm). If that address fails, it is dropped and the original
+     *  link retried once before the failover chain; null when playing the link as listed. */
+    private var prewarmed: Pair<String, String>? = null
     /** Channels whose own link failed, and the copy that took over: later tunes go straight to it (until Home or "Try again"). */
     private val movedTo = HashMap<Long, PlaylistChannel>()
     /** Each playlist's server and backup addresses (Xtream), read when one of its channels is tuned: a failing link needs them at once. */
@@ -291,11 +295,17 @@ class PlayerController(
         followRow(channel)
     }
 
-    private fun playOwn(channel: ChannelEntity, playlistUserAgent: String?) {
+    private fun playOwn(channel: ChannelEntity, playlistUserAgent: String?, usePrewarm: Boolean = true) {
         _playingFrom.value = null
         markTried(channel.streamUrl)
+        // A neighbour pre-warm may already hold this resolver link's final address: start on
+        // it and skip the PHP script wait. MPD/DRM keep their own route, as when warming.
+        val resolved = if (usePrewarm && settings.avs.neighborResolvePrewarm &&
+            channel.drmScheme == null && channel.manifestType?.lowercase() !in setOf("mpd", "dash")
+        ) ResolvePrewarm.cached(channel.streamUrl) else null
+        prewarmed = resolved?.let { channel.streamUrl to it }
         engine.play(
-            channel.streamUrl, headers(channel), userAgent(channel, playlistUserAgent), channel.stableKey,
+            resolved ?: channel.streamUrl, headers(channel), userAgent(channel, playlistUserAgent), channel.stableKey,
             drm = DrmSupport.of(channel), manifestMime = DrmSupport.mime(channel.manifestType, BuildConfig.FORM_FACTOR == "tv"),
         )
     }
@@ -351,6 +361,15 @@ class PlayerController(
     private fun failover(issue: PlaybackIssue, detail: String?): Boolean {
         val own = _current.value ?: return false
         if (vodActive || _catchup.value != null) return false
+        // The pre-warmed address was stale (expired or one-shot token): drop it and retry
+        // the original resolver link once, silently, before any other failover step.
+        val warmed = prewarmed
+        if (warmed != null && _playingFrom.value == null && warmed.first == own.streamUrl) {
+            prewarmed = null
+            ResolvePrewarm.evict(warmed.first)
+            playOwn(own, lastUserAgent, usePrewarm = false)
+            return true
+        }
         val from = _playingFrom.value
         // The provider's backup addresses first: the same link on another of its servers.
         val backup = if (from != null) null else servers[own.playlistId]?.let { (server, backups) ->
