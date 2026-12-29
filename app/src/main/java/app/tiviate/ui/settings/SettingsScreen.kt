@@ -521,6 +521,7 @@ private fun sectionMenuLabels(section: Section): List<String> = when (section) {
     Section.PROFILES -> listOf(t("Profiles"))
     Section.API_KEYS -> listOf(t("API keys"))
     Section.SYNC -> listOf(t("Sync between devices"))
+    Section.MOVE -> emptyList()
 }
 
 @Composable
