@@ -63,7 +63,12 @@ fun rememberChannelProgrammes(channel: ChannelEntity?, pastDays: Int, now: Long,
         // A failed query shows "No programme information" and retries at the next
         // five-minute reload, instead of crashing the guide.
         value = ref to if (ref == null) emptyList() else runCatching {
-            graph.db.epg().programmesFor(listOf(ref), now - back * DAY, now + 2 * DAY)
+            var list = graph.db.epg().programmesFor(listOf(ref), now - back * DAY, now + 2 * DAY)
+            // GitHub #142: a Stalker portal's guide holds about a day of the past; the archive's other days come from it now.
+            if (archive && channel != null && graph.stalkerPastDays.fill(channel, back)) {
+                list = graph.db.epg().programmesFor(listOf(ref), now - back * DAY, now + 2 * DAY)
+            }
+            list
         }.getOrDefault(emptyList())
     }
     return if (loaded.first == ref) loaded.second else emptyList()
@@ -190,6 +195,7 @@ private fun ProgrammeLine(channel: ChannelEntity, p: ProgrammeEntity, now: Long,
 /** "TV guide · This channel" above the TV guide: Up from the top row reaches them, Left and Right switch, a click picks one. */
 @Composable
 internal fun GuideTabs(listView: Boolean, focused: Boolean, onPick: (list: Boolean) -> Unit) {
+    val cable = LocalCableGuide.current
     Row(
         Modifier.padding(start = 4.dp, bottom = 6.dp).then(if (focused) Modifier.testTag("guide_tabs_focused") else Modifier),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -202,11 +208,11 @@ internal fun GuideTabs(listView: Boolean, focused: Boolean, onPick: (list: Boole
                     .focusProperties { canFocus = false }
                     .clickable { onPick(list) }
                     .testTag(if (list) "guide_tab_this_channel" else "guide_tab_tv_guide")
-                    .background(if (on && focused) Tokens.Selector else if (on) Tokens.Raised else Color.Transparent, Tokens.PillShape)
-                    .then(if (on && focused) Modifier.border(if (Tokens.IsTv) 3.dp else 2.dp, Tokens.Selector, Tokens.PillShape) else Modifier)
+                    .background(if (on && focused) { if (cable) CableStyle.Highlight else Tokens.Selector } else if (on) { if (cable) CableStyle.Cell else Tokens.Raised } else Color.Transparent, Tokens.PillShape)
+                    .then(if (on && focused && !cable) Modifier.border(if (Tokens.IsTv) 3.dp else 2.dp, Tokens.Selector, Tokens.PillShape) else Modifier)
                     .padding(horizontal = 14.dp, vertical = 4.dp),
                 style = TextStyle(
-                    color = if (on && focused) Tokens.Background else if (on) Tokens.Text else Tokens.TextSecondary,
+                    color = if (cable) CableStyle.Text else if (on && focused) Tokens.Background else if (on) Tokens.Text else Tokens.TextSecondary,
                     fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold,
                 ),
             )
