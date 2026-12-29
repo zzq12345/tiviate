@@ -222,12 +222,12 @@ jobs:
       - name: Rename APKs
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/phone/release/*armeabi-v7a*.apk out/xivimate-export-phone-armeabi-v7a.apk
-          cp app/build/outputs/apk/phone/release/*arm64-v8a*.apk out/xivimate-export-phone-arm64-v8a.apk
-          cp app/build/outputs/apk/tv/release/*armeabi-v7a*.apk out/xivimate-export-tv-armeabi-v7a.apk
-          cp app/build/outputs/apk/tv/release/*arm64-v8a*.apk out/xivimate-export-tv-arm64-v8a.apk
-          cp app/build/outputs/apk/box/release/*armeabi-v7a*.apk out/xivimate-export-box-armeabi-v7a.apk
-          cp app/build/outputs/apk/box/release/*arm64-v8a*.apk out/xivimate-export-box-arm64-v8a.apk
+          cp app/build/outputs/apk/phone/release/*armeabi-v7a*.apk out/xivimate-export-box-phone-armeabi-v7a.apk
+          cp app/build/outputs/apk/phone/release/*arm64-v8a*.apk out/xivimate-export-box-phone-arm64-v8a.apk
+          cp app/build/outputs/apk/tv/release/*armeabi-v7a*.apk out/xivimate-export-box-tv-armeabi-v7a.apk
+          cp app/build/outputs/apk/tv/release/*arm64-v8a*.apk out/xivimate-export-box-tv-arm64-v8a.apk
+          cp app/build/outputs/apk/box/release/*armeabi-v7a*.apk out/xivimate-export-box-box-armeabi-v7a.apk
+          cp app/build/outputs/apk/box/release/*arm64-v8a*.apk out/xivimate-export-box-box-arm64-v8a.apk
           ls -lh out/
 
       - name: Verify sherpa runtime is inside every APK
@@ -248,14 +248,14 @@ jobs:
             echo "$badging" | grep -E "^package:|launchable-activity" || true
             echo "$badging" | grep -qE "^(leanback-)?launchable-activity:" || "$AAPT" dump xmltree "$apk" AndroidManifest.xml | grep -q "LEANBACK_LAUNCHER" || { echo "NO LAUNCHABLE ACTIVITY $apk"; exit 1; }
           done
-          "$AAPT" dump badging out/xivimate-export-phone-arm64-v8a.apk | grep -q "name='app.xivimate.custom.phone'"
-          "$AAPT" dump badging out/xivimate-export-tv-arm64-v8a.apk | grep -q "name='app.xivimate.custom.tv'"
-          "$AAPT" dump badging out/xivimate-export-box-arm64-v8a.apk | grep -q "name='app.xivimate.custom.box'"
+          "$AAPT" dump badging out/xivimate-export-box-phone-arm64-v8a.apk | grep -q "name='app.xivimate.custom.phone'"
+          "$AAPT" dump badging out/xivimate-export-box-tv-arm64-v8a.apk | grep -q "name='app.xivimate.custom.tv'"
+          "$AAPT" dump badging out/xivimate-export-box-box-arm64-v8a.apk | grep -q "name='app.xivimate.custom.box'"
           echo "APK packages verified"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: xivimate-export-apks
+          name: xivimate-export-box-apks
           path: out/*.apk
           if-no-files-found: error
 
