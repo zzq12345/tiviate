@@ -60,14 +60,23 @@ enum class PlaybackIssue(val title: String, val body: String, val retry: RetryPo
     ;
 
     companion object {
-        fun classify(httpStatus: Int?, errorCode: Int): PlaybackIssue = when {
+        /**
+         * [played]: the stream had already shown its picture. Bytes it can't read then (an error page or cut-off data from
+         * the server mid-stream, a busy account) are the provider's hiccup, not a format this device can't play: it was
+         * playing that format a moment ago. Those reconnect (GitHub #217, reports 447, 449, 456).
+         */
+        fun classify(httpStatus: Int?, errorCode: Int, played: Boolean = false): PlaybackIssue = when {
+            played && httpStatus == null && (errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED) -> UNKNOWN
             errorCode in PlaybackException.ERROR_CODE_DRM_UNSPECIFIED..PlaybackException.ERROR_CODE_DRM_LICENSE_EXPIRED -> DRM_REFUSED
             httpStatus == 458 || httpStatus == 407 || httpStatus == 429 || httpStatus == 509 -> ACCOUNT_BUSY
             httpStatus == 401 || httpStatus == 403 -> ACCESS_DENIED
             httpStatus != null && httpStatus >= 400 -> CHANNEL_UNAVAILABLE
             errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-                errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
-                errorCode == PlaybackException.ERROR_CODE_TIMEOUT -> NO_CONNECTION
+                errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> NO_CONNECTION
+            // Reports 279, 438: Media3's own operations taking too long ("Detaching surface timed out" on slow boxes) are
+            // no network trouble: the channel starts again at once, without "no connection".
+            errorCode == PlaybackException.ERROR_CODE_TIMEOUT -> UNKNOWN
             // Decoder init/query failure is not "this format can't be decoded": Now News showed a
             // picture in the preview, then the secure decoder failed to initialise (busy after the
             // previous channel/preview, a transient resource refusal) and the viewer got the

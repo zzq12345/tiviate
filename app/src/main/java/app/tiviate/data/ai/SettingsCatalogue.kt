@@ -3,7 +3,7 @@ package app.tiviate.data.ai
 
 import app.tiviate.data.*
 
-/** Every Settings row the assistant knows: 210 rows, 132 of them it can change. */
+/** Every Settings row the assistant knows: 215 rows, 137 of them it can change. */
 internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("setting_profiles", "Profiles", "Profiles", null, "Everyone who watches gets their own favourites, recent channels, Continue watching, My list and teams; Tiviate asks who's watching when it starts. A kids profile shows only the groups you choose, and leaving it needs the PIN."),
     SettingInfo("setting_add_profile", "Add profile", "Profiles", null, null),
@@ -90,6 +90,7 @@ internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("setting_update_interval", "Update the guide every", "TV guide", "Updates", null),
     SettingInfo("setting_show_sports", "Show Sports", "Sports", null, "Off takes Sports out of the menus and the games out of an empty Search. Turn it back on here.", Change.Switch({ it.showSports }, { s, v -> s.copy(showSports = v) })),
     SettingInfo("setting_sports_scores", "Scores and fixtures from the internet", "Sports", null, "Downloads public scores, schedules and tables from ESPN for the leagues below: while Sports is open, and for This game, Live now, game reminders and the team options you turn on below. ESPN sees your IP address, the app and Android versions, and which leagues and days are asked for. Nothing about your channels or playlists is sent.", Change.Switch({ it.sports.sportsScores }, { s, v -> s.copy(sports = s.sports.copy(sportsScores = v)) })),
+    SettingInfo("setting_sports_with_channel_only", "Only games my channels show", "Sports", null, "Leaves out games none of your channels shows. Results stay.", Change.Switch({ it.sports.sportsWithChannelOnly }, { s, v -> s.copy(sports = s.sports.copy(sportsWithChannelOnly = v)) })),
     SettingInfo("setting_sports_best_quality", "Best quality first", "Sports", null, "A game's channels list 4K first, then FHD, HD and SD, as their names say.", Change.Switch({ it.sports.sportsBestQuality }, { s, v -> s.copy(sports = s.sports.copy(sportsBestQuality = v)) })),
     SettingInfo("setting_sports_hide_scores", "Hide scores", "Sports", null, "Spoiler-free: scores stay hidden until you ask. OK on a finished game, or hold OK on any game, shows its score.", Change.Choice(choices(ScoreSpoilers.entries), { it.sports.sportsHideScores.name }, { s, v -> s.copy(sports = s.sports.copy(sportsHideScores = ScoreSpoilers.valueOf(v))) })),
     SettingInfo("setting_goal_alerts", "Goal alerts for my teams", "Sports", null, "While Tiviate is open, a goal of a team you follow (football, hockey) shows for a few seconds over any screen.", Change.Switch({ it.goalAlerts }, { s, v -> s.copy(goalAlerts = v) })),
@@ -144,6 +145,7 @@ internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("setting_subs_english", "Subtitles on for English channels", "Playback", "For all channels", null, Change.Switch({ it.englishSubtitles }, { s, v -> s.copy(englishSubtitles = v) })),
     SettingInfo("setting_display_mode", "Display mode", "Playback", "For all channels", null, Change.Choice(choices(DisplayMode.entries), { it.displayMode.name }, { s, v -> s.copy(displayMode = DisplayMode.valueOf(v)) })),
     SettingInfo("setting_zoom", "Zoom", "Playback", "For all channels", null, Change.Choice(listOf("100", "110", "120", "130", "140", "150").map { it to it }, { it.zoomPercent.toString() }, { s, v -> s.copy(zoomPercent = v.toInt()) })),
+    SettingInfo("setting_second_player", "Second player when a channel won't play", "Playback", "For all channels", "When the usual player can't play a channel (its picture or format), mpv tries it. Options → Player switches a channel by hand.", Change.Switch({ it.secondPlayer }, { s, v -> s.copy(secondPlayer = v) })),
     SettingInfo("setting_software", "Prefer software video decoder", "Playback", "For all channels", null, Change.Switch({ it.preferSoftwareDecoder }, { s, v -> s.copy(preferSoftwareDecoder = v) })),
     SettingInfo("setting_software_audio", "Prefer software audio decoder", "Playback", "For all channels", "Turn on if a channel plays without sound or the sound stutters.", Change.Switch({ it.preferSoftwareAudio }, { s, v -> s.copy(preferSoftwareAudio = v) })),
     SettingInfo("setting_tunneling", "Tunneled playback", "Playback", "For all channels", null, Change.Switch({ it.tunneling }, { s, v -> s.copy(tunneling = v) })),
@@ -179,6 +181,7 @@ internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("setting_home_watch_next", "Continue watching on the TV's home screen", "Appearance", "Groups list", "Films and episodes you haven't finished appear in the home screen's Watch Next row (Android TV, not Fire TV).", Change.Switch({ it.homeWatchNext }, { s, v -> s.copy(homeWatchNext = v) })),
     SettingInfo("setting_favorites_only", "Show Favorites only", "Appearance", "Groups list", "The groups list offers only your favorites, and every playlist opens on them.", Change.Switch({ it.favoritesOnly }, { s, v -> s.copy(favoritesOnly = v) })),
     SettingInfo("setting_manage_groups", "Manage groups", "Appearance", "Groups list", null),
+    SettingInfo("setting_guide_style", "Guide style", "Appearance", "TV guide", null, Change.Choice(choices(GuideStyle.entries), { it.guideStyle.name }, { s, v -> s.copy(guideStyle = GuideStyle.valueOf(v)) })),
     SettingInfo("setting_guide_overlay", "TV guide over the full-screen video", "Appearance", "TV guide", null, Change.Switch({ it.guideOverlay }, { s, v -> s.copy(guideOverlay = v) })),
     SettingInfo("setting_guide_small_preview", "Smaller video preview in the TV guide", "Appearance", "TV guide", null, Change.Switch({ it.guideSmallPreview }, { s, v -> s.copy(guideSmallPreview = v) })),
     SettingInfo("setting_two_line_titles", "Two-line programme titles in the guide", "Appearance", "TV guide", null, Change.Switch({ it.twoLineTitles }, { s, v -> s.copy(twoLineTitles = v) })),
