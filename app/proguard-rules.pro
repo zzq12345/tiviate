@@ -9,6 +9,17 @@
     <init>(android.os.Handler, androidx.media3.exoplayer.audio.AudioRendererEventListener, androidx.media3.exoplayer.audio.AudioSink);
 }
 
+# The FFmpeg extension's JNI (ffmpeg_jni.cc JNI_OnLoad) FindClass()es
+# FfmpegAudioDecoder and GetMethodID()s this private callback by name; no Java
+# code calls it, so R8 renaming/removing it breaks AC3/E-AC3/DTS software
+# decoding in release builds only. The Jellyfin AAR's consumer file may carry
+# the same rule; keeping it here too is harmless and does not rely on it.
+# (Native entry points themselves are covered by the default
+# -keepclasseswithmembernames native rule in proguard-android-optimize.txt.)
+-keep, includedescriptorclasses class androidx.media3.decoder.ffmpeg.FfmpegAudioDecoder {
+    private java.nio.ByteBuffer growOutputBuffer(androidx.media3.decoder.SimpleDecoderOutputBuffer, int);
+}
+
 # Report 315: "None of the available extractors (b, b, d, …)": their real names make the log readable.
 -keepnames class * implements androidx.media3.extractor.Extractor
 

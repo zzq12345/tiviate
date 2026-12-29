@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-29 R8/JNI keep 全樹複核（cn-box）
+
+ORT 一鍵檢測閃退後複核全樹其他庫同類缺口：onnxruntime keep 已在；sherpa-onnx（反射＋JNI 按名）與自有 AVS+/DRA/AVS3 JNI 橋已有 keep；Media3/Jellyfin FFmpeg 渲染器已有 keep、native 入口靠預設 optimize 規則的 native membernames；Room 2.8.5／WorkManager／DataStore 1.3.0／OkHttp・Okio／Coil／Coroutines／Compose・Lifecycle 等 AAR/jar consumer 規則足夠（ViewModel 為顯式 initializer 直構、Coil 組件顯式註冊）；Moshi 只用手寫 JsonReader、kotlinx-serialization 無 @Serializable 且未掛插件、無 Parcelize、enum 持久化靠 name() 字串字面量、smbj 的 BouncyCastle 為輕量 API 直調（非 JCA provider 按名查找）、commons-compress/XZ/ZXing 皆直調類別，均不加 blanket keep。唯一真缺口：FFmpeg JNI 回調。逐檔：
+
+- `app/proguard-rules.pro`：新增 FfmpegAudioDecoder.growOutputBuffer 的窄 keep（ffmpeg_jni.cc 在 JNI_OnLoad 以 FindClass＋GetMethodID 按名查找此 private 回調、Java 側無呼叫，R8 改名/移除只在 release 弄壞 AC3/E-AC3/DTS 軟解；Jellyfin AAR consumer 檔可能已有同條，本地重複無害、不單靠它），註解寫明證據。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+未編譯、未實機驗證；只改本地、未推送。
+
 ### 2026-12-29 一鍵檢測閃退修復（R8 改名 ORT 類別）
 
 用戶實機（手機）OPUS 模型已就緒、語言包下載中，按一鍵檢測閃退；此前 encoder KV 修復與 Throwable 捕捉都在，仍閃退屬 native abort。審計證據：onnxruntime-android 1.32.0 AAR 的 consumer ProGuard 規則只 keep telemetry 類別，`libonnxruntime4j_jni.so` 以 `ai/onnxruntime/*` 原名 FindClass 綁定 JNI；release R8 改名後綁定失敗在 native 層 abort，捕捉不到，debug／桌面驗證不改名所以測不出。逐檔：
