@@ -4,6 +4,22 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 同步上游官方 1.6.0（code 83，Amitk2108/tiviate 0.9.28→1.6.0，未推送）
+
+官方改名 TVphile 不跟：名稱 Xivimate、包名 app.xivimate.custom.*、深藍圖標、固定簽名全保留；Move to Google Play 推廣不加。全部自訂保留（即時翻譯三後端、AVS2/全局原生、面板、導航、EPG、預熱）。版本號跟官方 1.6.0/code83。逐檔分組：
+
+- 建置：`app/build.gradle.kts` 版本 1.6.0/83＋libmpv 第二播放器依賴/壓縮打包；`gradle/libs.versions.toml` libmpv 1.0.0；`app/proguard-rules.pro` sherpa/ML Kit keep 與官方 libmpv keep 並集；`app/src/main/AndroidManifest.xml` 官方改動合併。
+- 第二播放器 mpv：新增 `player/MpvPlayer.kt`、`player/SecondPlayerChannels.kt`；`player/Media3Engine.kt` 三路路由（learned native＞mpv＞全局原生＞Media3，AVS2/AVS3 已學頻道跳過 mpv，MStar/MTK 不經 MediaCodec 不變）；`player/PlaybackEngine.kt` stats 加 engine/decoder/hdr；`player/Recovery.kt` timeout→UNKNOWN、played classify（decoder init UNKNOWN 自訂分歧保留）；`player/SubtitleClock.kt` allowNonIdrKeyframes 並存。
+- 指南：新增 `ui/guide/CableGuide.kt` 經典有線指南＋Montserrat 字體（`res/font/montserrat_*.ttf`）；`GuideScreen/GuideGrid/GuideSideNav/ChannelProgrammes/GuideViewModel` cable 樣式套官方、導航保留自訂級聯；`data/sync/GuideLinks.kt` 相對 guide 連結；`EpgSyncer` GuideLinks.resolve 並存自訂守衛。
+- 資料：`ChannelQuery/ChannelRepository` limit/offset＋搜尋改進與自訂 substring/畫質摺疊並存；`PlaylistRepository` 分批刪除＋共用 guide 保護；新增 `data/db/BatchDelete.kt`、`data/stalker/StalkerPastDays.kt`、`core/.../ShareLinks.kt`；`Daos/PlaylistSyncer` 官方合併；`core XmltvTime` 保留自訂超集。
+- 設定：`data/Settings.kt` secondPlayer/guideStyle 新欄＋defaults v1–v11 遷移保留（guard 修 >=11）；`SettingsScreen.kt` Guide style/第二播放器/Only games 新行、即時翻譯菜單保留、Move 推廣不加；`SettingsCatalogue.kt` 224 rows。
+- UI：`BottomSheet/Focus/UpdateDialog/Managers/PhoneHome/ChannelPanel/OptionsPanel/Pickers/PlayerScreen/ZapBanner/SearchScreen` 官方修復與自訂聯集；`AppName.kt` Xivimate 分流＋branded 改進；`AppGraph/MainActivity/TiviateApp/AppRoot/WelcomeScreen/SyncSection/SettingIcons/SportsBoard/SeekBar/VideoHost/PlayerViewModel/ContextSheet` 官方合併無衝突。
+- 乾淨套用官方：`BootReceiver/Reminders/Sports/AppMove/Backup/DeviceSyncManager/Recordings/StreamRecorder/StalkerPortal/UpdateChecker/RemoteButtons` 及 core QualityFamily/Stalker。
+- i18n：全語言官方新鍵 58 條合併、自訂鍵保留，zh/zh-Hant 各 1801 條 key 一致（繁體新鍵轉換）；`whats_new.json` 刪改名/遷移條目保留功能條目。
+- 圖標資源：官方 tiviate 圖標/banner 資源新增保留（AppIcons 未跟官方改名選項，深藍圖標不變）；`NOTICE` 加 Montserrat/libmpv 授權。
+- 測試：新增 CableGuide/PhoneGuideStyle/SecondPlayer/VideoHole/SportsFinder/GuideLinks/ClockOnly/ShareLinks 測試，官方測試更新合併。
+
+
 ### 2026-12-30 翻譯後端三選一（本地／谷歌免費／自定義大模型）＋斷 AI 助手依賴＋手動導入明示（未推送）
 
 用戶拍板：最終後端三個——本地離線（預設）、谷歌免費、自定義大模型；去掉「AI 服務」選項（要去 AI 助手另外設定，不要），即時字幕來源雲端同樣依賴 AI 助手、一併去掉只留本機 sherpa 辨識，紅字警告刪除。AI 助手本身保留（其他用途），只斷翻譯／字幕來源對它的依賴。免費後端只加回谷歌一個，無有道／Bing／DeepL 等。播放 fallback：本地失敗→谷歌免費→自定義大模型（已填地址＋模型時），選谷歌免費直接用谷歌（播放失敗可再落已設定的自定義大模型），選自定義直接用自定義；一鍵檢測只測所選後端本身、無 fallback。手動導入明示：sherpa 語言包設定頁顯示完整手動下載地址＋導入路徑＋QR，未下載／下載失敗／已放檔（ManualFound）都顯示，放檔後進設定自動檢測、點行離線導入；ML Kit 模型由 Google 服務下載、專有格式無法手動導入，設定頁明說並指替代（谷歌免費／自定義大模型／cn-box OPUS 手動放 Download/Xivimate/models/opus-mt-en-zh/）。未編譯、未實機驗證。逐檔：
