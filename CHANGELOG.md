@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 上游 open issues 解決（#221/#210/#205/#170/#142，除 #226，未推送）
+
+- #221 HLS 無 IDR：官方學習重試複核在；`player/Media3Engine.kt` FrozenPicture 路徑加 queuedInput==0 守衛（HLS 未學 non-IDR 先學習重建，其餘 0-in 不黏軟解/不 tunneling），AVS-stuck 同加守衛。
+- #170 1080i50 PAFF PTS 亂序：`player/Media3Engine.kt`+`player/Recovery.kt` 專路——1080 隔行形狀先 tunneling 學習，不可用/未 engage 改同廠 c2 硬解（OMX.qcom↔c2.qti），DASH/DRM/AVS 不動，不做 PTS 重排；`RecoveryTest.kt` 加 2 測試。
+- #205 EuroLeague 免 key 複核可用，ACB 無 key 殘留不做，無改檔。
+- #210 手機 sheet：`ui/search/SearchScreen.kt` Search 視頻頂部無黑條；`ui/player/Pickers.kt` SubtitleSync dim 同色到視頻下邊界；`ui/phone/PhoneParts.kt` Playlists sheet Dialog 化 dim 貼視頻下邊；`ui/phone/PhoneHome.kt` 移除特例分支。
+- #142 Stalker archive：`data/record/Recordings.kt` downloadArchive 下載 168h 回看；`ui/guide/GuideScreen.kt`+`ui/search/SearchScreen.kt` 長按 ArchiveChoices（觀看/下載/頻道選項）；`data/ChannelRepository.kt` 搜尋過去窗按 archive 天數 7-14；i18n zh/zh-Hant 加 2 條。
+
+
 ### 2026-12-30 同步上游官方 1.6.0（code 83，無翻譯版，未推送）
 
 以 main 同步前後 diff 為官方改動集三方合併到本樹（基底 2026-12-26 042b327 去翻譯版）。官方改名 TVphile 不跟：名稱 Xivimate、包名 app.xivimate.custom.phone/.tv/.box、深藍圖標、固定簽名全保留；Move to Google Play 推廣不加（MOVE 區段與橫幅在 Xivimate 不可達，與 main 相同）。本樹差異全保留：無即時翻譯（無 sherpa/ML Kit/翻譯菜單/三後端，官方改動涉及翻譯處跳過）、phone/tv/box 三產出、電視全局原生預設開（private）、盒子公共庫優先（public）、鄰台預熱、舊頻道面板比例（0.35/0.30，不帶 main 的 610/680/650）、defaults_version 維持 3（main 的 v4–v11 遷移含翻譯不帶入）。版本跟官方 1.6.0/code83。逐檔分組：

@@ -234,12 +234,20 @@ fun PlaylistSwitcher(name: String, onClick: () -> Unit) {
 /** The phone's playlist chooser (GitHub #70): every enabled playlist, the active one ticked. */
 @Composable
 fun PlaylistPicker(playlists: List<PlaylistEntity>, activeId: Long?, onPick: (PlaylistEntity) -> Unit, onDismiss: () -> Unit) {
-    app.tiviate.ui.player.ChoiceDialog(
-        t("Playlists"),
-        playlists.filter { it.enabled }.map { p -> app.tiviate.ui.player.Choice(p.name, p.id == activeId) { onDismiss(); if (p.id != activeId) onPick(p) } },
-        empty = t("No playlists are turned on."),
-        tag = "playlist_picker", onDismiss = onDismiss,
-    )
+    // Its own window over the whole screen, as the Groups and channel sheets (GitHub #210, trmdi):
+    // drawn in the layout it was called from (inside the guide's or library's column, below the
+    // video), its dimming started that much lower and never reached the video's bottom edge.
+    androidx.compose.ui.window.Dialog(
+        onDismiss,
+        androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        app.tiviate.ui.player.ChoiceDialog(
+            t("Playlists"),
+            playlists.filter { it.enabled }.map { p -> app.tiviate.ui.player.Choice(p.name, p.id == activeId) { onDismiss(); if (p.id != activeId) onPick(p) } },
+            empty = t("No playlists are turned on."),
+            tag = "playlist_picker", onDismiss = onDismiss,
+        )
+    }
 }
 
 /** A chip; the selected one is filled. */

@@ -795,6 +795,8 @@
   "Copy this TV's setup to another TV: download the backup here, then restore it there.": "將此電視的設定複製到另一台電視：在這裡下載備份，然後在那裡恢復。",
   "Done (%d chosen)": "完成（已選 %d 個）",
   "Download": "下載",
+  "This programme is already in Recordings": "此節目已在錄影中",
+  "Watch from catch-up": "從回看觀看",
   "Download backup": "下載備份",
   "Download films and episodes": "下載電影和影集",
   "Downloaded": "已下載",
