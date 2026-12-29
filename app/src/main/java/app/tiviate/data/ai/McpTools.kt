@@ -555,6 +555,7 @@ internal class McpTools(
             "omdb_key",
             "opensubtitles_key",
             "ai_key",
+            "llm_key",
             "parental_pin_hash",
             "parental_recovery_hash",
             "phone_fixed_code",

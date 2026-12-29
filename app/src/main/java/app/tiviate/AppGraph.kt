@@ -70,7 +70,7 @@ class AppGraph(context: Context) {
     val assistant: app.tiviate.data.ai.Assistant by lazy { app.tiviate.data.ai.Assistant(this, appContext) }
     /** Optional local MCP server for external AI assistants (Settings → About → More → AI assistant, off by default). */
     val mcp: McpServerManager by lazy { McpServerManager(this, appContext) }
-    /** AI subtitles: text subtitles translated by the viewer's AI service (Settings → About → More → AI assistant, off by default). */
+    /** Subtitle translation: text subtitles translated by the chosen backend (Settings → Live translation, off by default). */
     val subtitleTranslator: app.tiviate.data.ai.SubtitleTranslator by lazy { app.tiviate.data.ai.SubtitleTranslator(this) }
 
     init { hookLiveCaptions() }

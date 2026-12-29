@@ -3,7 +3,7 @@ package app.tiviate.data.ai
 
 import app.tiviate.data.*
 
-/** Every Settings row the assistant knows: 219 rows, 131 of them it can change. */
+/** Every Settings row the assistant knows: 221 rows, 131 of them it can change. */
 internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("setting_profiles", "Profiles", "Profiles", null, "Everyone who watches gets their own favourites, recent channels, Continue watching, My list and teams; Tiviate asks who's watching when it starts. A kids profile shows only the groups you choose, and leaving it needs the PIN."),
     SettingInfo("setting_add_profile", "Add profile", "Profiles", null, null),
@@ -13,18 +13,17 @@ internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("setting_ai_model", "Model", "AI assistant", null, null),
     SettingInfo("setting_ai_changes", "Let the assistant change settings", "AI assistant", null, "Each change shows Undo. Off: it only says where a setting is."),
     SettingInfo("setting_ai_open", "Talk to Tiviate now", "AI assistant", null, null),
-    SettingInfo("setting_ai_subtitles", "Translate subtitles with AI", "Live translation", null, "Subtitles that are on are translated as they appear. Each new line is one short question to the AI service, so a quick, cheap model is best. Subtitles sent as pictures stay as they are."),
+    SettingInfo("setting_ai_subtitles", "Translate subtitles", "Live translation", null, "Subtitles that are on are translated as they appear, by the chosen backend: local offline, Google free, or the custom large model. Subtitles sent as pictures stay as they are."),
     SettingInfo("setting_ai_subtitle_display", "Subtitle display", "Live translation", null, "Bilingual (original above the translation), translation only, or original only."),
     SettingInfo("setting_ai_translation_test", "Test the current translation setup and delay", "Live translation", null, "Really translates one sample line with the chosen backend and language, and shows whether it works and how long it took."),
     SettingInfo("setting_ai_translation_save", "Save and apply", "Live translation", null, "Saves the live translation setup and applies it at once: cached translations are dropped and recognition restarts."),
     SettingInfo("setting_ai_translation_color", "Translation colour", "Live translation", null, null),
-    SettingInfo("setting_ai_live_subtitles", "Live subtitles from the sound (test)", "Live translation", null, "Turns what's said into subtitles. Cloud sends the channel's sound to the AI service's speech-to-text, a few seconds behind the speech; on this device the sound never leaves the box."),
-    // AI-assistant rows are open-only for the assistant (SettingsCatalogueTest), source and pack included.
-    SettingInfo("setting_ai_live_subtitle_source", "Live subtitle source", "Live translation", null, "Cloud speech-to-text (the default), or on this device with sherpa-onnx, where the sound never leaves the box."),
+    SettingInfo("setting_ai_live_subtitles", "Enable playback audio recognition", "Live translation", null, "Turns what's said into subtitles on this device (sherpa-onnx); the sound never leaves the box. There is no cloud source."),
+    // Live-translation rows are open-only for the assistant (SettingsCatalogueTest), pack included.
     SettingInfo("setting_ai_live_subtitle_pack", "Local language pack", "Live translation", null, "The spoken language recognised on this device: Chinese + English by default, also Mandarin, Cantonese, English, French, Spanish, Japanese, German and Korean. Each pack is a model downloaded onto this device."),
     SettingInfo("setting_ai_live_subtitle_model", "Download local speech model", "Live translation", null, "Downloads the chosen language pack's sherpa-onnx model (tens of MB to about 1 GB) onto this device; the row shows not downloaded, downloading percent, ready, or the failure. Press it again to cancel a download, or to delete a ready model."),
     SettingInfo("setting_ai_subtitle_language", "Subtitle translation language", "Live translation", null, null),
-    SettingInfo("setting_ai_translation_backend", "Translation backend", "Live translation", null, "Local offline translation by default (on-device model, one-time ~30 MB/language download, then no network); if it fails, your custom AI model (when set) takes over. Or pick the AI service directly. No free web backends. Fragments are merged into full sentences before translating and repeated sentences come from cache."),
+    SettingInfo("setting_ai_translation_backend", "Translation backend", "Live translation", null, "Local offline translation by default (on-device model, one-time ~30 MB/language download, then no network), Google free translation (no key), or your custom large model (its own address/key/model under Live translation, separate from the AI assistant). During playback a failure hands over to the next backend. Fragments are merged into full sentences before translating and repeated sentences come from cache."),
     SettingInfo("setting_mcp_enabled", "MCP server", "AI assistant", "Local AI server", "Lets an external AI assistant on your Wi-Fi configure and control Tiviate using your fixed code. Off by default; turn off when not needed."),
     SettingInfo("setting_skill_enabled", "Skill server (REST API)", "AI assistant", "Local AI server", "Exposes all tools over REST (/api/tools) and serves SKILL.md for AI agents that use skills instead of MCP. Requires a fixed code."),
     SettingInfo("setting_trakt", "Connect Trakt", "API keys", "Trakt and Simkl", "Not connected"),

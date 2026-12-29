@@ -55,14 +55,12 @@ fun VideoSurface(engine: PlaybackEngine, mode: DisplayMode, zoomPercent: Int, vi
 private fun PlayerSurface(engine: PlaybackEngine, modifier: Modifier, blackOnSwitch: Boolean, videoWidth: Int = 0, videoHeight: Int = 0, textureView: Boolean = false) {
     val graph = app.tiviate.ui.LocalGraph.current
     val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(graph.settings.latest)
-    // AI subtitles (Settings → About → More → AI assistant, off by default): the player's own lines hide and the translated ones show.
-    val ai = settings.aiService != app.tiviate.data.ai.AiService.OFF && engine is app.tiviate.player.Media3Engine
-    // Live subtitles recognised on this device need no AI service; the cloud source still does.
-    val live = engine is app.tiviate.player.Media3Engine && settings.aiLiveSubtitles &&
-        (settings.aiLiveSubtitleSource == app.tiviate.data.ai.LiveSubtitleSource.LOCAL || ai)
+    // Live translation (Settings → Live translation, off by default): the player's own lines hide and the translated ones show.
+    // Recognition is on this device only and none of the three translation backends
+    // (local offline / Google free / custom large model) needs the AI assistant (owner, 30 Dec).
+    val live = engine is app.tiviate.player.Media3Engine && settings.aiLiveSubtitles
     val pictures by androidx.compose.runtime.remember(engine) { engine.state.map { it.pictureSubtitles }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
-    // Free backends need no AI service; only the AI backend does.
-    val translating = settings.aiSubtitles && (settings.aiTranslationBackend != app.tiviate.data.ai.TranslationBackend.AI || ai)
+    val translating = settings.aiSubtitles
     // With live subtitles on, the words come from the sound (and are translated there when that's on too), not the channel's lines.
     if (translating && !live) {
         androidx.compose.runtime.DisposableEffect(engine) {

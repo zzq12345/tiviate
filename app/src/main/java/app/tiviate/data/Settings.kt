@@ -659,23 +659,25 @@ data class AppSettings(
     val aiAddress: String? = null,
     /** The assistant may change settings (each change shows Undo); off: it only says where they are. */
     val aiChangesSettings: Boolean = true,
-    /** AI subtitles (owner, 21 Dec): text subtitles translated by the AI service as they appear; off until turned on. */
+    /** Subtitle translation (owner, 21 Dec): text subtitles translated by the chosen backend as they appear; off until turned on. */
     val aiSubtitles: Boolean = false,
     /** The language they're translated into; null = the app's language. */
     val aiSubtitleLanguage: String? = null,
-    /** Translation backend: local offline by default (the custom AI model takes over on failure), or the AI service. Free web backends were removed (owner, 28 Dec); a stored free-backend name falls back to local in read(). */
+    /** Translation backend (owner, 30 Dec): local offline by default, Google free, or the custom large model below. The old "AI" (AI service) stored value matches no entry and falls back to local in read(). */
     val aiTranslationBackend: app.tiviate.data.ai.TranslationBackend = app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE,
+    /** The custom large model for subtitle translation (owner, 30 Dec): its own OpenAI-compatible address/key/model under Live translation, independent of the AI assistant above. null = not filled in. */
+    val llmAddress: String? = null,
+    val llmKey: String? = null,
+    val llmModel: String? = null,
     /** The original line above the translation (discussion #175); kept in step with [aiSubtitleDisplayMode]. */
     val aiSubtitlesBilingual: Boolean = true,
     /** Subtitle display: bilingual (default, owner screenshot), translation only, or original only. */
     val aiSubtitleDisplayMode: SubtitleDisplayMode = SubtitleDisplayMode.BILINGUAL,
     /** Discussion #175: the translated line's colour, apart from the original's. */
     val aiTranslationColor: SubtitleColor = SubtitleColor.TV,
-    /** Live subtitles from the sound (a test, off by default): the channel's sound goes to the service's speech-to-text. */
+    /** Live subtitles from the sound (a test, off by default): recognised on this device (sherpa-onnx); no audio leaves the box. */
     val aiLiveSubtitles: Boolean = false,
-    /** Its speech-to-text model; null = the service's well-known one (OpenAI, Groq). */
-    val aiSpeechModel: String? = null,
-    /** Where live subtitles are recognised: the AI service (default, original behaviour) or on this device (sherpa-onnx). */
+    /** Where live subtitles are recognised: on this device only (owner, 30 Dec; the cloud source is gone, a stored "CLOUD" falls back to LOCAL in read()). */
     val aiLiveSubtitleSource: app.tiviate.data.ai.LiveSubtitleSource = app.tiviate.data.ai.LiveSubtitleSource.LOCAL,
     /** The on-device language pack's code ([app.tiviate.data.ai.SherpaLanguagePack]); unknown codes fall back to zh-en. */
     val aiLiveSubtitlePack: String = app.tiviate.data.ai.SherpaLanguagePack.DEFAULT.code,
@@ -800,7 +802,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
     suspend fun turnOnNewDefaults() {
         store.edit { p ->
             val version = p[DEFAULTS_VERSION] ?: 0
-            if (version >= 10) return@edit
+            if (version >= 11) return@edit
             if (version < 1) {
                 for (key in listOf(SEARCH_FAVORITES_FIRST, SHOW_CATCHUP, PLAIN_NAMES, LOOSE_GUIDE, SPORTS_BEST_QUALITY, HOME_WATCH_NEXT, FILM_SPEED, DOWNLOADS)) p[key] = true
             }
@@ -887,7 +889,27 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
                 p[AI_LIVE_SUBTITLE_SOURCE] = app.tiviate.data.ai.LiveSubtitleSource.LOCAL.name
                 p[AI_TRANSLATION_BACKEND] = app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE.name
             }
-            p[DEFAULTS_VERSION] = 10
+            // Owner (30 Dec): translation no longer uses the AI assistant's
+            // service. The backends are local offline (default), Google free
+            // and the custom large model, whose address/key/model live under
+            // Live translation itself; seed them once from the AI assistant's
+            // saved address/key/model (only where not already filled in) so
+            // nobody retypes them, and move a backend saved as the old "AI"
+            // service (or a cloud subtitle source) to local. Picking Google
+            // free / the custom model afterwards stays.
+            if (version < 11) {
+                if (p[LLM_ADDRESS].isNullOrBlank()) p[AI_ADDRESS]?.takeIf { it.isNotBlank() }?.let { p[LLM_ADDRESS] = it }
+                if (p[LLM_KEY].isNullOrBlank()) p[AI_KEY]?.takeIf { it.isNotBlank() }?.let { p[LLM_KEY] = it }
+                if (p[LLM_MODEL].isNullOrBlank()) p[AI_MODEL]?.takeIf { it.isNotBlank() }?.let { p[LLM_MODEL] = it }
+                if (p[AI_TRANSLATION_BACKEND] == "AI") {
+                    p[AI_TRANSLATION_BACKEND] = app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE.name
+                }
+                if (p[AI_LIVE_SUBTITLE_SOURCE] == "CLOUD") {
+                    p[AI_LIVE_SUBTITLE_SOURCE] = app.tiviate.data.ai.LiveSubtitleSource.LOCAL.name
+                }
+                p.remove(AI_SPEECH_MODEL_LEGACY)
+            }
+            p[DEFAULTS_VERSION] = 11
         }
     }
 
@@ -1118,11 +1140,14 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[AI_SUBTITLES] = next.aiSubtitles
             p.setOrRemove(AI_SUBTITLE_LANGUAGE, next.aiSubtitleLanguage)
             p[AI_TRANSLATION_BACKEND] = next.aiTranslationBackend.name
+            p.setOrRemove(LLM_ADDRESS, next.llmAddress)
+            p.setOrRemove(LLM_KEY, next.llmKey)
+            p.setOrRemove(LLM_MODEL, next.llmModel)
             p[AI_SUBTITLES_BILINGUAL] = next.aiSubtitleDisplayMode == SubtitleDisplayMode.BILINGUAL
             p[AI_SUBTITLE_DISPLAY_MODE] = next.aiSubtitleDisplayMode.name
             p[AI_TRANSLATION_COLOR] = next.aiTranslationColor.name
             p[AI_LIVE_SUBTITLES] = next.aiLiveSubtitles
-            p.setOrRemove(AI_SPEECH_MODEL, next.aiSpeechModel)
+            p.remove(AI_SPEECH_MODEL_LEGACY) // cloud speech model: the cloud source is gone (30 Dec)
             p[AI_LIVE_SUBTITLE_SOURCE] = next.aiLiveSubtitleSource.name
             p[AI_LIVE_SUBTITLE_PACK] = next.aiLiveSubtitlePack
             p[MCP_ENABLED] = next.mcpEnabled
@@ -1420,13 +1445,17 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         aiChangesSettings = p[AI_CHANGES] ?: true,
         aiSubtitles = p[AI_SUBTITLES] ?: false,
         aiSubtitleLanguage = p[AI_SUBTITLE_LANGUAGE],
+        // A stored "AI" (the removed AI-service backend) matches no entry: local offline.
         aiTranslationBackend = enumOr(p[AI_TRANSLATION_BACKEND], app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE),
+        llmAddress = p[LLM_ADDRESS],
+        llmKey = p[LLM_KEY],
+        llmModel = p[LLM_MODEL],
         aiSubtitlesBilingual = p[AI_SUBTITLES_BILINGUAL] ?: true,
         // Older installs only saved the bilingual switch: on = bilingual, off = translation only.
         aiSubtitleDisplayMode = enumOr(p[AI_SUBTITLE_DISPLAY_MODE], if (p[AI_SUBTITLES_BILINGUAL] == false) SubtitleDisplayMode.TRANSLATION_ONLY else SubtitleDisplayMode.BILINGUAL),
         aiTranslationColor = enumOr(p[AI_TRANSLATION_COLOR], SubtitleColor.TV),
         aiLiveSubtitles = p[AI_LIVE_SUBTITLES] ?: false,
-        aiSpeechModel = p[AI_SPEECH_MODEL],
+        // A stored "CLOUD" (the removed cloud source) matches no entry: on this device.
         aiLiveSubtitleSource = enumOr(p[AI_LIVE_SUBTITLE_SOURCE], app.tiviate.data.ai.LiveSubtitleSource.LOCAL),
         aiLiveSubtitlePack = app.tiviate.data.ai.SherpaLanguagePack.fromCode(p[AI_LIVE_SUBTITLE_PACK]).code,
         mcpEnabled = p[MCP_ENABLED] ?: false,
@@ -1636,7 +1665,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         // The phone link's fixed code (PR #181) and local MCP server settings stay on this device, out of backups and sync.
         // So do the Trakt and Simkl sign-ins and client IDs: a token copied to another device would be a second login.
         // The learned decoder/tunneling sets (#170) are this box's too: its decoder names, its playlists' channel keys.
-        fun deviceOnly(key: String) = key.startsWith("sync_") || key.startsWith("mcp_") || key == "last_update_check" || key == "ai_key" || key == "phone_fixed_code" ||
+        fun deviceOnly(key: String) = key.startsWith("sync_") || key.startsWith("mcp_") || key == "last_update_check" || key == "ai_key" || key == "llm_key" || key == "phone_fixed_code" ||
             key == "seen_version_code" || key == "nas_pass" || key.startsWith("trakt_") || key.startsWith("simkl_") ||
             key == "avoided_decoders" || key == "tunneling_channels" || key == "native_avs2_channels" ||
             key == "sports_alert_state" // the last: what this device's sports notifications already told
@@ -1739,7 +1768,12 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val AI_SUBTITLE_DISPLAY_MODE = stringPreferencesKey("ai_subtitle_display_mode")
         private val AI_TRANSLATION_COLOR = stringPreferencesKey("ai_translation_color")
         private val AI_LIVE_SUBTITLES = booleanPreferencesKey("ai_live_subtitles")
-        private val AI_SPEECH_MODEL = stringPreferencesKey("ai_speech_model")
+        // The custom large model's own connection (30 Dec), apart from the AI assistant's.
+        private val LLM_ADDRESS = stringPreferencesKey("llm_address")
+        private val LLM_KEY = stringPreferencesKey("llm_key")
+        private val LLM_MODEL = stringPreferencesKey("llm_model")
+        /** The cloud speech-to-text model, removed with the cloud source (30 Dec); cleared on save/migration. */
+        private val AI_SPEECH_MODEL_LEGACY = stringPreferencesKey("ai_speech_model")
         private val AI_LIVE_SUBTITLE_SOURCE = stringPreferencesKey("ai_live_subtitle_source")
         private val AI_LIVE_SUBTITLE_PACK = stringPreferencesKey("ai_live_subtitle_pack")
         private val MCP_ENABLED = booleanPreferencesKey("mcp_enabled")

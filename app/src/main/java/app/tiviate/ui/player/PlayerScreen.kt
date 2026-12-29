@@ -453,16 +453,12 @@ fun PlayerScreen() {
                 }
                 if (turningOn) {
                     val pack = app.tiviate.data.ai.SherpaLanguagePack.fromCode(settings.aiLiveSubtitlePack)
+                    // On this device only (owner, 30 Dec): no cloud source, no AI-service warning.
                     when {
-                        settings.aiLiveSubtitleSource == app.tiviate.data.ai.LiveSubtitleSource.LOCAL &&
-                            !app.tiviate.data.ai.SherpaRuntime.available() ->
-                            vm.showToast(t("Local speech recognition is not in this build (no sherpa-onnx runtime). The cloud source still works."))
-                        settings.aiLiveSubtitleSource == app.tiviate.data.ai.LiveSubtitleSource.LOCAL &&
-                            !app.tiviate.data.ai.SherpaModelManager.isInstalled(pack) ->
-                            vm.showToast(t("Download the local speech model in Settings → About → More → AI assistant first"))
-                        settings.aiLiveSubtitleSource == app.tiviate.data.ai.LiveSubtitleSource.CLOUD &&
-                            (settings.aiService == app.tiviate.data.ai.AiService.OFF || settings.aiService.isClaude) ->
-                            vm.showToast(t("Choose an AI service in Settings → About → More → AI assistant, or switch live subtitles to this device"))
+                        !app.tiviate.data.ai.SherpaRuntime.available() ->
+                            vm.showToast(t("Local speech recognition is not in this build (no sherpa-onnx runtime)."))
+                        !app.tiviate.data.ai.SherpaModelManager.isInstalled(pack) ->
+                            vm.showToast(t("Download the local speech model in Settings → Live translation first"))
                         else -> vm.showToast(t("Live translation on"))
                     }
                 } else vm.showToast(t("Live translation off"))

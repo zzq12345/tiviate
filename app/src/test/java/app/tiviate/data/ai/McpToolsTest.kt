@@ -232,7 +232,7 @@ class McpToolsTest {
                 assertFalse("$toolName must never leak $secret", secret in res.text)
             }
             val settings = JSONObject(res.text).getJSONObject("settings")
-            for (key in listOf("tmdb_key", "omdb_key", "opensubtitles_key", "ai_key", "parental_pin_hash", "parental_recovery_hash", "phone_fixed_code", "mcp_enabled", "mcp_port", "trakt_account", "simkl_account", "trakt_client_id")) {
+            for (key in listOf("tmdb_key", "omdb_key", "opensubtitles_key", "ai_key", "llm_key", "parental_pin_hash", "parental_recovery_hash", "phone_fixed_code", "mcp_enabled", "mcp_port", "trakt_account", "simkl_account", "trakt_client_id")) {
                 assertFalse("$toolName settings must omit $key", settings.has(key))
             }
         }

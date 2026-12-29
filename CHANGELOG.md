@@ -4,6 +4,34 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 翻譯後端三個（本地/谷歌免費/自定義大模型）＋即時字幕只留本機辨識
+
+用戶拍板：去掉「AI 服務」翻譯後端與雲端即時字幕來源，翻譯/字幕不再依賴 AI 助手（AI 助手本身保留其他用途）；免費後端只加回谷歌一個。box flavor 與預設差異（AVS2_ROUTE、全局原生預設）未動。用戶其後澄清：外貿盒子/電視谷歌服務可達、模型自動下載，不需要手動下載/導入 UI 明示（手動導入只做 main 與 cn-box），故本分支不加語言包下載地址/掃碼/路徑說明與 ML Kit 無法手動導入 caption，下載行維持原本顯示。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/TranslationBackend.kt`：enum 改 LOCAL_OFFLINE（預設）／GOOGLE_FREE（Google free translation）／CUSTOM_LLM（Custom large model）；舊存值 "AI" 不匹配，read() enumOr 自動落本地。
+- `app/src/main/java/app/tiviate/data/ai/GoogleFreeTranslation.kt`（新增）：照影視 PublicSubtitleTranslationApi／FreeTextTranslation 移植 gtx 接口（client=gtx&sl=auto&tl=&dt=t&q=、分段 [0][i][0] 拼接 null 跳過、429 或重定向 www.google.com/sorry/ 視為限流失敗不跟隨重定向、Chrome UA、10 秒超時、失敗拋 AiException）；zh-Hant→zh-TW、zh→zh-CN、其他 tag 原樣。
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：播放 fallback 本地→谷歌免費→自定義大模型（已填地址+模型時）、選谷歌失敗再落自定義、選自定義只用自定義，逐級 EventLog；一鍵檢測只測所選後端無 fallback；自定義大模型用 OpenAiChat 直連 llmAddress/llmKey/llmModel，未填地址拋 KEY、未填模型拋 MODEL，不再經 AI 助手 newChat。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：新增 llmAddress/llmKey/llmModel 欄位＋持久化＋read（llm_key 列 deviceOnly 不進備份/同步）；defaults_version 10→11，一次性把舊 aiAddress/aiKey/aiModel 種子複製到 llm*（不覆蓋已填）、後端舊 "AI"→本地、來源舊 "CLOUD"→本機、清 ai_speech_model；刪 aiSpeechModel 欄位（舊 key 保留為 legacy 清除用）。
+- `app/src/main/java/app/tiviate/data/ai/SherpaModels.kt`：LiveSubtitleSource 只留 LOCAL，舊存值 CLOUD enumOr 落 LOCAL。
+- `app/src/main/java/app/tiviate/data/ai/LiveCaptions.kt`：刪雲端 whisper 上傳路徑（send/transcribe/wav 與 multipart 依賴），只留本機 sherpa 辨識；publishFinal 門控簡化為 aiSubtitles 開就翻譯。
+- `app/src/main/java/app/tiviate/data/ai/AiService.kt`：刪 speechModelFor（無其他用途）；AI 助手服務本身不動。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：即時翻譯刪來源行、雲端紅字/Claude 提示/語音模型欄與 AI 服務 caption；選 CUSTOM_LLM 時顯示地址/key/模型三個 TvTextField 直接填；選 GOOGLE_FREE 顯示說明；sherpa 語言包與 ML Kit 本地模型下載行維持原本顯示，不加手動導入地址/掃碼/路徑說明（外貿版谷歌服務可達自動下載）。
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：刪雲端警告 toast，本機模型提示路徑改「設定 → 即時翻譯」。
+- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：刪 aiService 翻譯/辨識門控，live=Media3+aiLiveSubtitles、translating=aiSubtitles。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：後端/即時字幕說明更新、刪來源行登記（行數 221）。
+- `app/src/main/java/app/tiviate/data/ai/McpTools.kt`：SECRET_SETTING_KEYS 加 llm_key（備份/同步快照不外洩）。
+- `app/src/main/java/app/tiviate/data/ai/LocalTranslation.kt`、`app/src/main/java/app/tiviate/AppGraph.kt`、`app/src/main/java/app/tiviate/player/Media3Engine.kt`：過時「AI 服務翻譯/雲端辨識」註解更正。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：新文案 14 條簡繁（谷歌免費/自定義大模型三欄等）、刪舊雲端/AI 服務文案 16 條、補既有漏譯 1 條；各 1747 條、key 一致。
+- `app/src/test/java/app/tiviate/data/ai/GoogleFreeTranslationTest.kt`（新增）：gtx 回應解析（離線 fixture、null 段跳過、壞回應拋 AiException）、語言碼映射、請求 URL/UA、三後端清單。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：v11 遷移用例（種子複製不覆蓋、AI/CLOUD 落本地、llm_key deviceOnly）。
+- `app/src/test/java/app/tiviate/data/ai/AiSubtitlesTest.kt`：刪 wav/語音模型用例（雲端路徑已刪）。
+- `app/src/test/java/app/tiviate/data/ai/SherpaModelsTest.kt`：預設來源改 LOCAL 且只剩 LOCAL。
+- `app/src/test/java/app/tiviate/data/ai/SubtitleTranslatorTest.kt`：cacheKey 後端改 GOOGLE_FREE/CUSTOM_LLM。
+- `app/src/test/java/app/tiviate/data/ai/McpToolsTest.kt`：秘密 key 清單加 llm_key。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+未編譯、未實機驗證。靜態驗證：grep 無 TranslationBackend.AI／LiveSubtitleSource.CLOUD 殘留、i18n JSON 解析＋key 一致、改動檔括號平衡。
+
 ### 2026-12-30 即時翻譯預設本機＋本地離線（一次性遷移 v10）
 - `app/src/main/java/app/tiviate/data/Settings.kt`：defaults_version 9→10，舊存值字幕來源雲端→本機（sherpa）、翻譯後端 AI 服務→本地離線，一次性；之後手動改回保留。新裝預設本來就是本機＋本地。
 - `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`、`app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：紅字/提示路徑改準確「設定 → 關於 → 更多 → AI 助手」（AI 助手在關於→更多下，一級菜單沒有）；紅字只在真選雲端且無 AI 服務時顯示（原條件不變）。
