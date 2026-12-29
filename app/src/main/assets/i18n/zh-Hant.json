@@ -1738,10 +1738,14 @@
   "Local offline translation": "本地離線翻譯",
   "Download local translation model": "下載本地翻譯模型",
   "Delete local translation model": "刪除本地翻譯模型",
-  "Downloading local translation model…": "正在下載本地翻譯模型…",
   "Local translation model: not downloaded (download about 30 MB per language, then translation works offline)": "本地翻譯模型：未下載（每種語言下載約 30 MB，之後可離線翻譯）",
   "Local translation model ready · works offline": "本地翻譯模型已就緒 · 可離線翻譯",
   "Local translation model download failed: %s": "本地翻譯模型下載失敗：%s",
   "Local offline translation does not support Cantonese recognition yet; choose another recognition language or backend.": "本地離線翻譯暫不支援粵語辨識；請選擇其他辨識語種或翻譯後端。",
-  "Local offline translation first (model downloads once, about 30 MB per language, then no network); if it fails, your custom AI model (when set) takes over. No free web backends. Fragments are merged into full sentences before translating, and repeated sentences come from cache.": "本地離線翻譯優先（模型只需下載一次，每種語言約 30 MB，之後不需要網路）；失敗時自動切到自訂大模型（如已設定）。沒有免費網頁後端。碎片字幕會先合併成完整句子再翻譯，重複句直接用快取。"
+  "Local offline translation first (model downloads once, about 30 MB per language, then no network); if it fails, your custom AI model (when set) takes over. No free web backends. Fragments are merged into full sentences before translating, and repeated sentences come from cache.": "本地離線翻譯優先（模型只需下載一次，每種語言約 30 MB，之後不需要網路）；失敗時自動切到自訂大模型（如已設定）。沒有免費網頁後端。碎片字幕會先合併成完整句子再翻譯，重複句直接用快取。",
+  "Import language pack from Download": "從 Download 匯入語言包",
+  "Extracting language pack…": "正在解壓語言包…",
+  "Downloading… %d MB": "正在下載… %d MB",
+  "Found %s in Download/Xivimate/models/ — import without network": "在 Download/Xivimate/models/ 找到 %s，可離線匯入",
+  "Language pack: not downloaded (download about %d MB, or place %s in Download/Xivimate/models/ yourself)": "語言包：未下載（下載約 %d MB，或把 %s 放到 Download/Xivimate/models/）"
 }

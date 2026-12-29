@@ -125,4 +125,16 @@ class SherpaModelsTest {
         assertEquals(50, SherpaModelState.Downloading(SherpaLanguagePack.EN, 50, 100).percent)
         assertEquals(100, SherpaModelState.Downloading(SherpaLanguagePack.EN, 150, 100).percent)
     }
+
+    @Test
+    fun downloadSourcesStartWithGithubThenMirrors() {
+        val urls = SherpaLanguagePack.EN.downloadUrls()
+        assertEquals(SherpaLanguagePack.EN.downloadUrl(), urls.first())
+        assertEquals(3, urls.size)
+        assertEquals(true, urls.drop(1).all { it.endsWith(SherpaLanguagePack.EN.downloadUrl()) })
+        assertEquals(
+            "sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06.tar.bz2",
+            SherpaLanguagePack.EN.manualFileName,
+        )
+    }
 }

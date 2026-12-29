@@ -2,6 +2,7 @@ package app.tiviate.data.ai
 
 import app.tiviate.data.EventLog
 import app.tiviate.data.Labelled
+import android.os.Environment
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -58,6 +59,22 @@ enum class SherpaLanguagePack(
 
     fun downloadUrl(): String =
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$modelId.tar.bz2"
+
+    /**
+     * Download sources in order: GitHub direct first, then public GitHub-release
+     * mirrors (prefix proxies) for networks where github.com stalls. Mirrors are
+     * untrusted transport only — the archive must still unpack as bzip2/tar and
+     * contain every required model file, and a size wildly off the known archive
+     * size is rejected, before anything is marked installed.
+     */
+    fun downloadUrls(): List<String> = listOf(
+        downloadUrl(),
+        "https://gh-proxy.com/" + downloadUrl(),
+        "https://ghfast.top/" + downloadUrl(),
+    )
+
+    /** Manual import file name under Download/Xivimate/models/. */
+    val manualFileName: String get() = "$modelId.tar.bz2"
 
     companion object {
         val DEFAULT: SherpaLanguagePack = ZH_EN
@@ -143,9 +160,17 @@ sealed interface SherpaModelState {
     val pack: SherpaLanguagePack
 
     data class NotDownloaded(override val pack: SherpaLanguagePack) : SherpaModelState
-    data class Downloading(override val pack: SherpaLanguagePack, val downloadedBytes: Long, val totalBytes: Long) : SherpaModelState {
+    data class Downloading(
+        override val pack: SherpaLanguagePack,
+        val downloadedBytes: Long,
+        /** 0 when the server gave no length; UI then shows downloaded MB, never a fake 0%. */
+        val totalBytes: Long,
+        val extracting: Boolean = false,
+    ) : SherpaModelState {
         val percent: Int get() = if (totalBytes > 0) (downloadedBytes * 100 / totalBytes).toInt().coerceIn(0, 100) else 0
     }
+    /** A manually placed archive was found in Download/Xivimate/models/ and can be imported offline. */
+    data class ManualFound(override val pack: SherpaLanguagePack, val archiveBytes: Long) : SherpaModelState
     data class Ready(override val pack: SherpaLanguagePack, val installedBytes: Long) : SherpaModelState
     data class Failed(override val pack: SherpaLanguagePack, val message: String) : SherpaModelState
 }
@@ -198,13 +223,28 @@ object SherpaModelManager {
         val current = _state.value
         if (current is SherpaModelState.Downloading) return
         if (current is SherpaModelState.Failed && current.pack == pack) return
-        _state.value = if (isInstalled(pack)) SherpaModelState.Ready(pack, installedBytes(pack))
-        else SherpaModelState.NotDownloaded(pack)
+        _state.value = when {
+            isInstalled(pack) -> SherpaModelState.Ready(pack, installedBytes(pack))
+            else -> manualArchive(pack)?.let { SherpaModelState.ManualFound(pack, it.length()) }
+                ?: SherpaModelState.NotDownloaded(pack)
+        }
     }
 
     fun cancelDownload() {
         activeCall?.cancel()
     }
+
+    /**
+     * Download/Xivimate/models/<modelId>.tar.bz2 placed by the viewer (same manual
+     * route as the OPUS files). May be unreadable without storage permission on
+     * Android 11+; guarded, simply reports absent.
+     */
+    fun manualArchive(pack: SherpaLanguagePack): File? = runCatching {
+        File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "Xivimate/models/${pack.manualFileName}",
+        ).takeIf { it.isFile && it.length() > 0 }
+    }.getOrNull()
 
     /** Removes a pack (and any partial download). No-op while that pack is downloading. */
     fun delete(pack: SherpaLanguagePack): Boolean {
@@ -225,7 +265,7 @@ object SherpaModelManager {
             return
         }
         if (!downloading.compareAndSet(false, true)) return
-        _state.value = SherpaModelState.Downloading(pack, 0, pack.downloadBytes)
+        _state.value = SherpaModelState.Downloading(pack, 0, 0)
         try {
             withContext(Dispatchers.IO) { downloadArchive(pack) }
             _state.value = SherpaModelState.Ready(pack, installedBytes(pack))
@@ -241,35 +281,106 @@ object SherpaModelManager {
         }
     }
 
+    /**
+     * Two phases, so progress is real and a stall is visible instead of a frozen
+     * 0%: (1) download the archive to a temp file with byte progress and a stall
+     * watchdog — a 20 s socket read timeout with no bytes (or any failure) moves to the next
+     * source: manual file first when present, then GitHub, then mirrors;
+     * (2) extract from the temp file. The old stream-extract-while-downloading
+     * coupled network reads to bzip2 decompression on the box and had a 60 s read
+     * timeout with no source fallback, so a stalled connection sat at 0%.
+     */
     private fun downloadArchive(pack: SherpaLanguagePack) {
         val dir = modelDir(pack) ?: throw IOException("No files directory")
-        val client = (http?.invoke() ?: throw IOException("No HTTP client")).newBuilder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .callTimeout(0, TimeUnit.MILLISECONDS)
-            .build()
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Cannot create model directory")
         // A stale marker must not survive a re-download.
         File(dir, SHERPA_MARKER_FILE).delete()
-        val call = client.newCall(Request.Builder().url(pack.downloadUrl()).build())
-        activeCall = call
+        val archive = File(dir, "archive.tar.bz2.part")
+        archive.delete()
         try {
-            call.execute().use { response ->
-                if (!response.isSuccessful) throw IOException("Model download HTTP ${response.code}")
-                val body = response.body ?: throw IOException("Model download has no body")
-                val total = if (body.contentLength() > 0) body.contentLength() else pack.downloadBytes
-                extract(pack, body.byteStream(), dir, total)
+            val manual = manualArchive(pack)
+            if (manual != null) {
+                EventLog.note("Assistant", "local speech model import from manual archive: ${pack.code}")
+                _state.value = SherpaModelState.Downloading(pack, manual.length(), manual.length(), extracting = true)
+                extract(pack, manual.inputStream(), dir, manual.length())
+            } else {
+                downloadToFile(pack, archive)
+                _state.value = SherpaModelState.Downloading(pack, archive.length(), archive.length(), extracting = true)
+                extract(pack, archive.inputStream(), dir, archive.length())
             }
         } catch (e: IOException) {
             deleteParts(dir)
-            throw if (call.isCanceled()) IOException("Model download cancelled", e) else e
+            throw e
+        } finally {
+            archive.delete()
         }
         if (!sherpaRequiredSlots(pack).all { usable(File(dir, it.fileName)) || sherpaBestInDirectory(dir, it) != null }) {
             deleteParts(dir)
             throw IOException("Model archive is missing required files")
         }
         FileOutputStream(File(dir, SHERPA_MARKER_FILE)).use { it.write(pack.modelId.toByteArray(StandardCharsets.UTF_8)) }
-        _state.value = SherpaModelState.Downloading(pack, pack.downloadBytes, pack.downloadBytes)
+    }
+
+    /** Tries each source in order; a stall or failure moves to the next, last error wins. */
+    private fun downloadToFile(pack: SherpaLanguagePack, archive: File) {
+        val client = (http?.invoke() ?: throw IOException("No HTTP client")).newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+        var lastError: IOException? = null
+        for ((index, url) in pack.downloadUrls().withIndex()) {
+            archive.delete()
+            _state.value = SherpaModelState.Downloading(pack, 0, 0)
+            val call = client.newCall(Request.Builder().url(url).build())
+            activeCall = call
+            try {
+                call.execute().use { response ->
+                    if (!response.isSuccessful) throw IOException("Model download HTTP ${response.code}")
+                    val body = response.body ?: throw IOException("Model download has no body")
+                    val total = body.contentLength().coerceAtLeast(0)
+                    var downloaded = 0L
+                    var reported = 0L
+                    body.byteStream().buffered(64 * 1024).use { input ->
+                        FileOutputStream(archive).buffered(64 * 1024).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                output.write(buffer, 0, read)
+                                downloaded += read
+                                if (downloaded - reported >= PROGRESS_STEP_BYTES) {
+                                    reported = downloaded
+                                    _state.value = SherpaModelState.Downloading(pack, downloaded, total)
+                                }
+                            }
+                        }
+                    }
+                    if (downloaded == 0L) throw IOException("Model download was empty")
+                    if (total > 0 && downloaded != total) {
+                        throw IOException("Model download incomplete: $downloaded of $total bytes")
+                    }
+                    // Mirror sanity: reject a body wildly off the known archive size
+                    // (error pages, wrong file). Exact sizes are not published for
+                    // every pack, so this is a coarse band, with tar/bzip2 integrity
+                    // and required-file checks as the real verification.
+                    val expected = pack.downloadBytes
+                    if (downloaded < expected / 2 || downloaded > expected * 2) {
+                        throw IOException("Model download size $downloaded far from expected $expected")
+                    }
+                    _state.value = SherpaModelState.Downloading(pack, downloaded, if (total > 0) total else downloaded)
+                }
+                EventLog.note("Assistant", "local speech model archive from source ${index + 1}: ${pack.code}")
+                return
+            } catch (e: IOException) {
+                if (call.isCanceled()) throw IOException("Model download cancelled", e)
+                lastError = e
+                EventLog.note("Assistant", "local speech model source ${index + 1} failed (${pack.code}): ${e.message}")
+            } finally {
+                activeCall = null
+            }
+        }
+        throw lastError ?: IOException("Model download failed")
     }
 
     /**
@@ -280,7 +391,7 @@ object SherpaModelManager {
     private fun extract(pack: SherpaLanguagePack, raw: InputStream, dir: File, total: Long) {
         val bestRank = mutableMapOf<SherpaSlot, Int>()
         val counting = CountingInputStream(BufferedInputStream(raw, 64 * 1024)) { downloaded ->
-            _state.value = SherpaModelState.Downloading(pack, downloaded, total)
+            _state.value = SherpaModelState.Downloading(pack, downloaded, total, extracting = true)
         }
         TarArchiveInputStream(BZip2CompressorInputStream(counting)).use { tar ->
             val buffer = ByteArray(64 * 1024)
