@@ -49,3 +49,6 @@
 # (owner phone one-click test crash, 29 Dec 2026; debug/desktop never rename).
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
+
+# The second player (libmpv, upstream 1.6.0): its native code calls back into these classes by name.
+-keep class dev.jdtech.mpv.** { *; }

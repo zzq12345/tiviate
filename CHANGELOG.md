@@ -4,6 +4,23 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 同步上游官方 1.6.0（code 83，Amitk2108/tiviate 0.9.28→1.6.0，cn-box，未推送）
+
+由 main 同步結果傳播：以 main 同步前備份與同步後現樹的 diff 為官方改動集，三方套用到 cn-box。官方改名 TVphile 不跟：名稱 Xivimate、包名 app.xivimate.custom.phone／.tv（同 tv 包名覆蓋 main）、深藍圖標、固定簽名全保留；Move to Google Play 推廣不加（MOVE 區段碼保留但無入口，與 main 一致）。cn-box 差異全保留：OPUS-MT 本地翻譯（onnxruntime、LocalTranslation OPUS 版、SentencePiece）、無 ML Kit、手動導入 UI（語言包＋OPUS）、翻譯三後端（本地／谷歌免費／自定義大模型）。共同自訂保留（AVS2／全局原生／面板 610／導航／EPG／鄰台預熱）。版本號跟官方 1.6.0/code83。逐檔分組（共 161 檔）：
+
+- 建置：`app/build.gradle.kts` 版本 1.6.0/83＋libmpv 第二播放器依賴/壓縮打包/x86 排除（onnxruntime 依賴保留、無 mlkit）；`gradle/libs.versions.toml` 加 libmpv 1.0.0（onnxruntime 1.32.0 保留）；`app/proguard-rules.pro` 衝突手解——保留 ai.onnxruntime keep 與 ffmpeg growOutputBuffer keep、加 dev.jdtech.mpv keep、不加 ML Kit 註解；`app/src/main/AndroidManifest.xml` 官方合併（libmpv overrideLibrary、tiviate://live、舊圖標 alias）＋保留 ONNX telemetry provider 移除。
+- 第二播放器 mpv：新增 `player/MpvPlayer.kt`、`player/SecondPlayerChannels.kt`；`player/Media3Engine.kt` 三路路由（learned native＞mpv＞全局原生＞Media3，AVS2/AVS3 已學頻道跳過 mpv，MStar/MTK 不經 MediaCodec 不變）；`player/PlaybackEngine.kt` stats 加 engine/decoder/hdr；`player/Recovery.kt` timeout→UNKNOWN、played classify；`player/SubtitleClock.kt` allowNonIdrKeyframes 並存。
+- 指南：新增 `ui/guide/CableGuide.kt` 經典有線指南（Montserrat 四字體不入 repo，cn-box workflow 建置時從上游 raw 下載到 `res/font/`，workflow 需重傳）；`GuideScreen/GuideGrid/GuideSideNav/ChannelProgrammes/GuideViewModel` cable 樣式套官方、導航保留自訂級聯；新增 `data/sync/GuideLinks.kt` 相對 guide 連結；`EpgSyncer` GuideLinks.resolve 並存自訂守衛。
+- 資料：`ChannelQuery/ChannelRepository` limit/offset＋搜尋改進與自訂 substring/畫質摺疊並存；`PlaylistRepository` 分批刪除＋共用 guide 保護；新增 `data/db/BatchDelete.kt`、`data/stalker/StalkerPastDays.kt`、`core/.../ShareLinks.kt`；`Daos/PlaylistSyncer` 官方合併；`core XmltvTime` 保留自訂超集；`AppGraph.kt` 加 stalkerPastDays（OPUS LocalTranslation.init 保留）。
+- 設定：`data/Settings.kt` secondPlayer/guideStyle/sportsWithChannelOnly 新欄＋defaults 遷移保留（guard 修 >=11，cn-box 原 >=10 漏跑 v11 的問題一併修）；`SettingsScreen.kt` Guide style/第二播放器/Only games 新行、即時翻譯菜單與手動導入保留、Move 推廣不加；`SettingsCatalogue.kt` 衝突手解——官方新行＋cn-box OPUS/llm 四行並存，228 rows/136 可改。
+- UI：`BottomSheet/Focus/UpdateDialog/Managers/PhoneHome/ChannelPanel/OptionsPanel/Pickers/PlayerScreen/ZapBanner/SearchScreen` 官方修復與自訂聯集；`AppName.kt` Xivimate 分流＋branded 改進；`MainActivity/TiviateApp/AppRoot/WelcomeScreen/SyncSection/SettingIcons/SportsBoard/SeekBar/VideoHost/PlayerViewModel/ContextSheet` 官方合併無衝突。
+- 乾淨套用官方：`BootReceiver/Reminders/Sports/AppMove/Backup/DeviceSyncManager/Recordings/StreamRecorder/StalkerPortal/UpdateChecker/RemoteButtons` 及 core QualityFamily/Stalker。
+- i18n：全語言官方新鍵合併、自訂鍵保留；`zh.json`／`zh-Hant.json` 語意合併（cn-box OPUS/手動導入鍵保留＋官方新鍵 56 條，各 1818 條、key 一致）；`whats_new.json` 刪改名/遷移條目保留功能條目。
+- 圖標資源：官方 tiviate 圖標/banner 資源新增保留（深藍圖標不變）；`NOTICE` 加 Montserrat/libmpv 授權（ONNX/OPUS 授權保留）。
+- 測試：新增 CableGuide/CableGuideEdge/PhoneGuideStyle/SecondPlayer/VideoHole/SportsFinder/GuideLinks/ClockOnly/ShareLinks 測試及 androidTest/test manifest，官方測試更新合併。
+
+未編譯、未實機驗證；只改本地、未推送。靜態驗證見推送清單說明。
+
 ### 2026-12-30 翻譯後端三選一（本地離線／谷歌免費／自定義大模型）＋雲端字幕來源移除＋手動模型明示（cn-box）
 
 用戶拍板：翻譯後端只留本地離線（預設，OPUS-MT）、谷歌免費、自定義大模型，去掉「AI 服務」選項；即時字幕來源只留本機 sherpa 辨識，雲端與紅字警告刪除；AI 助手本身保留、只斷翻譯／字幕來源對它的依賴；免費後端只加回谷歌一個。語言包與 OPUS 模型手動下載／導入在設定頁明示地址與路徑。逐檔：

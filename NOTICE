@@ -12,6 +12,8 @@ This product includes software developed by third parties:
 - XZ for Java — BSD Zero Clause License (0BSD) — Lasse Collin and contributors
 - Jellyfin media3-ffmpeg-decoder (FFmpeg audio decoding) — GPL-3.0 — Jellyfin contributors; FFmpeg — The FFmpeg developers
 - FFmpeg (AVS+ and DRA software decoding, minimal static build in Actions) — GPL-3.0 — The FFmpeg developers; AVS+ libcavs patches from nilaoda/mpv-iina-avs (GPL-3.0, adapted from maliwen2015/ffmpeg_cavs_dra; upstream disclaimer: decoder source from publicly available sources, research/educational use, not licensed for commercial use)
+- Montserrat font (classic cable box guide style) — SIL Open Font License 1.1 — The Montserrat Project Authors
+- libmpv-android 1.0.0 (the second player) — wrapper MIT, binaries GPL-3.0-or-later — Jarne Demeulemeester; mpv (GPL-2.0-or-later), FFmpeg --enable-gpl (GPL-3.0), libplacebo (LGPL-2.1-or-later), libass (ISC), dav1d (BSD-2-Clause), mbedTLS (Apache-2.0)
 - ZXing (QR codes) — Apache License 2.0 — ZXing authors
 - smbj and asn-one (network folders, SMB 2/3) — Apache License 2.0 — Jeroen van Erp and contributors
 - Bouncy Castle Crypto (used by smbj) — MIT License — The Legion of the Bouncy Castle Inc.
