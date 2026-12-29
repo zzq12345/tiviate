@@ -25,12 +25,14 @@ import kotlinx.coroutines.withTimeout
  *
  * Honest boundaries, not yet device-verified: the first download needs the network and Google's
  * model service to be reachable — on a box/TV where Google services are blocked or absent the
- * download fails and this backend cannot start; playback then falls back to the custom AI
- * model when one is set (see SubtitleTranslator) and the one-click test reports the failure
- * as-is. Nothing here downloads a model silently during playback: the viewer downloads it
- * from Settings → Live translation. This is the default backend (owner, 28 Dec;
- * 28 Dec); one sentence gets [TRANSLATE_TIMEOUT_MS] on-device, so a weak box that cannot keep
- * up hands over to the fallback chain instead of dragging the subtitles.
+ * download fails and this backend cannot start. The model is in Google's proprietary format,
+ * so it cannot be downloaded or imported by hand either (Settings says so, and points at the
+ * cn-box build's hand-placeable OPUS model); playback then falls back to Google free
+ * translation, then the custom large model when one is set (see SubtitleTranslator), and the
+ * one-click test reports the failure as-is. Nothing here downloads a model silently during
+ * playback: the viewer downloads it from Settings → Live translation. This is the default
+ * backend (owner, 28 Dec); one sentence gets [TRANSLATE_TIMEOUT_MS] on-device, so a weak box
+ * that cannot keep up hands over to the fallback chain instead of dragging the subtitles.
  */
 object LocalTranslation {
 

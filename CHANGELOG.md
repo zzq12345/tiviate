@@ -4,6 +4,30 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 翻譯後端三選一（本地／谷歌免費／自定義大模型）＋斷 AI 助手依賴＋手動導入明示（未推送）
+
+用戶拍板：最終後端三個——本地離線（預設）、谷歌免費、自定義大模型；去掉「AI 服務」選項（要去 AI 助手另外設定，不要），即時字幕來源雲端同樣依賴 AI 助手、一併去掉只留本機 sherpa 辨識，紅字警告刪除。AI 助手本身保留（其他用途），只斷翻譯／字幕來源對它的依賴。免費後端只加回谷歌一個，無有道／Bing／DeepL 等。播放 fallback：本地失敗→谷歌免費→自定義大模型（已填地址＋模型時），選谷歌免費直接用谷歌（播放失敗可再落已設定的自定義大模型），選自定義直接用自定義；一鍵檢測只測所選後端本身、無 fallback。手動導入明示：sherpa 語言包設定頁顯示完整手動下載地址＋導入路徑＋QR，未下載／下載失敗／已放檔（ManualFound）都顯示，放檔後進設定自動檢測、點行離線導入；ML Kit 模型由 Google 服務下載、專有格式無法手動導入，設定頁明說並指替代（谷歌免費／自定義大模型／cn-box OPUS 手動放 Download/Xivimate/models/opus-mt-en-zh/）。未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/TranslationBackend.kt`：枚舉改 LOCAL_OFFLINE／GOOGLE_FREE（"Google free translation"）／CUSTOM_LLM（"Custom large model"）；舊存值 "AI" 不匹配，read() enumOr 自動落本地離線。
+- `app/src/main/java/app/tiviate/data/ai/GoogleFreeTranslation.kt`（新增）：照影視 PublicSubtitleTranslationApi／FreeTextTranslation 移植——GET translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=<code>&dt=t&q=<text>、影視 Chrome UA、不跟隨重定向、429 或重定向 www.google.com/sorry/ 視為限流／挑戰失敗拋 AiException、回應 [0] 分段陣列每段 [0] 拼接（null 跳過）、8 秒 callTimeout；語言碼 zh-Hant→zh-TW、zh→zh-CN 保留繁簡區別，其他 tag 原樣傳。
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：fallback 鏈改本地→谷歌免費→自定義大模型（逐級 EventLog），選谷歌播放失敗落已設定的自定義、選自定義直用，一鍵檢測只測所選；自定義大模型用 OpenAiChat 直連 llmAddress／llmKey／llmModel，未填地址拋 KEY、未填模型拋 MODEL，不再經 newChat／AI 助手。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：新增 llmAddress／llmKey／llmModel 欄位＋持久化（llm_address／llm_key／llm_model，llm_key 比照 ai_key 不進備份／同步）＋read；defaults_version 10→11 一次性遷移——舊後端 "AI"→本地離線、舊來源 "CLOUD"→本機、舊 aiAddress／aiKey／aiModel 種子複製到 llm*（不覆蓋已填）；aiSpeechModel 欄位保留惰性（無 UI 無讀取，影響最小），aiLiveSubtitleSource 只剩 LOCAL 值。
+- `app/src/main/java/app/tiviate/data/ai/SherpaModels.kt`：LiveSubtitleSource 刪 CLOUD 只留 LOCAL，舊存值 CLOUD enumOr 落 LOCAL。
+- `app/src/main/java/app/tiviate/data/ai/AiService.kt`：刪 speechModelFor（雲端 whisper 專用、無其他用途）；AI 助手服務清單不動。
+- `app/src/main/java/app/tiviate/data/ai/LiveCaptions.kt`：刪雲端 whisper 上傳路徑（send／transcribe／wav 與分塊緩衝），辨識只看 aiLiveSubtitles 本機 sherpa，翻譯門控只看 aiSubtitles。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：即時翻譯刪來源行、雲端紅字／Claude 提示／語音模型欄與 AI 服務 caption；選自定義大模型時在菜單內顯示服務地址／密鑰／模型三個 TvTextField 直接填（複用已有標籤，llm_address／llm_key／llm_model）；語言包未就緒時明示手動下載完整地址（GitHub sherpa-onnx releases asr-models/<modelId>.tar.bz2 全址）＋導入路徑 Download/Xivimate/models/＋複用 QrImage 掃碼，ManualFound 時行標題「從 Download 導入語言包」照舊；ML Kit 行下明說專有格式無法手動下載／導入與替代路線；相關 caption 文案同步三後端。
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：刪雲端警告分支，提示改「設定 → 即時翻譯」下載語言包。
+- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：門控簡化——辨識只看 aiLiveSubtitles（＋Media3 引擎），翻譯只看 aiSubtitles，不再看 aiService／來源／後端。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：刪來源行登記（218 行），後端／辨識／語言包說明改三後端＋手動導入（生成腳本會丟手寫條目，故手改未跑生成器）。
+- `app/src/main/java/app/tiviate/data/ai/LocalTranslation.kt`：檔頭註解改 ML Kit 無法手動導入＋新 fallback 鏈。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：加谷歌免費／自定義大模型與新 caption／手動下載／ML Kit 說明簡繁各 12 條（含補既有缺譯「正在下載本地翻譯模型…」），刪雲端／AI 服務相關無用 key 各 16 條，兩檔各 1745 條、key 一致；地址／密鑰／模型標籤複用已有 key。
+- `app/src/test/java/app/tiviate/data/ai/GoogleFreeTranslationTest.kt`（新增）：離線 fixture 解析（分段拼接／null 跳過／壞回應拋錯）、繁簡語言碼、gtx 請求形狀與 UA，不發真請求。
+- `app/src/test/java/app/tiviate/data/ai/SubtitleTranslatorTest.kt`：cacheKey 後端區分改 GOOGLE_FREE／CUSTOM_LLM。
+- `app/src/test/java/app/tiviate/data/ai/SherpaModelsTest.kt`：來源改只剩 LOCAL＋預設本地離線斷言。
+- `app/src/test/java/app/tiviate/data/ai/AiSubtitlesTest.kt`：刪 wav／speechModelFor 用例（雲端路徑已刪），保留語言命名與 AI 助手對話用例。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：新增 v11 遷移用例（舊 "AI"／"CLOUD" 落本地、llm 種子複製不覆蓋、不重複遷移）。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-30 即時翻譯預設本機＋本地離線（一次性遷移 v10）
 - `app/src/main/java/app/tiviate/data/Settings.kt`：defaults_version 9→10，舊存值字幕來源雲端→本機（sherpa）、翻譯後端 AI 服務→本地離線，一次性；之後手動改回保留。新裝預設本來就是本機＋本地。
 - `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`、`app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：紅字/提示路徑改準確「設定 → 關於 → 更多 → AI 助手」（AI 助手在關於→更多下，一級菜單沒有）；紅字只在真選雲端且無 AI 服務時顯示（原條件不變）。

@@ -14,12 +14,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Subtitle translation (owner, 28 Dec 2026): local offline translation is the default
- * backend; during playback a local failure (model not downloaded yet, weak box timing out,
- * unsupported language) falls back to the viewer's custom AI model (the AI service, when one
- * is set), so subtitles never just stop. The free web backends were removed at the owner's
- * request. The one-click test still
- * proves the chosen backend itself, with no fallback dressing a failure up as success.
+ * Subtitle translation (owner, 28–30 Dec 2026): three backends, none of them the AI
+ * assistant — local offline translation (the default), Google free translation, and the
+ * viewer's own custom large model (address/key/model under Live translation itself).
+ * During playback a local failure (model not downloaded yet, weak box timing out,
+ * unsupported language) falls back to Google free, then to the custom large model when one
+ * is set, so subtitles never just stop; a Google-free failure likewise falls to the custom
+ * large model when set. The one-click test still proves the chosen backend itself, with no
+ * fallback dressing a failure up as success.
  *
  * Fragments are merged into a full sentence before translating — channel cues and live-recognition
  * finals both arrive in pieces, and translating piece by piece reads badly. An incomplete
@@ -141,15 +143,15 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
     /**
      * One-click test (owner screenshot): really translate one sample line with the current backend
      * and target language, bypassing the cache, the fragment buffer and the failure pause, and
-     * time it. The test proves the chosen backend itself: local is tested as local only and
-     * the AI backend as AI only — no fallback in the test.
+     * time it. The test proves the chosen backend itself — local as local only, Google free as
+     * Google only, the custom large model as itself only; no fallback in the test.
      */
     suspend fun test(): TranslationTest {
         val s = graph.settings.settings.first()
         val sample = "Hello, welcome to the evening news."
         val started = clock()
         return try {
-            val out = translate(sample, s, allowLocalFallback = false)
+            val out = translate(sample, s, allowFallback = false)
             TranslationTest(out.isNotBlank(), clock() - started, out, "")
         } catch (e: Exception) {
             TranslationTest(false, clock() - started, "", (e as? AiException)?.kind?.name ?: e.message ?: e.javaClass.simpleName)
@@ -161,45 +163,66 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
     private suspend fun translate(
         lines: String,
         s: app.tiviate.data.AppSettings,
-        allowLocalFallback: Boolean = true,
+        allowFallback: Boolean = true,
     ): String {
         val tag = s.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current
+        val local: suspend () -> String = { LocalTranslation.translate(lines, s.aiLiveSubtitlePack, tag) }
+        val google: suspend () -> String = { GoogleFreeTranslation.translate(graph.http, lines, tag) }
+        val custom: suspend () -> String = { customLlmTranslate(lines, s, tag) }
+        val customSet = !s.llmAddress.isNullOrBlank() && !s.llmModel.isNullOrBlank()
         return when (s.aiTranslationBackend) {
-            TranslationBackend.LOCAL_OFFLINE -> {
-                if (!allowLocalFallback) {
-                    LocalTranslation.translate(lines, s.aiLiveSubtitlePack, tag)
-                } else {
-                    // Fallback chain, playback only: local → custom AI model (when one is
-                    // set). Each step that fails says why in the event log and hands over;
-                    // only when every step has failed does the error reach the 60 s pause.
-                    try {
-                        LocalTranslation.translate(lines, s.aiLiveSubtitlePack, tag)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        if (s.aiService == AiService.OFF) throw e
-                        EventLog.note(
-                            "Assistant",
-                            "local offline translation failed (${reason(e)}), trying AI service",
-                        )
-                        try {
-                            aiTranslate(lines, s, tag)
-                        } catch (e2: CancellationException) {
-                            throw e2
-                        } catch (e2: Exception) {
-                            EventLog.note("Assistant", "AI service translation failed (${reason(e2)})")
-                            throw e2
-                        }
-                    }
-                }
-            }
-            TranslationBackend.AI -> aiTranslate(lines, s, tag)
+            // Playback chain: local → Google free → custom large model (when set).
+            TranslationBackend.LOCAL_OFFLINE ->
+                if (!allowFallback) local()
+                else chain(
+                    listOf("local offline" to local, "Google free" to google) +
+                        if (customSet) listOf("custom large model" to custom) else emptyList(),
+                )
+            // Chosen Google free is used directly; in playback its failure may still fall
+            // to the custom large model when one is set (the test never falls back).
+            TranslationBackend.GOOGLE_FREE ->
+                if (!allowFallback || !customSet) google()
+                else chain(listOf("Google free" to google, "custom large model" to custom))
+            TranslationBackend.CUSTOM_LLM -> custom()
         }
     }
 
-    /** The custom AI model (AI service incl. OTHER OpenAI-compatible and Ollama), shared by the AI backend and the local fallback. */
-    private suspend fun aiTranslate(lines: String, s: app.tiviate.data.AppSettings, tag: String): String {
-        val chat = newChat(graph.http, s, systemFor(languageName(tag)), emptyList())
+    /**
+     * Playback fallback: each step that fails says why in the event log and hands over to
+     * the next; only when every step has failed does the last error reach the 60 s pause.
+     */
+    private suspend fun chain(steps: List<Pair<String, suspend () -> String>>): String {
+        var last: Exception? = null
+        for ((index, step) in steps.withIndex()) {
+            try {
+                return step.second()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                last = e
+                val next = steps.getOrNull(index + 1)?.first
+                EventLog.note(
+                    "Assistant",
+                    if (next != null) "${step.first} translation failed (${reason(e)}), trying $next"
+                    else "${step.first} translation failed (${reason(e)})",
+                )
+            }
+        }
+        throw last ?: AiException(AiException.Kind.OTHER, "no translation backend")
+    }
+
+    /**
+     * The viewer's own custom large model, straight from the Live translation fields
+     * (llmAddress/llmKey/llmModel — any OpenAI-compatible chat endpoint, Ollama included);
+     * the AI assistant's service is not consulted. No address or no model is an error the
+     * test can show, not a silent fallback.
+     */
+    private suspend fun customLlmTranslate(lines: String, s: app.tiviate.data.AppSettings, tag: String): String {
+        val address = s.llmAddress?.trim()?.ifBlank { null }
+            ?: throw AiException(AiException.Kind.KEY, "No custom large model address")
+        val model = s.llmModel?.trim()?.ifBlank { null }
+            ?: throw AiException(AiException.Kind.MODEL, "No custom large model chosen")
+        val chat = OpenAiChat(graph.http, s.llmKey, model, systemFor(languageName(tag)), emptyList(), address)
         return when (val reply = chat.ask(lines)) {
             // A blank or tool reply is no translation at all; returning the original here would
             // publish it as the translation (and cache it as one).

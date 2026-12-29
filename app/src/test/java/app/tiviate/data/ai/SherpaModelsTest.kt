@@ -12,11 +12,15 @@ import org.junit.Test
 class SherpaModelsTest {
 
     @Test
-    fun cloudStaysTheDefaultSourceAndZhEnTheDefaultPack() {
+    fun onDeviceIsTheOnlySourceAndZhEnTheDefaultPack() {
         val settings = AppSettings()
-        assertEquals(LiveSubtitleSource.CLOUD, settings.aiLiveSubtitleSource)
+        // The cloud source (which depended on the AI assistant) is gone: LOCAL is the only
+        // entry, so a stored "CLOUD" falls back to it in Settings read().
+        assertEquals(listOf(LiveSubtitleSource.LOCAL), LiveSubtitleSource.entries)
+        assertEquals(LiveSubtitleSource.LOCAL, settings.aiLiveSubtitleSource)
         assertEquals("zh-en", settings.aiLiveSubtitlePack)
         assertFalse(settings.aiLiveSubtitles)
+        assertEquals(TranslationBackend.LOCAL_OFFLINE, settings.aiTranslationBackend)
     }
 
     @Test

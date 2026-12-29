@@ -298,6 +298,52 @@ class SettingsTest {
         assertTrue("not set twice", earlier.settings.first().aiLiveSubtitles)
     }
 
+    /** Owner (30 Dec): translation backends are local / Google free / custom large model and
+     *  recognition is on-device only — neither depends on the AI assistant. A backend saved as
+     *  the old AI service and a cloud source land on local once, and the custom large model's
+     *  address/key/model are seeded from the assistant's fields without overwriting its own. */
+    @Test
+    fun translationBackendsLeaveTheAiAssistantOnce() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        fun store(name: String) = SettingsStore.forFile(File(context.filesDir, "$name-${System.nanoTime()}.preferences_pb"))
+
+        val earlier = store("settings-backend-old")
+        earlier.importRaw(mapOf(
+            "ai_translation_backend" to "AI",
+            "ai_live_subtitle_source" to "CLOUD",
+            "ai_address" to "https://example.com/v1",
+            "ai_key" to "assistant-key",
+            "ai_model" to "assistant-model",
+            "defaults_version" to 10,
+        ))
+        // Even before the migration, the removed enum values read as local (enumOr).
+        assertEquals(app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE, earlier.settings.first().aiTranslationBackend)
+        assertEquals(app.tiviate.data.ai.LiveSubtitleSource.LOCAL, earlier.settings.first().aiLiveSubtitleSource)
+        earlier.turnOnNewDefaults()
+        val migrated = earlier.settings.first()
+        assertEquals(app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE, migrated.aiTranslationBackend)
+        assertEquals(app.tiviate.data.ai.LiveSubtitleSource.LOCAL, migrated.aiLiveSubtitleSource)
+        assertEquals("seeded from the assistant", "https://example.com/v1", migrated.llmAddress)
+        assertEquals("assistant-key", migrated.llmKey)
+        assertEquals("assistant-model", migrated.llmModel)
+        // The assistant's own fields are left alone, and a backend picked afterwards stays.
+        assertEquals("https://example.com/v1", migrated.aiAddress)
+        earlier.update { it.copy(aiTranslationBackend = app.tiviate.data.ai.TranslationBackend.GOOGLE_FREE, llmModel = "mine") }
+        earlier.turnOnNewDefaults()
+        assertEquals("not migrated twice", app.tiviate.data.ai.TranslationBackend.GOOGLE_FREE, earlier.settings.first().aiTranslationBackend)
+        assertEquals("not seeded twice", "mine", earlier.settings.first().llmModel)
+
+        // A custom large model already filled in is never overwritten by the seed.
+        val filled = store("settings-backend-filled")
+        filled.importRaw(mapOf(
+            "ai_address" to "https://assistant.example/v1",
+            "llm_address" to "https://mine.example/v1",
+            "defaults_version" to 10,
+        ))
+        filled.turnOnNewDefaults()
+        assertEquals("https://mine.example/v1", filled.settings.first().llmAddress)
+    }
+
     /**
      * Reddit (Cool_Preference4053, 7 Dec 2026): Settings drew its switches from the defaults first and the saved values a
      * moment later. The store remembers what it read last, for a screen's first frame.
