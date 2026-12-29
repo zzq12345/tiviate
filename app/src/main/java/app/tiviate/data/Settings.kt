@@ -297,6 +297,13 @@ data class AvsPrefs(
     val tryNamedAvs2Decoder: Boolean = false,
     /** Channel keys whose picture only the system player could show; kept on this box across restarts. */
     val nativeAvs2Channels: Set<String> = emptySet(),
+    /** Neighbour resolver pre-warming (Settings -> Playback): while a channel plays steadily, the
+     *  two channels either side whose links are PHP-style resolvers (x.php?id=...) have their
+     *  redirect followed in the background and the final stream address kept a few minutes, so
+     *  zapping onto them skips the resolver wait (ResolvePrewarm.kt). On by default, phone too
+     *  (a phone running KSWEB is the common case). Kept in this nested class only to hold
+     *  [AppSettings]' constructor under the JVM parameter limit. */
+    val neighborResolvePrewarm: Boolean = true,
 )
 
 data class AppSettings(
@@ -896,6 +903,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[GLOBAL_NATIVE_DECODING] = next.avs.globalNativeDecoding
             p.remove(FORCE_NATIVE_AVS2_LEGACY) // renamed switch: the old key's value now lives above
             p[TRY_NAMED_AVS2_DECODER] = next.avs.tryNamedAvs2Decoder
+            p[NEIGHBOR_RESOLVE_PREWARM] = next.avs.neighborResolvePrewarm
             p[NATIVE_AVS2_CHANNELS] = next.avs.nativeAvs2Channels
             p[HIGHEST_QUALITY] = next.highestQuality
             p[MATCH_REFRESH] = next.matchRefreshRate
@@ -1190,6 +1198,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             globalNativeDecoding = p[GLOBAL_NATIVE_DECODING] ?: p[FORCE_NATIVE_AVS2_LEGACY]
                 ?: (BuildConfig.FORM_FACTOR == "tv"),
             tryNamedAvs2Decoder = p[TRY_NAMED_AVS2_DECODER] ?: false,
+            neighborResolvePrewarm = p[NEIGHBOR_RESOLVE_PREWARM] ?: true,
             nativeAvs2Channels = p[NATIVE_AVS2_CHANNELS] ?: emptySet(),
         ),
         highestQuality = p[HIGHEST_QUALITY] ?: true,
@@ -1494,6 +1503,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         /** The same switch under its old name (force system player first / AVS2); read-only migration, removed on the next save. */
         private val FORCE_NATIVE_AVS2_LEGACY = booleanPreferencesKey("force_native_avs2")
         private val TRY_NAMED_AVS2_DECODER = booleanPreferencesKey("try_named_avs2_decoder")
+        private val NEIGHBOR_RESOLVE_PREWARM = booleanPreferencesKey("neighbor_resolve_prewarm")
         private val NATIVE_AVS2_CHANNELS = stringSetPreferencesKey("native_avs2_channels")
         private val HIGHEST_QUALITY = booleanPreferencesKey("highest_quality")
         private val MATCH_REFRESH = booleanPreferencesKey("match_refresh_rate")
