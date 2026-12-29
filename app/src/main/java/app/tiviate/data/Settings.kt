@@ -292,7 +292,7 @@ data class AvsPrefs(
      *  firmware's own decoder chain), whatever the codec, with no Media3 identification first;
      *  if that fails, Media3 (the public library) takes over silently. Off: Media3 first, and
      *  only learned or MStar AVS2 channels use the system player (TvAvs2NativeRoute.kt). */
-    val globalNativeDecoding: Boolean = BuildConfig.FORM_FACTOR == "tv",
+    val globalNativeDecoding: Boolean = BuildConfig.AVS2_ROUTE == "private",
     /** Off by default: after the system player fails (format/no picture), try the named AVS2 MediaCodec component directly (Avs2CodecFallback.kt). Video only. */
     val tryNamedAvs2Decoder: Boolean = false,
     /** Channel keys whose picture only the system player could show; kept on this box across restarts. */
@@ -1188,7 +1188,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             // install, or a backup from one) is this switch's value, so the viewer's choice
             // survives the rename. No stored choice at all: TV defaults on, phone stays off.
             globalNativeDecoding = p[GLOBAL_NATIVE_DECODING] ?: p[FORCE_NATIVE_AVS2_LEGACY]
-                ?: (BuildConfig.FORM_FACTOR == "tv"),
+                ?: (BuildConfig.AVS2_ROUTE == "private"),
             tryNamedAvs2Decoder = p[TRY_NAMED_AVS2_DECODER] ?: false,
             nativeAvs2Channels = p[NATIVE_AVS2_CHANNELS] ?: emptySet(),
         ),

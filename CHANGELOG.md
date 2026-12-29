@@ -4,6 +4,20 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-29 新增外貿盒子分支（box 產出＋谷歌語音翻譯）
+
+用戶明確要求增加外貿盒子版分支、支持谷歌語音翻譯（推翻先前外貿取消）。以 main 為底新增機頂盒產出，sherpa 辨識＋ML Kit 本地翻譯預設、自定義大模型、字幕三模式、開關同步修復全保留。逐檔：
+
+- `app/build.gradle.kts`：新增 box flavor（界面同電視 FORM_FACTOR tv、包名 `app.xivimate.custom.box` 與 phone/tv 共存、versionNameSuffix -box、app 名「Xivimate機頂盒」）；三 flavor 加 AVS2_ROUTE buildConfig（phone none／tv private／box public）；KSP 串行清單補 6 個 box 任務名。
+- `app/src/box/AndroidManifest.xml`（新增）：同 tv manifest，sensorLandscape。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：全局原生預設改跟 AVS2_ROUTE 走（tv private 預設開、box public 預設關先 Media3 公共庫＋晶片硬解、phone 關），已存值優先、不動 defaults 遷移。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：全局原生預設斷言改 AVS2_ROUTE private（box variant FORM_FACTOR 同為 tv 但預設關）。
+- `README.md`：三分支介紹更新為四分支，新增 `xivimate-export-box` 用途與建置說明，MPD/AVS2 節改「各分支」。
+- `CHANGELOG.md`：補本條逐檔說明。
+- workflow（樹外 `build-tiviate-export-box.yml`，需上傳到該分支 `.github/workflows/`）：以 main v4 為底，checkout `xivimate-export-box`，產出 phone/tv/box 各 32/64 位共 6 APK（`xivimate-export-{phone,tv,box}-{abi}.apk`，artifact `xivimate-export-apks`），sherpa 打包與固定簽名保留，新增包名/launchable 驗證。
+
+未編譯、未實機驗證。box 新包名清單/設定不自動帶過，首次裝要重新加清單。
+
 ### 2026-12-29 即時翻譯關閉同步與殘字修復
 
 用戶實機回報：播放底部菜單關閉語音翻譯後翻譯字幕卡住不消失，右側即時翻譯菜單沒有跟著關閉。根因是底部按鈕與設定「啟用播放音訊辨識」只切 aiLiveSubtitles，設定「翻譯字幕」是另一個開關 aiSubtitles，覆蓋層在 aiSubtitles 開著時繼續顯示舊譯文且無人清除。逐檔：

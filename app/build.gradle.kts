@@ -85,12 +85,30 @@ android {
             if (!play) applicationIdSuffix = ".phone"
             versionNameSuffix = "-phone"
             buildConfigField("String", "FORM_FACTOR", "\"phone\"")
+            // Export-box branch (owner, 29 Dec): phone needs no AVS2 native route.
+            buildConfigField("String", "AVS2_ROUTE", "\"none\"")
         }
         create("tv") {
             dimension = "form"
             if (!play) applicationIdSuffix = ".tv"
             versionNameSuffix = "-tv"
             buildConfigField("String", "FORM_FACTOR", "\"tv\"")
+            // TV build: firmware private route first (system player, global
+            // native on by default), Media3 public library silent fallback.
+            buildConfigField("String", "AVS2_ROUTE", "\"private\"")
+        }
+        create("box") {
+            dimension = "form"
+            // Export Android box build: same TV interface (FORM_FACTOR stays
+            // "tv"), own package coexisting with phone/tv, Google speech
+            // translation (sherpa + ML Kit) kept from main. AVS2 goes to the
+            // public library first -- Media3 with the chip hardware decoder
+            // -- global native off by default, system player as fallback.
+            if (!play) applicationIdSuffix = ".box"
+            versionNameSuffix = "-box"
+            buildConfigField("String", "FORM_FACTOR", "\"tv\"")
+            buildConfigField("String", "AVS2_ROUTE", "\"public\"")
+            if (!play) resValue("string", "app_name", "Xivimate機頂盒")
         }
     }
     splits {
@@ -247,12 +265,12 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
 // parallel can read 15.json while the other variant is still writing it
 // (truncated JSON, JsonDecodingException). Run the KSP tasks one at a time.
 val kspTaskNames = listOf(
-    "kspPhoneDebugKotlin", "kspTvDebugKotlin",
-    "kspPhoneReleaseKotlin", "kspTvReleaseKotlin",
-    "kspPhoneDebugAndroidTestKotlin", "kspTvDebugAndroidTestKotlin",
-    "kspPhoneReleaseAndroidTestKotlin", "kspTvReleaseAndroidTestKotlin",
-    "kspPhoneDebugUnitTestKotlin", "kspTvDebugUnitTestKotlin",
-    "kspPhoneReleaseUnitTestKotlin", "kspTvReleaseUnitTestKotlin",
+    "kspPhoneDebugKotlin", "kspTvDebugKotlin", "kspBoxDebugKotlin",
+    "kspPhoneReleaseKotlin", "kspTvReleaseKotlin", "kspBoxReleaseKotlin",
+    "kspPhoneDebugAndroidTestKotlin", "kspTvDebugAndroidTestKotlin", "kspBoxDebugAndroidTestKotlin",
+    "kspPhoneReleaseAndroidTestKotlin", "kspTvReleaseAndroidTestKotlin", "kspBoxReleaseAndroidTestKotlin",
+    "kspPhoneDebugUnitTestKotlin", "kspTvDebugUnitTestKotlin", "kspBoxDebugUnitTestKotlin",
+    "kspPhoneReleaseUnitTestKotlin", "kspTvReleaseUnitTestKotlin", "kspBoxReleaseUnitTestKotlin",
 )
 kspTaskNames.zipWithNext().forEach { (before, after) ->
     tasks.matching { it.name == after }.configureEach { mustRunAfter(before) }

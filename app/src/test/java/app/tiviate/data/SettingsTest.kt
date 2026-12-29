@@ -39,8 +39,8 @@ class SettingsTest {
         assertTrue("native_avs2_channels", SettingsStore.syncLocal("native_avs2_channels"))
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = SettingsStore.forFile(File(context.filesDir, "settings-avs2-${System.nanoTime()}.preferences_pb"))
-        assertEquals("on by default on TV, off on phone",
-            app.tiviate.BuildConfig.FORM_FACTOR == "tv", store.settings.first().avs.globalNativeDecoding)
+        assertEquals("on by default on TV, off on phone/box",
+            app.tiviate.BuildConfig.AVS2_ROUTE == "private", store.settings.first().avs.globalNativeDecoding)
         store.update { it.copy(avs = it.avs.copy(globalNativeDecoding = true, nativeAvs2Channels = setOf("pl:1:ch:2"))) }
         val raw = store.exportRaw()
         assertEquals(true, raw["global_native_decoding"])
