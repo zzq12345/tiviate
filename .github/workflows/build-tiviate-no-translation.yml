@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: xivimate-no-live-translation
 
@@ -55,12 +55,12 @@ jobs:
           done
           test -s app/src/main/res/drawable-xhdpi/banner_tiviate.png
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
 
       - name: Install SDK 36
         run: |
@@ -78,7 +78,7 @@ jobs:
       # Minimal static FFmpeg with AVS+ (cavs) + DRA software decoders only
       # (AVS2/AVS3 software cancelled 2026-12-24, hardware-only), cached
       # by the build script's hash (first run ~15-30 min, then reused).
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         id: avs-ffmpeg-cache
         with:
           path: avs-ffmpeg
@@ -180,13 +180,13 @@ jobs:
           "$AAPT" dump badging out/xivimate-no-live-translation-box-arm64-v8a.apk | grep -q "name='app.xivimate.custom.box'"
           echo "APK packages verified"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: xivimate-no-live-translation-apks
           path: out/*.apk
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: build-log
