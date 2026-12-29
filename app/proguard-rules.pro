@@ -33,3 +33,6 @@
 
 # ML Kit Translation (local offline subtitles) ships its own consumer R8 rules in the AAR;
 # no app-side keep rules are needed for com.google.mlkit:translate.
+
+# The second player (libmpv): its native code calls back into these classes by name.
+-keep class dev.jdtech.mpv.** { *; }

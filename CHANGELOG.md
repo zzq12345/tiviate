@@ -4,6 +4,24 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 同步上游官方 1.6.0（code 83，Amitk2108/tiviate 0.9.28→1.6.0，外貿盒子分支，未推送）
+
+以 main 同步前後 diff 為官方改動集傳播到本分支，保留外貿盒子差異：phone/tv/box 三產出（box 包名 app.xivimate.custom.box、AVS2_ROUTE phone=none/tv=private/box=public、box 全局原生預設關公共庫優先、tv 預設開）、谷歌 ML Kit 本地翻譯、翻譯三後端（本地離線／谷歌免費／自定義大模型）、無手動導入 UI（語言包/ML Kit 不加下載地址、掃碼、放檔路徑說明）。官方改名 TVphile 不跟：名稱 Xivimate、包名 app.xivimate.custom.*、深藍圖標、固定簽名全保留；Move to Google Play 推廣不加。全部自訂保留（AVS2/全局原生、面板、導航、EPG、鄰台預熱）。版本號跟官方 1.6.0/code83。逐檔分組：
+
+- 建置：`app/build.gradle.kts` 版本 1.6.0/83＋libmpv 第二播放器依賴/壓縮打包/x86 排除，box flavor 與 AVS2_ROUTE 原樣保留；`gradle/libs.versions.toml` libmpv 1.0.0；`app/proguard-rules.pro` sherpa/ML Kit keep 與官方 libmpv keep 並集；`app/src/main/AndroidManifest.xml` 官方改動合併（`app/src/box/AndroidManifest.xml` 未動）。
+- 第二播放器 mpv：新增 `player/MpvPlayer.kt`、`player/SecondPlayerChannels.kt`；`player/Media3Engine.kt` 三路路由（learned native＞mpv＞全局原生＞Media3，AVS2/AVS3 已學頻道跳過 mpv，MStar/MTK 不經 MediaCodec 不變，本機辨識註解保留）；`player/PlaybackEngine.kt` stats 加 engine/decoder/hdr；`player/Recovery.kt` timeout→UNKNOWN、played classify（decoder init UNKNOWN 自訂分歧保留）；`player/SubtitleClock.kt` allowNonIdrKeyframes 並存。
+- 指南：新增 `ui/guide/CableGuide.kt` 經典有線指南＋Montserrat 字體（`res/font/montserrat_*.ttf` 二進位不入推送，workflow 建置時自上游下載四字體）；`GuideScreen/GuideGrid/GuideSideNav/ChannelProgrammes/GuideViewModel` cable 樣式套官方、導航保留自訂級聯；`data/sync/GuideLinks.kt` 相對 guide 連結；`EpgSyncer` GuideLinks.resolve 並存自訂守衛。
+- 資料：`ChannelQuery/ChannelRepository` limit/offset＋搜尋改進與自訂 substring/畫質摺疊並存；`PlaylistRepository` 分批刪除＋共用 guide 保護；新增 `data/db/BatchDelete.kt`、`data/stalker/StalkerPastDays.kt`、`core/.../ShareLinks.kt`；`Daos/PlaylistSyncer` 官方合併；`core XmltvTime` 保留自訂超集。
+- 設定：`data/Settings.kt` secondPlayer/guideStyle 新欄＋defaults v1–v11 遷移保留（guard 修 >=11），llm 三欄與 AVS2_ROUTE 全局原生預設（tv 開/box 關）保留；`SettingsScreen.kt` Guide style/第二播放器/Only games 新行、即時翻譯菜單三後端保留、無手動導入 UI 不變、Move 推廣不加；`SettingsCatalogue.kt` 224 rows，本分支三後端/無手動導入文案保留；`AppGraph.kt` 本分支翻譯註解保留。
+- UI：`BottomSheet/Focus/UpdateDialog/Managers/PhoneHome/ChannelPanel/OptionsPanel/Pickers/PlayerScreen/ZapBanner/SearchScreen` 官方修復與自訂聯集（PlayerScreen 本機辨識註解保留）；`AppName.kt` Xivimate 分流＋branded 改進；`MainActivity/TiviateApp/AppRoot/WelcomeScreen/SyncSection/SettingIcons/SportsBoard/SeekBar/VideoHost/PlayerViewModel/ContextSheet` 官方合併無衝突。
+- 乾淨套用官方：`BootReceiver/Reminders/Sports/AppMove/Backup/DeviceSyncManager/Recordings/StreamRecorder/StalkerPortal/UpdateChecker/RemoteButtons` 及 core QualityFamily/Stalker。
+- i18n：全語言官方新鍵合併、自訂鍵保留；zh/zh-Hant 語意合併（官方新鍵 56 條＋本分支自有 9 條、刪手動導入等 7 條不回加）各 1803 條 key 一致；`whats_new.json` 刪改名/遷移條目保留功能條目。
+- 圖標資源：官方 tiviate 圖標/banner 資源新增保留（AppIcons 未跟官方改名選項，深藍圖標不變，workflow 解碼覆蓋）；`NOTICE` 加 Montserrat/libmpv 授權。
+- 測試：新增 CableGuide/PhoneGuideStyle/SecondPlayer/VideoHole/SportsFinder/GuideLinks/ClockOnly/ShareLinks 測試，官方測試更新合併。
+- workflow（staging，未推送）：`build-tiviate-export-box.yml` 加建置時下載 Montserrat 四字體步（自上游 raw 拉 montserrat_light/medium/regular/semibold.ttf 到 res/font），需重新上傳覆蓋該分支 `.github/workflows/` 後 Run。
+
+未編譯、未實機驗證。
+
 ### 2026-12-30 翻譯後端三個（本地/谷歌免費/自定義大模型）＋即時字幕只留本機辨識
 
 用戶拍板：去掉「AI 服務」翻譯後端與雲端即時字幕來源，翻譯/字幕不再依賴 AI 助手（AI 助手本身保留其他用途）；免費後端只加回谷歌一個。box flavor 與預設差異（AVS2_ROUTE、全局原生預設）未動。用戶其後澄清：外貿盒子/電視谷歌服務可達、模型自動下載，不需要手動下載/導入 UI 明示（手動導入只做 main 與 cn-box），故本分支不加語言包下載地址/掃碼/路徑說明與 ML Kit 無法手動導入 caption，下載行維持原本顯示。逐檔：
