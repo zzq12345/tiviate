@@ -186,6 +186,8 @@ private fun GuideScreenBody() {
     var pickingPlaylist by remember { mutableStateOf(false) }
     // OK on a show still to come: a small card to be reminded, record it, or watch the channel now.
     var upcoming by remember { mutableStateOf<Pair<app.tiviate.data.db.ChannelEntity, app.tiviate.data.db.ProgrammeEntity>?>(null) }
+    // Long OK / Menu on a programme the archive still has (GitHub #142): watch it again, or download it to a file.
+    var archiveChoice by remember { mutableStateOf<Pair<app.tiviate.data.db.ChannelEntity, app.tiviate.data.db.ProgrammeEntity>?>(null) }
     val customGroups by vm.customGroups.collectAsStateWithLifecycle()
     FollowCustomGroup(category, customGroups) { vm.selectCategory(it) }
     val listState = rememberLazyListState()
@@ -354,9 +356,9 @@ private fun GuideScreenBody() {
     // multi-column TV guide has no preview window, so moving there tunes nothing. Not while
     // browsing the groups/menu, with a sheet open, for a locked channel (no PIN popup from
     // just resting on it), or via the external player.
-    LaunchedEffect(listChannel?.id, tick, side, tabsFocused, listView, initialised, sheet, upcoming, details, pickingPlaylist) {
+    LaunchedEffect(listChannel?.id, tick, side, tabsFocused, listView, initialised, sheet, upcoming, archiveChoice, details, pickingPlaylist) {
         if (!Tokens.IsTv || !initialised || side != SideNav.GRID || tabsFocused || !listView) return@LaunchedEffect
-        if (sheet != null || upcoming != null || details != null || pickingPlaylist) return@LaunchedEffect
+        if (sheet != null || upcoming != null || archiveChoice != null || details != null || pickingPlaylist) return@LaunchedEffect
         val channel = listChannel ?: return@LaunchedEffect
         if (settings.alwaysExternalPlayer) return@LaunchedEffect
         if (channel.stableKey == current?.stableKey && channel.playlistId == current?.playlistId) return@LaunchedEffect
@@ -498,11 +500,23 @@ private fun GuideScreenBody() {
         sheet = SheetTarget(ch.playlistId, ch, category, p?.title, p?.startMs, p?.stopMs)
     }
 
-    /** Long OK / Menu in This channel: a future programme keeps reminder/record; otherwise the channel menu. */
+    /**
+     * Long OK / Menu in This channel: a future programme keeps reminder/record; one the archive still has
+     * (GitHub #142, a Stalker portal's 168 hours included) can be watched again or downloaded; otherwise the
+     * channel menu (still one choice inside the archive card, so nothing it offered is lost).
+     */
     fun listMenu() {
         val p = listProgrammes.getOrNull(listIndex)
         val ch = listChannel
-        if (Tokens.IsTv && ch != null && p != null && p.startMs > System.currentTimeMillis()) upcoming = ch to p else listSheet()
+        val nowMs = System.currentTimeMillis()
+        when {
+            Tokens.IsTv && ch != null && p != null && p.startMs > nowMs -> upcoming = ch to p
+            Tokens.IsTv && ch != null && p != null && !settings.alwaysExternalPlayer && app.tiviate.core.catchup.Catchup.available(
+                app.tiviate.core.catchup.Catchup.effectiveType(ch.catchupType, ch.catchupSource, settings.catchupGuess),
+                ch.catchupSource, ch.catchupDays, p.startMs, p.stopMs, nowMs,
+            ) -> archiveChoice = ch to p
+            else -> listSheet()
+        }
     }
 
     // "This channel" (and the phone tabs above the guide): TV OK is always this channel live fullscreen
@@ -659,6 +673,7 @@ private fun GuideScreenBody() {
     BackHandler(enabled = LocalScreenActive.current) {
         when {
             upcoming != null -> upcoming = null
+            archiveChoice != null -> archiveChoice = null
             sheet != null -> sheet = null
             pickingPlaylist -> pickingPlaylist = false
             details != null -> details = null
@@ -672,8 +687,8 @@ private fun GuideScreenBody() {
             else -> leave()
         }
     }
-    LaunchedEffect(details, side, sheet, upcoming) {
-        if (details == null && sheet == null && upcoming == null && initialised) {
+    LaunchedEffect(details, side, sheet, upcoming, archiveChoice) {
+        if (details == null && sheet == null && upcoming == null && archiveChoice == null && initialised) {
             // The dialog had the focus; hand it back to the level that opened it, or the remote is dead.
             if (side == SideNav.GRID) focusSoon(gridFocus) else if (side == SideNav.GROUPS) groupRefocus++
         }
@@ -1119,6 +1134,16 @@ private fun GuideScreenBody() {
             if (!okOn(ch, FocusBlock(p.startMs, p.stopMs, p))) { state.backToNow(System.currentTimeMillis(), rowProgrammes(state.row)); tick++ }
         }
     }
+    archiveChoice?.let { (ch, p) ->
+        ArchiveChoices(
+            ch, p, onClose = { archiveChoice = null }, onMessage = { toast = it },
+            onWatch = {
+                // From the archive, fullscreen; false (no archive after all) leaves the guide as it is.
+                vm.playCatchup(ch, FocusBlock(p.startMs, p.stopMs, p)).also { if (it) { archiveChoice = null; nav.back() } }
+            },
+            onChannelOptions = { archiveChoice = null; listSheet() },
+        )
+    }
     if (pickingPlaylist) {
         app.tiviate.ui.player.ChoiceDialog(
             t("Playlists"),
@@ -1187,6 +1212,52 @@ internal fun UpcomingChoices(
     }
     app.tiviate.ui.player.ChoiceDialog(
         p.title, choices, tag = "upcoming_choices", onDismiss = onClose,
+        message = dayLabel(p.startMs, now) + " · " + formatTime(p.startMs) + " – " + formatTime(p.stopMs) + " · " + ch.name,
+    )
+}
+
+/**
+ * Long OK on a programme the archive still has (GitHub #142): watch it from catch-up, download it to a file
+ * (Recordings, as a film's download; not on a kids profile), or — where the caller offers it — the channel menu
+ * long OK opened before. [onWatch] answers false when the archive turns out not to have it.
+ */
+@Composable
+internal fun ArchiveChoices(
+    ch: app.tiviate.data.db.ChannelEntity, p: app.tiviate.data.db.ProgrammeEntity,
+    onClose: () -> Unit, onMessage: (String) -> Unit, onWatch: () -> Boolean,
+    onChannelOptions: (() -> Unit)? = null,
+) {
+    val graph = LocalGraph.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val settings by graph.settings.settings.collectAsState(initial = app.tiviate.data.AppSettings())
+    val kids by graph.profiles.kidsOn.collectAsState(initial = false)
+    val now = System.currentTimeMillis()
+    val choices = buildList {
+        add(app.tiviate.ui.player.Choice(t("Watch from catch-up"), false) {
+            if (!onWatch()) { onClose(); onMessage(t("Catch-up isn't available for this programme.")) }
+        })
+        if (settings.recordingAllowed && !kids) add(app.tiviate.ui.player.Choice(t("Download"), false) {
+            onClose()
+            graph.appScope.launch {
+                runCatching {
+                    app.tiviate.data.record.Recordings.downloadArchive(
+                        context, ch, graph.playlists.get(ch.playlistId), p.title, p.startMs, p.stopMs, settings.catchupGuess,
+                    )
+                }.onSuccess { result ->
+                    onMessage(
+                        when (result) {
+                            app.tiviate.data.record.Recordings.ArchiveDownload.STARTED -> tf("Downloading %s. It's in Recordings.", p.title)
+                            app.tiviate.data.record.Recordings.ArchiveDownload.ALREADY -> t("This programme is already in Recordings")
+                            app.tiviate.data.record.Recordings.ArchiveDownload.FAILED -> t("Recording failed")
+                        },
+                    )
+                }.onFailure { onMessage(t("Recording failed")) }
+            }
+        })
+        onChannelOptions?.let { add(app.tiviate.ui.player.Choice(t("Channel options"), false, onClick = it)) }
+    }
+    app.tiviate.ui.player.ChoiceDialog(
+        p.title, choices, tag = "archive_choices", onDismiss = onClose,
         message = dayLabel(p.startMs, now) + " · " + formatTime(p.startMs) + " – " + formatTime(p.stopMs) + " · " + ch.name,
     )
 }

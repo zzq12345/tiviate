@@ -19,6 +19,7 @@ import app.tiviate.data.AppSettings
 import app.tiviate.R
 import app.tiviate.TiviateApp
 import app.tiviate.data.db.ChannelEntity
+import app.tiviate.data.db.PlaylistEntity
 import app.tiviate.data.db.RecordingEntity
 import app.tiviate.data.db.RecordingStatus
 import app.tiviate.data.sync.HttpClients
@@ -102,6 +103,41 @@ object Recordings {
             OneTimeWorkRequestBuilder<RecordingWorker>().setInputData(workDataOf(RecordingWorker.KEY_ID to id)).addTag(RecordingWorker.TAG).build(),
         )
         return id
+    }
+
+    /** How [downloadArchive] ended: started, already in Recordings (downloading or done), or not possible. */
+    enum class ArchiveDownload { STARTED, ALREADY, FAILED }
+
+    /**
+     * GitHub #142: downloads an ended programme from [channel]'s archive (a Stalker portal's 168 hours included)
+     * without playing it first: the archive link is made the way playback makes it, and the recording worker saves
+     * it to a file (a portal's stalker:// link is asked for a real one there, as for a programme saved while playing).
+     * Only the first archive link is tried, where playback tries the rest in turn. [guessCatchup]: Settings →
+     * Playback → Try catch-up even when the playlist says nothing about it.
+     */
+    suspend fun downloadArchive(
+        context: Context, channel: ChannelEntity, playlist: PlaylistEntity?, title: String,
+        startMs: Long, stopMs: Long, guessCatchup: Boolean = false,
+    ): ArchiveDownload {
+        val now = System.currentTimeMillis()
+        val type = app.tiviate.core.catchup.Catchup.effectiveType(channel.catchupType, channel.catchupSource, guessCatchup)
+        if (!app.tiviate.core.catchup.Catchup.available(type, channel.catchupSource, channel.catchupDays, startMs, stopMs, now)) {
+            return ArchiveDownload.FAILED
+        }
+        if (app.tiviate.player.DrmSupport.unrecordable(channel)) return ArchiveDownload.FAILED
+        val graph = (context.applicationContext as TiviateApp).graph
+        val already = graph.db.recordings().forChannel(channel.playlistId, channel.stableKey).any {
+            it.startMs == startMs && it.stopMs == stopMs &&
+                it.status in setOf(RecordingStatus.SCHEDULED, RecordingStatus.RECORDING, RecordingStatus.DONE)
+        }
+        if (already) return ArchiveDownload.ALREADY
+        val zone = app.tiviate.core.catchup.Catchup.zone(playlist?.serverTimezone)
+        val link = app.tiviate.core.catchup.Catchup.urls(
+            type, channel.catchupSource, channel.streamUrl, startMs, stopMs, now,
+            zone ?: app.tiviate.core.catchup.Catchup.UTC, local = zone ?: java.util.TimeZone.getDefault(),
+        ).firstOrNull() ?: return ArchiveDownload.FAILED
+        recordArchive(context, channel, title, startMs, stopMs, link)
+        return ArchiveDownload.STARTED
     }
 
     /**

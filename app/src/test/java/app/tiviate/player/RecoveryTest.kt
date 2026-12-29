@@ -213,6 +213,30 @@ class LowFrameRateWatchTest {
         assertFalse(interlacedBroadcast(1080, 25f))
         assertFalse(interlacedBroadcast(720, 50f))
     }
+
+    /** GitHub #170: 1080i reported at field or frame rate (or unknown) is in scope; 1080p120/720i are not. */
+    @Test
+    fun outOfOrder1080iShapeScope() {
+        assertTrue(outOfOrder1080iShape(1080, 50f))
+        assertTrue(outOfOrder1080iShape(1080, 25f))
+        assertTrue(outOfOrder1080iShape(1080, 0f))
+        assertFalse(outOfOrder1080iShape(1080, 120f))
+        assertFalse(outOfOrder1080iShape(720, 50f))
+    }
+
+    /** GitHub #170: OMX.qcom pairs with c2.qti hardware; software c2.android never counts. */
+    @Test
+    fun c2AlternativePrefersSameVendorHardware() {
+        val alts = listOf(
+            "OMX.qcom.video.decoder.avc" to true,
+            "c2.android.avc.decoder" to false,
+            "c2.mtk.avc.decoder" to true,
+            "c2.qti.avc.decoder" to true,
+        )
+        assertEquals("c2.qti.avc.decoder", c2AlternativeFor("OMX.qcom.video.decoder.avc", alts))
+        assertNull(c2AlternativeFor("OMX.qcom.video.decoder.avc", listOf("c2.android.avc.decoder" to false)))
+        assertNull(c2AlternativeFor("c2.qti.avc.decoder", listOf("c2.qti.avc.decoder" to true)))
+    }
 }
 
 class StallWatchdogTest {

@@ -775,7 +775,10 @@ class ChannelRepository(
         // the past part took the week's oldest airings, so the latest could be left out.
         // Typed "%" and "_" are letters to find, not LIKE wildcards (searching "%" found the whole guide).
         val like = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        val found = db.epg().searchProgrammes(playlistIds, like, now - 7 * day, now + 7 * day, now, limit = 400, details = details && q.length >= 3)
+        // GitHub #142: the past reaches as far as the longest archive searched (a Stalker portal's 168 hours, some
+        // lists more), not a fixed week; the guide keeps at most a fortnight of it (EpgSyncer), so neither does search.
+        val pastDays = maxOf(7, playlistIds.maxOfOrNull { db.channels().archiveDays(it).first() } ?: 0).coerceAtMost(14)
+        val found = db.epg().searchProgrammes(playlistIds, like, now - pastDays * day, now + 7 * day, now, limit = 400, details = details && q.length >= 3)
         val programmes = found.filter { it.stopMs > now && it.startMs < soon }.sortedBy { it.startMs }.take(60)
         val later = found.filter { it.startMs >= soon }.sortedBy { it.startMs }.take(60)
         val past = found.filter { it.stopMs <= now }
