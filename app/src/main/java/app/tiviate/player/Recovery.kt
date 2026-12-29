@@ -363,6 +363,32 @@ class SilentAudioWatch(private val limitMs: Long = 6_000) {
 internal fun interlacedBroadcast(height: Int, frameRate: Float): Boolean =
     height in 1_000..1_100 && frameRate in 48f..62f
 
+/**
+ * GitHub #170 shape: a 1080-line picture whose decoder hands fields back out of
+ * order. The reported rate may be the field rate (50/59.94) or the frame rate
+ * (25/29.97) depending on the stream, or unknown; 1080p above field rate and
+ * smaller pictures are outside the conservative scope.
+ */
+internal fun outOfOrder1080iShape(height: Int, frameRate: Float): Boolean =
+    height in 1_000..1_100 && (frameRate <= 0f || frameRate in 23f..62f)
+
+/**
+ * The Codec2 (c2.*) hardware alternative to [current] among [alternatives]
+ * (name to hardwareAccelerated), same vendor first -- OMX.qcom.* pairs with
+ * c2.qti.* -- or null when no c2 hardware decoder exists. Software c2.android.*
+ * never counts: avoiding the chip decoder for it would stick channels to software.
+ */
+internal fun c2AlternativeFor(current: String, alternatives: List<Pair<String, Boolean>>): String? {
+    val c2 = alternatives.filter { (name, hardware) -> hardware && name != current && name.startsWith("c2.") }
+    if (c2.isEmpty()) return null
+    fun vendor(name: String): String {
+        val token = name.split('.').getOrNull(1)?.lowercase().orEmpty()
+        return if (token == "qcom") "qti" else token
+    }
+    val mine = vendor(current)
+    return (c2.firstOrNull { vendor(it.first) == mine } ?: c2.first()).first
+}
+
 /** One sound track as the multi-audio guard sees it (Now News with four sound tracks played silent). */
 internal data class AudioTrackChoice(
     val mimeType: String?,
