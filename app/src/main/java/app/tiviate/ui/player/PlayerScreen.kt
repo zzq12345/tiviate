@@ -459,10 +459,10 @@ fun PlayerScreen() {
                             vm.showToast(t("Local speech recognition is not in this build (no sherpa-onnx runtime). The cloud source still works."))
                         settings.aiLiveSubtitleSource == app.tiviate.data.ai.LiveSubtitleSource.LOCAL &&
                             !app.tiviate.data.ai.SherpaModelManager.isInstalled(pack) ->
-                            vm.showToast(t("Download the local speech model in Settings → AI assistant first"))
+                            vm.showToast(t("Download the local speech model in Settings → About → More → AI assistant first"))
                         settings.aiLiveSubtitleSource == app.tiviate.data.ai.LiveSubtitleSource.CLOUD &&
                             (settings.aiService == app.tiviate.data.ai.AiService.OFF || settings.aiService.isClaude) ->
-                            vm.showToast(t("Choose an AI service in Settings → AI assistant, or switch live subtitles to this device"))
+                            vm.showToast(t("Choose an AI service in Settings → About → More → AI assistant, or switch live subtitles to this device"))
                         else -> vm.showToast(t("Live translation on"))
                     }
                 } else vm.showToast(t("Live translation off"))

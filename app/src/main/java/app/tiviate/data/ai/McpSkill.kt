@@ -22,7 +22,7 @@ internal object McpSkill {
 
             ## Prerequisites
 
-            1. On the TV or phone, open **Settings → AI assistant → Skill server (REST API)** and turn it on.
+            1. On the TV or phone, open **Settings → About → More → AI assistant → Skill server (REST API)** and turn it on.
                - A **Fixed code** (6+ digits) is required (*Settings → Remote control → Fixed code*).
             2. Note the server address shown on screen (or scan its QR code).
             3. Export these environment variables (never hardcode or print the code):

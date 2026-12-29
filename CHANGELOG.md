@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 即時翻譯預設本機＋本地離線（一次性遷移 v10）
+- `app/src/main/java/app/tiviate/data/Settings.kt`：defaults_version 9→10，舊存值字幕來源雲端→本機（sherpa）、翻譯後端 AI 服務→本地離線，一次性；之後手動改回保留。新裝預設本來就是本機＋本地。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`、`app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：紅字/提示路徑改準確「設定 → 關於 → 更多 → AI 助手」（AI 助手在關於→更多下，一級菜單沒有）；紅字只在真選雲端且無 AI 服務時顯示（原條件不變）。
+- `app/src/main/assets/i18n/zh.json`、`zh-Hant.json`：上述路徑文案簡繁同步，key 一致。
+- 其餘含該路徑字串的註解/說明檔同步路徑文字，`SherpaModels.kt`/`LiveCaptions.kt` 過時「雲端預設」註解更正。
+
+
 ### 2026-12-29 語言包下載卡 0% 修復（多源＋手動導入，同步自國內盒子分支）
 
 用戶實機（電視，台灣）即時翻譯英文語言包 57MB「正在下載.. 0%」不動，ML Kit 本地模型已就緒、一鍵檢測可用。舊版邊下載邊解壓、無停滯看門狗、單一 GitHub 源。逐檔：

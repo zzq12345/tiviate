@@ -8,7 +8,7 @@ import app.tiviate.data.PhoneLink
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** Live status of the local MCP / Skill (REST) server, shown in Settings → AI assistant. */
+/** Live status of the local MCP / Skill (REST) server, shown in Settings → About → More → AI assistant. */
 data class McpState(
     val running: Boolean = false,
     val port: Int = 0,

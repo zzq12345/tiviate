@@ -32,7 +32,7 @@ internal data class McpResource(val uri: String, val name: String, val descripti
 
 /**
  * Local-network MCP server (Streamable HTTP, JSON-RPC 2.0, GitHub #140): off by default, only runs while switched on
- * in Settings → AI assistant and only when a fixed code (6+ digits) is set.
+ * in Settings → About → More → AI assistant and only when a fixed code (6+ digits) is set.
  *
  * Authentication uses the viewer's fixed code (`Authorization: Bearer <code>` or `X-Tiviate-Code: <code>`) with the
  * same exponential wrong-code lockout as [PhoneLink] (5 wrong attempts → 30 s, doubling up to 1 hour). Neither the

@@ -800,7 +800,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
     suspend fun turnOnNewDefaults() {
         store.edit { p ->
             val version = p[DEFAULTS_VERSION] ?: 0
-            if (version >= 9) return@edit
+            if (version >= 10) return@edit
             if (version < 1) {
                 for (key in listOf(SEARCH_FAVORITES_FIRST, SHOW_CATCHUP, PLAIN_NAMES, LOOSE_GUIDE, SPORTS_BEST_QUALITY, HOME_WATCH_NEXT, FILM_SPEED, DOWNLOADS)) p[key] = true
             }
@@ -877,7 +877,17 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             if (version < 9) {
                 p[AI_TRANSLATION_BACKEND] = app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE.name
             }
-            p[DEFAULTS_VERSION] = 9
+            // Owner (30 Dec): live translation defaults to on-device
+            // recognition (sherpa) plus local offline translation. The
+            // source was never migrated, so an old install kept the cloud
+            // source (and its "choose an AI service" warning) forever, and
+            // a backend saved as the AI service stayed there. Both move to
+            // local once here; picking cloud / AI again afterwards stays.
+            if (version < 10) {
+                p[AI_LIVE_SUBTITLE_SOURCE] = app.tiviate.data.ai.LiveSubtitleSource.LOCAL.name
+                p[AI_TRANSLATION_BACKEND] = app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE.name
+            }
+            p[DEFAULTS_VERSION] = 10
         }
     }
 

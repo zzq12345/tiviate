@@ -23,7 +23,7 @@ import okhttp3.Request
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 
-/** Where live subtitles are recognised (Settings → AI assistant). Cloud is the original behaviour and stays the default. */
+/** Where live subtitles are recognised (Settings → About → More → AI assistant). Local (sherpa) is the default since 30 Dec; cloud stays available. */
 enum class LiveSubtitleSource(override val english: String) : Labelled {
     CLOUD("Cloud speech-to-text"),
     LOCAL("On this device (sherpa-onnx)"),
