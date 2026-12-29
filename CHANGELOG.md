@@ -4,6 +4,24 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 同步上游官方 1.6.0（code 83，無翻譯版，未推送）
+
+以 main 同步前後 diff 為官方改動集三方合併到本樹（基底 2026-12-26 042b327 去翻譯版）。官方改名 TVphile 不跟：名稱 Xivimate、包名 app.xivimate.custom.phone/.tv/.box、深藍圖標、固定簽名全保留；Move to Google Play 推廣不加（MOVE 區段與橫幅在 Xivimate 不可達，與 main 相同）。本樹差異全保留：無即時翻譯（無 sherpa/ML Kit/翻譯菜單/三後端，官方改動涉及翻譯處跳過）、phone/tv/box 三產出、電視全局原生預設開（private）、盒子公共庫優先（public）、鄰台預熱、舊頻道面板比例（0.35/0.30，不帶 main 的 610/680/650）、defaults_version 維持 3（main 的 v4–v11 遷移含翻譯不帶入）。版本跟官方 1.6.0/code83。逐檔分組：
+
+- 建置：`app/build.gradle.kts` 版本 1.6.0/83＋libmpv 第二播放器依賴/壓縮打包，三 flavor 與 AVS2_ROUTE（none/private/public）保留；`gradle/libs.versions.toml` libmpv 1.0.0；`app/proguard-rules.pro` 只加 libmpv keep（不加 sherpa/ML Kit keep）；`app/src/main/AndroidManifest.xml` 官方合併（mpv overrideLibrary、tiviate://live、舊 Tiviate 圖標 alias，預設圖標不變）。
+- 第二播放器 mpv：新增 `player/MpvPlayer.kt`、`player/SecondPlayerChannels.kt`；`player/Media3Engine.kt` 路由適配本樹——已學 AVS2/AVS3 原生優先跳過 mpv、選定/救援過的頻道先 mpv、其餘全局原生 zap（globalNativeZap 保留）或 Media3、giveUp 時 mpv 試一次（MStar/MTK AVS2 不經 MediaCodec 不變；main 的靜默原生重試迴圈與 surface park 不帶入，失敗照本樹彈錯誤卡）；`player/PlaybackEngine.kt` stats 加 engine/decoder/hdr；`player/Recovery.kt` timeout→UNKNOWN、played classify；`player/SubtitleClock.kt` allowNonIdrKeyframes 並存。
+- 指南：新增 `ui/guide/CableGuide.kt` 經典有線指南＋Montserrat 字體（workflow 建置時下載四字體，見下）；`GuideScreen/GuideGrid/GuideSideNav/ChannelProgrammes/GuideViewModel` cable 樣式套官方、導航保留本樹；`ChannelProgrammes.kt` 補 centerOnItem（PhoneHome 官方改動引用、本樹原缺）；新增 `data/sync/GuideLinks.kt` 相對 guide 連結；`EpgSyncer` GuideLinks.resolve 並存本樹守衛。
+- 資料：`ChannelQuery/ChannelRepository` limit/offset＋搜尋改進與本樹並存；`PlaylistRepository` 分批刪除＋共用 guide 保護；新增 `data/db/BatchDelete.kt`、`data/stalker/StalkerPastDays.kt`、`core/.../ShareLinks.kt`；`Daos/PlaylistSyncer` 官方合併；`core XmltvTime/QualityFamily/Stalker` 官方合併。
+- 設定：`data/Settings.kt` secondPlayer/guideStyle/sportsWithChannelOnly 新欄（defaults 維持 v3、全局原生預設依 AVS2_ROUTE 不變）；`SettingsScreen.kt` Guide style/第二播放器/Only games 新行、無即時翻譯菜單、Move 推廣不加；`data/ai/SettingsCatalogue.kt` 215 rows/137 可改（官方 +3 行）；`data/ai/AiChat.kt`、`Assistant.kt` 官方合併（AI 助手保留、與翻譯無關）。
+- UI：`BottomSheet/Focus/UpdateDialog/Managers/PhoneHome/ChannelPanel/OptionsPanel/Pickers/PlayerScreen/ZapBanner/SearchScreen/SportsBoard` 官方修復與本樹聯集（Managers 只加 option_player、不加 option_live_translation；ChannelPanel 舊比例保留）；`AppName.kt` Xivimate 分流＋branded 改進；`AppGraph/MainActivity/TiviateApp/AppRoot/WelcomeScreen/SyncSection/SettingIcons/SeekBar/VideoHost/PlayerViewModel/ContextSheet/RemoteButtons` 官方合併。
+- 乾淨套用官方：`BootReceiver/Reminders/Sports/AppMove/Backup/DeviceSyncManager/Recordings/StreamRecorder/StalkerPortal/UpdateChecker`。
+- i18n：全 42 語言官方新鍵合併、本樹鍵保留，zh/zh-Hant 各 1731 條 key 一致（+56 官方鍵、無翻譯鍵）；`whats_new.json` 官方條目（無改名/遷移條目）。
+- 圖標資源：`res/mipmap-anydpi-v26/ic_launcher_tiviate.xml` 新增；banner_tiviate 與 ic_launcher_tiviate PNG 及 Montserrat 字體為二進位、不能走 push-files，workflow 建置時從上游下載（本地樹已複製一份僅供查閱、不進推送清單）；`NOTICE` 加 Montserrat/libmpv 授權。
+- 測試：新增 CableGuide/CableGuideEdge/PhoneGuideStyle/SecondPlayer/VideoHole/SportsFinder/GuideLinks/ClockOnly/ShareLinks 測試與 androidTest/test AndroidManifest，官方測試更新合併（FixtureServer/LiveRewind/PhoneFeatures/PhoneRelease0928/Release0925/Settings/StalkerPortal/TiviateTestRunner/BootReceiver/ChannelRepository/OpenApiSpec/PlaylistRepository/Backup/StreamRecorder/Recovery/QualityFamily/Stalker/XmltvTime）。
+- workflow（staging，未推送）：`build-tiviate-no-translation.yml` 加 Fetch cable guide fonts（Montserrat 四字體）與 Fetch Tiviate icon alias art 兩步，需重新上傳覆蓋該分支 `.github/workflows/` 後 Run。
+
+未編譯、未實機驗證。取捨：經典有線指南與舊基底衝突小、完整帶入（僅補 centerOnItem）；main 後加的靜默原生重試/panel 610/defaults v4–v11 不是官方改動、不帶入本樹。
+
 ### 2026-12-29 鄰台 PHP 解析預熱（同步 main）
 
 用戶 m3u 裡上千個頻道地址是 PHP 解析器（KSWEB/路由器腳本，302 跳轉到真實串流），換台等解析慢。把 main 的鄰台解析預熱同步到無翻譯版：播放穩定後提前解析當前頻道前後各兩台，換台直接用最終地址起播。逐檔：
