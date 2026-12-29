@@ -1,6 +1,6 @@
 # Xivimate
 
-基於 [Amitk2108/tiviate](https://github.com/Amitk2108/tiviate) 二次開發的 IPTV 播放器（M3U / Xtream / Stalker / Tvheadend），電視遙控優先，簡體＋繁體中文全菜單。開發者：無名。
+電視遙控優先，簡體＋繁體中文全菜單。開發者：無名。
 
 ## 四個分支用途（2026-12-30）
 
@@ -11,9 +11,6 @@
 | `xivimate-export-box` | 外貿盒子版：同 main 的谷歌語音（sherpa 辨識＋ML Kit 翻譯），多機頂盒產出；電視全局原生預設開、盒子公共庫優先 | 手機／電視／機頂盒 | 外貿盒子、能連 Google 的裝置 |
 | `xivimate-no-live-translation` | 無翻譯版：沒有即時翻譯菜單與語音辨識，其餘播放、EPG、AVS2/AVS3 原生路線同完整版；電視全局原生預設開、盒子公共庫優先 | 手機／電視／機頂盒 | 不需要翻譯、想要最輕量的裝置 |
 
-舊拆分分支 `xivimate-cn-tv` 已廢棄待刪，不要再用。
-
-電視版包名同為 `app.xivimate.custom.tv`、同一固定簽名，main／cn-box／export 電視版互相覆蓋安裝保留播放清單與設定；機頂盒版包名 `app.xivimate.custom.box`，首次安裝需重新加播放清單。只裝自己 GitHub Actions 編譯的 APK。
 
 ## 建置與安裝
 
@@ -24,7 +21,7 @@
 | `xivimate-export-box` | `build-tiviate-export-box.yml`（該分支 `.github/workflows/`） | `xivimate-export-{phone,tv,box}-{abi}.apk` |
 | `xivimate-no-live-translation` | `build-tiviate-no-translation.yml`（該分支 `.github/workflows/`） | `xivimate-{phone,tv,box}-{abi}.apk` |
 
-N1 / E900V22C 裝 armeabi-v7a，TCL / 雷鳥等電視裝 arm64-v8a；手機裝 phone 對應位數。
+
 
 ## 近期功能
 
