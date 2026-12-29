@@ -12,11 +12,16 @@ import org.junit.Test
 class SherpaModelsTest {
 
     @Test
-    fun cloudStaysTheDefaultSourceAndZhEnTheDefaultPack() {
+    fun onDeviceRecognitionAndLocalOfflineAreTheDefaults() {
+        // Recognition is on this device only (no cloud source) and translation
+        // defaults to local offline, with the custom large model unset (30 Dec).
         val settings = AppSettings()
-        assertEquals(LiveSubtitleSource.CLOUD, settings.aiLiveSubtitleSource)
         assertEquals("zh-en", settings.aiLiveSubtitlePack)
         assertFalse(settings.aiLiveSubtitles)
+        assertEquals(TranslationBackend.LOCAL_OFFLINE, settings.aiTranslationBackend)
+        assertEquals(null, settings.llmAddress)
+        assertEquals(null, settings.llmKey)
+        assertEquals(null, settings.llmModel)
     }
 
     @Test

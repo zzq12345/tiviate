@@ -36,9 +36,3 @@ enum class AiService(override val english: String, val address: String?, val nee
     }
 }
 
-/** The model that turns speech into text for live subtitles: the viewer's choice, or the service's well-known one. */
-fun speechModelFor(s: app.tiviate.data.AppSettings): String? = s.aiSpeechModel?.ifBlank { null } ?: when (s.aiService) {
-    AiService.OPENAI -> "whisper-1"
-    AiService.GROQ -> "whisper-large-v3-turbo"
-    else -> null
-}

@@ -60,7 +60,8 @@ class SubtitleTranslatorTest {
         // Same sentence, spacing/case differences: same key (repeated sentence hits).
         assertEquals(base, SubtitleTranslator.cacheKey(" hello ,  WORLD. ", TranslationBackend.LOCAL_OFFLINE, "zh-Hant", "en"))
         // Backend, target language and recognition pack each scope the key.
-        assertNotEquals(base, SubtitleTranslator.cacheKey("Hello, world.", TranslationBackend.AI, "zh-Hant", "en"))
+        assertNotEquals(base, SubtitleTranslator.cacheKey("Hello, world.", TranslationBackend.GOOGLE_FREE, "zh-Hant", "en"))
+        assertNotEquals(base, SubtitleTranslator.cacheKey("Hello, world.", TranslationBackend.CUSTOM_LLM, "zh-Hant", "en"))
         assertNotEquals(base, SubtitleTranslator.cacheKey("Hello, world.", TranslationBackend.LOCAL_OFFLINE, "zh", "en"))
         assertNotEquals(base, SubtitleTranslator.cacheKey("Hello, world.", TranslationBackend.LOCAL_OFFLINE, "zh-Hant", "zh-en"))
         assertNotEquals(base, SubtitleTranslator.cacheKey("Hello, there.", TranslationBackend.LOCAL_OFFLINE, "zh-Hant", "en"))

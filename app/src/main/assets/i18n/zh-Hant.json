@@ -1748,5 +1748,17 @@
   "Extracting language pack…": "正在解壓語言包…",
   "Downloading… %d MB": "正在下載… %d MB",
   "Found %s in Download/Xivimate/models/ — import without network": "在 Download/Xivimate/models/ 找到 %s，可離線匯入",
-  "Language pack: not downloaded (download about %d MB, or place %s in Download/Xivimate/models/ yourself)": "語言包：未下載（下載約 %d MB，或把 %s 放到 Download/Xivimate/models/）"
+  "Language pack: not downloaded (download about %d MB, or place %s in Download/Xivimate/models/ yourself)": "語言包：未下載（下載約 %d MB，或把 %s 放到 Download/Xivimate/models/）",
+  "Google free translation": "Google 免費翻譯",
+  "Custom large model": "自定義大模型",
+  "Turns what's said into subtitles, recognised on this device with sherpa-onnx; the sound never leaves the box.": "把說話聲變成字幕，在本機用 sherpa-onnx 辨識，聲音不離開盒子。",
+  "Local speech recognition is not in this build (no sherpa-onnx runtime).": "此版本沒有本地語音辨識（缺少 sherpa-onnx 運行庫）。",
+  "Recognised on this device; the sound never leaves the box. Only the words go to the chosen translation backend when subtitle translation is on.": "在本機辨識，聲音不離開盒子。開啟字幕翻譯時，只有文字會送到所選翻譯後端。",
+  "Manual download: %s — put the file in Download/Xivimate/models/, then press the row above to import it without network.": "手動下載：%s — 把檔案放到 Download/Xivimate/models/，再按上面一行即可離線匯入。",
+  "Subtitles that are on are translated as they appear, by the backend below. Subtitles sent as pictures stay as they are.": "開啟的字幕會隨出現即時翻譯，用下面的翻譯後端。圖片字幕保持原樣。",
+  "Local offline first: OPUS-MT English-to-Chinese on this device, no Google services needed. If it fails or the language is not English-to-Chinese, Google free translation takes over, then your custom large model when set. Fragments are merged into full sentences before translating, and repeated sentences come from cache.": "優先本地離線：OPUS-MT 英譯中在本機運行，不需要 Google 服務。失敗或不是英譯中時，改用 Google 免費翻譯，再不行用你設定的自定義大模型。碎片先合併成完整句子再翻譯，重複句走快取。",
+  "Manual download: huggingface.co/onnx-community/opus-mt-en-zh — take onnx/encoder_model_quantized.onnx, onnx/decoder_model_merged_quantized.onnx, source.spm, target.spm, vocab.json and config.json, put all six files (flat, no subfolder) in Download/Xivimate/models/opus-mt-en-zh/, then re-enter this page: they are checked and used in place.": "手動下載：huggingface.co/onnx-community/opus-mt-en-zh — 取 onnx/encoder_model_quantized.onnx、onnx/decoder_model_merged_quantized.onnx、source.spm、target.spm、vocab.json、config.json 六個檔案，平放到 Download/Xivimate/models/opus-mt-en-zh/（不要子資料夾），再重新進入本頁：會校驗並直接使用。",
+  "Google's free translation, no key needed. It needs Google reachable, which some boxes cannot do; if it fails during playback, your custom large model (when set) takes over.": "Google 免費翻譯，不需要金鑰。需要能連上 Google，有些盒子連不上；播放時失敗會改用你設定的自定義大模型。",
+  "Your own large model, an OpenAI-compatible chat endpoint. Fill in its address and model here; the key can stay empty for a local model that needs none.": "你自己的大模型，OpenAI 相容的對話介面。在這裡填位址和模型；本地模型不需要金鑰時可留空。",
+  "Download the local speech model in Settings → Live translation first": "請先在 設定 → 即時翻譯 下載本地語音模型"
 }

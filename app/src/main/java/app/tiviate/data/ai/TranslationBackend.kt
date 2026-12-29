@@ -3,14 +3,16 @@ package app.tiviate.data.ai
 import app.tiviate.data.Labelled
 
 /**
- * Subtitle translation backend (owner, 28 Dec 2026): local offline translation by default,
- * or the viewer's custom AI model (the AI service). The free key-less web endpoints were
- * removed at the owner's request ("去掉免费的语音翻译，都不好用"); a stored value naming
- * one of them no longer matches an entry, so Settings read() falls back to LOCAL_OFFLINE.
- * During playback a local failure falls back to the custom AI model when one is set;
- * see SubtitleTranslator.
+ * Subtitle translation backend (owner, 30 Dec 2026): exactly three, none of them the AI
+ * assistant — local offline translation by default, Google's free key-less endpoint, or the
+ * viewer's own custom large model (address/key/model filled in under Live translation
+ * itself, an OpenAI-compatible chat endpoint). The old "AI service" backend is gone: a
+ * stored "AI" (or any older free-backend name) no longer matches an entry, so Settings
+ * read() enumOr falls back to LOCAL_OFFLINE. During playback the chain is local → Google
+ * free → custom large model when set; see SubtitleTranslator.
  */
 enum class TranslationBackend(override val english: String) : Labelled {
     LOCAL_OFFLINE("Local offline translation"),
-    AI("AI service"),
+    GOOGLE_FREE("Google free translation"),
+    CUSTOM_LLM("Custom large model"),
 }

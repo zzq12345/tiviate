@@ -38,7 +38,7 @@ import org.json.JSONObject
  *  - or the viewer places the same files in Download/Xivimate/models/opus-mt-en-zh/
  *    by USB/phone transfer and they are used in place.
  * Playback never downloads by itself; a missing/unsupported direction throws and the
- * hybrid chain in SubtitleTranslator falls back to the custom AI model.
+ * chain in SubtitleTranslator falls back to Google free, then the custom large model.
  *
  * Only English->Chinese is supported in this branch. Other directions throw a clear
  * error instead of pretending to work. Traditional Chinese targets get the Simplified
