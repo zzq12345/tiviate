@@ -1,5 +1,7 @@
 package app.tiviate.ui.player
 
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
 import android.content.res.Configuration
 import app.tiviate.ui.components.ListFocusRoom
 import androidx.activity.compose.BackHandler
@@ -483,12 +485,17 @@ fun SubtitleSyncDialog(
 
     BackHandler(onBack = onDismiss)
     if (portraitPhone) {
-        // Portrait phone: video is at the top, so dock the control at the bottom with no dimming over the video.
+        // Portrait phone: video is at the top, so dock the control at the bottom with no dimming over the video. GitHub #210
+        // (trmdi): what's under the video is dimmed, as behind the other sheets.
+        var ownTop by remember { mutableStateOf(0.dp) }
+        val density = androidx.compose.ui.platform.LocalDensity.current
         Box(
             Modifier.fillMaxSize().testTag(tag)
+                .onGloballyPositioned { c -> ownTop = with(density) { c.positionOnScreen().y.toDp() } }
                 .pointerInput(onDismiss) { detectTapGestures { onDismiss() } },
             contentAlignment = Alignment.BottomCenter,
         ) {
+            Box(Modifier.fillMaxSize().padding(top = app.tiviate.ui.components.sheetTopIn(ownTop)).background(Tokens.ScrimSoft).testTag("${tag}_dim"))
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -673,6 +680,8 @@ fun statsLines(s: PlaybackStats): List<Pair<String, String>> = buildList {
     s.videoDecoder?.let { add(t("Video decoder") to it) }
     s.audioDecoder?.let { add(t("Audio decoder") to it) }
     s.tuneMs?.let { add(t("Channel change") to if (it < 1000) "$it ms" else "%.1f s".format(it / 1000f)) }
+    // The second player (mpv) when it took over; HDR is already shown from hdrFormat above.
+    s.engine?.let { add(t("Player") to listOfNotNull(it, s.decoder).joinToString(" · ")) }
     add(t("Buffer") to "%.1f s".format(s.bufferedMs / 1000f))
     add(t("Dropped") to "${s.droppedFrames} frames")
     add(t("Connection") to if (s.bandwidthKbps > 0) "%.1f Mbps".format(s.bandwidthKbps / 1000f) else "—")
