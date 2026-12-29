@@ -164,6 +164,8 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         }
     }
 
+    private suspend fun translate(lines: String): String = translate(lines, graph.settings.settings.first())
+
     private suspend fun translate(
         lines: String,
         s: app.tiviate.data.AppSettings,
