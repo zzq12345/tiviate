@@ -522,8 +522,11 @@ class Media3Engine(
                     val format = p.videoFormat
                     val kind = TvAvs.kindForFormat(format?.label, format?.sampleMimeType)
                     val shown = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount }
+                    // 0 in: the decoder was never fed, so routing it to software/native
+                    // (and learning that) cannot help (#221); leave it to the watchdog.
                     val stuck = buffering && kind != null &&
-                        (shown == null || shown <= 1) && p.totalBufferedDuration >= 3_000
+                        (shown == null || shown <= 1) && p.totalBufferedDuration >= 3_000 &&
+                        p.videoDecoderCounters?.let { it.ensureUpdated(); it.queuedInputBufferCount } != 0
                     if (!stuck) {
                         avsStuckSinceMs = 0L
                     } else {
@@ -571,10 +574,26 @@ class Media3Engine(
                 if (video != null && !softwareVideo && !settings.preferSoftwareVideo && (!settings.useTunneling || tunnelingForced)) {
                     val shown = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount.toLong() }
                     if (shown != null && frozenPicture.onSample(SystemClock.elapsedRealtime(), p.isPlaying, shown, p.currentPosition)) {
-                        // AVS: the box decoder opened but shows nothing (black/frozen
-                        // while the sound plays) -- route to FFmpeg software instead
-                        // of staying black. Hardware was tried first.
-                        if (!avsSoftwareFallback(video, "hardware decoder produced no picture")) {
+                        // GitHub #221, second half: "picture 0 in" -- the decoder was
+                        // never fed a sample (no-IDR HLS marks no keyframe), so the
+                        // decoder is not the stuck part: never tunnel it and never
+                        // stick this channel to the software decoder, which would be
+                        // fed nothing either and would stay learned. HLS learns
+                        // non-IDR keyframes and rebuilds, as in stuckWithData; any
+                        // other 0-in freeze is left to the stall watchdog/reconnect.
+                        val queuedIn = p.videoDecoderCounters?.let { it.ensureUpdated(); it.queuedInputBufferCount }
+                        if (queuedIn == 0) {
+                            val hlsKey = hlsChannelKey
+                            if (hlsKey != null && nonIdrHlsChannels.add(hlsKey)) {
+                                app.tiviate.data.EventLog.note("Player", "Picture frozen with nothing reaching the decoder: the stream's I-frames count as keyframes for this channel")
+                                rebuildAndResume()
+                            } else {
+                                app.tiviate.data.EventLog.note("Player", "Picture frozen with nothing reaching the decoder (0 in): decoder not blamed, no tunneling/software learned for this channel")
+                            }
+                        } else if (!avsSoftwareFallback(video, "hardware decoder produced no picture")) {
+                            // AVS: the box decoder opened but shows nothing (black/frozen
+                            // while the sound plays) -- route to FFmpeg software instead
+                            // of staying black. Hardware was tried first.
                             // Chip first: tunneling (deinterlace/order in hardware) before any software
                             // decoder, which on 1080i broadcast is a slideshow. Only a picture frozen
                             // even tunnelled, or tunneling unavailable, goes software below.
@@ -2091,8 +2110,52 @@ class Media3Engine(
     private var avsStuckSinceMs = 0L
     private var avsStuckNotedKey: String? = null
 
-    /** The video decoder gave its pictures out of order (1080i50 fields): next decoder, or tunneling. */
-    private fun decoderOutOfOrder() = stutterFallback("pictures out of order")
+    /**
+     * The video decoder gave its pictures out of order (GitHub #170: 1080i50 PAFF on
+     * OMX.qcom.*, output PTS A,A+20,A+80,A+100,A+40,A+60 ms -- decode order, not show
+     * order). Conservative scope: only the 1080-line interlaced shape, live, not
+     * DASH/DRM/AVS/film. Route: tunneling first (the chip deinterlaces and orders,
+     * learned per channel); if tunneling is unavailable or already on yet pictures
+     * still arrive out of order (so it never engaged for this decoder), the same
+     * vendor's Codec2 (c2.*) hardware decoder next, avoiding the OMX one -- only
+     * when such a hardware alternative really exists, so a sole hardware decoder is
+     * never avoided into a software stick. No PTS-reordering renderer: buffering
+     * output buffers in a MediaCodecVideoRenderer subclass would add latency and
+     * touch every path (tunneling/DRM included) for a decoder-specific fault.
+     * Anything outside the scope keeps the previous stutter route, except
+     * DASH/DRM/AVS, which are not touched at all.
+     */
+    private fun decoderOutOfOrder() {
+        val format = player.videoFormat
+        val avs = format != null && TvAvs.kindForFormat(format.label, format.sampleMimeType) != null
+        if (isDashRequest() || request?.drm != null || avs) return
+        if (format == null || request?.film == true || !outOfOrder1080iShape(format.height, format.frameRate)) {
+            stutterFallback("pictures out of order")
+            return
+        }
+        if (settings.preferSoftwareVideo) return
+        val name = videoDecoderName ?: return
+        val mime = format.sampleMimeType ?: return
+        val decoders = runCatching { MediaCodecUtil.getDecoderInfos(mime, false, false) }.getOrDefault(emptyList())
+        // Out of order on a software decoder: the existing route goes back to the chip.
+        if (decoders.firstOrNull { it.name == name }?.hardwareAccelerated == false) {
+            stutterFallback("pictures out of order")
+            return
+        }
+        val effectiveTunneling = settings.useTunneling && !TvAvs.anySoftwareForced()
+        if (!effectiveTunneling && forceTunneling("1080i pictures out of order")) return
+        val c2 = c2AlternativeFor(
+            name,
+            decoders.filter { it.name !in avoidedDecoders }.map { it.name to it.hardwareAccelerated },
+        )
+        if (c2 != null && avoidedDecoders.add(name)) {
+            persistLearned()
+            app.tiviate.data.EventLog.note("Player", "1080i pictures out of order on $name and tunneling unavailable/not engaged: trying $c2 from now on")
+            rebuildAndResume()
+            return
+        }
+        app.tiviate.data.EventLog.note("Player", "1080i pictures out of order on $name: no tunneled or c2 hardware route, playing on (no software learned)")
+    }
 
     /**
      * Force tunneling for this channel (chip deinterlaces and orders the pictures), learned

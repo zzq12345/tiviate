@@ -207,12 +207,8 @@ fun PhoneHome() {
         var phonePicker by remember { mutableStateOf<app.tiviate.ui.player.PickerKind?>(null) }
         phonePicker?.let { kind ->
             androidx.compose.ui.window.Dialog({ phonePicker = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-                if (kind == app.tiviate.ui.player.PickerKind.SUBTITLE_SYNC) {
-                    val view = androidx.compose.ui.platform.LocalView.current
-                    androidx.compose.runtime.SideEffect {
-                        (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.setDimAmount(0f)
-                    }
-                }
+                // Every sheet dims only below the video (GitHub #210): BottomSheet and the subtitle
+                // sync sheet each clear their window's own dimming and draw it from the video's edge.
                 app.tiviate.ui.player.PlayerPicker(app.tiviate.ui.player.Overlay.Picker(kind), vm) { phonePicker = null }
             }
         }
