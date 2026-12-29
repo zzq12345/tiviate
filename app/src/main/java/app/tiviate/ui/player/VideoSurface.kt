@@ -55,7 +55,7 @@ fun VideoSurface(engine: PlaybackEngine, mode: DisplayMode, zoomPercent: Int, vi
 private fun PlayerSurface(engine: PlaybackEngine, modifier: Modifier, blackOnSwitch: Boolean, videoWidth: Int = 0, videoHeight: Int = 0, textureView: Boolean = false) {
     val graph = app.tiviate.ui.LocalGraph.current
     val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(graph.settings.latest)
-    // AI subtitles (Settings → AI assistant, off by default): the player's own lines hide and the translated ones show.
+    // AI subtitles (Settings → About → More → AI assistant, off by default): the player's own lines hide and the translated ones show.
     val ai = settings.aiService != app.tiviate.data.ai.AiService.OFF && engine is app.tiviate.player.Media3Engine
     // Live subtitles recognised on this device need no AI service; the cloud source still does.
     val live = engine is app.tiviate.player.Media3Engine && settings.aiLiveSubtitles &&

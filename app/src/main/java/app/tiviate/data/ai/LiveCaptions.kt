@@ -23,10 +23,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
 /**
- * Live subtitles from the sound (owner, 21 Dec 2026; a test feature, Settings → AI assistant, off by default). While on,
+ * Live subtitles from the sound (owner, 21 Dec 2026; a test feature, Settings → About → More → AI assistant, off by default). While on,
  * the player hands a copy of its sound here (a TeeAudioProcessor, added only then): it is folded to mono 16 kHz.
  *
- * Two sources (Settings → AI assistant → Live subtitle source; cloud is the default and the original behaviour):
+ * Two sources (Settings → About → More → AI assistant → Live subtitle source; local is the default since 30 Dec, cloud is the original behaviour):
  * - Cloud: every [CHUNK_SECONDS] seconds go to the service's speech-to-text (OpenAI's format, /audio/transcriptions).
  *   The words show as subtitles a few seconds behind the speech, translated as well when "Translate subtitles
  *   with AI" is on. Claude has no speech-to-text, so it works with OpenAI, Groq or another service that offers it.
