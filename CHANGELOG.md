@@ -4,6 +4,18 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-29 語言包下載卡 0% 修復（多源＋手動導入，同步自國內盒子分支）
+
+用戶實機（電視，台灣）即時翻譯英文語言包 57MB「正在下載.. 0%」不動，ML Kit 本地模型已就緒、一鍵檢測可用。舊版邊下載邊解壓、無停滯看門狗、單一 GitHub 源。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/SherpaModels.kt`：兩階段下載＋20 秒無數據切源（GitHub→gh-proxy.com→ghfast.top）＋手動導入 Download/Xivimate/models/<modelId>.tar.bz2＋真實進度/失敗原因。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：語言包行顯示解壓中／百分比／已下載 MB、手動導入標題與路徑說明；ML Kit 文案不動。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：各加 5 條簡繁。
+- `app/src/test/java/app/tiviate/data/ai/SherpaModelsTest.kt`：下載源順序與手動檔名用例。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+未編譯、未實機驗證。
+
 ### 2026-12-29 鄰台 PHP 解析預熱
 
 用戶 m3u 裡上千個頻道地址是 PHP 解析器（KSWEB/路由器腳本，302 跳轉到真實串流），換台等解析慢。新增鄰台解析預熱：播放穩定後提前解析當前頻道前後各兩台，換台直接用最終地址起播。逐檔：
