@@ -1476,8 +1476,19 @@ private fun LiveTranslationSection() {
                         pack.downloadBytes / 1_000_000, pack.manualFileName)
                 },
             )
-            // Export build (owner): no manual-download address/QR here; a pack
-            // already in Download/Xivimate/models/ is still detected above.
+            if (state !is app.tiviate.data.ai.SherpaModelState.Ready &&
+                state !is app.tiviate.data.ai.SherpaModelState.Downloading
+            ) {
+                // Manual download/import, spelled out (owner, 30 Dec): the pack archive
+                // from the sherpa-onnx releases, placed in Download/Xivimate/models/,
+                // is detected on this screen and imported by the row above; the QR code
+                // lets the phone fetch it first.
+                Caption(tf(
+                    "Manual download: get %s from %s and put it in Download/Xivimate/models/, then come back here — it is detected on this screen and the row above imports it without network. Or scan the code with your phone to download it there first.",
+                    pack.manualFileName, pack.downloadUrl(),
+                ))
+                QrImage(pack.downloadUrl(), 132.dp)
+            }
             Caption(t("Recognised on this device; the sound never leaves the box. Only the recognised words go to the chosen translation backend."))
         }
         Heading(t("Subtitle translation"))
@@ -4614,14 +4625,8 @@ private fun PlayerSection() {
             ToggleRow(t("Tunneled playback"), settings.tunneling, { update { it.copy(tunneling = !it.tunneling) } }, tag = "setting_tunneling")
             if (!Tokens.IsTv) ToggleRow(t("Use TextureView for the video"), settings.videoTextureView, { update { it.copy(videoTextureView = !it.videoTextureView) } }, tag = "setting_texture_view", caption = t("Keeps the last picture on screen while switching (some TVs turn green without it); may cost HDR or overlays on others."))
             ToggleRow(
-                t("Whole pictures for the video decoder"), settings.ts.wholePictures,
-                { update { it.copy(ts = it.ts.copy(wholePictures = !it.ts.wholePictures)) } },
-                tag = "setting_whole_pictures",
-                caption = t("On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more."),
-            )
-            ToggleRow(
-                t("Sync DVB subtitles to the picture (beta)"), settings.ts.syncDvbSubtitles,
-                { update { it.copy(ts = it.ts.copy(syncDvbSubtitles = !it.ts.syncDvbSubtitles)) } },
+                t("Sync DVB subtitles to the picture (beta)"), settings.syncDvbSubtitles,
+                { update { it.copy(syncDvbSubtitles = !it.syncDvbSubtitles) } },
                 tag = "setting_sync_dvb_subs",
                 caption = t("On: subtitle pages from providers that send them on another clock are put back on the stream's clock. Off keeps the player exactly as before."),
             )
