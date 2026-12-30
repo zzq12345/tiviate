@@ -306,8 +306,8 @@ class UiLogicTest {
     @Test
     fun theGuideHasItsOwnFontSizeOrTheApps() {
         // Reddit (dberthia): the guide's text size apart from the rest of the app.
-        assertEquals(1.6f, app.tiviate.ui.guide.guideScale(app.tiviate.data.AppSettings(fontSize = app.tiviate.data.FontSize.MEDIUM, guideFontSize = app.tiviate.data.FontSize.LARGEST)), 0f)
-        assertEquals("unset: the app's", 1.15f, app.tiviate.ui.guide.guideScale(app.tiviate.data.AppSettings(fontSize = app.tiviate.data.FontSize.LARGE)), 0f)
+        assertEquals(1.6f, app.tiviate.ui.guide.guideScale(app.tiviate.data.AppSettings().copy(fontSize = app.tiviate.data.FontSize.MEDIUM, guideFontSize = app.tiviate.data.FontSize.LARGEST)), 0f)
+        assertEquals("unset: the app's", 1.15f, app.tiviate.ui.guide.guideScale(app.tiviate.data.AppSettings().copy(fontSize = app.tiviate.data.FontSize.LARGE)), 0f)
         val cycle = generateSequence(app.tiviate.ui.guide.nextGuideFontSize(null)) { app.tiviate.ui.guide.nextGuideFontSize(it) }.take(6).toList()
         assertEquals(app.tiviate.data.FontSize.entries.toList(), cycle)
         assertEquals("after the largest: the app's again", null, app.tiviate.ui.guide.nextGuideFontSize(app.tiviate.data.FontSize.LARGEST))

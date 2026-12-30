@@ -35,7 +35,7 @@ class SportsAlertTextTest {
 
     @Test
     fun theLookRunsOnlyWithTheSettingScoresAndATeam() {
-        val on = AppSettings(sports = SportsPrefs(sportsAlertsClosed = true, sportsScores = true, sportsTeams = setOf("soccer/eng.1\u001F359\u001FArsenal")))
+        val on = AppSettings().copy(sports = SportsPrefs(sportsAlertsClosed = true, sportsScores = true, sportsTeams = setOf("soccer/eng.1\u001F359\u001FArsenal")))
         assertTrue(SportsAlertWorker.wanted(on))
         assertFalse(SportsAlertWorker.wanted(on.copy(sports = on.sports.copy(sportsAlertsClosed = false))))
         assertFalse("scores off stops it", SportsAlertWorker.wanted(on.copy(sports = on.sports.copy(sportsScores = false))))
