@@ -1,7 +1,5 @@
 package app.tiviate.ui.components
 
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionOnScreen
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -43,12 +41,6 @@ import app.tiviate.ui.usesPhoneLayout
 import app.tiviate.ui.theme.Tokens
 import kotlin.math.roundToInt
 
-private tailrec fun android.content.Context.activity(): android.app.Activity? = when (this) {
-    is android.app.Activity -> this
-    is android.content.ContextWrapper -> baseContext.activity()
-    else -> null
-}
-
 /** Phones (and tablets held upright) show popups as bottom sheets; TVs and sideways tablets keep their dialogs. */
 @Composable
 fun usesBottomSheets(): Boolean =
@@ -63,14 +55,6 @@ val LocalSheetTop = androidx.compose.runtime.compositionLocalOf { 0.dp }
  * panel/dialog using it) is unchanged, and the UI-transparency setting still applies through it.
  */
 val PhoneSheetScrim: Color get() = Tokens.ScrimSoft.copy(alpha = Tokens.ScrimSoft.alpha * 0.6f)
-
-/**
- * GitHub #210: where [LocalSheetTop] (on the screen) falls in a layout that starts [ownTop] down the screen. A sheet in a
- * window of its own starts below the status bar, and its dimming came out that much lower than the video's edge.
- */
-@Composable
-fun sheetTopIn(ownTop: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp =
-    LocalSheetTop.current.let { if (it > 0.dp) (it - ownTop).coerceAtLeast(0.dp) else it }
 
 /**
  * A modal bottom sheet: slides up over a dimmed screen, at most [maxHeightFraction] of its height
@@ -88,18 +72,7 @@ fun BottomSheet(
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
     var drag by remember { mutableFloatStateOf(0f) }
-    var ownTop by remember { mutableStateOf(0.dp) }
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val top = sheetTopIn(ownTop)
-    // GitHub #210 (trmdi): a sheet in its own window (Groups, Audio, Subtitles…) took the theme's fullscreen flag, meant for
-    // TVs, and hid the phone's status bar, leaving a black strip: it shows the bars as the screen behind it does.
-    val sheetView = androidx.compose.ui.platform.LocalView.current
-    val behind = androidx.compose.ui.platform.LocalContext.current.activity()?.window?.decorView
-    androidx.compose.runtime.SideEffect {
-        val window = (sheetView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window ?: return@SideEffect
-        val barShown = behind?.let { androidx.core.view.ViewCompat.getRootWindowInsets(it)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.statusBars()) } == true
-        if (barShown) window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
-    }
+    val top = LocalSheetTop.current
     if (top > 0.dp) {
         // Its dialog window would dim the video too.
         val view = androidx.compose.ui.platform.LocalView.current
@@ -107,12 +80,11 @@ fun BottomSheet(
     }
     BoxWithConstraints(
         Modifier.fillMaxSize().testTag(tag)
-            .onGloballyPositioned { c -> ownTop = with(density) { c.positionOnScreen().y.toDp() } }
             .pointerInput(onDismiss) { detectTapGestures { onDismiss?.invoke() } },
         contentAlignment = Alignment.BottomCenter,
     ) {
         // The dim starts below the video (top), in the caller's scrim colour.
-        Box(Modifier.fillMaxSize().padding(top = top).background(scrim).testTag("${tag}_dim"))
+        Box(Modifier.fillMaxSize().padding(top = top).background(scrim))
         val maxSheet = if (top > 0.dp && top < maxHeight) maxHeight - top else maxHeight * maxHeightFraction
         AnimatedVisibility(shown, enter = slideInVertically { it } + fadeIn()) {
             Column(
