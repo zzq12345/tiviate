@@ -175,7 +175,6 @@ fun closeSection(entries: List<GroupEntry>): List<GroupEntry> =
 /** "Catch-up" is offered when its setting is on and a channel of the playlist has an archive (an empty one trapped the remote, Reddit). */
 @Composable
 fun rememberShowCatchup(playlistId: Long?, setting: Boolean): Boolean {
-    val graph = app.tiviate.ui.LocalGraph.current
     val has by remember(playlistId) { playlistId?.let { graph.db.channels().hasCatchup(it) } ?: kotlinx.coroutines.flow.flowOf(false) }
         .collectAsStateWithLifecycle(false)
     return setting && has
@@ -232,6 +231,7 @@ fun GroupsColumn(
     /** Bumped when a sheet/dialog over the column closes: the focus comes back to the current group. */
     refocusKey: Int = 0,
 ) {
+    val graph = app.tiviate.ui.LocalGraph.current
     val cable = LocalCableGuide.current
     val counts = app.tiviate.ui.player.groupCountsShown()
     // Playlists as sections ([groupTree]): OK on the open one closes it, and opens it again.

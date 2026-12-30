@@ -1009,7 +1009,6 @@ private fun ProgrammeColumn(
     cached: List<app.tiviate.data.db.ProgrammeEntity>? = null,
     modifier: Modifier = Modifier,
 ) {
-    val graph = app.tiviate.ui.LocalGraph.current
     val archive = app.tiviate.core.catchup.Catchup.supported(channel.catchupType, channel.catchupSource)
     // The preloaded timetable shows at once. A query still runs only where the preload
     // cannot serve: an archive channel (its aired programmes are not preloaded) or a
@@ -1420,6 +1419,7 @@ private fun CategoriesRail(
     /** GitHub #198: Left past the groups opens the side menu (non-TV rail; TV uses [onLeftMenu]). */
     onMenu: (() -> Unit)? = null,
 ) {
+    val graph = app.tiviate.ui.LocalGraph.current
     val counts = groupCountsShown()
     // Playlists as sections ([railTree]): OK on the open one closes it, and opens it again.
     val tree = entries.any { it is RailEntry.Header }
