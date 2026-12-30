@@ -42,6 +42,7 @@ class GoogleFreeTranslationTest {
     @Test
     fun targetCodesKeepTheChineseSplitAndPassOthersThrough() {
         assertEquals("zh-TW", GoogleFreeTranslation.targetCode("zh-Hant"))
+        assertEquals("zh-TW", GoogleFreeTranslation.targetCode("zh-MO"))
         assertEquals("zh-CN", GoogleFreeTranslation.targetCode("zh"))
         assertEquals("en", GoogleFreeTranslation.targetCode("en"))
         assertEquals("ja", GoogleFreeTranslation.targetCode("ja"))

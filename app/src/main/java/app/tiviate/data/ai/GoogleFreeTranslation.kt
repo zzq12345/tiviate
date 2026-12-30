@@ -35,7 +35,7 @@ internal object GoogleFreeTranslation {
      * goes as it is.
      */
     internal fun targetCode(tag: String): String = when (tag) {
-        "zh-Hant", "zh-TW", "zh-HK" -> "zh-TW"
+        "zh-Hant", "zh-TW", "zh-HK", "zh-MO" -> "zh-TW"
         "zh", "zh-Hans", "zh-CN" -> "zh-CN"
         else -> tag
     }
@@ -78,6 +78,7 @@ internal object GoogleFreeTranslation {
     }
 
     suspend fun translate(http: OkHttpClient, text: String, tag: String): String = withContext(Dispatchers.IO) {
+        if (text.isBlank()) return@withContext text
         // No redirects (as FongMi's noRedirect client): the /sorry/ redirect must be seen,
         // not followed. Short timeouts: unreachable Google fails fast into the next backend.
         val client = http.newBuilder()

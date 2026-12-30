@@ -78,9 +78,13 @@ object LiveCaptions : TeeAudioProcessor.AudioBufferSink {
 
     override fun handleBuffer(buffer: ByteBuffer) {
         val b = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-        // Recognition is on this device only; with live subtitles off the tee should not
-        // be attached at all, and any stray buffer is dropped rather than recognised.
-        if (graph?.settings?.latest?.aiLiveSubtitles != true) return
+        // Recognition is on-device only; the sink is only added while the switch is on, and
+        // this gate covers a switch turned off under a running player: stop the recognizer
+        // instead of leaving its session suspended on the queue until clear().
+        if (graph?.settings?.latest?.aiLiveSubtitles != true) {
+            stopLocal()
+            return
+        }
         val fresh = ByteArrayOutputStream()
         synchronized(lock) {
             val bytes = when (encoding) { C.ENCODING_PCM_16BIT -> 2; C.ENCODING_PCM_FLOAT -> 4; else -> return }

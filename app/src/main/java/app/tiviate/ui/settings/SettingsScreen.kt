@@ -1476,15 +1476,20 @@ private fun LiveTranslationSection() {
                         pack.downloadBytes / 1_000_000, pack.manualFileName)
                 },
             )
-            Caption(t("Recognised on this device; the sound never leaves the box. Only the words go to the chosen translation backend when subtitle translation is on."))
             if (state !is app.tiviate.data.ai.SherpaModelState.Ready &&
                 state !is app.tiviate.data.ai.SherpaModelState.Downloading
             ) {
                 // Manual download/import, spelled out (owner, 30 Dec): the pack archive
                 // from the sherpa-onnx releases, placed in Download/Xivimate/models/,
-                // is detected on entering this page and imported by the row above.
-                Caption(tf("Manual download: %s — put the file in Download/Xivimate/models/, then press the row above to import it without network.", pack.downloadUrl()))
+                // is detected on this screen and imported by the row above; the QR code
+                // lets the phone fetch it first (same as the main branch).
+                Caption(tf(
+                    "Manual download: get %s from %s and put it in Download/Xivimate/models/, then come back here — it is detected on this screen and the row above imports it without network. Or scan the code with your phone to download it there first.",
+                    pack.manualFileName, pack.downloadUrl(),
+                ))
+                QrImage(pack.downloadUrl(), 132.dp)
             }
+            Caption(t("Recognised on this device; the sound never leaves the box. Only the words go to the chosen translation backend when subtitle translation is on."))
         }
         Heading(t("Subtitle translation"))
         // AI subtitles: their own switch, off until turned on (owner: "give option to on off ai subtitle").

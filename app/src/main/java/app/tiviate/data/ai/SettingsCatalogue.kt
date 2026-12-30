@@ -3,7 +3,7 @@ package app.tiviate.data.ai
 
 import app.tiviate.data.*
 
-/** Every Settings row the assistant knows: 228 rows, 136 of them it can change. */
+/** Every Settings row the assistant knows: 253 rows, 151 of them it can change. */
 internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("setting_profiles", "Profiles", "Profiles", null, "Everyone who watches gets their own favourites, recent channels, Continue watching, My list and teams; Tiviate asks who's watching when it starts. A kids profile shows only the groups you choose, and leaving it needs the PIN."),
     SettingInfo("setting_add_profile", "Add profile", "Profiles", null, null),
@@ -234,4 +234,32 @@ internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("backup_now", "Back up now", "Other", "Backup", null),
     SettingInfo("backup_pick", "Restore a backup", "Other", "Backup", "Choose a file…"),
     SettingInfo("backup_move", "Move everything to %s", "Other", "Backup", "Sends your playlists, favourites, channel changes, film progress and settings straight to %s. Recordings stay here."),
+    // Rows added by hand (30 Dec 2026 audit): present in SettingsScreen but missing here,
+    // which SettingsCatalogueTest.everySettingsRowIsInTheList requires. Switches the
+    // assistant may change; value rows are open-only.
+    SettingInfo("setting_udp_proxy", "UDP proxy (address:port)", "General", null, null),
+    SettingInfo("setting_appearance_clock", "Show clock", "Appearance", null, null, Change.Switch({ it.showClock }, { s, v -> s.copy(showClock = v) })),
+    SettingInfo("setting_bottom_menu_scale", "Bottom menu size", "Appearance", null, null),
+    SettingInfo("setting_clock_background", "Clock background", "Appearance", null, null),
+    SettingInfo("setting_clock_format", "Clock format", "Appearance", null, null),
+    SettingInfo("setting_player_recent_delay", "Add a channel after watching for", "Appearance", null, null),
+    SettingInfo("setting_player_show_recent", "Show \"Recent\"", "Appearance", null, null, Change.Switch({ it.showRecentGroup }, { s, v -> s.copy(showRecentGroup = v) })),
+    SettingInfo("setting_dolby_vision_policy", "Dolby Vision", "Playback", null, null),
+    SettingInfo("setting_player_banner_timeout", "Info bar stays for", "Playback", null, null),
+    SettingInfo("setting_player_black", "Black screen while switching channels", "Playback", null, null, Change.Switch({ it.blackOnSwitch }, { s, v -> s.copy(blackOnSwitch = v) })),
+    SettingInfo("setting_player_details_beside_list", "The channel's details beside the list", "Playback", null, null, Change.Switch({ it.detailsBesideList }, { s, v -> s.copy(detailsBesideList = v) })),
+    SettingInfo("setting_player_info_bar_transparency", "Info bar transparency", "Playback", null, null),
+    SettingInfo("setting_player_list_description", "Show programme descriptions", "Playback", null, null, Change.Switch({ it.listShowDescription }, { s, v -> s.copy(listShowDescription = v) })),
+    SettingInfo("setting_player_list_preview", "Channel list with a small video window", "Playback", null, null, Change.Switch({ it.listPreview }, { s, v -> s.copy(listPreview = v) })),
+    SettingInfo("setting_player_list_programme", "Show what's on in the channel list", "Playback", null, null, Change.Switch({ it.listShowProgramme }, { s, v -> s.copy(listShowProgramme = v) })),
+    SettingInfo("setting_player_programmes_beside_list", "The channel's programmes beside the list", "Playback", null, null, Change.Switch({ it.programmesBesideList }, { s, v -> s.copy(programmesBesideList = v) })),
+    SettingInfo("setting_player_show_numbers", "Show channel numbers", "Playback", null, null, Change.Switch({ it.showChannelNumbers }, { s, v -> s.copy(showChannelNumbers = v) })),
+    SettingInfo("setting_player_show_source", "Show playlist and group name in the info bar", "Playback", null, null, Change.Switch({ it.showPlaylistAndGroup }, { s, v -> s.copy(showPlaylistAndGroup = v) })),
+    SettingInfo("setting_player_solid_info_bar", "Solid black info bar", "Playback", null, null, Change.Switch({ it.solidInfoBar }, { s, v -> s.copy(solidInfoBar = v) })),
+    SettingInfo("setting_player_stay_on_list", "Stay on the channel list after switching", "Playback", null, null, Change.Switch({ it.stayOnList }, { s, v -> s.copy(stayOnList = v) })),
+    SettingInfo("setting_player_stream_badges", "Show video and sound details", "Playback", null, null, Change.Switch({ it.showStreamBadges }, { s, v -> s.copy(showStreamBadges = v) })),
+    SettingInfo("setting_prefer_aac", "Prefer AAC sound when a channel has it", "Playback", null, null, Change.Switch({ it.preferAac }, { s, v -> s.copy(preferAac = v) })),
+    SettingInfo("setting_preferred_audio_decoder", "Preferred audio decoder", "Playback", null, null),
+    SettingInfo("setting_preferred_video_decoder", "Preferred video decoder", "Playback", null, null),
+    SettingInfo("setting_player_recent_count", "Channels to keep", "Appearance", "History / current channel", null, Change.Choice(listOf("20", "50", "100").map { it to it }, { it.recentCount.toString() }, { s, v -> s.copy(recentCount = v.toInt()) })),
 )

@@ -239,7 +239,9 @@ object LocalTranslation {
                     done += f.size
                     _state.value = ModelState.Downloading(done, MODEL_TOTAL_BYTES)
                 }
-                closeEngine()
+                // Wait out any in-flight inference: closing sessions under a running
+                // decoder run is a native-crash surface.
+                translateMutex.withLock { closeEngine() }
                 _state.value = ModelState.Ready(manual = false)
                 EventLog.note("Assistant", "OPUS local translation model ready (downloaded)")
             }
@@ -259,7 +261,7 @@ object LocalTranslation {
      *  own and are never deleted; if they exist the state stays Ready(manual). */
     suspend fun deleteModels() {
         withContext(Dispatchers.IO) {
-            closeEngine()
+            translateMutex.withLock { closeEngine() }
             internalDir()?.deleteRecursively()
             val manual = manualDir()?.takeIf { sizesMatch(it) && hashesMatch(it) }
             _state.value = if (manual != null) ModelState.Ready(manual = true) else ModelState.NotDownloaded
@@ -437,6 +439,7 @@ object LocalTranslation {
                             // replace only the decoder KV.
                             val newPast = HashMap(past)
                             val replaced = ArrayList<OnnxTensor>()
+                            try {
                             for (layer in 0 until DECODER_LAYERS) {
                                 for (kv in listOf("key", "value")) {
                                     val decName = "past_key_values.$layer.decoder.$kv"
@@ -450,6 +453,14 @@ object LocalTranslation {
                                             env, out.get("present.$layer.encoder.$kv").get() as OnnxTensor)
                                     }
                                 }
+                            }
+                            } catch (e: Throwable) {
+                                // Clones made before the failure are in neither past
+                                // nor the Result: close them instead of leaking native
+                                // tensor memory until the finalizer runs.
+                                newPast.entries.filter { (k, v) -> past[k] !== v }
+                                    .forEach { runCatching { it.value.close() } }
+                                throw e
                             }
                             replaced.forEach { runCatching { it.close() } }
                             past = newPast

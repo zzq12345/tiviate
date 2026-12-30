@@ -4,6 +4,22 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 cn-box 全面檢查修真缺陷（未推送）
+
+同步上游 1.6.0 傳播後逐項檢查（編譯必死點／workflow 對照／i18n／目錄行數／AppSettings 參數／OPUS keep），修掉真缺陷、保留 cn 差異（OPUS 本地翻譯無 ML Kit、手動導入、phone/tv、同 tv 包名）。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/LiveCaptions.kt`：播放中關閉即時字幕時恢復 `stopLocal()`（傳播時遺失）；原只丟棄 buffer，sherpa 辨識 session 會懸在佇列上直到 clear()。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：補 25 行畫面有、目錄缺的設定（UDP proxy、時鐘四行、底部菜單大小、最近觀看三行、Dolby Vision、信息欄三行、頻道列表五行、切台黑屏、顯示頻道號碼／來源、串流標籤、Prefer AAC、首選音視頻解碼器；開關 14 行帶 Change.Switch、值行 open-only、Channels to keep 帶 Change.Choice），228→253 rows、136→151 可改；`SettingsCatalogueTest.everySettingsRowIsInTheList` 原會紅（main 同缺、未動 main）。產生腳本 `tools/ai/settings_catalogue.py` 與現行目錄漂移（缺 LiveTranslation 等 section、重生會丟手寫行），未重生。
+- `app/src/main/java/app/tiviate/data/ai/LocalTranslation.kt`：`deleteModels()`／下載完成後的 `closeEngine()` 改在 `translateMutex` 內執行，避免推理進行中關 ORT session 的 native 崩潰面；decoder KV clone 中途失敗時關閉已 clone 的 tensor，不洩漏 native 記憶體。
+- `app/src/main/java/app/tiviate/data/ai/GoogleFreeTranslation.kt`：`targetCode` 補 `zh-MO`→`zh-TW`（原原樣送 gtx）；空白文字直接回傳不發請求（對齊 main）。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：sherpa 語言包手動下載說明對齊 main——檔名＋全址＋手機掃碼 QR（原只有全址、無 QR）；OPUS 手動導入說明不變。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：各加 1 條上述手動下載文案（取 main 譯文），各 1821 條、key 一致。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：補 `translationBackendsLeaveTheAiAssistantOnce` 遷移測試（main 有、cn 傳播遺失；cn 版不 assert 已刪的 aiLiveSubtitleSource 欄位，改驗舊後端落本地、llm 種子不覆蓋、不重複遷移）。
+- `app/src/test/java/app/tiviate/data/ai/GoogleFreeTranslationTest.kt`：加 `zh-MO`→`zh-TW` 斷言。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+檢查無缺陷、未改：編譯必死點（translate 重載簽名一致、OrtSession 可空已守衛、TranslationBackend/ModelState when 窮盡、無 ML Kit 殘留引用、OPUS/ORT R8 keep 在、FFmpeg growOutputBuffer keep 在）；資源（Montserrat 四字體與 tiviate 圖標 alias 由 workflow 建置時下載、深藍圖標 icons/*.b64 解碼，其餘引用資源齊全）；i18n zh/zh-Hant key 對等；AppSettings 250 參數（main 252，cn 少已刪兩欄）；workflow（checkout `xivimate-cn-box`、phone/tv flavor 與 compile/assemble task 對應、產出 `xivimate-cn-box-{phone,tv}-{armeabi-v7a,arm64-v8a}.apk`、verify sherpa+libonnxruntime 且無 mlkit、固定簽名 secrets＞repo keystore＞隨機、actions 版本與 main 一致）。未編譯（本地無 Gradle 快取）、未實機驗證；只改本地、未推送，workflow 無需重傳。
+
 ### 2026-12-30 上游 open issues 解決（#221/#210/#205/#170/#142，除 #226，未推送）
 
 - #221 HLS 無 IDR：官方學習重試複核在；`player/Media3Engine.kt` FrozenPicture 路徑加 queuedInput==0 守衛（HLS 未學 non-IDR 先學習重建，其餘 0-in 不黏軟解/不 tunneling），AVS-stuck 同加守衛。
