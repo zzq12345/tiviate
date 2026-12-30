@@ -315,6 +315,30 @@ data class AvsPrefs(
     val neighborResolvePrewarm: Boolean = true,
 )
 
+/**
+ * Sync between devices (Settings → Sync), nested so [AppSettings]' copy$default stays under
+ * the dex 8-bit invoke argument count: 250+ fields plus mask parameters overflowed it and
+ * Android 17 rejected the class with VerifyError. Kept on this device only (never in backups
+ * or synced setups, "sync_" keys), except [cloudSyncLogins].
+ */
+data class SyncPrefs(
+    val syncMode: String = "off",
+    val syncAuto: Boolean = true,
+    val syncWebdavUrl: String? = null,
+    val syncWebdavUser: String? = null,
+    val syncWebdavPass: String? = null,
+    val syncDriveClientId: String? = null,
+    val syncDriveClientSecret: String? = null,
+    val syncDriveRefresh: String? = null,
+    val syncFolder: String? = null,
+    val syncCloudCode: String? = null,
+    val syncCloudDevice: String? = null,
+    val cloudSyncLogins: Boolean = false,
+    val syncBases: String? = null,
+    val syncLastAt: Long = 0L,
+    val syncLastResult: String? = null,
+)
+
 data class AppSettings(
     val activePlaylistId: Long?,
     val bufferPreset: BufferPreset,
@@ -505,28 +529,8 @@ data class AppSettings(
     /** [AvsPrefs]: the AVS2 system-player switch and its learned channels (one constructor slot). */
     val avs: AvsPrefs,
     val lastUpdateCheck: Long,
-    // Sync between devices (Settings → Sync). Kept on this device only: never in backups or synced setups ("sync_" keys).
-    /** off, cloud (a sync code), wifi, drive, webdav or folder. */
-    val syncMode: String,
-    val syncAuto: Boolean,
-    val syncWebdavUrl: String?,
-    val syncWebdavUser: String?,
-    val syncWebdavPass: String?,
-    /** The viewer's own Google Cloud OAuth client ("TVs and Limited Input devices"), and the sign-in it gave. */
-    val syncDriveClientId: String?,
-    val syncDriveClientSecret: String?,
-    val syncDriveRefresh: String?,
-    /** A folder the viewer picked (a content:// tree): Syncthing, Dropbox, OneDrive, a USB drive… */
-    val syncFolder: String?,
-    /** "Sync code" (data/backup/CloudSync.kt): the code, and this device's id in the code's device list. */
-    val syncCloudCode: String?,
-    val syncCloudDevice: String?,
-    /** Playlist logins travel with a sync code too; off: each device keeps its own. Synced, so all devices of a code agree. */
-    val cloudSyncLogins: Boolean,
-    /** Per store: the fingerprints of this device's setup and the store's after the last sync (JSON). */
-    val syncBases: String?,
-    val syncLastAt: Long,
-    val syncLastResult: String?,
+    /** [SyncPrefs]: sync between devices, nested to keep copy$default under the dex limit. */
+    val sync: SyncPrefs,
     /** The version the viewer said "Later" to (not offered again; a newer one is). */
     val skippedUpdate: String?,
     val preferSurround: Boolean,
@@ -871,21 +875,7 @@ data class AppSettings(
         nas = NasPrefs(),
         avs = AvsPrefs(),
         lastUpdateCheck = 0,
-        syncMode = "off",
-        syncAuto = true,
-        syncWebdavUrl = null,
-        syncWebdavUser = null,
-        syncWebdavPass = null,
-        syncDriveClientId = null,
-        syncDriveClientSecret = null,
-        syncDriveRefresh = null,
-        syncFolder = null,
-        syncCloudCode = null,
-        syncCloudDevice = null,
-        cloudSyncLogins = false,
-        syncBases = null,
-        syncLastAt = 0,
-        syncLastResult = null,
+        sync = SyncPrefs(),
         skippedUpdate = null,
         preferSurround = false,
         preferAac = false,
@@ -1018,6 +1008,23 @@ data class AppSettings(
     )
 
     val stereoUpmix: Boolean get() = stereoUpmixMode != StereoUpmixMode.OFF
+
+    // SyncPrefs shortcuts, so existing settings.syncMode-style reads keep working.
+    val syncMode: String get() = sync.syncMode
+    val syncAuto: Boolean get() = sync.syncAuto
+    val syncWebdavUrl: String? get() = sync.syncWebdavUrl
+    val syncWebdavUser: String? get() = sync.syncWebdavUser
+    val syncWebdavPass: String? get() = sync.syncWebdavPass
+    val syncDriveClientId: String? get() = sync.syncDriveClientId
+    val syncDriveClientSecret: String? get() = sync.syncDriveClientSecret
+    val syncDriveRefresh: String? get() = sync.syncDriveRefresh
+    val syncFolder: String? get() = sync.syncFolder
+    val syncCloudCode: String? get() = sync.syncCloudCode
+    val syncCloudDevice: String? get() = sync.syncCloudDevice
+    val cloudSyncLogins: Boolean get() = sync.cloudSyncLogins
+    val syncBases: String? get() = sync.syncBases
+    val syncLastAt: Long get() = sync.syncLastAt
+    val syncLastResult: String? get() = sync.syncLastResult
 
     fun displayModeFor(channelKey: String?): DisplayMode = channelKey?.let { channelDisplayModes[it] } ?: displayMode
 
@@ -1512,7 +1519,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         }
     }
 
-    private fun read(p: Preferences) = AppSettings(
+    private fun read(p: Preferences) = AppSettings().copy(
         activePlaylistId = p[ACTIVE_PLAYLIST],
         bufferPreset = BufferPreset.fromStored(p[BUFFER]),
         preferSoftwareDecoder = p[SOFTWARE_DECODER] ?: false,
@@ -1651,21 +1658,23 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         followedSeries = p[FOLLOWED_SERIES],
         recordingFolder = p[RECORDING_FOLDER],
         lastUpdateCheck = p[LAST_UPDATE_CHECK] ?: 0L,
-        syncMode = p[SYNC_MODE] ?: "off",
-        syncAuto = p[SYNC_AUTO] ?: true,
-        syncWebdavUrl = p[SYNC_WEBDAV_URL],
-        syncWebdavUser = p[SYNC_WEBDAV_USER],
-        syncWebdavPass = p[SYNC_WEBDAV_PASS],
-        syncDriveClientId = p[SYNC_DRIVE_CLIENT_ID],
-        syncDriveClientSecret = p[SYNC_DRIVE_CLIENT_SECRET],
-        syncDriveRefresh = p[SYNC_DRIVE_REFRESH],
-        syncFolder = p[SYNC_FOLDER],
-        syncCloudCode = p[SYNC_CLOUD_CODE],
-        syncCloudDevice = p[SYNC_CLOUD_DEVICE],
-        cloudSyncLogins = p[CLOUD_SYNC_LOGINS] ?: false,
-        syncBases = p[SYNC_BASES],
-        syncLastAt = p[SYNC_LAST_AT] ?: 0L,
-        syncLastResult = p[SYNC_LAST_RESULT],
+        sync = SyncPrefs(
+            syncMode = p[SYNC_MODE] ?: "off",
+            syncAuto = p[SYNC_AUTO] ?: true,
+            syncWebdavUrl = p[SYNC_WEBDAV_URL],
+            syncWebdavUser = p[SYNC_WEBDAV_USER],
+            syncWebdavPass = p[SYNC_WEBDAV_PASS],
+            syncDriveClientId = p[SYNC_DRIVE_CLIENT_ID],
+            syncDriveClientSecret = p[SYNC_DRIVE_CLIENT_SECRET],
+            syncDriveRefresh = p[SYNC_DRIVE_REFRESH],
+            syncFolder = p[SYNC_FOLDER],
+            syncCloudCode = p[SYNC_CLOUD_CODE],
+            syncCloudDevice = p[SYNC_CLOUD_DEVICE],
+            cloudSyncLogins = p[CLOUD_SYNC_LOGINS] ?: false,
+            syncBases = p[SYNC_BASES],
+            syncLastAt = p[SYNC_LAST_AT] ?: 0L,
+            syncLastResult = p[SYNC_LAST_RESULT],
+        ),
         skippedUpdate = p[SKIPPED_UPDATE],
         audioOffsetMs = p[AUDIO_OFFSET] ?: 0,
         subtitleOffsetMs = p[SUBTITLE_OFFSET] ?: 0,
@@ -2179,7 +2188,7 @@ fun AppSettings.withPhoneKeys(fields: Map<String, String>): AppSettings {
     fun given(name: String) = fields[name]?.trim()?.ifEmpty { null }
     return copy(
         tmdbKey = given("tmdb") ?: tmdbKey, omdbKey = given("omdb") ?: omdbKey, openSubtitlesKey = given("opensubtitles") ?: openSubtitlesKey,
-        aiKey = given("ai") ?: aiKey, syncDriveClientId = given("drive_id") ?: syncDriveClientId, syncDriveClientSecret = given("drive_secret") ?: syncDriveClientSecret,
+        aiKey = given("ai") ?: aiKey, sync = sync.copy(syncDriveClientId = given("drive_id") ?: syncDriveClientId, syncDriveClientSecret = given("drive_secret") ?: syncDriveClientSecret),
         watchSync = watchSync.copy(traktClientId = given("trakt_id") ?: watchSync.traktClientId, simklClientId = given("simkl_id") ?: watchSync.simklClientId),
     )
 }
