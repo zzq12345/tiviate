@@ -1476,15 +1476,8 @@ private fun LiveTranslationSection() {
                         pack.downloadBytes / 1_000_000, pack.manualFileName)
                 },
             )
-            if (state !is app.tiviate.data.ai.SherpaModelState.Ready &&
-                state !is app.tiviate.data.ai.SherpaModelState.Downloading
-            ) {
-                Caption(tf(
-                    "Manual download: get %s from %s and put it in Download/Xivimate/models/, then come back here — it is detected on this screen and the row above imports it without network. Or scan the code with your phone to download it there first.",
-                    pack.manualFileName, pack.downloadUrl(),
-                ))
-                QrImage(pack.downloadUrl(), 132.dp)
-            }
+            // Export build (owner): no manual-download address/QR here; a pack
+            // already in Download/Xivimate/models/ is still detected above.
             Caption(t("Recognised on this device; the sound never leaves the box. Only the recognised words go to the chosen translation backend."))
         }
         Heading(t("Subtitle translation"))

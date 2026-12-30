@@ -17,8 +17,8 @@ android {
     val play = project.hasProperty("play")
     defaultConfig {
         // Custom builds are Xivimate, with their own package so they install alongside the
-        // original Tiviate (app.tiviate) instead of replacing it; the phone/tv flavors add
-        // their suffix below (app.xivimate.custom.phone / .tv). The namespace/code package
+        // original Tiviate (app.tiviate) instead of replacing it; the phone/tv/box flavors add
+        // their suffix below (app.xivimate.custom.phone / .tv / .box). The namespace/code package
         // stays app.tiviate -- only the installed identity changes, and the FileProvider
         // authority follows via ${applicationId}.files in the manifest.
         applicationId = if (play) "com.amitdevstudio.couchwave" else "app.xivimate.custom"
@@ -80,17 +80,36 @@ android {
     productFlavors {
         create("phone") {
             dimension = "form"
-            // app.xivimate.custom.phone / .tv: phone and TV builds can also coexist on one device.
+            // app.xivimate.custom.phone / .tv / .box: the three builds can also coexist on one device.
             // Play keeps its single published package, so no suffix there.
             if (!play) applicationIdSuffix = ".phone"
             versionNameSuffix = "-phone"
             buildConfigField("String", "FORM_FACTOR", "\"phone\"")
+            // Main is the export branch (owner, 30 Dec): phone needs no AVS2 native route.
+            buildConfigField("String", "AVS2_ROUTE", "\"none\"")
         }
         create("tv") {
             dimension = "form"
             if (!play) applicationIdSuffix = ".tv"
             versionNameSuffix = "-tv"
             buildConfigField("String", "FORM_FACTOR", "\"tv\"")
+            // TV build: firmware private route first (system player, global
+            // native on by default), Media3 public library silent fallback.
+            buildConfigField("String", "AVS2_ROUTE", "\"private\"")
+        }
+        create("box") {
+            dimension = "form"
+            // Export Android box build, merged into main (owner, 30 Dec; the
+            // xivimate-export-box branch is retired): same TV interface
+            // (FORM_FACTOR stays "tv"), own package coexisting with phone/tv,
+            // Google speech translation (sherpa + ML Kit) kept. AVS2 goes to
+            // the public library first -- Media3 with the chip hardware
+            // decoder -- global native off by default, system player fallback.
+            if (!play) applicationIdSuffix = ".box"
+            versionNameSuffix = "-box"
+            buildConfigField("String", "FORM_FACTOR", "\"tv\"")
+            buildConfigField("String", "AVS2_ROUTE", "\"public\"")
+            if (!play) resValue("string", "app_name", "Xivimate機頂盒")
         }
     }
     splits {
@@ -259,16 +278,16 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     inputs.file(rootProject.file("docs/openapi.yaml"))
 }
 
-// Room exports the schema to one shared folder; phone and tv KSP running in
+// Room exports the schema to one shared folder; phone, tv and box KSP running in
 // parallel can read 15.json while the other variant is still writing it
 // (truncated JSON, JsonDecodingException). Run the KSP tasks one at a time.
 val kspTaskNames = listOf(
-    "kspPhoneDebugKotlin", "kspTvDebugKotlin",
-    "kspPhoneReleaseKotlin", "kspTvReleaseKotlin",
-    "kspPhoneDebugAndroidTestKotlin", "kspTvDebugAndroidTestKotlin",
-    "kspPhoneReleaseAndroidTestKotlin", "kspTvReleaseAndroidTestKotlin",
-    "kspPhoneDebugUnitTestKotlin", "kspTvDebugUnitTestKotlin",
-    "kspPhoneReleaseUnitTestKotlin", "kspTvReleaseUnitTestKotlin",
+    "kspPhoneDebugKotlin", "kspTvDebugKotlin", "kspBoxDebugKotlin",
+    "kspPhoneReleaseKotlin", "kspTvReleaseKotlin", "kspBoxReleaseKotlin",
+    "kspPhoneDebugAndroidTestKotlin", "kspTvDebugAndroidTestKotlin", "kspBoxDebugAndroidTestKotlin",
+    "kspPhoneReleaseAndroidTestKotlin", "kspTvReleaseAndroidTestKotlin", "kspBoxReleaseAndroidTestKotlin",
+    "kspPhoneDebugUnitTestKotlin", "kspTvDebugUnitTestKotlin", "kspBoxDebugUnitTestKotlin",
+    "kspPhoneReleaseUnitTestKotlin", "kspTvReleaseUnitTestKotlin", "kspBoxReleaseUnitTestKotlin",
 )
 kspTaskNames.zipWithNext().forEach { (before, after) ->
     tasks.matching { it.name == after }.configureEach { mustRunAfter(before) }

@@ -1,5 +1,24 @@
 # Changelog
 
+### 2026-12-30 main 改外貿主分支：電視＋機頂盒（export-box 退役合併，未推送）
+
+用戶定案：三分支——`main` 外貿主分支（電視＋盒子，Google ML Kit 翻譯）、`xivimate-cn-box` 中國版、`xivimate-no-live-translation` 無翻譯版；`xivimate-export-box` 退役合併入 main。只從 export-box 樹移植 box 相關到 main（main 是唯一編譯成功＋實機正常樹，不整樹覆蓋），版本號邏輯不動（1.6.0／83，box 加 `-box` 後綴）。未編譯（本機無 Java）、未實機驗證。逐檔：
+
+- `app/build.gradle.kts`：phone/tv/box 三 flavor，各加 `BuildConfig.AVS2_ROUTE`（phone=`none`、tv=`private` 電視優先 DIYP 全局原生、box=`public` 盒子優先 MediaCodec 公共庫解碼 AVS）；box 包名後綴 `.box`（`app.xivimate.custom.box`）、`versionNameSuffix -box`、顯示名 `Xivimate機頂盒`、`FORM_FACTOR` 維持 `tv`（電視介面）；KSP 任務串行清單加 Box 六項（Debug/Release × 本體/AndroidTest/UnitTest）。
+- `app/src/box/AndroidManifest.xml`：新增（自 export-box 複製核對，與 tv 版相同：`TiviateActivity` 橫屏；leanback launcher 由主 manifest 的 activity-alias 提供）。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：`globalNativeDecoding` 預設與 `read()` 無存值兜底改 `AVS2_ROUTE == "private"`（電視開、盒子關＝公共庫優先、手機關）；defaults migration 守衛 11→12、寫入版本 12，v5 一次性開全局改只認 `private`，新增 v12 盒子一次性關全局（舊 FORM_FACTOR 判定曾把 box 寫開；之後手動開 stays），v11 翻譯後端遷移不變；保留 main 的 `aiSpeechModel` 等新欄位與 SyncPrefs 巢狀，未動 AppSettings 欄位數。
+- `app/src/main/java/app/tiviate/data/Logs.kt`：崩潰檔頭改含包名＋`FORM_FACTOR/AVS2_ROUTE`（分清 tv/box 崩潰來源）；`AVS2_ROUTE` 欄位由 build.gradle 三 flavor 齊備。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：外貿版不加手動功能——移除即時翻譯的手動下載說明＋二維碼行（同 export 版；已放進 `Download/Xivimate/models/` 的語言包仍自動偵測導入）；main 其他新修復（lazy mpv 的 SecondPlayerSupport、ML Kit 不可手動導入說明等）保留。i18n 未刪鍵（手動下載字串保留未用，zh/zh-Hant 不變）。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：全局原生預設／遷移測試改按 `AVS2_ROUTE` 斷言（電視開、手機/盒子關、box 舊寫開 v12 一次性糾正）；main 翻譯遷移測試不動。
+- `README.md`：改三分支說明（main 外貿電視＋盒子、cn-box 中國、no-translation 無翻譯，export-box 退役合併入 main）、建置表 main 產出 6 個 APK、手動導入只 cn-box、裝機 ABI 指引。
+- `CHANGELOG.md`：本條目。
+- workflow（不在本樹，`tiviate-main-workflow/build-tiviatev4.yml`，需用戶上傳覆蓋 main 分支 `.github/workflows/build-tiviatev4.yml`）：checkout `main`，編譯/組裝加 Box，產出 `xivimate-main-{phone,tv,box}-{abi}.apk` 共 6 個、artifact `xivimate-main-apks`；圖標/字體下載（含字體大小/TTF magic 校驗）、verify 接受 leanback/activity-alias 並核對三包名與 libmpv/libplayer、actions 最新版（checkout/upload-artifact v6、setup-java/setup-gradle/cache v5）。
+
+### 2026-12-30 main 全面靜態審計（編譯錯誤鏈後，未推送）
+- `app/src/main/java/app/tiviate/ui/organise/ContextSheet.kt`：刪重複的 `import kotlinx.coroutines.launch`（檔內出現兩次，同步合併殘留）；保留第一處，`scope.launch` 用法不變。
+- `CHANGELOG.md`：本條目。
+- 審計範圍（無 SDK、未編譯）：app/src/main＋test＋androidTest 共 459 個 Kotlin 檔（另 core 78 檔作符號索引）以 python 靜態檢查——括號平衡、雙逗號、衝突標記、重複頂層宣告、未解析 app import／全限定引用、enum 條目、object 成員、data class 建構與巢狀 prefs（sync/sports/nas/avs/watchSync）copy 具名參數、AppSettings 238 欄位次建構子全覆蓋、when 窮盡、智能轉換（a.b 與 mutable var）、BuildConfig/R 資源、source set 交叉引用、與備份樹比對已刪符號。已知錯誤鏈四處（Logs.kt stray、ChannelProgrammes.kt `.first{it}`、Settings.kt 雙逗號、DeviceSyncManager smart cast）複核已修；其餘候選逐一核對均為誤報（同名 enum、companion 成員、extension 屬性、位置參數在具名後順序正確等），無其他真缺陷。
+
 ### 2026-12-30 AppSettings copy$default VerifyError 預防（SyncPrefs 巢狀分組）
 - `app/src/main/java/app/tiviate/data/Settings.kt`：同步設定 15 欄位（syncMode/syncAuto/syncWebdav*/syncDrive*/syncFolder/syncCloud*/cloudSyncLogins/syncBases/syncLast*）巢狀成 `SyncPrefs`，AppSettings 欄位數降至 238 以下，data class 合成 `copy$default`（欄位＋mask＋this/handler）由約 262 參數降至 248 以下，不再溢出 dex 8-bit invoke 參數計數。類內加唯讀捷徑屬性，`settings.syncMode` 等既有讀取不變；read()/次建構子改建 SyncPrefs，DataStore key 不變。withPhoneKeys 改巢狀 copy。
 - `app/src/main/java/app/tiviate/data/backup/DeviceSyncManager.kt`、`app/src/main/java/app/tiviate/ui/settings/SyncSection.kt`：`copy(sync欄位=…)` 改 `copy(sync = it.sync.copy(…))`。

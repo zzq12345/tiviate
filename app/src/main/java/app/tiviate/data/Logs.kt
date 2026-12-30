@@ -122,7 +122,7 @@ object Logs {
             val atMs = System.currentTimeMillis()
             keepCrash(context.filesDir, e, BuildConfig.VERSION_NAME, atMs)
             val text = clean(
-                "${app.tiviate.APP_NAME} ${BuildConfig.VERSION_NAME} (${BuildConfig.FORM_FACTOR}) crashed at ${java.util.Date(atMs)} " +
+                "${app.tiviate.APP_NAME} ${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID}, ${BuildConfig.FORM_FACTOR}/${BuildConfig.AVS2_ROUTE}) crashed at ${java.util.Date(atMs)} " +
                     "on Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL} (${heap()})\n" +
                     "thread: ${thread.name}\n" + e.stackTraceToString() +
                     "\n--- last events ---\n" + EventLog.text().takeLast(20_000),
