@@ -39,9 +39,7 @@ class HomeCards : ContentProvider() {
         val playlistId = segments.getOrNull(0)?.toLongOrNull() ?: throw FileNotFoundException("No channel")
         val key = segments.getOrNull(1) ?: throw FileNotFoundException("No channel")
         val context = context ?: throw FileNotFoundException("Not ready")
-        val app = context.applicationContext as? TiviateApp ?: throw FileNotFoundException("Not ready")
-        // Providers run before Application.onCreate finishes: graph may not exist yet.
-        val graph = runCatching { app.graph }.getOrNull() ?: throw FileNotFoundException("Not ready")
+        val graph = (context.applicationContext as TiviateApp).graph
         return openPipeHelper(uri, MIME, null, null) { output, _, _, _, _ ->
             try {
                 ParcelFileDescriptor.AutoCloseOutputStream(output).use { stream ->

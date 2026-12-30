@@ -73,12 +73,7 @@ class AppGraph(context: Context) {
     /** Subtitle translation: text subtitles translated by the chosen backend (Settings → Live translation, off by default). */
     val subtitleTranslator: app.tiviate.data.ai.SubtitleTranslator by lazy { app.tiviate.data.ai.SubtitleTranslator(this) }
 
-    init {
-        // Live-caption wiring is optional at start: a failure here must not
-        // stop the graph (and with it the first screen) from being created.
-        runCatching { hookLiveCaptions() }
-            .onFailure { app.tiviate.data.EventLog.note("Start", "live captions hook failed: ${it.javaClass.simpleName}: ${it.message}") }
-    }
+    init { hookLiveCaptions() }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun hookLiveCaptions() {
@@ -99,9 +94,6 @@ class AppGraph(context: Context) {
 
     /** Stalker portals; their channels' links are made at play time, on the player's loading thread. */
     val stalker: app.tiviate.data.stalker.StalkerPortal by lazy { app.tiviate.data.stalker.StalkerPortal(http) }
-
-    /** GitHub #142: the earlier days of a portal channel's archive, read when its programme list opens. */
-    val stalkerPastDays: app.tiviate.data.stalker.StalkerPastDays by lazy { app.tiviate.data.stalker.StalkerPastDays(db) { stalker } }
 
     val player: PlayerController by lazy {
         app.tiviate.data.stalker.StalkerLinks.resolve = { link ->
