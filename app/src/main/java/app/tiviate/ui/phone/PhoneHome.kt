@@ -1,11 +1,9 @@
 package app.tiviate.ui.phone
 
-import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.foundation.layout.isImeVisible
 import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -124,7 +122,6 @@ fun PhoneHome() {
     fun fullscreen() { (context as? Activity)?.let { Rotation.fullscreen(it, on = true) } }
 
     var videoBottom by remember { mutableStateOf(0.dp) }
-    var pickingPlaylist by remember { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     androidx.compose.runtime.CompositionLocalProvider(app.tiviate.ui.components.LocalSheetTop provides videoBottom) {
     Column(Modifier.fillMaxSize().testTag("phone_home")) {
@@ -136,7 +133,7 @@ fun PhoneHome() {
         fun touched() { touchedAt = android.os.SystemClock.uptimeMillis() }
         Box(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f).testTag("phone_video")
-                .onGloballyPositioned { c -> videoBottom = with(density) { (c.positionOnScreen().y + c.size.height).toDp() } } // on the screen: sheets in windows of their own measure from there (#210)
+                .onGloballyPositioned { c -> videoBottom = with(density) { (c.positionInWindow().y + c.size.height).toDp() } }
                 .pointerInput(Unit) { detectTapGestures(onTap = { controls = !controls; touched() }) },
             contentAlignment = Alignment.Center,
         ) {
@@ -194,8 +191,9 @@ fun PhoneHome() {
 
         // ---- Below the video: the channels, this channel's programmes or the guide (the video keeps playing) ----
         val view = PhoneHomeView.current
-        // The playlist above the three views, for all of them (it was a chip among the groups, on Channels only); its picker is
-        // drawn over the screen below (in this column it pushed the video away and left a black area; GitHub #210).
+        // The playlist above the three views, for all of them (it was a chip among the groups, on Channels only).
+        var pickingPlaylist by remember { mutableStateOf(false) }
+        if (pickingPlaylist) PlaylistPicker(playlists, playlist?.id, { vm.switchPlaylist(it.id) }) { pickingPlaylist = false }
 
         // Channel search in place (the search icon at the end of the row): results replace the list, the video plays on.
         var searching by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -207,8 +205,12 @@ fun PhoneHome() {
         var phonePicker by remember { mutableStateOf<app.tiviate.ui.player.PickerKind?>(null) }
         phonePicker?.let { kind ->
             androidx.compose.ui.window.Dialog({ phonePicker = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-                // Every sheet dims only below the video (GitHub #210): BottomSheet and the subtitle
-                // sync sheet each clear their window's own dimming and draw it from the video's edge.
+                if (kind == app.tiviate.ui.player.PickerKind.SUBTITLE_SYNC) {
+                    val view = androidx.compose.ui.platform.LocalView.current
+                    androidx.compose.runtime.SideEffect {
+                        (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.setDimAmount(0f)
+                    }
+                }
                 app.tiviate.ui.player.PlayerPicker(app.tiviate.ui.player.Overlay.Picker(kind), vm) { phonePicker = null }
             }
         }
@@ -363,7 +365,6 @@ fun PhoneHome() {
         if (!typing) PhoneBottomBar(if (view == PhoneView.GUIDE) PhoneTab.GUIDE else PhoneTab.LIVE, onHome = true)
     }
     sheet?.let { s -> ChannelSheet(s, onClose = { sheet = null }, onMessage = vm::showToast, onProgrammes = s.channel?.let { c -> { PhoneHomeView.showProgrammes(c) } }) }
-    if (pickingPlaylist) PlaylistPicker(playlists, playlist?.id, { vm.switchPlaylist(it.id) }) { pickingPlaylist = false }
     }
     toast?.let { Toast(it) }
 }
@@ -385,13 +386,12 @@ private fun ThisChannel(
     // programme starts the list follows it back to the middle. Keyed on the programme itself, not
     // its index: the five-minute reload can drop past programmes and shift every index, and that
     // alone must not drag the list away from where it was being read. [now] ticks every 30 s, so
-    // the follow happens within half a minute of the changeover. Upstream's guard too: never
-    // yank the list from under a viewer who is scrolling it.
+    // the follow happens within half a minute of the changeover.
     val onAir = if (programmes.isEmpty()) -1 else app.tiviate.ui.guide.onAirIndex(programmes, now)
     val onAirId = programmes.getOrNull(onAir)?.id
     var centredChannel by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(channel?.stableKey, onAirId) {
-        if (onAir < 0 || onAirId == null || state.isScrollInProgress) return@LaunchedEffect
+        if (onAir < 0 || onAirId == null) return@LaunchedEffect
         // Opening (or switching channel) lands centred at once; a changeover on the same channel glides.
         state.centerOnItem(onAir, animate = centredChannel == channel?.stableKey)
         centredChannel = channel?.stableKey
@@ -416,15 +416,12 @@ private fun ThisChannel(
         }
     }
     val ch = channel ?: return
-    // Its own window over the screen, as the groups: drawn in the column below the video it came out squeezed (GitHub #213).
     details?.let { block ->
-        androidx.compose.ui.window.Dialog({ details = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            ProgrammeDetails(ch, block, now, onWatch = {
-                details = null
-                val aired = block.stopMs <= System.currentTimeMillis()
-                if (!aired || !graph.player.playCatchup(ch, playlist, block.programme?.title, block.startMs, block.stopMs)) vm.tune(ch)
-            }, onClose = { details = null })
-        }
+        ProgrammeDetails(ch, block, now, onWatch = {
+            details = null
+            val aired = block.stopMs <= System.currentTimeMillis()
+            if (!aired || !graph.player.playCatchup(ch, playlist, block.programme?.title, block.startMs, block.stopMs)) vm.tune(ch)
+        }, onClose = { details = null })
     }
 }
 
@@ -454,8 +451,7 @@ private fun NowStrip(vm: PlayerViewModel, now: Long, source: String? = null, des
             Text(t("Catch-up") + "  ·  ${formatTime(a.startMs)} – ${formatTime(a.stopMs)}", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
             return@Column
         }
-        // Discussion #212: no title line for a channel with no guide linked at all (it never gets one).
-        if (p != null || ch.epgRef != null) Text(p?.title ?: t("No programme information"), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
+        Text(p?.title ?: t("No programme information"), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
         if (p != null) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("${formatTime(p.startMs)} – ${formatTime(p.stopMs)}", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
