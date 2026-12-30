@@ -89,7 +89,7 @@ class Release0925Test {
         rule.onNodeWithTag("rail_recordings").activate()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("recording_save_0") }
         rule.onNodeWithTag("recording_save_0").activate()
-        rule.waitUntil(10_000) { rule.textExists("Download/${app.tiviate.APP_NAME}/$NAME") }
+        rule.waitUntil(10_000) { rule.textExists("Download/Tiviate/$NAME") }
         rule.waitForIdle()
         InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("screencap -p /sdcard/tiviate-tv/recording_saved.png").close()
         Thread.sleep(800)
@@ -118,7 +118,7 @@ class Release0925Test {
     /** GitHub #197 (Romerski): on a TV, the Google Drive client ID and secret are sent from a phone instead of typed. */
     @Test
     fun theDriveKeyCanComeFromThePhone() {
-        openSettings { it.copy(sync = it.sync.copy(syncMode = "drive")) }
+        openSettings { it.copy(syncMode = "drive") }
         rule.onNodeWithTag("section_sync").activate()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("phone_code") }
         org.junit.Assert.assertEquals(200, rule.sendFromPhone("drive_id" to "my-client-id.apps.googleusercontent.com", "drive_secret" to "my-secret"))
