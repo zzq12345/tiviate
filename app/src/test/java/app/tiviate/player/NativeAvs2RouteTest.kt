@@ -26,7 +26,7 @@ class NativeAvs2RouteTest {
         url: String = "http://example.test/live.ts",
         hasUdpProxy: Boolean = true,
     ) = avs2ViaGlobalNative(
-        AppSettings().copy(avs = AvsPrefs(globalNativeDecoding = on)), kind, tvBuild, mode,
+        AppSettings(avs = AvsPrefs(globalNativeDecoding = on)), kind, tvBuild, mode,
         hasDrm, isDash, isArchive, hasExternalSubtitle, url, hasUdpProxy,
     )
 
@@ -107,7 +107,7 @@ class NativeAvs2RouteTest {
         fun live(on: Boolean = true, tvBuild: Boolean = true, mode: DecoderMode? = DecoderMode.HARDWARE,
                  isLive: Boolean = true, hasDrm: Boolean = false, isDash: Boolean = false,
                  hasExternalSubtitle: Boolean = false, url: String = "http://example.test/live.ts") =
-            nativeLiveFirst(AppSettings().copy(avs = AvsPrefs(globalNativeDecoding = on)), tvBuild, mode, isLive,
+            nativeLiveFirst(AppSettings(avs = AvsPrefs(globalNativeDecoding = on)), tvBuild, mode, isLive,
                 hasDrm, isDash, hasExternalSubtitle, url, hasUdpProxy = true)
         assertTrue(live())
         assertTrue(live(url = "https://example.test/list.m3u8"))
