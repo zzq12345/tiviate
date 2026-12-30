@@ -1527,5 +1527,15 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "Acest model nu este disponibil. Alegeți altul în Setări → Asistent AI.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "OpenRouter are nevoie de credite în contul tău pentru acest model. Modelele care se termină în :free merg fără credite: alege unul în Setări → Asistent AI → Model.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "Contul tău la acest serviciu AI nu mai are credit. Adaugă credit pe site-ul serviciului sau alege un serviciu cu plan gratuit (Gemini sau Groq) în Setări → Asistent AI.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Lasă un asistent AI din rețeaua ta Wi-Fi să configureze și să controleze Tiviate (Setări → Asistent AI)."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Lasă un asistent AI din rețeaua ta Wi-Fi să configureze și să controleze Tiviate (Setări → Asistent AI).",
+"Whole pictures for the video decoder": "Imagini întregi pentru decodorul video",
+"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "Activat: imaginea unui canal .ts ajunge la decodor într-o singură bucată. Dezactivați dacă un canal care mergea bine nu mai merge.",
+"Each picture now reaches the video decoder in one piece.": "Fiecare imagine ajunge acum la decodorul video într-o singură bucată.",
+"Search on big playlists": "Căutare în playlisturi mari",
+"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "O căutare nu mai ține toată aplicația în așteptare, iar listele de filme și seriale rămân la locul lor cât durează.",
+"Playlists survive a damaged database": "Playlisturile supraviețuiesc unei baze de date deteriorate",
+"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "Dacă dispozitivul deteriorează baza de date, playlisturile, favoritele și grupurile revin singure la următoarea pornire.",
+"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "Prima pornire a celui de-al doilea player, grupurile care se rotesc de la ultimul la primul, canalele HLS fără imagine și alăturarea la o sincronizare cu un cod.",
+"TVphile sends problem reports by itself": "TVphile trimite singur rapoarte de probleme",
+"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "Când o imagine sacadează sau se blochează, ori aplicația se închide, jurnalul ei ajunge la dezvoltator pentru a găsi cauza. Conține dispozitivul, canalele redate și serverul furnizorului. Datele de autentificare sunt eliminate. Puteți dezactiva din Setări → Despre."
 }
