@@ -1,5 +1,30 @@
 # Changelog
 
+### 2026-12-30 回退到 14:03 狀態：main 中國電視 ML Kit（手機＋電視 4 APK，1.6.0／83，未推送）
+
+撤銷三分支合併（main 改外貿、box flavor）與上游 1.6.1 同步，回到四分支定案：main 中國電視（ML Kit）、cn-box 中國盒子、export-box 外貿、no-live-translation 無翻譯。保留成功修復：Logs stray、ChannelProgrammes first lambda、AppSettings 無參次建構子、SyncPrefs 巢狀、R8 關閉、provider 精準移除、guide 迴圈、鄰台預熱、三翻譯後端（本地／谷歌免費／自定義大模型）。改動前備份在 `tiviate-rollback-backup-20261230/main/`。未編譯、未推送、未實機驗證。逐檔：
+
+- `app/build.gradle.kts`：versionCode 84→83、versionName 1.6.1→1.6.0；刪 box flavor 與 `BuildConfig.AVS2_ROUTE`（phone/tv 兩 flavor，KSP 串行清單刪 kspBox 六項）；R8 關閉不變。
+- `app/src/box/AndroidManifest.xml`：刪除（整個 `app/src/box/` 移除）。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：刪 TsReading 巢狀、syncDvbSubtitles 還原平坦欄位（whole_pictures key 不再讀寫）；globalNativeDecoding 預設與 read() 兜底還原 `FORM_FACTOR == "tv"`（電視開、手機關）；defaults 守衛／寫入 12→11、刪 v12 box 一次性關全局、v5 還原 FORM_FACTOR 判定；AppSettings 次建構子、SyncPrefs、aiSpeechModel、三後端遷移保留。
+- `app/src/main/java/app/tiviate/data/Logs.kt`：刪 1.6.1 screen() 資源行、崩潰檔頭去掉 AVS2_ROUTE（留 FORM_FACTOR）；stray 修復與 Download 崩潰檔保留。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：還原即時翻譯手動下載說明＋二維碼行（中國版，`Download/Xivimate/models/`）；刪 Whole pictures 開關行、Sync DVB 字幕行還原平坦欄位；ML Kit 不可手動導入說明、SecondPlayerSupport 保留。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：刪 setting_whole_pictures 行（256→255 rows）、sync_dvb 還原平坦欄位。
+- `app/src/main/java/app/tiviate/player/WholePictures.kt`、`data/db/DamageGuard.kt`：刪除（1.6.1 新增）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：還原 1.6.0（去 WholePictures/fieldsTogether、凍結先換新硬解、JerkWatch、non-IDR 持久化與 noPictureInput、playedNote/pictureCounts、EventLog.problem 改回 note）；main 的 lazy mpvListener 與無 plain-player 兜底保留，FlvFixingExtractors 還原 `tv = true`。
+- `app/src/main/java/app/tiviate/player/MpvPlayer.kt`：還原阻塞式 start 與無字體快取；supported() 委派 SecondPlayerSupport 保留。
+- `app/src/main/java/app/tiviate/player/SubtitleClock.kt`、`player/Recovery.kt`：還原 1.6.0（去 wholePictures/joinFields 參數、刪 JerkWatch）。
+- `app/src/main/java/app/tiviate/TiviateApp.kt`：刪 DamageGuard.restoreRescued 啟動還原；崩潰處理器最先安裝保留。
+- `app/src/main/java/app/tiviate/data/db/TiviateDatabase.kt`、`data/db/Daos.kt`：刪 DamageGuard openHelperFactory、搜尋查詢還原 JOIN channel_fts。
+- `app/src/main/java/app/tiviate/data/backup/Backup.kt`、`data/backup/DeviceSyncManager.kt`、`data/sync/EpgSyncer.kt`、`data/Reports.kt`：還原 1.6.0（tables 還原私有、importSettings 無條件、joinDevice 還原記憶體、WAL checkpoint 還原 close()、刪 Reports noticeDue/noticed 自動報告提示）。
+- `app/src/main/java/app/tiviate/ui/guide/GuideSideNav.kt`、`ui/player/ChannelPanel.kt`：分組迴圈還原無 wrapLists 閘門與無單按條件（guide 迴圈本身保留）。
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：刪 #184 收藏鍵／tiviate://live 兩處；SecondPlayerSupport 保留。
+- `app/src/main/assets/whats_new.json`：刪 1.6.1 條目。`app/src/main/assets/i18n/*.json`：非中文 40 檔還原 1.6.0（刪 1.6.1 十鍵）；`zh.json`／`zh-Hant.json` 只刪 1.6.1 十鍵，手動下載與 main 文案譯文保留。
+- `README.md`：還原四分支說明（main 中國電視手機＋電視、cn-box、export-box 外貿、no-translation），刪三分支／外貿主分支與近期功能段。
+- 測試檔：刪 `Release161Test.kt`、`DamageGuardTest.kt`、`WholePicturesTest.kt`；`FeatureSprintTest/FixtureServer/GuideTest/PhoneFlowTest/Release0915Test/Release0918Test/Release0922Test/Release0924Test/TestSupport/TiviateTestRunner/DaoTest/RecoveryTest` 還原 1.6.0；`SettingsTest.kt` 全局原生斷言還原 FORM_FACTOR、刪 box v12 糾正分支、ts 還原 syncDvbSubtitles。
+- workflow（不在本樹，`tiviate-main-workflow/build-tiviatev4.yml`，需用戶上傳覆蓋 main 分支 `.github/workflows/build-tiviatev4.yml`）：還原 phone/tv 編譯與組裝、產出 `xivimate-main-{phone,tv}-{abi}.apk` 共 4 個、刪 box 包名核對；圖標／字體下載與 verify 保留。
+- `CHANGELOG.md`：本條目（下方 1.6.1 同步與三分支合併條目保留作歷史，已被本條目撤銷）。
+
 ### 2026-12-30 同步上游 1.6.1（main）
 
 上游 Amitk2108/tiviate 1.6.1／versionCode 84（commit 35d0ff68，含 0f803a10）三方合併，保留全部 Xivimate 自訂（界面/導航/面板、AVS2 原生與公共庫路線、全局原生、翻譯、固定簽名、包名與名稱不跟 TVphile）。未編譯（本機無 Java）、未實機驗證，需 Run workflow 裝機確認。逐檔重點：
