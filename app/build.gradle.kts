@@ -24,10 +24,10 @@ android {
         applicationId = if (play) "com.amitdevstudio.couchwave" else "app.xivimate.custom"
         minSdk = 24
         targetSdk = if (play) 36 else 35
-        versionCode = 83
-        // Version follows upstream 1.6.0 for both builds; the custom builds keep the Xivimate name
+        versionCode = 84
+        // Version follows upstream 1.6.1 for both builds; the custom builds keep the Xivimate name
         // (upstream renamed Tiviate to TVphile in 1.6.0, which the custom builds do not follow).
-        versionName = "1.6.0"
+        versionName = "1.6.1"
         resValue("string", "app_name", if (play) "TVphile" else "Xivimate")
         testInstrumentationRunner = "app.tiviate.TiviateTestRunner"
         // Each instrumented test runs in a fresh process with cleared app data.
