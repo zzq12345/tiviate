@@ -1,5 +1,15 @@
 # Changelog
 
+### 2026-12-30 回退 14:03 確認（xivimate-export-box，本地未推送）
+
+export 分支保留不退役：手機+電視+盒子 6 APK、1.6.0／versionCode 83，本樹未同步 1.6.1（無 WholePictures／DamageGuard／Release161Test），代碼不動，只加本條目。審計修復保留確認：`data/Logs.kt` 的 `writeToDownload` 定義、`ui/organise/ContextSheet.kt` 去重複 launch import 等全面靜態審計修復均在。workflow staging `build-tiviate-export-box.yml` 未改，核對仍 phone/tv/box × armeabi-v7a/arm64-v8a 共 6 APK。未編譯、未實機、未推送。
+
+### 2026-12-30 export-box 全面靜態審計（未編譯、未推送）
+- `app/src/main/java/app/tiviate/data/Logs.kt`：`breadcrumb()` 呼叫的 `writeToDownload()` 在本分支不存在（未解析引用，必編譯失敗）；補回 private 實作——Android 10+ 經 MediaStore Downloads 寫入並重用同名檔（不堆「(1)」副本）、舊版寫公開 Download/<app>/，全程 runCatching 不拋；補 import（ContentValues/Environment/MediaStore）。
+- `app/src/main/java/app/tiviate/ui/organise/ContextSheet.kt`：刪除重複的 `import kotlinx.coroutines.launch`（原有兩行）。
+- `CHANGELOG.md`：本條目。
+- 審計範圍（537 個 .kt，含 phone/tv/box flavor manifest 與上游 1.6.0 新檔 MpvPlayer/SecondPlayerChannels/CableGuide/GuideLinks/BatchDelete/StalkerPastDays/ShareLinks）：括號平衡、可疑模式（雙逗號/逗號箭頭/合併標記等）、app.tiviate import 解析、頂層重名、AppSettings 237 欄位與次建構子 237 參數對齊、巢狀 prefs（sync/avs/nas/sports）copy 參數、data class 建構/copy 具名參數、enum/sealed when 窮盡、屬性/委派 var 智能轉換、裸函數呼叫未解析、大寫型別未解析、R.* 資源、BuildConfig 欄位（FORM_FACTOR/AVS2_ROUTE/PLAY/SELF_UPDATE）、libs.* 對 gradle/libs.versions.toml、XML well-formed、manifest 元件與資源、Montserrat 字體檔。已知錯誤鏈（Logs stray、ChannelProgrammes first lambda、Settings 雙逗號、smart cast）複核不在；除上兩檔外無真缺陷（Key 雙 import 為圖示擴展屬性＋ui.input.key 類別並存、ChannelRepository when 為 statement 且分支齊全，均非錯誤）。未編譯、未實機驗證。
+
 ### 2026-12-30 AppSettings copy$default VerifyError 預防（SyncPrefs 巢狀分組）
 - `app/src/main/java/app/tiviate/data/Settings.kt`：同步設定 15 欄位（syncMode/syncAuto/syncWebdav*/syncDrive*/syncFolder/syncCloud*/cloudSyncLogins/syncBases/syncLast*）巢狀成 `SyncPrefs`，AppSettings 欄位數降至 238 以下，data class 合成 `copy$default`（欄位＋mask＋this/handler）由約 262 參數降至 248 以下，不再溢出 dex 8-bit invoke 參數計數。類內加唯讀捷徑屬性，`settings.syncMode` 等既有讀取不變；read()/次建構子改建 SyncPrefs，DataStore key 不變。withPhoneKeys 改巢狀 copy。
 - `app/src/main/java/app/tiviate/data/backup/DeviceSyncManager.kt`、`app/src/main/java/app/tiviate/ui/settings/SyncSection.kt`：`copy(sync欄位=…)` 改 `copy(sync = it.sync.copy(…))`。
@@ -2863,3 +2873,5 @@ First public release, by Amit Kumar.
 - M3U, Xtream Codes and local files; playlist updates on start / daily / weekly / monthly.
 - Modern TV design, 12 accent colours, font sizes, clock options, 40 languages.
 - About screen with the author and a legal notice.
+
+- 2026-12-30 跨樹審計補修：zh/zh-Hant Signal 格式 %.1f→%s；SettingsTest/Release087Test 備份前綴與 app 斷言改 Xivimate。
