@@ -45,7 +45,7 @@ class UpmixSettingsTest {
 
     @Test
     fun upmixIsOptInAndOnlyModeChangesRebuildThePlayer() {
-        val settings = AppSettings().copy(tunneling = true)
+        val settings = AppSettings(tunneling = true)
         assertFalse(settings.stereoUpmix)
         val engine = Media3Engine(ApplicationProvider.getApplicationContext(), HttpClients.create(), settings)
         try {
