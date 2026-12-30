@@ -35,6 +35,7 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
         runCatching { app.tiviate.player.RouteSelfCheck.init(filesDir) }
             .onFailure { app.tiviate.data.EventLog.note("Start", "route self-check init failed: ${it.javaClass.simpleName}") }
         runCatching { app.tiviate.data.Logs.breadcrumb(this, "app onCreate (providers done, building graph)") }
+        runCatching { androidx.work.WorkManager.initialize(this, androidx.work.Configuration.Builder().build()) }
         graph = AppGraph(this)
         app.tiviate.data.EventLog.note("Start", "graph ready")
         runCatching { app.tiviate.data.Logs.breadcrumb(this, "graph ready (first screen next)") }

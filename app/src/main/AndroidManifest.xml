@@ -255,6 +255,14 @@
             android:name=".HomeCards"
             android:authorities="${applicationId}.cards"
             android:exported="true" />
+        <!-- 30 Dec: providers run before Application.onCreate and a crash there left no log at all
+             (four APKs closed at start, Download had no Xivimate folder). Startup/WorkManager and
+             ML Kit now initialise lazily from onCreate / first translation use instead. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="remove" />
         <!-- Lets the system profiler (simpleperf / Perfetto) measure release builds; no effect for viewers. -->
         <profileable android:shell="true" />
         <!-- WorkManager's foreground service, used while a recording runs. -->

@@ -47,6 +47,7 @@ object Logs {
             val downloads = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
             File(downloads, "Xivimate").apply { mkdirs() }.resolve("xivimate-crash.txt").writeText(text)
         }
+        writeFallback(context, name, text)
     }
 
     /**
@@ -56,6 +57,10 @@ object Logs {
      * ContentProvider died before Application.onCreate (the ORT telemetry provider
      * did exactly that), "graph ready" means the crash is in the first screen.
      */
+    internal fun writeFallback(context: Context, name: String, text: String) {
+        runCatching { context.getExternalFilesDir(null)?.let { File(it, name).writeText(text) } }
+    }
+
     fun breadcrumb(context: Context, stage: String) {
         val text = "${app.tiviate.APP_NAME} ${BuildConfig.VERSION_NAME} start stage: $stage at ${java.util.Date()}\n" +
             "Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL} · ${context.packageName}\n"
