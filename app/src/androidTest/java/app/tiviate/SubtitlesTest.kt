@@ -80,30 +80,6 @@ class SubtitlesTest {
         }
     }
 
-    /** Discussion #175: with "Show the original above the translation", both lines show, the original on top. */
-    @Test
-    fun aiSubtitlesShowTheOriginalAboveTheTranslation() {
-        runBlocking {
-            graph.settings.update {
-                it.copy(
-                    aiService = app.tiviate.data.ai.AiService.OTHER, aiAddress = fixtures.url("/ai/v1"), aiModel = "test",
-                    aiSubtitles = true, aiSubtitlesBilingual = true,
-                )
-            }
-        }
-        play("/list.m3u")
-        rule.waitUntil(8_000) { onMain { graph.player.engine.textTracks() }.any { it.selected } }
-        rule.waitUntil(15_000) { rule.onAllNodesWithTagExists("ai_subtitle_original") }
-        rule.waitUntil(8_000) { rule.onAllNodes(androidx.compose.ui.test.hasText("[translated]", substring = true)).fetchSemanticsNodes().isNotEmpty() }
-        // D#175 follow-up: the next line gets its translation too while the player repeats it (a 1.5 s service), and the
-        // original stays on its own line above.
-        rule.waitUntil(12_000) { rule.onAllNodes(androidx.compose.ui.test.hasText("[translated] Tiviate test subtitle two", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        val original = rule.onAllNodes(androidx.compose.ui.test.hasTestTag("ai_subtitle_original"), useUnmergedTree = true).fetchSemanticsNodes()
-        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("screencap -p /sdcard/tiviate-ai-bilingual.png").close()
-        Thread.sleep(800)
-        org.junit.Assert.assertTrue("the original shows with the translation", original.isNotEmpty())
-    }
-
     /** A channel without subtitles says so, instead of a lone "Off" that can't be changed. */
     @Test
     fun aChannelWithoutSubtitlesSaysSo() {

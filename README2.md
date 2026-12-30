@@ -1,21 +1,23 @@
 # Xivimate
 
-**Xivimate 是 [Tiviate](https://github.com/Amitk2108/tiviate)（作者 Amit Kumar，GPL-3.0）的自訂 fork**，為電視盒（斐訊 N1／Android 7、E900V22C 等低端盒）與中文使用者客製：電視版界面重做、簡繁中文、硬解優先與 AVS／DRA／AV3A／FLV／DASH 解碼補強。版本號跟隨上游（目前同步至 **0.9.28**），上游新版會同步進來並保留自訂功能。
+**Xivimate 是 [Tiviate](https://github.com/Amitk2108/tiviate)（作者 Amit Kumar，GPL-3.0）的自訂 fork**，為電視盒（斐訊 N1／Android 7、E900V22C 等低端盒）與中文使用者客製：電視版界面重做、簡繁中文、硬解優先與 AVS／DRA／AV3A／FLV／DASH 解碼補強。版本號跟隨上游（目前同步至 **1.6.0**；本分支為無即時翻譯版（無 sherpa／ML Kit／翻譯菜單）），上游新版會同步進來並保留自訂功能。
 
 > **只是播放器。** 本專案不提供、不販售、不儲存任何頻道、播放清單或訂閱；頻道與節目表都來自你自己添加的播放清單（M3U／Xtream Codes／Stalker／Tvheadend／本地檔案）。
 
-## 下載與安裝（4 種 APK）
+## 下載與安裝（6 種 APK）
 
-每次建置產出手機／電視 × 32／64 位共 4 個 APK（GitHub Actions artifact `xivimate-apks`）：
+每次建置產出手機／電視／機頂盒 × 32／64 位共 6 個 APK（GitHub Actions artifact `xivimate-no-live-translation-apks`）：
 
 | 檔案 | 用途 |
 |---|---|
-| `xivimate-tv-armeabi-v7a.apk` | 電視盒 32 位（**斐訊 N1 用這個**） |
-| `xivimate-tv-arm64-v8a.apk` | 電視／電視盒 64 位 |
-| `xivimate-phone-armeabi-v7a.apk` | 手機 32 位 |
-| `xivimate-phone-arm64-v8a.apk` | 手機 64 位 |
+| `xivimate-no-live-translation-box-armeabi-v7a.apk` | 機頂盒 32 位（**斐訊 N1／E900V22C 用這個**，公共庫優先） |
+| `xivimate-no-live-translation-box-arm64-v8a.apk` | 機頂盒 64 位 |
+| `xivimate-no-live-translation-tv-armeabi-v7a.apk` | 電視 32 位（全局原生預設開） |
+| `xivimate-no-live-translation-tv-arm64-v8a.apk` | 電視 64 位（TCL／雷鳥用這個，全局原生預設開） |
+| `xivimate-no-live-translation-phone-armeabi-v7a.apk` | 手機 32 位 |
+| `xivimate-no-live-translation-phone-arm64-v8a.apk` | 手機 64 位 |
 
-- 包名 `app.xivimate.custom.tv`／`app.xivimate.custom.phone`，可與原版 Tiviate 共存；新包名是全新 app，播放清單與設定不會自動帶過（可用備份還原或重新添加）。
+- 包名 `app.xivimate.custom.tv`／`app.xivimate.custom.box`／`app.xivimate.custom.phone`，可與原版 Tiviate 共存；新包名是全新 app，播放清單與設定不會自動帶過（可用備份還原或重新添加）。
 - 固定簽名：之後可直接覆蓋安裝保留設定；第一次裝固定簽名版若舊版是隨機簽名，需先備份並解除安裝舊版一次。只安裝自己建置的 APK。
 - 最低 Android 7.0（minSdk 24）。電視版以標準 Android TV 320dpi（1080p ≈ 960×540dp）為尺寸基準，48–100 寸按比例顯示。
 

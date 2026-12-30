@@ -4,6 +4,19 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 無翻譯版真缺陷檢查修復（未推送）
+
+同步 1.6.0／issues 後靜態檢查（無 JDK，未編譯未實機）：翻譯殘留 grep 0（sherpa/ML Kit/OPUS/三後端/option_live_translation 全無，aiSubtitles 等惰性欄位保留相容）、phone/tv/box 三產出與 AVS2_ROUTE（none/private/public）、電視全局原生預設開、defaults_version 3、AppSettings 245 參數（上限 255 內）、i18n zh/zh-Hant 各 1733 條 key 一致、內部 import 與 R 資源引用零未解析。修真缺陷逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：補 31 行 fork 自訂設定列（頻道列表/信息欄/時鐘/按鈕菜單/UDP proxy/Tvheadend 等，生成器 section 掃描漏掉），215→246 行、可改 137→159，檔頭計數同步；原有行與標題/說明不動。此缺口四分支相同，本樹先補。
+- `app/src/test/java/app/tiviate/data/ai/SettingsCatalogueTest.kt`：刪引用已移除 `setting_ai_subtitles` 的斷言（catalogue 無此行，first{} 必拋 NoSuchElement）。
+- `app/src/androidTest/java/app/tiviate/SubtitlesTest.kt`：刪 AI 翻譯覆蓋層測試 `aiSubtitlesShowTheOriginalAboveTheTranslation`（無翻譯版永遠等不到 `ai_subtitle_original`，必失敗）；其餘字幕測試保留。
+- `.github/workflows/build-tiviatev2.yml`、`.github/build-tiviate.yml`：刪除舊 workflow（phone/tv 兩產出、actions v4、無字體/圖標 alias 下載，跑了必失敗或產出錯誤 APK；正確 workflow 為 staging `build-tiviate-no-translation.yml`，需上傳覆蓋該分支 `.github/workflows/`）。
+- `README1.md`／`README2.md`：版本 0.9.27/0.9.28→1.6.0 無翻譯版，安裝表改 6 個 `xivimate-no-live-translation-{phone,tv,box}-{abi}.apk` 與 artifact 名、box 包名與各產出用途（N1/E900 裝 box-32、TCL/雷鳥裝 tv-64）。
+- `CHANGELOG.md`：本條逐檔說明。
+
+workflow staging 核對無改：checkout `xivimate-no-live-translation`、三 flavor compile+assemble、命名 `xivimate-no-live-translation-*`、verify 接受 leanback 且核三包名、固定簽名（secrets＞repo keystore＞隨機）、Montserrat 字體與 Tiviate 圖標 alias 建置時下載、actions checkout/upload v6・setup-java/cache/setup-gradle v5、無 sherpa 編譯步。已知未帶入（非缺陷、刻意保留舊基底差異）：main 的 #214 前景回歸、RouteSelfCheck/DeviceCodecProfile/TsScrambleFilter、靜默原生重試、面板 610/680/650、defaults v4–v11。
+
 ### 2026-12-30 上游 open issues 解決（#221/#210/#205/#170/#142，除 #226，未推送）
 
 - #221 HLS 無 IDR：官方學習重試複核在；`player/Media3Engine.kt` FrozenPicture 路徑加 queuedInput==0 守衛（HLS 未學 non-IDR 先學習重建，其餘 0-in 不黏軟解/不 tunneling），AVS-stuck 同加守衛。
