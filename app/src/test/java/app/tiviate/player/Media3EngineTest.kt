@@ -135,7 +135,7 @@ class Media3EngineTest {
      */
     @Test
     fun learnedDecodersAndTunnelingChannelsAreRestoredThenClearedByADecoderModeChange() {
-        val learned = AppSettings(
+        val learned = AppSettings().copy(
             avoidedDecoders = setOf("OMX.amlogic.hevc.decoder.awesome"),
             tunnelingChannels = setOf("hk-terrestrial"),
         )
