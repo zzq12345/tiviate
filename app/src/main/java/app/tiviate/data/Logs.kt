@@ -47,7 +47,6 @@ object Logs {
             val downloads = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
             File(downloads, "Xivimate").apply { mkdirs() }.resolve("xivimate-crash.txt").writeText(text)
         }
-        writeFallback(context, name, text)
     }
 
     /**
