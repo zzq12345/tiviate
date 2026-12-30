@@ -60,23 +60,14 @@ enum class PlaybackIssue(val title: String, val body: String, val retry: RetryPo
     ;
 
     companion object {
-        /**
-         * [played]: the stream had already shown its picture. Bytes it can't read then (an error page or cut-off data from
-         * the server mid-stream, a busy account) are the provider's hiccup, not a format this device can't play: it was
-         * playing that format a moment ago. Those reconnect (GitHub #217, reports 447, 449, 456).
-         */
-        fun classify(httpStatus: Int?, errorCode: Int, played: Boolean = false): PlaybackIssue = when {
-            played && httpStatus == null && (errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
-                errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED) -> UNKNOWN
+        fun classify(httpStatus: Int?, errorCode: Int): PlaybackIssue = when {
             errorCode in PlaybackException.ERROR_CODE_DRM_UNSPECIFIED..PlaybackException.ERROR_CODE_DRM_LICENSE_EXPIRED -> DRM_REFUSED
             httpStatus == 458 || httpStatus == 407 || httpStatus == 429 || httpStatus == 509 -> ACCOUNT_BUSY
             httpStatus == 401 || httpStatus == 403 -> ACCESS_DENIED
             httpStatus != null && httpStatus >= 400 -> CHANNEL_UNAVAILABLE
             errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-                errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> NO_CONNECTION
-            // Reports 279, 438: Media3's own operations taking too long ("Detaching surface timed out" on slow boxes) are
-            // no network trouble: the channel starts again at once, without "no connection".
-            errorCode == PlaybackException.ERROR_CODE_TIMEOUT -> UNKNOWN
+                errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                errorCode == PlaybackException.ERROR_CODE_TIMEOUT -> NO_CONNECTION
             // Decoder init/query failure is not "this format can't be decoded": Now News showed a
             // picture in the preview, then the secure decoder failed to initialise (busy after the
             // previous channel/preview, a transient resource refusal) and the viewer got the
@@ -362,32 +353,6 @@ class SilentAudioWatch(private val limitMs: Long = 6_000) {
 /** 1080-line broadcast at field rate (1080i50/60, reported 50/60 fps): the chip should deinterlace via tunneling from the start. */
 internal fun interlacedBroadcast(height: Int, frameRate: Float): Boolean =
     height in 1_000..1_100 && frameRate in 48f..62f
-
-/**
- * GitHub #170 shape: a 1080-line picture whose decoder hands fields back out of
- * order. The reported rate may be the field rate (50/59.94) or the frame rate
- * (25/29.97) depending on the stream, or unknown; 1080p above field rate and
- * smaller pictures are outside the conservative scope.
- */
-internal fun outOfOrder1080iShape(height: Int, frameRate: Float): Boolean =
-    height in 1_000..1_100 && (frameRate <= 0f || frameRate in 23f..62f)
-
-/**
- * The Codec2 (c2.*) hardware alternative to [current] among [alternatives]
- * (name to hardwareAccelerated), same vendor first -- OMX.qcom.* pairs with
- * c2.qti.* -- or null when no c2 hardware decoder exists. Software c2.android.*
- * never counts: avoiding the chip decoder for it would stick channels to software.
- */
-internal fun c2AlternativeFor(current: String, alternatives: List<Pair<String, Boolean>>): String? {
-    val c2 = alternatives.filter { (name, hardware) -> hardware && name != current && name.startsWith("c2.") }
-    if (c2.isEmpty()) return null
-    fun vendor(name: String): String {
-        val token = name.split('.').getOrNull(1)?.lowercase().orEmpty()
-        return if (token == "qcom") "qti" else token
-    }
-    val mine = vendor(current)
-    return (c2.firstOrNull { vendor(it.first) == mine } ?: c2.first()).first
-}
 
 /** One sound track as the multi-audio guard sees it (Now News with four sound tracks played silent). */
 internal data class AudioTrackChoice(
