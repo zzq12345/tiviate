@@ -190,39 +190,25 @@ class SettingsTest {
     }
 
     /** Owner (27 Dec): global native decoding (DIYP mode) is on by default on TV,
-     *  Media3 fallback -- also on earlier installs, once; phone untouched. The
-     *  export box build shares the TV interface but not the default: its route
-     *  is the public library first, so global native stays off there (and an
-     *  earlier box install the old FORM_FACTOR-keyed step wrote on is turned
-     *  off once by the version 12 step). */
+     *  Media3 fallback -- also on earlier installs, once; phone untouched. */
     @Test
     fun tvGlobalNativeAlsoForEarlierInstallsOnce() = runBlocking {
-        val privateRoute = app.tiviate.BuildConfig.AVS2_ROUTE == "private"
+        val tv = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val fresh = SettingsStore.forFile(File(context.filesDir, "settings-avs2-default-${System.nanoTime()}.preferences_pb"))
-        assertEquals(privateRoute, fresh.settings.first().avs.globalNativeDecoding)
-        fresh.turnOnNewDefaults()
-        assertEquals("a fresh install keeps the route default", privateRoute, fresh.settings.first().avs.globalNativeDecoding)
+        assertEquals(tv, fresh.settings.first().avs.globalNativeDecoding)
 
         // An earlier install saved the switch off, under its old key.
         val earlier = SettingsStore.forFile(File(context.filesDir, "settings-avs2-old-${System.nanoTime()}.preferences_pb"))
         earlier.importRaw(mapOf("force_native_avs2" to false, "defaults_version" to 4))
         earlier.turnOnNewDefaults()
-        if (privateRoute) {
+        if (tv) {
             assertEquals(true, earlier.settings.first().avs.globalNativeDecoding)
             earlier.update { it.copy(avs = it.avs.copy(globalNativeDecoding = false)) } // the viewer turns it off again
             earlier.turnOnNewDefaults()
             assertEquals("not set twice", false, earlier.settings.first().avs.globalNativeDecoding)
         } else {
-            assertEquals("the phone and the export box are untouched", false, earlier.settings.first().avs.globalNativeDecoding)
-            // A box install the old step already wrote on (defaults 11) is corrected once.
-            val writtenOn = SettingsStore.forFile(File(context.filesDir, "settings-avs2-written-on-${System.nanoTime()}.preferences_pb"))
-            writtenOn.importRaw(mapOf("global_native_decoding" to true, "defaults_version" to 11))
-            writtenOn.turnOnNewDefaults()
-            assertEquals(
-                if (app.tiviate.BuildConfig.AVS2_ROUTE == "public") false else true,
-                writtenOn.settings.first().avs.globalNativeDecoding,
-            )
+            assertEquals("the phone is untouched", false, earlier.settings.first().avs.globalNativeDecoding)
         }
     }
 
@@ -620,7 +606,7 @@ class SettingsTest {
     /** GitHub #197: keys sent from a phone replace the ones given, the Drive key included; empty fields leave the rest. */
     @Test
     fun keysFromAPhoneReplaceOnlyTheOnesGiven() {
-        val before = AppSettings().copy(tmdbKey = "old-tmdb", aiKey = "old-ai", sync = AppSettings().sync.copy(syncDriveClientId = "old-id"))
+        val before = AppSettings(tmdbKey = "old-tmdb", aiKey = "old-ai", syncDriveClientId = "old-id")
         val after = before.withPhoneKeys(mapOf("drive_id" to " new-id ", "drive_secret" to "new-secret", "tmdb" to "", "ai" to "new-ai", "trakt_id" to " own-trakt ", "simkl_id" to ""))
         assertEquals("own-trakt", after.watchSync.traktClientId)
         assertNull("an empty field leaves Tiviate's own", after.watchSync.simklClientId)

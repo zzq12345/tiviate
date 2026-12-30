@@ -339,7 +339,7 @@ class McpToolsTest {
 
     @Test
     fun mcpServerManagerDoesNotRunInBackground() {
-        val enabled = AppSettings().copy(mcpEnabled = true, skillServerEnabled = true, phoneFixedCode = "123456")
+        val enabled = AppSettings(mcpEnabled = true, skillServerEnabled = true, phoneFixedCode = "123456")
         graph.mcp.sync(enabled, foreground = false)
         assertFalse("server must not start while app is in background", graph.mcp.state.value.running)
     }

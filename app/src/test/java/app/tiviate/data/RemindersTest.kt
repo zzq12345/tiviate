@@ -26,6 +26,6 @@ class RemindersTest {
         assertNull(Reminders.decode("abc\u001F1\u001Fk\u001Fch\u001Ft"))
         val good = Reminders.encode(Reminder(2_000, 1, "k", "Late", "C"))
         val early = Reminders.encode(Reminder(1_000, 1, "k", "Early", "C"))
-        assertEquals(listOf("Early", "Late"), Reminders.all(AppSettings().copy(reminders = setOf(good, "junk", early))).map { it.title })
+        assertEquals(listOf("Early", "Late"), Reminders.all(AppSettings(reminders = setOf(good, "junk", early))).map { it.title })
     }
 }
