@@ -101,6 +101,12 @@ object Logs {
      * Download/<app>/xivimate-crash-<time>.txt with the event diary's tail, so a build
      * that cannot even open still leaves a report the viewer can find and send.
      */
+    /** Synchronous start-stage marker: proves how far start-up got even if the next step is a native crash. */
+    fun breadcrumb(context: Context, stage: String) {
+        writeToDownload(context, "xivimate-startup.txt", "${java.util.Date()} $stage\n")
+        runCatching { context.getExternalFilesDir(null)?.let { File(it, "xivimate-startup.txt").writeText("${java.util.Date()} $stage\n") } }
+    }
+
     fun keepCrashes(context: Context) {
         val app = context.applicationContext
         val before = Thread.getDefaultUncaughtExceptionHandler()
@@ -144,5 +150,6 @@ object Logs {
             // The share sheet reads the file too, for its preview: without the grant it logged "Permission Denial" (TOX3 report).
             .apply { clipData = android.content.ClipData.newRawUri("", uri) }
         return runCatching { context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+        writeFallback(context, name, text)
     }
 }
