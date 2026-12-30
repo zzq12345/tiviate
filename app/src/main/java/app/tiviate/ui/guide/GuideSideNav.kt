@@ -232,7 +232,6 @@ fun GroupsColumn(
     /** Bumped when a sheet/dialog over the column closes: the focus comes back to the current group. */
     refocusKey: Int = 0,
 ) {
-    val cable = LocalCableGuide.current
     val counts = app.tiviate.ui.player.groupCountsShown()
     // Playlists as sections ([groupTree]): OK on the open one closes it, and opens it again.
     val tree = entries.any { it is GroupEntry.Header }
@@ -288,12 +287,8 @@ fun GroupsColumn(
     Column(
         Modifier
             .then(if (embedded) Modifier.fillMaxWidth().then(if (fillHeight) Modifier.fillMaxHeight() else Modifier.height(430.dp)) else Modifier.width(columnWidth).fillMaxHeight())
-            // Full height; a shade lighter than the side menu beside it. The cable style is
-            // square-cornered, the TV left column too, the right-hand menu rounds its left corners.
-            .background(
-                if (cable) CableStyle.Column else if (leftSide) Tokens.PanelSlate else Tokens.Raised,
-                if (cable || leftSide) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp),
-            )
+            // Full height at the right, with the left-hand corners rounded; a shade lighter than the side menu beside it.
+            .background(if (leftSide) Tokens.PanelSlate else Tokens.Raised, if (leftSide) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp))
             .padding(top = 20.dp, start = 12.dp, end = 12.dp)
             .onPreviewKeyEvent { e ->
                 if (e.key != Key.DirectionRight || playlistsAt < 0) return@onPreviewKeyEvent false
@@ -336,7 +331,7 @@ fun GroupsColumn(
                     Icon(Icons.Rounded.PlaylistPlay, contentDescription = null, tint = Tokens.Text, modifier = Modifier.size(20.dp))
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, fontFamily = if (cable) CableStyle.Family else null))
+                    Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold))
                     playlistKind?.let { kind -> Text(kind, maxLines = 1, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize)) }
                 }
             }
@@ -413,11 +408,9 @@ fun GroupsColumn(
                                 is GroupEntry.Header -> "header_${e.playlist?.id}"
                             },
                         ),
-                    container = if (!cable) groupRowColor(isSelected) else if (isSelected) CableStyle.Cell else Color.Transparent,
-                    focusedContainer = if (cable) CableStyle.Highlight else Tokens.Focused,
-                    focusBorder = if (cable) CableStyle.Highlight else Tokens.Cyan,
-                    shape = if (cable) androidx.compose.ui.graphics.RectangleShape else Tokens.PillShape,
-                    scale = if (cable) 1f else 1.02f,
+                    container = groupRowColor(isSelected),
+                    shape = Tokens.PillShape,
+                    scale = 1.02f,
                 ) {
                     GroupRowContent(icon, label, isSelected, count, if (tree && e !is GroupEntry.Pick) e is GroupEntry.Header && open else null, showIcon = !leftSide)
                 }
@@ -445,31 +438,28 @@ internal fun groupRowColor(selected: Boolean): Color = if (selected) Tokens.Cyan
  */
 @Composable
 internal fun GroupRowContent(icon: ImageVector, label: String, selected: Boolean, count: Int?, expand: Boolean? = null, showIcon: Boolean = true) {
-    val cable = LocalCableGuide.current
-    // The colours of the badge, its icon, the name and the count.
-    val badge = if (cable) CableStyle.Cell else if (selected) Tokens.Cyan else Tokens.Cyan.copy(alpha = 0.16f).compositeOver(Tokens.Raised)
-    val iconTint = if (cable) CableStyle.Text else if (selected) Tokens.Background else Tokens.Cyan
-    val nameColor = if (cable) CableStyle.Text else if (selected) Tokens.Cyan else Tokens.Text
-    val countColor = if (cable) CableStyle.Text else if (selected) Tokens.Cyan else Tokens.TextSecondary
     Row(
         Modifier.fillMaxWidth().padding(start = if (showIcon) 6.dp else 12.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (showIcon) Box(
-            Modifier.size(30.dp).background(badge, if (cable) androidx.compose.ui.graphics.RectangleShape else if (selected) CircleShape else RoundedCornerShape(10.dp)),
+            Modifier.size(30.dp).background(
+                if (selected) Tokens.Cyan else Tokens.Cyan.copy(alpha = 0.16f).compositeOver(Tokens.Raised),
+                if (selected) CircleShape else RoundedCornerShape(10.dp),
+            ),
             contentAlignment = Alignment.Center,
-        ) { Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp)) }
+        ) { Icon(icon, contentDescription = null, tint = if (selected) Tokens.Background else Tokens.Cyan, modifier = Modifier.size(16.dp)) }
         Text(
             label, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = TextStyle(color = nameColor, fontSize = Tokens.BodySize, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, fontFamily = if (cable) CableStyle.Family else null),
+            style = TextStyle(color = if (selected) Tokens.Cyan else Tokens.Text, fontSize = Tokens.BodySize, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
         )
         if (expand != null) Icon(if (expand) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = Tokens.TextSecondary, modifier = Modifier.size(20.dp))
         // Channel count as a quiet badge on the right.
         count?.let {
             Text(
                 "$it",
-                style = TextStyle(color = countColor, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold),
+                style = TextStyle(color = if (selected) Tokens.Cyan else Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold),
                 modifier = Modifier.background(Tokens.Background.copy(alpha = 0.45f), Tokens.PillShape).padding(horizontal = 9.dp, vertical = 2.dp).testTag("group_count"),
             )
         }
@@ -575,7 +565,7 @@ fun NavRail(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (!Tokens.IsTv) Row(Modifier.padding(start = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // The logo layer of the adaptive icon (as on the welcome screen).
+            // The logo layer of the adaptive icon (as on the welcome screen); the Play build's resources give TVphile's.
             androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(app.tiviate.R.mipmap.ic_launcher_foreground), contentDescription = null, modifier = Modifier.size(40.dp))
             Text(t("Tiviate"), maxLines = 1, style = TextStyle(color = Tokens.Text, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp))
         }
@@ -634,30 +624,15 @@ fun TvGuideLeftMenu(
     onFocusedIndex: (Int) -> Unit = {},
     /** Land on TV whatever the order/hidden entries (channel panel Left from the groups). */
     focusOnTv: Boolean = false,
-    /** Upstream rail entries the guide passes; other callers leave them out. */
-    onSports: (() -> Unit)? = null,
-    onRadar: (() -> Unit)? = null,
-    onAssistant: (() -> Unit)? = null,
-    playlistName: String? = null,
-    onPlaylists: (() -> Unit)? = null,
-    profileName: String? = null,
-    onProfile: (() -> Unit)? = null,
 ) {
-    val movable = buildMap {
-        put("rail_search", Triple(Icons.Rounded.Search, t("Search"), "guide_menu_search") to onSearch)
-        onAssistant?.let { put("rail_assistant", Triple(Icons.Rounded.AutoAwesome, t("Ask Tiviate"), "guide_menu_assistant") to it) }
-        put("rail_tv", Triple(Icons.Rounded.LiveTv, "TV", "guide_menu_tv") to onTv)
-        onSports?.let { put("rail_sports", Triple(Icons.Rounded.SportsSoccer, t("Sports"), "guide_menu_sports") to it) }
-        onRadar?.let { put("rail_radar", Triple(Icons.Rounded.Radar, t("Radar"), "guide_menu_radar") to it) }
-        put("rail_recordings", Triple(Icons.Rounded.FiberManualRecord, t("Recordings"), "guide_menu_recordings") to onRecordings)
-        put("rail_library", Triple(Icons.Rounded.Bookmark, t("My list"), "guide_menu_my_list") to onMyList)
-    }
-    val entries = buildList {
-        onPlaylists?.let { add(Triple(Icons.Rounded.PlaylistPlay, playlistName ?: t("Playlists"), "guide_menu_playlists") to it) }
-        addAll(order.filter { it == "rail_tv" || it !in hidden }.mapNotNull { movable[it] })
-        if (profileName != null && onProfile != null) add(Triple(Icons.Rounded.Person, profileName, "guide_menu_profile") to onProfile)
-        add(Triple(Icons.Rounded.Settings, t("Settings"), "guide_menu_settings") to onSettings)
-    }
+    val movable = mapOf(
+        "rail_search" to (Triple(Icons.Rounded.Search, t("Search"), "guide_menu_search") to onSearch),
+        "rail_tv" to (Triple(Icons.Rounded.LiveTv, "TV", "guide_menu_tv") to onTv),
+        "rail_recordings" to (Triple(Icons.Rounded.FiberManualRecord, t("Recordings"), "guide_menu_recordings") to onRecordings),
+        "rail_library" to (Triple(Icons.Rounded.Bookmark, t("My list"), "guide_menu_my_list") to onMyList),
+    )
+    val entries = order.filter { it == "rail_tv" || it !in hidden }.mapNotNull { movable[it] } +
+        listOf(Triple(Icons.Rounded.Settings, t("Settings"), "guide_menu_settings") to onSettings)
     val focus = remember(entries.map { it.first.third }) { entries.map { FocusRequester() } }
     // Land on the item last operated on (TV on a fresh open, Settings after returning from it).
     LaunchedEffect(active) { if (active) focusSoon(focus[if (focusOnTv) entries.indexOfFirst { it.first.third == "guide_menu_tv" }.coerceAtLeast(0) else initialIndex.coerceIn(0, focus.lastIndex)]) }
