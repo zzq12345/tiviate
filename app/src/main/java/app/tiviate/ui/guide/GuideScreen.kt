@@ -520,6 +520,7 @@ private fun GuideScreenBody() {
                 // TV: dock at the top; an unset/out-of-range index first lands back in range.
                 Tokens.IsTv -> if (listProgrammes.isNotEmpty()) listIndex =
                     if (listIndex < 0) onAirIndex(listProgrammes, System.currentTimeMillis())
+                    else if (settings.wrapLists && listIndex == 0 && listProgrammes.size > 1) listProgrammes.lastIndex
                     else (listIndex.coerceAtMost(listProgrammes.lastIndex) - 1).coerceAtLeast(0)
                 listIndex <= 0 -> tabsFocused = true
                 else -> listIndex--
@@ -528,6 +529,7 @@ private fun GuideScreenBody() {
                 tabsFocused -> tabsFocused = false
                 Tokens.IsTv -> if (listProgrammes.isNotEmpty()) listIndex =
                     if (listIndex < 0) onAirIndex(listProgrammes, System.currentTimeMillis())
+                    else if (settings.wrapLists && listIndex >= listProgrammes.lastIndex && listProgrammes.size > 1) 0
                     else (listIndex.coerceIn(0, listProgrammes.lastIndex) + 1).coerceAtMost(listProgrammes.lastIndex)
                 listIndex < listProgrammes.lastIndex -> listIndex++
             }
@@ -605,7 +607,16 @@ private fun GuideScreenBody() {
         state.keepUpWith(System.currentTimeMillis(), rowProgrammes(state.row)) // Up/Down land on what is on now
         when (native.keyCode) {
             // Up on the top row: the phone tabs above the guide; on TV there are none, so it stays.
-            AndroidKeyEvent.KEYCODE_DPAD_UP -> if (native.repeatCount == 0) { if (state.row == 0) { if (!Tokens.IsTv) tabsFocused = true } else guideHold.start(-1, scope) }
+            AndroidKeyEvent.KEYCODE_DPAD_UP -> if (native.repeatCount == 0) {
+                // "Loop lists" (default on): Up on the group's top row jumps to its last row.
+                if (state.row == 0) {
+                    if (!Tokens.IsTv) tabsFocused = true
+                    else if (settings.wrapLists && rows > 1) {
+                        state.focusRow(rows - 1, rowProgrammes(rows - 1))
+                        scope.launch { listState.scrollToItem(rows - 1) }
+                    }
+                } else guideHold.start(-1, scope)
+            }
             AndroidKeyEvent.KEYCODE_DPAD_DOWN -> if (native.repeatCount == 0) {
                 // "Loop lists": Down on the last row goes back to the first (Up on the first stays the tabs' key, GitHub #5).
                 if (settings.wrapLists && rows > 1 && state.row == rows - 1) {
