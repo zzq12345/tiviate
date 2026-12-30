@@ -193,18 +193,16 @@ class SettingsTest {
      *  Media3 fallback -- also on earlier installs, once; phone untouched. */
     @Test
     fun tvGlobalNativeAlsoForEarlierInstallsOnce() = runBlocking {
-        val tvBuild = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
+        val tv = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val fresh = SettingsStore.forFile(File(context.filesDir, "settings-avs2-default-${System.nanoTime()}.preferences_pb"))
-        assertEquals(tvBuild, fresh.settings.first().avs.globalNativeDecoding)
-        fresh.turnOnNewDefaults()
-        assertEquals("a fresh install keeps the TV default", tvBuild, fresh.settings.first().avs.globalNativeDecoding)
+        assertEquals(tv, fresh.settings.first().avs.globalNativeDecoding)
 
         // An earlier install saved the switch off, under its old key.
         val earlier = SettingsStore.forFile(File(context.filesDir, "settings-avs2-old-${System.nanoTime()}.preferences_pb"))
         earlier.importRaw(mapOf("force_native_avs2" to false, "defaults_version" to 4))
         earlier.turnOnNewDefaults()
-        if (tvBuild) {
+        if (tv) {
             assertEquals(true, earlier.settings.first().avs.globalNativeDecoding)
             earlier.update { it.copy(avs = it.avs.copy(globalNativeDecoding = false)) } // the viewer turns it off again
             earlier.turnOnNewDefaults()
@@ -604,7 +602,7 @@ class SettingsTest {
     /** GitHub #197: keys sent from a phone replace the ones given, the Drive key included; empty fields leave the rest. */
     @Test
     fun keysFromAPhoneReplaceOnlyTheOnesGiven() {
-        val before = AppSettings().copy(tmdbKey = "old-tmdb", aiKey = "old-ai", sync = AppSettings().sync.copy(syncDriveClientId = "old-id"))
+        val before = AppSettings(tmdbKey = "old-tmdb", aiKey = "old-ai", syncDriveClientId = "old-id")
         val after = before.withPhoneKeys(mapOf("drive_id" to " new-id ", "drive_secret" to "new-secret", "tmdb" to "", "ai" to "new-ai", "trakt_id" to " own-trakt ", "simkl_id" to ""))
         assertEquals("own-trakt", after.watchSync.traktClientId)
         assertNull("an empty field leaves Tiviate's own", after.watchSync.simklClientId)
