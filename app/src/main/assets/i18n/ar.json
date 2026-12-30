@@ -1532,5 +1532,15 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "هذا النموذج غير متاح. اختر غيره في الإعدادات → مساعد الذكاء الاصطناعي.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "يحتاج OpenRouter إلى رصيد في حسابك لهذا النموذج. النماذج التي تنتهي بـ :free تعمل بدون رصيد: اختر واحدًا في الإعدادات → مساعد الذكاء الاصطناعي → النموذج.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "لم يبق رصيد في حسابك لدى خدمة الذكاء الاصطناعي هذه. أضف رصيدًا على موقع الخدمة، أو اختر خدمة لديها خطة مجانية (Gemini أو Groq) في الإعدادات → مساعد الذكاء الاصطناعي.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "دع مساعد ذكاء اصطناعي على شبكة Wi-Fi لديك يُعدّ Tiviate ويتحكم فيه (الإعدادات → مساعد الذكاء الاصطناعي)."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "دع مساعد ذكاء اصطناعي على شبكة Wi-Fi لديك يُعدّ Tiviate ويتحكم فيه (الإعدادات → مساعد الذكاء الاصطناعي).",
+"Whole pictures for the video decoder": "صور كاملة لوحدة فك ترميز الفيديو",
+"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "تشغيل: تصل صورة قناة ‎.ts إلى وحدة فك الترميز قطعة واحدة. أوقفه إذا لم تعد قناة كانت تعمل جيدًا تعمل.",
+"Each picture now reaches the video decoder in one piece.": "تصل كل صورة الآن إلى وحدة فك ترميز الفيديو قطعة واحدة.",
+"Search on big playlists": "البحث في القوائم الكبيرة",
+"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "لم يعد البحث يجعل التطبيق كله ينتظر، وتبقى قوائم الأفلام والمسلسلات في مكانها أثناء البحث.",
+"Playlists survive a damaged database": "القوائم تنجو من تلف قاعدة البيانات",
+"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "إذا أتلف الجهاز قاعدة البيانات، تعود القوائم والمفضلة والمجموعات من تلقاء نفسها عند التشغيل التالي.",
+"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "أول تشغيل للمشغل الثاني، والمجموعات التي تدور من الأخيرة إلى الأولى، وقنوات HLS بلا صورة، والانضمام إلى المزامنة برمز.",
+"TVphile sends problem reports by itself": "يرسل TVphile تقارير المشكلات تلقائيًا",
+"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "عندما تتقطع الصورة أو تتجمد، أو يُغلق التطبيق، يُرسل سجله إلى المطوّر لمعرفة السبب. يذكر السجل الجهاز والقنوات التي شُغّلت وخادم المزوّد. تُحذف بيانات الدخول. يمكنك إيقاف ذلك من الإعدادات ← حول."
 }

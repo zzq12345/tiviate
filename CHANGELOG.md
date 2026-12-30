@@ -1,5 +1,22 @@
 # Changelog
 
+### 2026-12-30 同步上游 1.6.1（xivimate-cn-box）
+
+上游 Amitk2108/tiviate 1.6.1／versionCode 84（commit 35d0ff68，含 0f803a10）三方合併，保留全部 Xivimate 自訂（界面/導航/面板、AVS2 原生與公共庫路線、全局原生、翻譯、固定簽名、包名與名稱不跟 TVphile）。未編譯（本機無 Java）、未實機驗證，需 Run workflow 裝機確認。逐檔重點：
+
+- `app/build.gradle.kts`：versionCode 83→84、versionName 1.6.0→1.6.1，app_name 維持 Xivimate。
+- `app/src/main/java/app/tiviate/player/WholePictures.kt`（新增）、`SubtitleClock.kt`、`Media3Engine.kt`：.ts 頻道整幅畫面送解碼器（設定→播放→進階「Whole pictures for the video decoder」預設開）；畫面亂序先兩場一起送（fieldsTogether）再走原 tunneling/c2 路線；AVS/DRA/AV3A 讀取器不變。凍結畫面先換新硬解（隔行/AVS 仍先晶片路線），再走原恢復鏈；新增卡頓偵測記錄（JerkWatch）。
+- `app/src/main/java/app/tiviate/data/Settings.kt`、`data/ai/SettingsCatalogue.kt`、`ui/settings/SettingsScreen.kt`：syncDvbSubtitles 併入巢狀 TsReading（wholePictures 預設開），AppSettings 欄位數不變、主建構子無預設值不變。
+- `app/src/main/java/app/tiviate/data/db/DamageGuard.kt`（新增）、`TiviateApp.kt`、`data/db/Daos.kt`、`TiviateDatabase.kt`：資料庫損壞時保住/救回播放清單，啟動時還原。
+- `app/src/main/java/app/tiviate/player/MpvPlayer.kt`、`Recovery.kt`：mpv 非阻塞啟動＋字體快取、凍結/卡頓恢復調整。
+- `app/src/main/java/app/tiviate/ui/guide/GuideSideNav.kt`、`ui/player/ChannelPanel.kt`：分組迴圈保留本地實作，補 wrapLists 開關與單按（長按停端點）條件。
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：選單開啟時收藏頻道按鍵可播（#184），與本地 MENU/字幕/音軌鍵並存。
+- `app/src/main/java/app/tiviate/data/backup/DeviceSyncManager.kt`、`data/backup/Backup.kt`、`data/sync/EpgSyncer.kt`、`data/Logs.kt`、`data/Reports.kt`：同步加入保留裝置 id、WAL checkpoint 真正讀取（維持 PASSIVE）、記錄補強。
+- i18n（`app/src/main/assets/i18n/*.json`、`whats_new.json`）：上游新字串併入，zh-Hant 補繁體譯文，本地自訂鍵保留。
+- 測試檔（androidTest Release161Test 新增、GuideTest/PhoneFlowTest 等，unit DamageGuardTest/WholePicturesTest 新增、RecoveryTest/SettingsTest/DaoTest）：隨上游同步，本地自訂測試保留。
+- 不跟：上游「問題報告自動送出」提示與預設開啟（AppRoot 提示未合併，自動報告維持預設關、設定→關於可開）、README/PRIVACY/docs/fastlane 的 TVphile/Google Play 推廣。
+- `CHANGELOG.md`：本條目＋上游 1.6.1 說明。
+
 ### 2026-12-30 中國版電視＋盒子（box flavor＋同步 main 已驗證修復，未推送）
 
 用戶定案：中國版同時出電視與盒子，OPUS 本地翻譯不靠 Google（保留，手動導入保留），盒子優先 MediaCodec 公共庫解碼 AVS（全局原生預設關、系統播放器兜底），電視優先 DIYP 全局原生（預設開）。逐檔 diff main（tiviate-custom，唯一編譯成功＋實機正常）約 38 檔，把 main 啟動／編譯修復移植，保留 cn 的 OPUS／無 ML Kit／手動導入差異。未編譯（本機無 Java）、未實機驗證、未推送。逐檔：
@@ -66,6 +83,57 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 - `app/build.gradle.kts`: release 關 minify/shrinkResources，R8 生成壞 dex 致 Android 17 VerifyError 閃退，待 AGP/R8 升版實機驗證後再開。
+
+## 1.6.1 — 2026-12-30
+
+### Fixed
+- **`.ts` channels hand the video decoder whole pictures** (for the jerking picture in Reddit, GitHub #170, discussions
+  #208 and #224, and reports 414, 416, 438, 490, 491): the decoder was handed each picture in pieces. TVphile reads these links so that streams without access
+  unit delimiters play, and that cut every picture into two or three inputs, the first ones holding no picture at all.
+  In the reports, channels at 24 to 30 fps played in full that way, while the ones that jerked had far more pieces a
+  second and lost half of their pictures or more. A picture now reaches the decoder as one input, as Media3 gives it by
+  default. Not confirmed yet on a TV that jerked. On interlaced channels a second field whose packet carries no time was
+  dropped (androidx/media#3515), so half of every picture never arrived: it is kept now. And when a decoder gives a
+  channel's pictures back out of order (#170), both fields of a picture go to it together before another decoder is
+  tried. Settings → Playback → Advanced → "Whole pictures for the video decoder" turns all of this off.
+- **A frozen picture gets a new hardware decoder first**: when the picture stopped while the sound played, the channel
+  went straight to the software decoder, which is too slow for Full HD on many boxes. In the reports nearly all of these
+  freezes came on a decoder kept from the channel before, so the channel now gets a new one, and the software one only
+  if it freezes again (reports 467, 479, 488, 489).
+- **One channel no longer takes the device's video decoder from all the others**: a decoder that gave one channel's
+  pictures out of order was left out for every channel until the app was started again (discussion #224). It is now
+  left out for that channel only.
+- **Search on big playlists** (reports 485, 486): without statistics the database walked the whole playlist and asked
+  the search index again for every channel. One search ran for 200 seconds, and the films and series lists stayed
+  empty until it ended. The index is asked once.
+- **A damaged database no longer takes every playlist with it** (reports 337, 483): when SQLite reported damage, the
+  whole database was deleted and the app closed on "connection is closed". A database that is whole apart from its
+  search index is now kept and the index is built again; one that is damaged has its playlists, favourites, groups and
+  watch progress saved first, and they come back at the next start.
+- **Second player (mpv)**: its first start on a device read every font, took longer than a second and a half and was
+  given up as "stopped answering" (reports 482, 488). mpv now starts without the screen waiting for it and keeps a font
+  cache, so the next starts are quick.
+- **HLS channels without IDR frames** (GitHub #221, report 481): a channel whose sound decodes while no picture reaches
+  the decoder is read the other way after a few seconds, not after the "stuck loading" time, and is remembered between
+  runs.
+- **Groups loop** in the guide's side menu and the channel panel: Down on the last group goes to the first and Up on
+  the first to the last, with "Loop lists" on (Reddit).
+- **A remote button set to a Favorites channel, and `tiviate://live`**, also work while the channel list or the options
+  are open (discussion #184).
+- **Sync**: a device joining with a code keeps its place if the app closes before the join ends, instead of joining as
+  a second device (GitHub #222).
+- The database's write-ahead log is cut back after a guide refresh, as intended since discussion #50 (the request was
+  made but never run).
+
+### New
+- **Problem reports go by themselves** (Xivimate does not follow this: automatic reports stay off until turned on in Settings → About): when a picture jerks or freezes, a decoder gets stuck or the app closes, the log
+  goes to the developer (logins taken out, at most one problem report a day). A notice says so once at the first start,
+  and nothing is sent before it. Settings → About → "Send crash and problem reports automatically" turns it off.
+- Reports name the screen's mode and the refresh rates it offers.
+- The log notes what a watched channel was given and showed ("Watched 84 s: pictures 2100 in, 2096 shown, 2 late…;
+  25.00 fps, screen 60.00 Hz"), so a report of a jerking picture shows where the pictures went.
+
+## 1.6.0 — 2026-12-29
 
 ### 2026-12-30 cn-box 三端啟動閃退根因修復＋崩潰日誌到 Download（未推送）
 
