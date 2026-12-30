@@ -4,6 +4,16 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 指南遙控上下循環（未推送）
+
+用戶 PHILIPS 電視實機：焦點在同組最頂電視台按遙控↑沒有回到這組最後一個。下鍵本來就有「列表迴圈」（wrapLists，預設開）最末↓回最頂，上鍵 TV 頂行卻停住不動（手機頂行↑是進上方分頁，保留）。未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/ui/guide/GuideScreen.kt`：TV 指南網格最頂行單按↑（wrapLists 開、組內多於一台）焦點跳同組最後一行，靠既有 keepRowVisible 捲到畫面底部顯示；與最末↓回最頂對稱。長按↑仍停在頂行不連環繞圈；左右時間軸導航不動；手機頂行↑進分頁不變。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：「列表迴圈」說明改雙向（第一行↑到最後、最後一行↓回第一）。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：同上，目錄說明同步。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：新說明簡繁各 1 條（其他語言暫落英文原文）。
+- `CHANGELOG.md`：補本條。
+
 ### 2026-12-30 啟動閃退防護（同步 main，未推送）
 
 把 main 樹的啟動閃退防護移植到無翻譯版，保留本樹差異：無即時翻譯／sherpa／ML Kit、defaults_version 維持 3（不帶 main v4–v11 遷移）、phone/tv/box 三產出、電視全局原生預設開／盒子公共庫優先（AVS2_ROUTE private/public 不變）。main 的 RouteSelfCheck 本樹沒有該檔，不帶入其初始化。逐檔：
