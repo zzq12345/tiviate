@@ -1486,7 +1486,6 @@
   "Channels without keyframes, streams that break for a moment and quality copies named in new ways now play or join their channel.": "საკვანძო კადრების გარეშე არხები, წამით შეწყვეტილი ნაკადები და ახალი სახელის ხარისხის ასლები ახლა ირთვება ან თავის არხს უერთდება.",
   "Stats tell more": "სტატისტიკა მეტს ამბობს",
   "Stats show the player, the decoder in use and the picture's HDR kind.": "სტატისტიკა აჩვენებს ფლეიერს, გამოყენებულ დეკოდერს და სურათის HDR სახეობას.",
-  "Fixes from your reports": "გასწორებები თქვენი შეტყობინებებიდან",
   "Crashes on big playlists, deleted playlists coming back, sync listing a TV twice, search and the phone's sheets.": "ავარიები დიდ სიებზე, წაშლილი სიების დაბრუნება, ტელევიზორი სინქრონიზაციაში ორჯერ, ძიება და ტელეფონის ფანჯრები.",
   "Guide style": "გიდის სტილი",
   "Classic cable box": "კლასიკური საკაბელო მიმღები",
