@@ -153,6 +153,5 @@ object Logs {
             // The share sheet reads the file too, for its preview: without the grant it logged "Permission Denial" (TOX3 report).
             .apply { clipData = android.content.ClipData.newRawUri("", uri) }
         return runCatching { context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-        writeFallback(context, name, text)
     }
 }
