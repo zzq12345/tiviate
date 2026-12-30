@@ -98,19 +98,32 @@ class TiviateActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch(Dispatchers.IO) {
-            SyncScheduler.schedulePeriodic(this@TiviateActivity, graph.settings.settings.first().updateIntervalHours)
+            // WorkManager.getInstance throws where its provider never ran (some boxes):
+            // a background schedule must not close the app at start (owner, 30 Dec).
+            val hours = graph.settings.settings.first().updateIntervalHours
+            runCatching { SyncScheduler.schedulePeriodic(this@TiviateActivity, hours) }
+                .onFailure { app.tiviate.data.EventLog.note("Start", "periodic sync schedule failed: ${it.javaClass.simpleName}") }
             // Series followed on another device or in a restored backup ("Notify me") get their daily check here too.
-            if (app.tiviate.data.Follows.decode(graph.settings.settings.first().followedSeries).isNotEmpty()) app.tiviate.data.Follows.schedule(this@TiviateActivity, true)
+            if (app.tiviate.data.Follows.decode(graph.settings.settings.first().followedSeries).isNotEmpty()) {
+                runCatching { app.tiviate.data.Follows.schedule(this@TiviateActivity, true) }
+                    .onFailure { app.tiviate.data.EventLog.note("Start", "follow check schedule failed: ${it.javaClass.simpleName}") }
+            }
         }
         // Settings → Sports → Sports alerts when Tiviate is closed: the 15-minute look runs while it, the scores and a followed
         // team are on, and stops when any of them goes (also after a restore, a synced setup or an update).
         lifecycleScope.launch(Dispatchers.IO) {
             graph.settings.settings.map(app.tiviate.data.SportsAlertWorker::wanted).distinctUntilChanged()
-                .collect { app.tiviate.data.SportsAlertWorker.schedule(this@TiviateActivity, it) }
+                .collect { on ->
+                    runCatching { app.tiviate.data.SportsAlertWorker.schedule(this@TiviateActivity, on) }
+                        .onFailure { app.tiviate.data.EventLog.note("Start", "sports alerts schedule failed: ${it.javaClass.simpleName}") }
+                }
         }
         // Trakt and Simkl: their lists once a day while an account is connected; no work at all otherwise.
         lifecycleScope.launch(Dispatchers.IO) {
-            graph.trackers.connected.map { it.isNotEmpty() }.distinctUntilChanged().collect { app.tiviate.data.TrackerWorker.schedule(this@TiviateActivity, it) }
+            graph.trackers.connected.map { it.isNotEmpty() }.distinctUntilChanged().collect { on ->
+                runCatching { app.tiviate.data.TrackerWorker.schedule(this@TiviateActivity, on) }
+                    .onFailure { app.tiviate.data.EventLog.note("Start", "tracker schedule failed: ${it.javaClass.simpleName}") }
+            }
         }
         // Sleep timer fired: playback has stopped; leave the app so the TV can go to sleep.
         lifecycleScope.launch {
@@ -127,7 +140,9 @@ class TiviateActivity : ComponentActivity() {
                         .map { listOf(it.mcpEnabled, it.skillServerEnabled, it.mcpPort, it.phoneFixedCode) }
                         .distinctUntilChanged()
                         .collect {
-                            graph.mcp.sync(graph.settings.settings.first(), foreground = true)
+                            val current = graph.settings.settings.first()
+                            runCatching { graph.mcp.sync(current, foreground = true) }
+                                .onFailure { app.tiviate.data.EventLog.note("Start", "local server sync failed: ${it.javaClass.simpleName}") }
                         }
                 } finally {
                     if (!isChangingConfigurations) graph.mcp.stop()

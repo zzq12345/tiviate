@@ -18,6 +18,9 @@ import java.io.File
 import app.tiviate.BuildConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.catch
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.coroutines.flow.onEach
 
 /** Enum names shown on screen, in the viewer's language. */
@@ -765,7 +768,19 @@ data class AppSettings(
 
 class SettingsStore private constructor(private val store: DataStore<Preferences>) {
 
-    val settings: Flow<AppSettings> = store.data.map(::read).onEach { latest = it }
+    val settings: Flow<AppSettings> = store.data
+        .catch { e ->
+            // A damaged settings file must not close the app at start (owner, 30 Dec):
+            // fall back to defaults for this run; the corruption handler below
+            // replaces the file itself so the next start is clean.
+            EventLog.note("Settings", "settings unreadable, using defaults: ${e.javaClass.simpleName}: ${e.message}")
+            emit(emptyPreferences())
+        }
+        .map { p -> runCatching { read(p) }.getOrElse { e ->
+            EventLog.note("Settings", "settings parse failed, using defaults: ${e.javaClass.simpleName}: ${e.message}")
+            AppSettings()
+        } }
+        .onEach { latest = it }
 
     /**
      * The settings as last read (AppRoot reads them all the time): a screen's first frame starts from these, not from
@@ -1872,7 +1887,12 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
 
         fun create(context: Context): SettingsStore = forFile(context.preferencesDataStoreFile("settings"))
 
-        fun forFile(file: File): SettingsStore = SettingsStore(PreferenceDataStoreFactory.create(produceFile = { file }))
+        fun forFile(file: File): SettingsStore = SettingsStore(
+            PreferenceDataStoreFactory.create(
+                corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+                produceFile = { file },
+            ),
+        )
     }
 }
 

@@ -4,6 +4,20 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 啟動閃退防護（main 傳播＋啟動路徑複查，外貿盒子分支，未推送）
+
+把 main 已修的啟動閃退防護逐檔移植到本分支（對照 main 三檔套用、未整檔覆蓋），export 差異全保留：phone/tv/box 三產出與 box 包名 `app.xivimate.custom.box`、box 全局原生預設關公共庫優先（`AVS2_ROUTE` phone=none/tv=private/box=public）、ML Kit 本地翻譯、無手動導入 UI、defaults 版本以本分支現況為準（guard `>= 12`、v12 box 全局原生糾正遷移未被 main 的 v11 覆蓋）。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：DataStore 加 `ReplaceFileCorruptionHandler { emptyPreferences() }`，設定檔損壞自動重置不閃退；settings flow 加 `catch` 落空偏好＋`read()` 以 `runCatching` 包裹、解析失敗落 `AppSettings()` 預設值，兩者都記 EventLog（Settings 區）；補 import（`flow.catch`／`ReplaceFileCorruptionHandler`／`emptyPreferences`，EventLog 同包免 import）。AVS2_ROUTE 全局原生預設、v12 遷移、ai_speech_model legacy 清除原樣保留。
+- `app/src/main/java/app/tiviate/TiviateApp.kt`：啟動麵包屑 EventLog（Start 區：app create 含版本號、graph ready）；`RouteSelfCheck.init`、`deviceSync.watchChanges()`、`turnOnNewDefaults()` 各以 `runCatching` 包裹、失敗記 EventLog 不崩；另複查補一處：`newImageLoader` 的 `LogoUrls.init` 同樣包裹，logo 連結偏好損壞不因第一張圖閃退。
+- `app/src/main/java/app/tiviate/data/db/TiviateDatabase.kt`：Room builder 加 `fallbackToDestructiveMigration(dropAllTables = true)`（與原 downgrade fallback 並存），identity hash 不符（改 schema 未升版）重建資料庫而非啟動閃退；代價是清單需重加，勝過完全打不開。
+- `app/src/main/java/app/tiviate/MainActivity.kt`（複查真缺口）：啟動期四處背景排程原在無 exception handler 的 `lifecycleScope` 裡裸呼叫，`WorkManager.getInstance` 在 provider 未跑的盒子上拋 `IllegalStateException` 會直接閃退；`SyncScheduler.schedulePeriodic`、`Follows.schedule`、`SportsAlertWorker.schedule`、`TrackerWorker.schedule` 與 MCP `graph.mcp.sync` 各以 `runCatching` 包裹、失敗記 EventLog（Start 區），suspend 的 settings 讀取留在包裹外不吞取消。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+啟動路徑複查結論（無真缺口、未改檔）：AppGraph 建構只做 `hookLiveCaptions` 賦值（sherpa `SherpaModelManager.init` 只存 filesDir/http lambda）、其餘全 lazy，appScope 有 SupervisorJob＋CoroutineExceptionHandler，背景 launch 失敗只記 log；mpv（`MpvPlayer.lib()` try/catch Throwable、supported 只查 .so 存在）、sherpa（反射只在辨識時）、ML Kit（`Translation.getClient` 只在翻譯時）、AVS+/DRA 軟橋（lazy＋runCatching）皆非啟動載入；proguard 與 main 相同（sherpa／mpv／avssoftbridge／FFmpeg renderer keep 齊，ML Kit 靠 AAR consumer rules）；box flavor manifest 只有 sensorLandscape，launcher activity-alias（`.MainActivity`→`.TiviateActivity`，LAUNCHER＋LEANBACK_LAUNCHER）在 main manifest、banner／ic_launcher 等資源引用齊；Room 遷移鏈 1→15 完整、schema 15.json 在；全 app 只有一個 DataStore（settings）。
+
+靜態驗證（未編譯、未實機）：四檔括號平衡、import 齊、grep 觸點（corruptionHandler／catch／fallbackToDestructiveMigration／麵包屑／排程守衛）全在，export 不變量（AVS2_ROUTE、defaults v12、box 包名）未被覆蓋。
+
 ### 2026-12-30 export-box 靜態審計修復（全局原生 box 預設／SettingsCatalogue／README 命名，未推送）
 
 同步上游 1.6.0＋issues 修復後審計本分支差異（phone/tv/box、box 包名、ML Kit、無手動導入 UI、全局原生 tv 開 box 關），修真缺陷三處，差異保留。逐檔：
