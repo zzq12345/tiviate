@@ -4,6 +4,7 @@ import app.tiviate.data.EventLog
 import app.tiviate.data.Labelled
 import android.os.Environment
 import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -148,6 +149,14 @@ internal fun sherpaIsInstalled(dir: File, pack: SherpaLanguagePack): Boolean {
 internal const val SHERPA_MARKER_FILE = ".complete"
 private const val PART_SUFFIX = ".part"
 private const val PROGRESS_STEP_BYTES = 256L * 1024
+/** Extract progress per MB: each StateFlow update recomposes Settings and must not compete with bzip2 on a slow box. */
+private const val EXTRACT_PROGRESS_STEP_BYTES = 1024L * 1024
+private const val EXTRACT_BUFFER_BYTES = 256 * 1024
+/** No compressed byte consumed for this long = stuck; fail instead of spinning forever. */
+private const val EXTRACT_STALL_MS = 90_000L
+/** Overall extract budget floor; larger packs scale by size (see extract()). */
+private const val EXTRACT_MIN_BUDGET_MS = 8 * 60_000L
+private const val EXTRACT_BUDGET_BYTES_PER_SEC = 128L * 1024
 
 /** What Settings shows for the selected pack's model. */
 sealed interface SherpaModelState {
@@ -185,6 +194,8 @@ object SherpaModelManager {
     @Volatile private var http: (() -> OkHttpClient)? = null
 
     private val downloading = AtomicBoolean(false)
+    // Cancel must also work while extracting, when there is no active network call.
+    private val cancelRequested = AtomicBoolean(false)
     @Volatile private var activeCall: Call? = null
 
     private val _state = MutableStateFlow<SherpaModelState>(SherpaModelState.NotDownloaded(SherpaLanguagePack.DEFAULT))
@@ -225,6 +236,7 @@ object SherpaModelManager {
     }
 
     fun cancelDownload() {
+        cancelRequested.set(true)
         activeCall?.cancel()
     }
 
@@ -259,6 +271,7 @@ object SherpaModelManager {
             return
         }
         if (!downloading.compareAndSet(false, true)) return
+        cancelRequested.set(false)
         _state.value = SherpaModelState.Downloading(pack, 0, 0)
         try {
             withContext(Dispatchers.IO) { downloadArchive(pack) }
@@ -295,11 +308,11 @@ object SherpaModelManager {
             val manual = manualArchive(pack)
             if (manual != null) {
                 EventLog.note("Assistant", "local speech model import from manual archive: ${pack.code}")
-                _state.value = SherpaModelState.Downloading(pack, manual.length(), manual.length(), extracting = true)
+                _state.value = SherpaModelState.Downloading(pack, 0, manual.length(), extracting = true)
                 extract(pack, manual.inputStream(), dir, manual.length())
             } else {
                 downloadToFile(pack, archive)
-                _state.value = SherpaModelState.Downloading(pack, archive.length(), archive.length(), extracting = true)
+                _state.value = SherpaModelState.Downloading(pack, 0, archive.length(), extracting = true)
                 extract(pack, archive.inputStream(), dir, archive.length())
             }
         } catch (e: IOException) {
@@ -383,13 +396,49 @@ object SherpaModelManager {
      * members are skipped (the tar reader drains them).
      */
     private fun extract(pack: SherpaLanguagePack, raw: InputStream, dir: File, total: Long) {
+        val startedAt = System.currentTimeMillis()
+        // Budget scaled by archive size with an 8-minute floor: the English pack
+        // (57 MB) gets ~8 min on a slow box, then fails with a reason instead of
+        // sitting on "extracting" forever. A 90 s no-progress stall fails sooner.
+        val budgetMs = maxOf(EXTRACT_MIN_BUDGET_MS, total / EXTRACT_BUDGET_BYTES_PER_SEC * 1_000L)
+        var lastProgressAt = startedAt
+        var lastProgressBytes = 0L
+        fun checkAlive(consumed: Long) {
+            if (cancelRequested.get()) throw IOException("Model download cancelled")
+            val now = System.currentTimeMillis()
+            if (consumed > lastProgressBytes) {
+                lastProgressBytes = consumed
+                lastProgressAt = now
+            }
+            if (now - lastProgressAt > EXTRACT_STALL_MS) {
+                throw IOException(
+                    "Language pack extraction stalled at ${consumed / 1_000_000} MB; " +
+                        "try again or import manually from Download/Xivimate/models/",
+                )
+            }
+            if (now - startedAt > budgetMs) {
+                throw IOException(
+                    "Language pack extraction timed out after ${budgetMs / 60_000} min; " +
+                        "try again or import manually from Download/Xivimate/models/",
+                )
+            }
+        }
+        EventLog.note("Assistant", "local speech model extracting: ${pack.code} ${total / 1_000_000} MB")
         val bestRank = mutableMapOf<SherpaSlot, Int>()
-        val counting = CountingInputStream(BufferedInputStream(raw, 64 * 1024)) { downloaded ->
+        // Slots already stored in a form good enough to stop: encoder/joiner must
+        // be the int8 weights (fp32 is several times larger and slower to
+        // recognise with), decoder/tokens any. Once every required slot is good,
+        // the rest of the archive (test wavs, extra variants) is not decompressed
+        // at all — on a slow box that tail was minutes of pure bzip2.
+        val goodSlots = mutableSetOf<SherpaSlot>()
+        val counting = CountingInputStream(BufferedInputStream(raw, EXTRACT_BUFFER_BYTES), EXTRACT_PROGRESS_STEP_BYTES) { downloaded ->
+            checkAlive(downloaded)
             _state.value = SherpaModelState.Downloading(pack, downloaded, total, extracting = true)
         }
-        TarArchiveInputStream(BZip2CompressorInputStream(counting)).use { tar ->
-            val buffer = ByteArray(64 * 1024)
+        TarArchiveInputStream(BZip2CompressorInputStream(counting, false)).use { tar ->
+            val buffer = ByteArray(EXTRACT_BUFFER_BYTES)
             while (true) {
+                checkAlive(lastProgressBytes)
                 val entry = tar.nextEntry ?: break
                 if (entry.isDirectory) continue
                 val path = entry.name
@@ -399,7 +448,7 @@ object SherpaModelManager {
                 val rank = sherpaRankOf(slot, path, name)
                 if (rank <= (bestRank[slot] ?: Int.MIN_VALUE)) continue
                 val part = File(dir, slot.fileName + PART_SUFFIX)
-                FileOutputStream(part).use { output ->
+                BufferedOutputStream(FileOutputStream(part), EXTRACT_BUFFER_BYTES).use { output ->
                     while (true) {
                         val read = tar.read(buffer)
                         if (read == -1) break
@@ -410,8 +459,16 @@ object SherpaModelManager {
                 if (target.exists() && !target.delete()) throw IOException("Cannot replace ${slot.fileName}")
                 if (!part.renameTo(target)) throw IOException("Cannot store ${slot.fileName}")
                 bestRank[slot] = rank
+                val int8 = "int8" in name.lowercase(Locale.ROOT)
+                if (slot == SherpaSlot.DECODER || slot == SherpaSlot.TOKENS || int8) goodSlots += slot
+                if (goodSlots.containsAll(sherpaRequiredSlots(pack))) break
             }
         }
+        _state.value = SherpaModelState.Downloading(pack, total, total, extracting = true)
+        EventLog.note(
+            "Assistant",
+            "local speech model extracted: ${pack.code} in ${(System.currentTimeMillis() - startedAt) / 1_000} s",
+        )
     }
 
     private fun deleteParts(dir: File) {
@@ -420,6 +477,7 @@ object SherpaModelManager {
 
     private class CountingInputStream(
         private val input: InputStream,
+        private val stepBytes: Long = PROGRESS_STEP_BYTES,
         private val onProgress: (Long) -> Unit,
     ) : InputStream() {
         private var downloaded = 0L
@@ -439,7 +497,7 @@ object SherpaModelManager {
 
         private fun advance(count: Int) {
             downloaded += count
-            if (downloaded - reported < PROGRESS_STEP_BYTES) return
+            if (downloaded - reported < stepBytes) return
             reported = downloaded
             onProgress(downloaded)
         }

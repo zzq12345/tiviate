@@ -4,6 +4,27 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 語言包解壓卡住修復：進度百分比＋超時/停滯看門狗＋快速解壓＋取消生效（未推送）
+
+用戶實機（斐訊 N1）英文語言包 57MB「正在解壓語言包…」十分鐘不動、多次如此；昨天正常。舊版解壓不顯示百分比（看不出進度）、取消只取消網路 call（解壓階段按取消無效）、64KB 緩衝＋寫檔未緩衝、且把整個 tar.bz2 解完（含 test_wavs 等不需要的尾段）。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/SherpaModels.kt`：解壓進度改每 1MB 回報（減少設定頁重組與 bzip2 搶 CPU）；輸入/輸出緩衝 64KB→256KB、寫檔加 `BufferedOutputStream`；encoder/joiner 拿到 int8 且 decoder/tokens 齊全即提前結束、不再解壓檔案尾段（test_wavs/多餘變體；Paraformer encoder 非 int8 時照舊解完）；90 秒無壓縮字節進展判停滯失敗、總預算按檔案大小縮放（下限 8 分鐘，英文包約 8 分鐘）逾時失敗，錯誤訊息明示可重試或手動導入 `Download/Xivimate/models/`；新增 `cancelRequested` 旗標，解壓階段按取消真的中止（原只取消網路 call）；解壓起始進度改 0%（原先顯示 100% 再跳回）；EventLog 記解壓開始 MB 與完成秒數供診斷。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：解壓 caption 改顯示百分比「正在解壓語言包… N%」。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：各加「Extracting language pack… %d%%」簡繁 1 條。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+未編譯、未實機驗證；本地改、未推送。
+
+### 2026-12-30 編譯錯誤修復：workflow 只編 phone/tv（未推送）
+
+回退今早成功版後 cn-box 無 box flavor（國內盒子用 tv 版），workflow 若含 compileBox 會 task not found。本地 staging yml 核對已是 phone/tv、無 compileBox/assembleBox，遠端需用此版覆蓋。逐檔：
+
+- `.github/workflows/build-tiviate-cn-box.yml`（本地 staging `~/workspace/tiviate-cn-box-workflow/build-tiviate-cn-box.yml`）：Compile Kotlin 只跑 `:app:compilePhoneReleaseKotlin :app:compileTvReleaseKotlin`，assemble 只跑 `assemblePhoneRelease assembleTvRelease`，產出 `xivimate-cn-box-{phone,tv}-{armeabi-v7a,arm64-v8a}.apk`（4 個）；無 `compileBoxReleaseKotlin`／`assembleBoxRelease`。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+未編譯、未實機驗證；本地改、未推送。
+
+
 ### 2026-12-30 翻譯後端三選一（本地離線／谷歌免費／自定義大模型）＋雲端字幕來源移除＋手動模型明示（cn-box）
 
 用戶拍板：翻譯後端只留本地離線（預設，OPUS-MT）、谷歌免費、自定義大模型，去掉「AI 服務」選項；即時字幕來源只留本機 sherpa 辨識，雲端與紅字警告刪除；AI 助手本身保留、只斷翻譯／字幕來源對它的依賴；免費後端只加回谷歌一個。語言包與 OPUS 模型手動下載／導入在設定頁明示地址與路徑。逐檔：

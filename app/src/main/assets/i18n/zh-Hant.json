@@ -1747,6 +1747,7 @@
   "OPUS English-to-Chinese model, about 238 MB from HuggingFace; or place the model files in Download/Xivimate/models/opus-mt-en-zh/ yourself": "OPUS 英譯中模型，約 238 MB，從 HuggingFace 下載；也可以自己把模型檔案放到 Download/Xivimate/models/opus-mt-en-zh/",
   "Import language pack from Download": "從 Download 匯入語言包",
   "Extracting language pack…": "正在解壓語言包…",
+  "Extracting language pack… %d%%": "正在解壓語言包… %d%%",
   "Downloading… %d MB": "正在下載… %d MB",
   "Found %s in Download/Xivimate/models/ — import without network": "在 Download/Xivimate/models/ 找到 %s，可離線匯入",
   "Language pack: not downloaded (download about %d MB, or place %s in Download/Xivimate/models/ yourself)": "語言包：未下載（下載約 %d MB，或把 %s 放到 Download/Xivimate/models/）",
