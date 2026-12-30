@@ -25,7 +25,7 @@ class NativeAvs2RouteTest {
         url: String = "http://example.test/live.ts",
         hasUdpProxy: Boolean = true,
     ) = forceNativeAvs2(
-        AppSettings(avs = AvsPrefs(forceNativeAvs2 = on)), kind, tvBuild, mode,
+        AppSettings().copy(avs = AvsPrefs(forceNativeAvs2 = on)), kind, tvBuild, mode,
         hasDrm, isDash, isArchive, hasExternalSubtitle, url, hasUdpProxy,
     )
 
@@ -77,7 +77,7 @@ class NativeAvs2RouteTest {
         url: String = "http://example.test/list.m3u8",
         liveRewind: Boolean = false,
     ) = globalNativeLiveFirst(
-        AppSettings(avs = AvsPrefs(globalNativeDecoding = on)), route, tvBuild, mode,
+        AppSettings().copy(avs = AvsPrefs(globalNativeDecoding = on)), route, tvBuild, mode,
         isLive, hasDrm, isDash, hasExternalSubtitle, url, hasUdpProxy = true, liveRewind = liveRewind,
     )
 
@@ -101,7 +101,7 @@ class NativeAvs2RouteTest {
 
     @Test
     fun globalNativeAvs2IndependentOfForceSwitch() {
-        val settings = AppSettings(avs = AvsPrefs(forceNativeAvs2 = false, globalNativeDecoding = true))
+        val settings = AppSettings().copy(avs = AvsPrefs(forceNativeAvs2 = false, globalNativeDecoding = true))
         assertTrue(globalNativeAvs2(settings, "private", TvAvs.Kind.AVS2, true, DecoderMode.HARDWARE,
             false, false, false, false, "http://example.test/live.ts", true))
         assertFalse(globalNativeAvs2(settings, "none", TvAvs.Kind.AVS2, true, DecoderMode.HARDWARE,
