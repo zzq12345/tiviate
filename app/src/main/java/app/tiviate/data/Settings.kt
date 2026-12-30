@@ -812,7 +812,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
     suspend fun turnOnNewDefaults() {
         store.edit { p ->
             val version = p[DEFAULTS_VERSION] ?: 0
-            if (version >= 11) return@edit
+            if (version >= 12) return@edit
             if (version < 1) {
                 for (key in listOf(SEARCH_FAVORITES_FIRST, SHOW_CATCHUP, PLAIN_NAMES, LOOSE_GUIDE, SPORTS_BEST_QUALITY, HOME_WATCH_NEXT, FILM_SPEED, DOWNLOADS)) p[key] = true
             }
@@ -850,10 +850,14 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             // codec, and only falls back to Media3 (the public library) when
             // that cannot show it. An earlier install saved the switch off
             // with every other setting, so it is turned on once here; turning
-            // it off afterwards stays off. Phone untouched. (The switch was
-            // renamed from force_native_avs2; a value stored under the old
-            // key is read as this switch, see read().)
-            if (version < 5 && BuildConfig.FORM_FACTOR == "tv") {
+            // it off afterwards stays off. Phone untouched, and so is the
+            // export box build: its interface is the TV one (FORM_FACTOR
+            // "tv") but its AVS2 route is the public library first, so
+            // global native stays off there by default (AVS2_ROUTE
+            // "public"; only the TV build's "private" route turns it on).
+            // (The switch was renamed from force_native_avs2; a value
+            // stored under the old key is read as this switch, see read().)
+            if (version < 5 && BuildConfig.AVS2_ROUTE == "private") {
                 p[GLOBAL_NATIVE_DECODING] = true
                 p.remove(FORCE_NATIVE_AVS2_LEGACY)
             }
@@ -919,7 +923,18 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
                 }
                 p.remove(AI_SPEECH_MODEL_LEGACY)
             }
-            p[DEFAULTS_VERSION] = 11
+            // Export box correction (30 Dec): the version 5 step above used
+            // to key on FORM_FACTOR, which is "tv" for the box build too,
+            // so an earlier box install had global native decoding written
+            // on even though the box route is the public library first
+            // (global native off by default). Turn it off once here;
+            // turning it on afterwards stays on. TV (private) and phone
+            // (none) are untouched.
+            if (version < 12 && BuildConfig.AVS2_ROUTE == "public") {
+                p[GLOBAL_NATIVE_DECODING] = false
+                p.remove(FORCE_NATIVE_AVS2_LEGACY)
+            }
+            p[DEFAULTS_VERSION] = 12
         }
     }
 

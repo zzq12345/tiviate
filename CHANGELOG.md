@@ -4,6 +4,18 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 export-box 靜態審計修復（全局原生 box 預設／SettingsCatalogue／README 命名，未推送）
+
+同步上游 1.6.0＋issues 修復後審計本分支差異（phone/tv/box、box 包名、ML Kit、無手動導入 UI、全局原生 tv 開 box 關），修真缺陷三處，差異保留。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：defaults v5 遷移原以 `FORM_FACTOR == "tv"` 開全局原生，box 界面同為 tv 會被寫入 true、架空 box 公共庫優先預設關；改以 `AVS2_ROUTE == "private"`（只有 tv）觸發。新增 defaults v12 一次性糾正：`AVS2_ROUTE == "public"`（box）把已被舊步驟寫開的全局原生關回一次（之後手動開保留），guard／寫入版本同步 11→12；tv／phone 不動。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：全局原生預設斷言原以 FORM_FACTOR 判定，box variant 必紅；改以 AVS2_ROUTE private 判定，加新裝遷移後仍守路線預設、box 已寫開（defaults 11）被 v12 關回的用例。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：補登記 25 個 Settings 行（UDP proxy、TV Player 組 13 行、Prefer AAC、Dolby Vision／Preferred video／audio decoder、Bottom menu size、Player Recent 三行、Show clock／Clock format／Clock background），原缺失使 SettingsCatalogueTest 必紅；Switch／Choice 對應真欄位與預設值（Preferred decoder 為裝置清單、open-only），總數 224→249 行、可改 136→158；全局原生說明補 box 預設關。
+- `README.md`：外貿產出命名更正為 workflow 實際的 `xivimate-export-box-{phone,tv,box}-{abi}.apk`（原寫 `xivimate-export-…`）。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+靜態驗證（未編譯、未實機）：catalogue 249 id 唯一、SettingsScreen Toggle/Value/Nav tags 無缺失、catalogue 欄位／enum 引用全在 Settings.kt、zh／zh-Hant 各 1805 key 一致且 t() 字面全有譯文、AppSettings 251 參數（1.6.0 新增 guideStyle／secondPlayer 後仍在上限內）、資源引用齊（Montserrat 四字體與 tiviate 圖標由 workflow 建置時下載、深藍圖標 icons/*.b64 解碼）、workflow checkout `xivimate-export-box`、三 flavor compile/assemble、6 APK 命名、verify 接受 leanback/activity-alias 並核三包名、固定簽名、actions checkout/upload v6＋setup-java/setup-gradle/cache v5。workflow 本輪無改檔。
+
 ### 2026-12-30 上游 open issues 解決（#221/#210/#205/#170/#142，除 #226，未推送）
 
 - #221 HLS 無 IDR：官方學習重試複核在；`player/Media3Engine.kt` FrozenPicture 路徑加 queuedInput==0 守衛（HLS 未學 non-IDR 先學習重建，其餘 0-in 不黏軟解/不 tunneling），AVS-stuck 同加守衛。

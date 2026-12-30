@@ -18,7 +18,7 @@
 - `main`：Run workflow `build-tiviatev4.yml`，產出手機／電視 32/64 位 APK。
 - `xivimate-cn-box`：Run workflow `build-tiviate-cn-box.yml`（在該分支 `.github/workflows/`），產出 `xivimate-cn-box-{abi}.apk`＋手機版。
 - `xivimate-no-live-translation`：Run 無翻譯 workflow，產出手機／電視／機頂盒 32/64 位 APK。
-- `xivimate-export-box`：Run workflow `build-tiviate-export-box.yml`（在該分支 `.github/workflows/`），產出 `xivimate-export-{phone,tv,box}-{abi}.apk` 共 6 個。
+- `xivimate-export-box`：Run workflow `build-tiviate-export-box.yml`（在該分支 `.github/workflows/`），產出 `xivimate-export-box-{phone,tv,box}-{abi}.apk` 共 6 個。
 
 N1 / E900V22C 裝 armeabi-v7a，TCL / 雷鳥等電視裝 arm64-v8a。
 
