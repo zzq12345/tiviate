@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <!-- The second player (libmpv) asks for Android 8; Tiviate still runs on 7, where MpvPlayer stays off. -->
-    <uses-sdk tools:overrideLibrary="dev.jdtech.mpv" />
 
     <uses-feature
         android:name="android.software.leanback"
@@ -53,9 +51,6 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:mimeType="application/vnd.android.package-archive" />
         </intent>
-        <!-- Moving to TVphile on Google Play (Settings → About): is it installed, and is Google Play here at all. -->
-        <package android:name="com.amitdevstudio.couchwave" />
-        <package android:name="com.android.vending" />
     </queries>
 
     <!-- enableOnBackInvokedCallback=false: with targetSdk 36 (the Play build) Back would no longer reach
@@ -85,13 +80,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="tiviate" android:host="play" />
             </intent-filter>
-            <!-- Discussion #184: "tiviate://live" from a button app (TV Quick Actions and the like) brings back the live TV
-                 screen from anywhere in Tiviate. Not BROWSABLE either. -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="tiviate" android:host="live" />
-            </intent-filter>
             <!-- A Tiviate backup opened from a file manager: Tiviate offers to restore it. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -110,21 +98,6 @@
             android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
-            android:label="@string/app_name"
-            android:targetActivity=".TiviateActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-        <!-- The icon Tiviate had before it became TVphile (Settings → Appearance → App icon). -->
-        <activity-alias
-            android:name=".icon.Tiviate"
-            android:banner="@drawable/banner_tiviate"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_tiviate"
             android:label="@string/app_name"
             android:targetActivity=".TiviateActivity">
             <intent-filter>
@@ -255,28 +228,6 @@
             android:name=".HomeCards"
             android:authorities="${applicationId}.cards"
             android:exported="true" />
-        <!-- 30 Dec: providers run before Application.onCreate and a crash there left no log at all
-             (four APKs closed at start, Download had no Xivimate folder). Startup/WorkManager and
-             ML Kit now initialise lazily from onCreate / first translation use instead. -->
-        <provider
-            android:name="androidx.startup.InitializationProvider"
-            android:authorities="${applicationId}.androidx-startup"
-            android:exported="false"
-            tools:node="merge">
-            <!-- Only WorkManager is taken out of App Startup (initialised manually in
-                 TiviateApp.onCreate); ProcessLifecycle/ProfileInstaller stay. -->
-            <meta-data
-                android:name="androidx.work.WorkManagerInitializer"
-                android:value="androidx.startup"
-                tools:node="remove" />
-        </provider>
-        <!-- ML Kit initialises on first translation use; its provider must not run
-             Firebase/GMS init before Application.onCreate (30 Dec start crash audit). -->
-        <provider
-            android:name="com.google.mlkit.common.internal.MlKitInitProvider"
-            android:authorities="${applicationId}.mlkitinitprovider"
-            android:exported="false"
-            tools:node="remove" />
         <!-- Lets the system profiler (simpleperf / Perfetto) measure release builds; no effect for viewers. -->
         <profileable android:shell="true" />
         <!-- WorkManager's foreground service, used while a recording runs. -->
