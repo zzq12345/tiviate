@@ -1526,15 +1526,5 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "Quel modello non è disponibile. Scegline un altro in Impostazioni → Assistente IA.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "OpenRouter richiede crediti sul tuo account per questo modello. I modelli che finiscono con :free funzionano senza crediti: scegline uno in Impostazioni → Assistente IA → Modello.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "Il tuo account presso questo servizio IA ha finito il credito. Aggiungi credito sul sito del servizio, oppure scegli un servizio con piano gratuito (Gemini o Groq) in Impostazioni → Assistente IA.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Lascia che un assistente IA sulla tua Wi-Fi configuri e controlli Tiviate (Impostazioni → Assistente IA).",
-"Whole pictures for the video decoder": "Immagini intere per il decoder video",
-"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "Attivo: l'immagine di un canale .ts arriva al decoder in un solo pezzo. Disattivalo se un canale che andava bene non va più.",
-"Each picture now reaches the video decoder in one piece.": "Ogni immagine ora arriva al decoder video in un solo pezzo.",
-"Search on big playlists": "Ricerca nelle playlist grandi",
-"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "Una ricerca non fa più aspettare tutta l'app, e gli elenchi di film e serie restano al loro posto mentre è in corso.",
-"Playlists survive a damaged database": "Le playlist sopravvivono a un database danneggiato",
-"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "Se il dispositivo danneggia il database, playlist, preferiti e gruppi tornano da soli al prossimo avvio.",
-"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "Il primo avvio del secondo player, i gruppi che girano dall'ultimo al primo, i canali HLS senza immagine e l'ingresso in una sincronizzazione con un codice.",
-"TVphile sends problem reports by itself": "TVphile invia da solo le segnalazioni di problemi",
-"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "Quando un'immagine va a scatti o si blocca, o l'app si chiude, il suo registro va allo sviluppatore per trovare la causa. Indica il dispositivo, i canali riprodotti e il server del fornitore. Le credenziali vengono tolte. Puoi disattivarlo in Impostazioni → Informazioni."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Lascia che un assistente IA sulla tua Wi-Fi configuri e controlli Tiviate (Impostazioni → Assistente IA)."
 }

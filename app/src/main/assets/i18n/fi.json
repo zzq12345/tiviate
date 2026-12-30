@@ -1531,15 +1531,5 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "Malli ei ole käytettävissä. Valitse toinen kohdassa Asetukset → Tekoälyavustaja.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "OpenRouter vaatii tälle mallille krediittejä tililläsi. :free-päätteiset mallit toimivat ilman krediittejä: valitse sellainen kohdassa Asetukset → Tekoälyavustaja → Malli.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "Tililläsi tässä tekoälypalvelussa ei ole enää saldoa. Lisää saldoa palvelun verkkosivulla tai valitse palvelu, jossa on ilmainen taso (Gemini tai Groq), kohdassa Asetukset → Tekoälyavustaja.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Anna Wi-Fi-verkkosi tekoälyavustajan määrittää ja ohjata Tiviatea (Asetukset → Tekoälyavustaja).",
-"Whole pictures for the video decoder": "Kokonaiset kuvat videodekooderille",
-"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "Päällä: .ts-kanavan kuva tulee dekooderille yhtenä kappaleena. Poista käytöstä, jos hyvin toiminut kanava ei enää toimi.",
-"Each picture now reaches the video decoder in one piece.": "Jokainen kuva tulee nyt videodekooderille yhtenä kappaleena.",
-"Search on big playlists": "Haku suurissa soittolistoissa",
-"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "Haku ei enää pidä koko sovellusta odottamassa, ja elokuva- ja sarjalistat pysyvät paikallaan sen aikana.",
-"Playlists survive a damaged database": "Soittolistat säilyvät, vaikka tietokanta vioittuu",
-"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "Jos laite vioittaa tietokannan, soittolistat, suosikit ja ryhmät palaavat itsestään seuraavalla käynnistyksellä.",
-"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "Toisen soittimen ensimmäinen käynnistys, ryhmät jotka kiertävät viimeisestä ensimmäiseen, HLS-kanavat ilman kuvaa ja synkronointiin liittyminen koodilla.",
-"TVphile sends problem reports by itself": "TVphile lähettää ongelmaraportit itse",
-"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "Kun kuva nykii tai jähmettyy tai sovellus sulkeutuu, sen loki lähetetään kehittäjälle syyn löytämiseksi. Siinä on laite, toistetut kanavat ja palveluntarjoajan palvelin. Kirjautumistiedot poistetaan. Voit poistaa tämän käytöstä kohdassa Asetukset → Tietoja."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Anna Wi-Fi-verkkosi tekoälyavustajan määrittää ja ohjata Tiviatea (Asetukset → Tekoälyavustaja)."
 }

@@ -1532,15 +1532,5 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "Този модел не е достъпен. Изберете друг в Настройки → ИИ асистент.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "OpenRouter изисква кредити в профила ви за този модел. Моделите, завършващи на :free, работят без кредити: изберете такъв в Настройки → ИИ асистент → Модел.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "Профилът ви в тази ИИ услуга няма повече кредит. Добавете кредит на сайта на услугата или изберете услуга с безплатен план (Gemini или Groq) в Настройки → ИИ асистент.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Позволете на ИИ асистент във вашата Wi-Fi мрежа да настройва и управлява Tiviate (Настройки → ИИ асистент).",
-"Whole pictures for the video decoder": "Цели кадри за видеодекодера",
-"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "Вкл.: кадърът на .ts канал стига до декодера като едно цяло. Изключете, ако канал, който е вървял добре, вече не върви.",
-"Each picture now reaches the video decoder in one piece.": "Всеки кадър вече стига до видеодекодера като едно цяло.",
-"Search on big playlists": "Търсене в големи плейлисти",
-"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "Търсенето вече не кара цялото приложение да чака, а списъците с филми и сериали остават на място, докато трае.",
-"Playlists survive a damaged database": "Плейлистите оцеляват при повредена база данни",
-"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "Ако устройството повреди базата данни, плейлистите, любимите и групите се връщат сами при следващото стартиране.",
-"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "Първото стартиране на втория плейър, групи, които се въртят от последната към първата, HLS канали без картина и присъединяване към синхронизация с код.",
-"TVphile sends problem reports by itself": "TVphile сам изпраща отчети за проблеми",
-"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "Когато картината накъсва или замръзва, или приложението се затвори, дневникът му отива при разработчика, за да се открие причината. В него са устройството, гледаните канали и сървърът на доставчика. Данните за вход се премахват. Можете да го изключите в Настройки → Относно."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Позволете на ИИ асистент във вашата Wi-Fi мрежа да настройва и управлява Tiviate (Настройки → ИИ асистент)."
 }
