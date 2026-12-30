@@ -36,7 +36,6 @@ object XmltvTime {
         }
         if (day !in 1..monthDays || hour > 23 || minute > 59 || second > 60) return null
 
-        // ±hhmm and ±hh:mm both read below ("+01:00" as some guide makers write it).
         while (i < last && value[i].isWhitespace()) i++
         val offsetMinutes = when {
             i >= last -> 0
