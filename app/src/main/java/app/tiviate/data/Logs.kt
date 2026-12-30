@@ -1,8 +1,11 @@
 package app.tiviate.data
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import app.tiviate.BuildConfig
 import java.io.File
@@ -102,6 +105,41 @@ object Logs {
      * Download/<app>/xivimate-crash-<time>.txt with the event diary's tail, so a build
      * that cannot even open still leaves a report the viewer can find and send.
      */
+    /**
+     * Writes [text] to Download/<app>/[name], replacing the previous copy. Android 10+ goes through
+     * MediaStore's Downloads collection (no storage permission needed for the app's own file); older
+     * versions write the public Download folder directly (the manifest's WRITE_EXTERNAL_STORAGE up to
+     * API 28 covers it once granted, and a refusal is silent). Never throws: this runs at start-up and
+     * in the crash handler, where a second failure would lose the original report.
+     */
+    private fun writeToDownload(context: Context, name: String, text: String) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val resolver = context.contentResolver
+                val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val relative = "${Environment.DIRECTORY_DOWNLOADS}/${app.tiviate.APP_NAME}"
+                // Reuse the file from the last start instead of piling up "xivimate-startup (1).txt" copies.
+                var uri: android.net.Uri? = null
+                resolver.query(
+                    collection, arrayOf(MediaStore.Downloads._ID),
+                    "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH}=?",
+                    arrayOf(name, "$relative/"), null,
+                )?.use { c -> if (c.moveToFirst()) uri = android.content.ContentUris.withAppendedId(collection, c.getLong(0)) }
+                val target = uri ?: resolver.insert(collection, ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(MediaStore.Downloads.RELATIVE_PATH, relative)
+                })
+                if (target != null) resolver.openOutputStream(target, "wt")?.use { it.write(text.toByteArray()) }
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), app.tiviate.APP_NAME)
+                dir.mkdirs()
+                File(dir, name).writeText(text)
+            }
+        }
+    }
+
     /** Synchronous start-stage marker: proves how far start-up got even if the next step is a native crash. */
     fun breadcrumb(context: Context, stage: String) {
         writeToDownload(context, "xivimate-startup.txt", "${java.util.Date()} $stage\n")
