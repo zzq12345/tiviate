@@ -1,3 +1,9 @@
+# VerifyError start crash (30 Dec, Android 17/API 37 strict verifier): R8 optimisation
+# generated invalid dex (l9.k4 methods rejecting invocation, expected 1 argument registers)
+# crashing in TiviateApp.onCreate before any screen. Shrinking/obfuscation stay on;
+# only optimisation is off until AGP/R8 is upgraded and re-verified on device.
+-dontoptimize
+
 # Tiviate R8 rules. Libraries (Media3, Room, OkHttp, Coil, Compose) ship their own consumer rules.
 # XmlPullParser is provided by the Android platform at runtime.
 -dontwarn org.xmlpull.v1.**
