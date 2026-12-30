@@ -1532,15 +1532,5 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "ეს მოდელი მიუწვდომელია. აირჩიეთ სხვა აქ: პარამეტრები → AI ასისტენტი.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "ამ მოდელისთვის OpenRouter-ს თქვენს ანგარიშზე კრედიტები სჭირდება. :free-ით დამთავრებული მოდელები კრედიტების გარეშე მუშაობს: აირჩიეთ ერთ-ერთი აქ: პარამეტრები → AI ასისტენტი → მოდელი.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "ამ AI სერვისში თქვენს ანგარიშზე კრედიტი აღარ დარჩა. დაამატეთ კრედიტი სერვისის საიტზე ან აირჩიეთ სერვისი უფასო გეგმით (Gemini ან Groq) აქ: პარამეტრები → AI ასისტენტი.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "მიეცით AI ასისტენტს თქვენს Wi-Fi-ში Tiviate-ის მორგებისა და მართვის საშუალება (პარამეტრები → AI ასისტენტი).",
-"Whole pictures for the video decoder": "მთლიანი კადრები ვიდეოდეკოდერისთვის",
-"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "ჩართული: .ts არხის კადრი დეკოდერს ერთ ნაწილად მიეწოდება. გამორთეთ, თუ არხი, რომელიც კარგად მუშაობდა, აღარ მუშაობს.",
-"Each picture now reaches the video decoder in one piece.": "ყოველი კადრი ახლა ვიდეოდეკოდერს ერთ ნაწილად მიეწოდება.",
-"Search on big playlists": "ძიება დიდ დასაკრავ სიებში",
-"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "ძიება აღარ აიძულებს მთელ აპს ლოდინს, ხოლო ფილმებისა და სერიალების სიები ძიებისას ადგილზე რჩება.",
-"Playlists survive a damaged database": "სიები ინახება დაზიანებული მონაცემთა ბაზის შემთხვევაშიც",
-"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "თუ მოწყობილობა მონაცემთა ბაზას დააზიანებს, დასაკრავი სიები, რჩეულები და ჯგუფები შემდეგ გაშვებაზე თავისით დაბრუნდება.",
-"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "მეორე პლეერის პირველი გაშვება, ჯგუფები, რომლებიც ბოლოდან პირველზე ბრუნდება, HLS არხები გამოსახულების გარეშე და სინქრონიზაციაში კოდით შეერთება.",
-"TVphile sends problem reports by itself": "TVphile პრობლემის ანგარიშებს თავად აგზავნის",
-"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "როცა გამოსახულება წყვეტს ან იყინება, ან აპი იხურება, მისი ჟურნალი დეველოპერს ეგზავნება მიზეზის დასადგენად. მასში მითითებულია მოწყობილობა, ჩართული არხები და პროვაიდერის სერვერი. შესვლის მონაცემები იშლება. გამორთვა შეგიძლიათ პარამეტრებში → შესახებ."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "მიეცით AI ასისტენტს თქვენს Wi-Fi-ში Tiviate-ის მორგებისა და მართვის საშუალება (პარამეტრები → AI ასისტენტი)."
 }

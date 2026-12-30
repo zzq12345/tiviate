@@ -1531,15 +1531,5 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "Tento model není dostupný. Vyberte jiný v Nastavení → Asistent AI.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "OpenRouter pro tento model potřebuje kredit na vašem účtu. Modely končící na :free fungují bez kreditu: vyberte jeden v Nastavení → Asistent AI → Model.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "Váš účet u této služby AI nemá žádný kredit. Dobijte kredit na webu služby, nebo v Nastavení → Asistent AI vyberte službu s bezplatným tarifem (Gemini nebo Groq).",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Nechte asistenta AI ve vaší Wi-Fi nastavit a ovládat Tiviate (Nastavení → Asistent AI).",
-"Whole pictures for the video decoder": "Celé snímky pro dekodér videa",
-"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "Zapnuto: snímek kanálu .ts dorazí do dekodéru vcelku. Vypněte, pokud kanál, který hrál dobře, už nehraje.",
-"Each picture now reaches the video decoder in one piece.": "Každý snímek teď dorazí do dekodéru videa vcelku.",
-"Search on big playlists": "Hledání ve velkých playlistech",
-"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "Hledání už nenechá čekat celou aplikaci a seznamy filmů a seriálů při něm zůstávají na místě.",
-"Playlists survive a damaged database": "Playlisty přežijí poškozenou databázi",
-"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "Když zařízení poškodí databázi, playlisty, oblíbené a skupiny se při příštím spuštění samy vrátí.",
-"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "První spuštění druhého přehrávače, skupiny, které jdou dokola z poslední na první, kanály HLS bez obrazu a připojení k synchronizaci kódem.",
-"TVphile sends problem reports by itself": "TVphile posílá hlášení o problémech sám",
-"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "Když se obraz trhá nebo zamrzne, nebo se aplikace zavře, její záznam odejde vývojáři, aby našel příčinu. Obsahuje zařízení, přehrávané kanály a server poskytovatele. Přihlašovací údaje se odstraní. Vypnout to můžete v Nastavení → O aplikaci."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Nechte asistenta AI ve vaší Wi-Fi nastavit a ovládat Tiviate (Nastavení → Asistent AI)."
 }
