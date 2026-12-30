@@ -4,7 +4,7 @@
 # TV package stays app.xivimate.custom.tv so it overwrites the main build keeping playlists/settings.
 # Box package is app.xivimate.custom.box (Xivimate機頂盒, public-library AVS2 route first),
 # coexisting with phone/tv; first box install re-adds playlists.
-name: Build Xivimate CN-box APK (phone/tv/box 32/64-bit, OPUS local translation, no Google)
+name: Build Xivimate CN-box APK (phone/tv 32/64-bit, OPUS local translation, no Google)
 
 on:
   workflow_dispatch:
@@ -94,7 +94,7 @@ jobs:
       - name: Compile Kotlin first (fail fast)
         run: |
           chmod +x gradlew
-          ./gradlew :app:compilePhoneReleaseKotlin :app:compileTvReleaseKotlin :app:compileBoxReleaseKotlin --stacktrace
+          ./gradlew :app:compilePhoneReleaseKotlin :app:compileTvReleaseKotlin  --stacktrace
 
       # Minimal static FFmpeg with AVS+ (cavs) + DRA software decoders only
       # (AVS2/AVS3 software cancelled 2026-12-24, hardware-only), cached
@@ -223,7 +223,7 @@ jobs:
         run: |
           chmod +x gradlew
           for i in 1 2 3; do
-            ./gradlew :app:assemblePhoneRelease :app:assembleTvRelease :app:assembleBoxRelease -PavsFfmpegDir=$PWD/avs-ffmpeg --stacktrace 2>&1 | tee build.log
+            ./gradlew :app:assemblePhoneRelease :app:assembleTvRelease  -PavsFfmpegDir=$PWD/avs-ffmpeg --stacktrace 2>&1 | tee build.log
             if [ ${PIPESTATUS[0]} -eq 0 ]; then break; fi
             if grep -qiE "429|Too Many Requests|Could not GET|Could not resolve" build.log && [ $i -lt 3 ]; then
               sleep $((i * 60)); continue
@@ -239,8 +239,8 @@ jobs:
           cp app/build/outputs/apk/phone/release/*arm64-v8a*.apk out/xivimate-cn-box-phone-arm64-v8a.apk
           cp app/build/outputs/apk/tv/release/*armeabi-v7a*.apk out/xivimate-cn-box-tv-armeabi-v7a.apk
           cp app/build/outputs/apk/tv/release/*arm64-v8a*.apk out/xivimate-cn-box-tv-arm64-v8a.apk
-          cp app/build/outputs/apk/box/release/*armeabi-v7a*.apk out/xivimate-cn-box-box-armeabi-v7a.apk
-          cp app/build/outputs/apk/box/release/*arm64-v8a*.apk out/xivimate-cn-box-box-arm64-v8a.apk
+          true # cp app/build/outputs/apk/release/*armeabi-v7a*.apk out/xivimate-cn-box-box-armeabi-v7a.apk
+          true # cp app/build/outputs/apk/release/*arm64-v8a*.apk out/xivimate-cn-box-box-arm64-v8a.apk
           ls -lh out/
 
       - name: Verify sherpa + ONNX Runtime inside every APK, no ML Kit
@@ -253,7 +253,7 @@ jobs:
           done
 
 
-      # TV/box APKs report leanback-launchable-activity in aapt badging, phone
+      # TV APKs report leanback-launchable-activity in aapt badging, phone
       # reports launchable-activity; accept either (activity-alias launcher
       # may report neither, then fall back to LEANBACK_LAUNCHER in manifest).
       - name: Verify APK packages
@@ -266,7 +266,7 @@ jobs:
           done
           "$AAPT" dump badging out/xivimate-cn-box-phone-arm64-v8a.apk | grep -q "name='app.xivimate.custom.phone'"
           "$AAPT" dump badging out/xivimate-cn-box-tv-arm64-v8a.apk | grep -q "name='app.xivimate.custom.tv'"
-          "$AAPT" dump badging out/xivimate-cn-box-box-arm64-v8a.apk | grep -q "name='app.xivimate.custom.box'"
+          true # aapt box | grep -q "name='app.xivimate.custom.box'"
           echo "APK packages verified"
           # The second player must really be inside the ARM APKs (a missing
           # libmpv.so leaves Options -> Player dead and, on some boxes, the
