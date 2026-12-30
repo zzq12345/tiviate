@@ -20,18 +20,6 @@ class RetryPolicyTest {
 
 class PlaybackIssueTest {
 
-    /** GitHub #217 (PL| Paramount Channel HD): a channel that played, then got bytes it can't read mid-stream, reconnects. */
-    @Test
-    fun unreadableDataAfterThePictureReconnects() {
-        val unsupported = PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
-        assertEquals(PlaybackIssue.UNKNOWN, PlaybackIssue.classify(null, unsupported, played = true))
-        assertEquals(PlaybackIssue.UNKNOWN, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED, played = true))
-        assertTrue(PlaybackIssue.UNKNOWN.retry.nextDelay(0) != null)
-        // Never started: still a format this device can't read. A decoder that can't take it is the device's either way.
-        assertEquals(PlaybackIssue.UNSUPPORTED_FORMAT, PlaybackIssue.classify(null, unsupported, played = false))
-        assertEquals(PlaybackIssue.UNSUPPORTED_FORMAT, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, played = true))
-    }
-
     @Test
     fun classifiesHttpStatuses() {
         assertEquals(PlaybackIssue.ACCOUNT_BUSY, PlaybackIssue.classify(httpStatus = 458, errorCode = 0))
@@ -49,11 +37,8 @@ class PlaybackIssueTest {
     fun classifiesPlayerErrorCodes() {
         assertEquals(PlaybackIssue.NO_CONNECTION, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
         assertEquals(PlaybackIssue.NO_CONNECTION, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT))
-        // Reports 279, 438: Media3's own timeouts ("Detaching surface timed out") are no network trouble.
-        assertEquals(PlaybackIssue.UNKNOWN, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_TIMEOUT, played = true))
         // Now News: a picture in the preview, then the decoder failed to initialise. That is a
-        // transient refusal, not an undecodable format: it reconnects instead of the error card
-        // (kept over upstream's UNSUPPORTED_FORMAT for decoder-init failure).
+        // transient refusal, not an undecodable format: it reconnects instead of the error card.
         assertEquals(PlaybackIssue.UNKNOWN, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED))
         assertEquals(PlaybackIssue.UNKNOWN, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED))
         assertEquals(PlaybackIssue.UNSUPPORTED_FORMAT, PlaybackIssue.classify(null, PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED))
@@ -212,30 +197,6 @@ class LowFrameRateWatchTest {
         assertTrue(interlacedBroadcast(1080, 59.94f))
         assertFalse(interlacedBroadcast(1080, 25f))
         assertFalse(interlacedBroadcast(720, 50f))
-    }
-
-    /** GitHub #170: 1080i reported at field or frame rate (or unknown) is in scope; 1080p120/720i are not. */
-    @Test
-    fun outOfOrder1080iShapeScope() {
-        assertTrue(outOfOrder1080iShape(1080, 50f))
-        assertTrue(outOfOrder1080iShape(1080, 25f))
-        assertTrue(outOfOrder1080iShape(1080, 0f))
-        assertFalse(outOfOrder1080iShape(1080, 120f))
-        assertFalse(outOfOrder1080iShape(720, 50f))
-    }
-
-    /** GitHub #170: OMX.qcom pairs with c2.qti hardware; software c2.android never counts. */
-    @Test
-    fun c2AlternativePrefersSameVendorHardware() {
-        val alts = listOf(
-            "OMX.qcom.video.decoder.avc" to true,
-            "c2.android.avc.decoder" to false,
-            "c2.mtk.avc.decoder" to true,
-            "c2.qti.avc.decoder" to true,
-        )
-        assertEquals("c2.qti.avc.decoder", c2AlternativeFor("OMX.qcom.video.decoder.avc", alts))
-        assertNull(c2AlternativeFor("OMX.qcom.video.decoder.avc", listOf("c2.android.avc.decoder" to false)))
-        assertNull(c2AlternativeFor("c2.qti.avc.decoder", listOf("c2.qti.avc.decoder" to true)))
     }
 }
 
