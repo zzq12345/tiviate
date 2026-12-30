@@ -101,11 +101,6 @@ fun AppRoot() {
     }
 
     LaunchedEffect(Unit) {
-      // Start-up must never close the app (30 Dec: phone/TV/box all flashed closed at start): a database,
-      // settings or WorkManager failure here used to escape the effect and kill the process before any
-      // screen showed. Log it, land on Welcome (playlists unreadable) or stay on the player, and let the
-      // viewer retry from a screen instead of a crash loop.
-      try {
         val opening = graph.openChannel.value != null // started from a channel on the TV home screen
         val playlists = graph.db.playlists().all()
         if (playlists.isEmpty()) {
@@ -145,12 +140,6 @@ fun AppRoot() {
             // A playlist that never loaded goes now; a routine refresh waits until the viewer has settled in.
             SyncScheduler.syncNow(context, atStart = true, delaySec = if (playlists.any { it.lastSyncAt == null }) 0 else 45)
         }
-      } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-      } catch (e: Throwable) {
-        app.tiviate.data.EventLog.note("Start", "start-up failed, showing welcome: ${e.javaClass.simpleName}: ${e.message}")
-        if (nav.current == Screen.Loading) nav.replaceAll(Screen.Welcome)
-      }
     }
 
     // Once a day: is there a newer Tiviate on GitHub Releases?
@@ -353,19 +342,6 @@ fun AppRoot() {
                 Modifier.fillMaxSize().then(if (opaque) Modifier.background(Tokens.Background) else Modifier).graphicsLayer { alpha = fade.value }
                     // While the update dialog is open the screen behind it gets no focus and no keys.
                     .onPreviewKeyEvent { dialogOpen }
-                    // Discussion #184: a remote button set to a Favorites channel plays it from every screen, not only fullscreen
-                    // (the player's own screen handles it there). Only the extra buttons: OK and the arrows keep moving around.
-                    .onPreviewKeyEvent { e ->
-                        val code = e.nativeKeyEvent.keyCode
-                        if (nav.current == Screen.Player || app.tiviate.ui.player.RemoteButtons.KEYS.none { it.first == code }) return@onPreviewKeyEvent false
-                        val place = app.tiviate.ui.player.RemoteButtons.favoritePlace(appSettings.buttonActions[code]) ?: return@onPreviewKeyEvent false
-                        if (e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN && e.nativeKeyEvent.repeatCount == 0) graph.appScope.launch {
-                            val pid = appSettings.activePlaylistId ?: return@launch
-                            // Played as from the TV home screen: fullscreen, a locked channel asks for the PIN.
-                            graph.channels.channelAt(pid, app.tiviate.data.Category.Favorites, place)?.let { graph.openChannel.value = it.playlistId to it.stableKey }
-                        }
-                        true
-                    }
                     .focusProperties { onEnter = { if (dialogOpen) cancelFocusChange() } }
                     .focusRequester(screensFocus)
                     .focusGroup()

@@ -45,8 +45,6 @@ fun FocusSurface(
     scale: Float = Tokens.FocusScale,
     focusedBorderColor: Color = Tokens.Cyan,
     focusedBorderWidth: androidx.compose.ui.unit.Dp = Tokens.FocusBorder,
-    /** Upstream callers' name for the border colour; when set it wins over [focusedBorderColor]. */
-    focusBorder: Color? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val touch = LocalInputModeManager.current.inputMode == InputMode.Touch
@@ -54,7 +52,7 @@ fun FocusSurface(
     // TV menus: a bright frame wherever the remote is, even on rows that only asked for a
     // filled background (settings rows). Items that draw their own focus mark pass a
     // transparent container as well (the bottom menu's yellow circle) and keep it.
-    val effectiveBorderColor = focusBorder ?: if (Tokens.IsTv && focusedBorderColor == Color.Transparent && focusedContainer != Color.Transparent) Tokens.Selector else focusedBorderColor
+    val effectiveBorderColor = if (Tokens.IsTv && focusedBorderColor == Color.Transparent && focusedContainer != Color.Transparent) Tokens.Selector else focusedBorderColor
     val click by rememberUpdatedState(onClick)
     val longClick by rememberUpdatedState(onLongClick)
     val haptics = LocalHapticFeedback.current
