@@ -1530,5 +1530,15 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "Šis modelis nav pieejams. Izvēlieties citu: Iestatījumi → MI asistents.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "OpenRouter šim modelim vajag kredītus jūsu kontā. Modeļi, kuru nosaukums beidzas ar :free, darbojas bez kredītiem: izvēlieties vienu sadaļā Iestatījumi → MI asistents → Modelis.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "Jūsu kontā šajā MI pakalpojumā vairs nav kredīta. Papildiniet to pakalpojuma vietnē vai izvēlieties pakalpojumu ar bezmaksas plānu (Gemini vai Groq) sadaļā Iestatījumi → MI asistents.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Ļaujiet MI asistentam jūsu Wi-Fi tīklā iestatīt un vadīt Tiviate (Iestatījumi → MI asistents)."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Ļaujiet MI asistentam jūsu Wi-Fi tīklā iestatīt un vadīt Tiviate (Iestatījumi → MI asistents).",
+"Whole pictures for the video decoder": "Veseli kadri video dekoderim",
+"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "Ieslēgts: .ts kanāla kadrs dekoderi sasniedz vienā gabalā. Izslēdziet, ja kanāls, kas darbojās labi, vairs nedarbojas.",
+"Each picture now reaches the video decoder in one piece.": "Katrs kadrs tagad video dekoderi sasniedz vienā gabalā.",
+"Search on big playlists": "Meklēšana lielos atskaņošanas sarakstos",
+"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "Meklēšana vairs neliek gaidīt visai lietotnei, un filmu un seriālu saraksti tās laikā paliek savā vietā.",
+"Playlists survive a damaged database": "Saraksti pārdzīvo bojātu datubāzi",
+"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "Ja ierīce sabojā datubāzi, atskaņošanas saraksti, izlase un grupas nākamajā palaišanas reizē atgriežas paši.",
+"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "Otrā atskaņotāja pirmā palaišana, grupas, kas riņķo no pēdējās uz pirmo, HLS kanāli bez attēla un pievienošanās sinhronizācijai ar kodu.",
+"TVphile sends problem reports by itself": "TVphile pats sūta ziņojumus par problēmām",
+"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "Kad attēls raustās vai sastingst vai lietotne aizveras, tās žurnāls tiek nosūtīts izstrādātājam, lai atrastu cēloni. Tajā ir ierīce, atskaņotie kanāli un pakalpojuma sniedzēja serveris. Pieteikšanās dati tiek izņemti. To var izslēgt sadaļā Iestatījumi → Par."
 }

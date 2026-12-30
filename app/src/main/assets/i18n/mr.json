@@ -1532,5 +1532,15 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "हे मॉडेल उपलब्ध नाही. सेटिंग्ज → AI सहाय्यक मध्ये दुसरे निवडा.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "या मॉडेलसाठी OpenRouter ला तुमच्या खात्यात क्रेडिट हवे आहे. :free ने संपणारी मॉडेल्स क्रेडिटशिवाय चालतात: सेटिंग्ज → AI सहाय्यक → मॉडेल मध्ये एक निवडा.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "या AI सेवेवरील तुमच्या खात्यात क्रेडिट उरलेले नाही. सेवेच्या वेबसाइटवर क्रेडिट जोडा, किंवा सेटिंग्ज → AI सहाय्यक मध्ये मोफत प्लॅन असलेली सेवा (Gemini किंवा Groq) निवडा.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "तुमच्या Wi-Fi वरील AI सहाय्यकाला Tiviate सेट अप आणि नियंत्रित करू द्या (सेटिंग्ज → AI सहाय्यक)."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "तुमच्या Wi-Fi वरील AI सहाय्यकाला Tiviate सेट अप आणि नियंत्रित करू द्या (सेटिंग्ज → AI सहाय्यक).",
+"Whole pictures for the video decoder": "व्हिडिओ डीकोडरसाठी पूर्ण चित्रे",
+"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "चालू: .ts चॅनेलचे चित्र डीकोडरकडे एका तुकड्यात पोहोचते. नीट चालणारे चॅनेल आता चालत नसेल तर बंद करा.",
+"Each picture now reaches the video decoder in one piece.": "प्रत्येक चित्र आता व्हिडिओ डीकोडरकडे एका तुकड्यात पोहोचते.",
+"Search on big playlists": "मोठ्या प्लेलिस्टमध्ये शोध",
+"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "शोध आता संपूर्ण अ‍ॅपला वाट पाहायला लावत नाही, आणि तो चालू असताना चित्रपट व मालिकांच्या याद्या जागेवर राहतात.",
+"Playlists survive a damaged database": "डेटाबेस खराब झाला तरी प्लेलिस्ट टिकतात",
+"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "डिव्हाइसने डेटाबेस खराब केल्यास, प्लेलिस्ट, आवडते आणि गट पुढच्या वेळी सुरू होताना आपोआप परत येतात.",
+"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "दुसऱ्या प्लेअरची पहिली सुरुवात, शेवटच्यावरून पहिल्यावर फिरणारे गट, चित्र नसलेले HLS चॅनेल, आणि कोडने सिंकमध्ये सामील होणे.",
+"TVphile sends problem reports by itself": "TVphile समस्येचे अहवाल स्वतःच पाठवतो",
+"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "चित्र अडखळले किंवा थांबले, किंवा अ‍ॅप बंद झाले, की कारण शोधण्यासाठी त्याचा लॉग डेव्हलपरकडे जातो. त्यात डिव्हाइस, चालवलेली चॅनेल आणि प्रदात्याच्या सर्व्हरचे नाव असते. लॉगिन माहिती काढली जाते. हे सेटिंग्ज → विषयी मध्ये बंद करता येते."
 }
