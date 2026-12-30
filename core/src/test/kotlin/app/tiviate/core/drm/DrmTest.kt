@@ -72,8 +72,58 @@ class DrmTest {
         assertEquals(kid, box.copyOfRange(32, 48).joinToString("") { "%02x".format(it) })
     }
 
+    /** GitHub #209: HLS SAMPLE-AES, the key (and IV) given by `hls.sample_aes.*` playlist properties. */
+    @Test
+    fun sampleAesPropertiesBelongToTheirChannel() {
+        val iv = "0123456789abcdef0123456789abcdef"
+        val list = parse(
+            """
+            #EXTM3U
+            #EXTINF:-1,Sample AES One
+            #KODIPROP:inputstream.adaptive.hls.sample_aes.key=$key
+            #KODIPROP:inputstream.adaptive.hls.sample_aes.iv=0x$iv
+            https://cdn.example/one/playlist
+            #KODIPROP:hls.sample_aes.key=${key.uppercase()}
+            #EXTINF:-1,Sample AES Two
+            https://cdn.example/two.m3u8
+            #EXTINF:-1,Plain
+            https://cdn.example/three.m3u8
+            """.trimIndent(),
+        )
+        assertEquals(listOf("sample-aes", "sample-aes", null), list.map { it.drmScheme })
+        assertEquals("$key:0x$iv", list[0].drmLicense)
+        assertEquals("SAMPLE-AES is HLS even on an extensionless link", "hls", list[0].manifestType)
+        assertEquals(key.uppercase(), list[1].drmLicense)
+        assertNull("no leftovers on the next channel", list[2].drmLicense)
+
+        assertEquals(DrmLicense(sampleAesKey = key, sampleAesIv = iv), Drm.license(list[0].drmLicense, Drm.SAMPLE_AES))
+        assertEquals(DrmLicense(sampleAesKey = key), Drm.license(key.uppercase(), Drm.SAMPLE_AES))
+        assertNull(Drm.license("not a key", Drm.SAMPLE_AES))
+        // The same stored text read as ClearKey would be a kid:key pair; the scheme decides.
+        assertEquals(mapOf(key to iv), Drm.license("$key:$iv")?.clearKeys)
+    }
+
+    @Test
+    fun sampleAesAnswersWhateverKeyIdIsAskedFor() {
+        // A ClearKey request naming the stream's key ID (base64url of the kid above) gets the given key for it.
+        val asked = """{"kids":["p-YcNz4hkDPCEJH6YHvzuA"],"type":"temporary"}"""
+        assertEquals(
+            """{"keys":[{"kty":"oct","k":"dqbGXF6nYgRr10mi5jLMuw","kid":"p-YcNz4hkDPCEJH6YHvzuA"}],"type":"temporary"}""",
+            Drm.sampleAesResponse(asked, key, fallbackKid = null),
+        )
+        val iv = "0123456789abcdef0123456789abcdef"
+        assertEquals(
+            "no key ID asked for: the playlist's IV seeds the session",
+            Drm.clearKeyResponse(mapOf(iv to key)),
+            Drm.sampleAesResponse("""{"kids":[],"type":"temporary"}""", key, fallbackKid = iv),
+        )
+    }
+
     @Test
     fun schemes() {
-        assertEquals(listOf("widevine", "clearkey", "playready", null), listOf("com.widevine.alpha", "org.w3.clearkey", "com.microsoft.playready", "fairplay").map(Drm::scheme))
+        assertEquals(
+            listOf("widevine", "clearkey", "playready", "sample-aes", null),
+            listOf("com.widevine.alpha", "org.w3.clearkey", "com.microsoft.playready", "sample-aes", "fairplay").map(Drm::scheme),
+        )
     }
 }
