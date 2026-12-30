@@ -6,6 +6,9 @@ import android.os.Build
 import androidx.core.content.FileProvider
 import app.tiviate.BuildConfig
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -36,8 +39,43 @@ object Logs {
      * A crash's error, kept on the device (logins taken out) for the next Send logs: after a restart the log no longer
      * has it (an imd-tv idea, 0.7.4). Nothing is sent anywhere by itself.
      */
+    /** The crash file's name in Download/<app>/: sortable, and the newest is the last one. */
+    fun crashFileName(atMs: Long): String =
+        "xivimate-crash-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(atMs)) + ".txt"
+
+    /** The whole crash report as text: build, device, thread, stack; logins taken out. */
+    fun crashText(e: Throwable, version: String, atMs: Long, threadName: String = ""): String = clean(
+        "${app.tiviate.APP_NAME} $version (${BuildConfig.APPLICATION_ID}, ${BuildConfig.FORM_FACTOR}/${BuildConfig.AVS2_ROUTE}) " +
+            "crashed at ${Date(atMs)} on thread $threadName (${heap()})\n" +
+            "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n" +
+            e.stackTraceToString(),
+    ).take(100_000)
+
     fun keepCrash(dir: File, e: Throwable, version: String, atMs: Long) {
-        runCatching { File(dir, CRASH).writeText(clean("${app.tiviate.APP_NAME} $version crashed at ${java.util.Date(atMs)} (${heap()})\n" + e.stackTraceToString()).take(100_000)) }
+        runCatching { File(dir, CRASH).writeText(crashText(e, version, atMs)) }
+    }
+
+    /**
+     * The crash report where a file manager finds it without the app opening first:
+     * Download/<app>/xivimate-crash-<time>.txt (Documents if Download is refused, as
+     * backups go), else the app's own external Download folder. Best effort only:
+     * a crash handler must never throw or hang on its own report.
+     */
+    fun saveCrashToDownloads(context: Context, text: String, atMs: Long): String? {
+        val name = crashFileName(atMs)
+        runCatching {
+            return app.tiviate.data.backup.BackupFiles.saveFile(context, name, "text/plain") {
+                it.write(text.toByteArray())
+            }
+        }
+        return runCatching {
+            val dir = File(
+                context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: return null,
+                app.tiviate.APP_NAME,
+            ).apply { mkdirs() }
+            File(dir, name).writeText(text)
+            "Android/data/${context.packageName}/files/Download/${app.tiviate.APP_NAME}/$name"
+        }.getOrNull()
     }
 
     // Fire TV crashes ran out of the heap (reports 280, 289) or the disk (SQLITE_FULL) and no report said how close it was.
@@ -49,17 +87,31 @@ object Logs {
     private const val MB = 1024L * 1024L
 
     // An empty file (its write cut off by a full disk or a kill) is no crash: it sent empty crash reports (0.8.0).
-    fun lastCrash(dir: File): String? = File(dir, CRASH).takeIf { it.exists() }?.readText()?.takeIf { it.isNotBlank() }
+    fun lastCrash(dir: File): String? = runCatching {
+        File(dir, CRASH).takeIf { it.isFile && it.length() in 1..200_000 }?.readText()?.takeIf { it.isNotBlank() }
+    }.getOrNull()
 
     fun forgetCrash(dir: File) {
         File(dir, CRASH).delete()
     }
 
-    /** At start: a crash is written down before the app closes, then handled as before. */
+    /**
+     * At start: a crash is written down before the app closes, then handled as before.
+     * Two copies: the app's own last-crash.txt (the next start offers to send it) and
+     * Download/<app>/xivimate-crash-<time>.txt with the event diary's tail, so a build
+     * that cannot even open still leaves a report the viewer can find and send.
+     */
     fun keepCrashes(context: Context) {
+        val app = context.applicationContext
         val before = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
-            keepCrash(context.filesDir, e, BuildConfig.VERSION_NAME, System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            runCatching { keepCrash(app.filesDir, e, BuildConfig.VERSION_NAME, now) }
+            runCatching {
+                val text = crashText(e, BuildConfig.VERSION_NAME, now, thread.name) +
+                    "\n\nEvents:\n" + clean(EventLog.text()).takeLast(50_000)
+                saveCrashToDownloads(app, text, now)
+            }
             before?.uncaughtException(thread, e)
         }
     }

@@ -71,6 +71,13 @@ object HomeChannels {
     /** Keeps the rows in step with the favourites and history, from now until the app's process ends. */
     @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
     fun start(context: Context, graph: AppGraph) {
+        // Home-screen rows are decoration: a launcher/provider refusal at start
+        // must not close the app before its first screen.
+        runCatching { startOrThrow(context, graph) }
+            .onFailure { app.tiviate.data.EventLog.note("Start", "home channels start failed: ${it.javaClass.simpleName}: ${it.message}") }
+    }
+
+    private fun startOrThrow(context: Context, graph: AppGraph) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !isTvDevice(context)) return
         // Fire TV too: Amazon's own home screen shows no app rows, but launchers such as Projectivy do (discussion #133).
         if (!started.compareAndSet(false, true)) return

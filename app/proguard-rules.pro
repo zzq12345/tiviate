@@ -14,9 +14,9 @@
 
 # AVS+/DRA software bridge binds JNI by class/method name (avssoft_jni.c):
 # renaming either side silently disables the FFmpeg fallback in release builds.
--keep class app.tiviate.player.TvAvsSoft { native <methods>; }
--keep class app.tiviate.player.TvDraSoft { native <methods>; }
--keep class app.tiviate.player.TvAvs3Soft { native <methods>; }
+-keep class app.tiviate.player.TvAvsSoft { *; }
+-keep class app.tiviate.player.TvDraSoft { *; }
+-keep class app.tiviate.player.TvAvs3Soft { *; }
 # smbj (network folders): its event bus (mbassador) finds handlers by annotation, and it names optional parts
 # (Kerberos, a logging backend, EL) that Android doesn't have and Tiviate doesn't use.
 -keep class com.hierynomus.** { *; }
@@ -27,3 +27,25 @@
 
 # The second player (libmpv): its native code calls back into these classes by name.
 -keep class dev.jdtech.mpv.** { *; }
+
+# Startup/release safety (30 Dec, all flavors closed at start): names other code
+# or the system looks up must survive R8 exactly as written.
+# libmpv's native code calls back into dev.jdtech.mpv by name (kept above);
+# its optional parts must not fail the build or the first load.
+-dontwarn dev.jdtech.mpv.**
+# Media3 finds both FFmpeg extension renderers by class name.
+-keep class androidx.media3.decoder.ffmpeg.FfmpegVideoRenderer { *; }
+-keep class androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer { *; }
+# WorkManager instantiates workers by the class name stored in its database:
+# a renamed worker from an earlier build must still be found after an update.
+-keep class * extends androidx.work.ListenableWorker {
+    <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+# Manifest components (application, launcher activity, providers, receiver):
+# the system starts these by name before any app code runs.
+-keep class app.tiviate.TiviateApp { *; }
+-keep class app.tiviate.TiviateActivity { *; }
+-keep class app.tiviate.HomeCards { *; }
+-keep class app.tiviate.BootReceiver { *; }
+-keep class app.tiviate.player.BackgroundPlayback { *; }
+-keep class app.tiviate.player.PlayerChosenReceiver { *; }

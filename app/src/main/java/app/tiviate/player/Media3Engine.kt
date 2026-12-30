@@ -978,7 +978,21 @@ class Media3Engine(
     private val AppSettings.preferSoftwareVideo get() =
         if (BuildConfig.FORM_FACTOR == "tv") decoderMode == DecoderMode.SOFTWARE else preferSoftwareDecoder
 
-    private fun buildPlayer(s: AppSettings): ExoPlayer {
+    /**
+     * The tuned player, or a plain one if building it throws (a codec query, the
+     * FFmpeg extension renderer or a vendor decoder list refusing on this box):
+     * the engine is created while the first screen draws, so a throw here closed
+     * the app at start on every flavor. A plain player still plays.
+     */
+    private fun buildPlayer(s: AppSettings): ExoPlayer = runCatching { buildPlayerTuned(s) }.getOrElse { e ->
+        app.tiviate.data.EventLog.note("Player", "tuned player failed to build, plain player instead: ${e.javaClass.simpleName}: ${e.message}")
+        ExoPlayer.Builder(context).build().apply {
+            playWhenReady = true
+            addListener(listener)
+        }
+    }
+
+    private fun buildPlayerTuned(s: AppSettings): ExoPlayer {
         val renderers = object : DefaultRenderersFactory(context) {
             // Audio sync: the picture follows the audio clock, so shifting the reported clock shifts sound against picture.
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink? {

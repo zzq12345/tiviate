@@ -4,6 +4,26 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 啟動閃退共同點修復＋崩潰日誌寫 Download（未推送）
+
+用戶三端（phone/tv/box）都啟動閃退。兩樹（export-box／無翻譯）共同啟動路徑複查：manifest alias（`.MainActivity`→`.TiviateActivity`、`.icon.*`）目標與資源齊、Montserrat 字體只在經典有線指南載入（預設指南不載）、mpv 只在選定/救援頻道時載入、R8 keep 原有 sherpa（export）/mpv/AVS 橋/FFmpeg 音訊 renderer。真正的必崩點是啟動路徑上多處裸拋：任一處在某台裝置拒絕（DB/DataStore 損壞、WorkManager provider 未跑、codec 查詢/FFmpeg renderer 建立失敗、alias 元件被拒、nativeLibraryDir 為 null）就首屏閃退，且崩潰記錄只存 app 私有目錄、打不開就拿不到。本輪把這些點全部改為失敗只記 EventLog 並繼續開 app，崩潰另寫一份到 Download。未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Logs.kt`：崩潰處理器另寫 `Download/Xivimate/xivimate-crash-yyyyMMdd-HHmmss.txt`（Download 被拒落 Documents、再落 app 外部 Download 資料夾），內容含版本/包名/flavor/路線、Android 版本、機型、執行緒、堆疊與 EventLog 尾段，登入資訊照舊抹除；新增 `crashFileName`／`crashText`／`saveCrashToDownloads`，`lastCrash` 改 runCatching＋大小上限（損壞/過大檔案不再在首屏讀取時閃退）。
+- `app/src/test/java/app/tiviate/data/LogsTest.kt`：崩潰檔名格式與 crashText 含版本/執行緒/無登入資訊用例。
+- `app/src/main/java/app/tiviate/TiviateApp.kt`：崩潰處理器最先安裝（後續 init 失敗也留 Download 報告），EventLog/I18n 初始化各自 runCatching，quality_family 偏好讀取守衛，`newImageLoader` 失敗落預設 ImageLoader（無翻譯版另補 LogoUrls.init 守衛，與 export 一致）。
+- `app/src/main/java/app/tiviate/MainActivity.kt`：HomeChannels.start 守衛（export 補齊、無翻譯已有）、onStart/onStop 的 deviceSync.auto 守衛、回前景同步 launch 整段 try/catch（Cancellation 照拋）、Follows 解碼＋settings 讀取守衛。
+- `app/src/main/java/app/tiviate/ui/AppRoot.kt`：啟動 LaunchedEffect 整段守衛——DB 查詢/defaults 遷移/settings 讀取/啟動同步任一失敗只記 EventLog 並落 Welcome 首屏，不再閃退；profiles 查詢守衛。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：`buildPlayer` 改守衛包裝，原調校建構改名 `buildPlayerTuned`；建構拋錯（codec 查詢、FFmpeg extension renderer、廠商解碼器清單拒絕）落 plain ExoPlayer（掛 listener）繼續播放，不再首幀閃退。三處重建呼叫點不變。
+- `app/src/main/java/app/tiviate/player/MpvPlayer.kt`：`supported()` 改 runCatching＋nativeLibraryDir null 守衛（播放畫面繪製時讀取，不可拋）；`available()` 先查 supported 再載 libmpv、載入失敗回 false。
+- `app/src/main/java/app/tiviate/AppIcons.kt`：alias 的 current/pending/choose/applyPending 全部守衛；applyPending 新 alias 開不起來就中止、不關其他 alias（永遠留一個啟動入口），onStop 不再因元件被拒閃退。
+- `app/src/main/java/app/tiviate/data/sync/SyncWorker.kt`：`SyncScheduler.schedulePeriodic`／`syncNow` 在源頭守衛 WorkManager.getInstance 拋錯（provider 未跑的盒子），所有呼叫點（AppRoot 啟動同步、MainActivity 回前景、設定頁）都不再閃退。
+- `app/src/main/java/app/tiviate/HomeChannels.kt`：`start` 源頭守衛，TV 主畫面列 provider/launcher 拒絕不擋首屏。
+- `app/proguard-rules.pro`：AVS+/DRA/AVS3 軟橋 keep 由 native 方法擴為整類；新增 FfmpegVideoRenderer 整類 keep（Media3 按名找 extension renderer）、WorkManager Worker 子類 keep（DB 存類名、更新後要找得到）、manifest 元件（TiviateApp/TiviateActivity/HomeCards/BootReceiver/BackgroundPlayback/PlayerChosenReceiver）keep、libmpv dontwarn。
+- workflow staging `build-tiviate-no-translation.yml`（未推送，需重新上傳覆蓋該分支 `.github/workflows/`）：字體下載加大小（>100KB）與 TTF 魔數校驗（截斷/HTML 下載不再打包成指南閃退）；APK 驗證加 ARM 包必含 libmpv.so/libplayer.so。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+靜態驗證（未編譯、未實機）：改動檔括號平衡、workflow YAML 解析通過、字體檔為真 TTF。下一步：重新 Run 對應 workflow、裝新 APK；若仍閃退，Download/Xivimate/ 下最新 xivimate-crash-*.txt 就是根因堆疊，傳回即可定位，不必再猜。
+
 ### 2026-12-30 指南遙控上下循環（未推送）
 
 用戶 PHILIPS 電視實機：焦點在同組最頂電視台按遙控↑沒有回到這組最後一個。下鍵本來就有「列表迴圈」（wrapLists，預設開）最末↓回最頂，上鍵 TV 頂行卻停住不動（手機頂行↑是進上方分頁，保留）。未編譯、未實機驗證。逐檔：

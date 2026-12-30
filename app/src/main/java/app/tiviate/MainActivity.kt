@@ -102,7 +102,7 @@ class TiviateActivity : ComponentActivity() {
             runCatching { SyncScheduler.schedulePeriodic(this@TiviateActivity, graph.settings.settings.first().updateIntervalHours) }
                 .onFailure { app.tiviate.data.EventLog.note("Start", "sync schedule failed: ${it.javaClass.simpleName}") }
             // Series followed on another device or in a restored backup ("Notify me") get their daily check here too.
-            if (app.tiviate.data.Follows.decode(graph.settings.settings.first().followedSeries).isNotEmpty())
+            if (runCatching { app.tiviate.data.Follows.decode(graph.settings.settings.first().followedSeries) }.getOrDefault(emptyList()).isNotEmpty())
                 runCatching { app.tiviate.data.Follows.schedule(this@TiviateActivity, true) }
                     .onFailure { app.tiviate.data.EventLog.note("Start", "follows schedule failed: ${it.javaClass.simpleName}") }
         }
@@ -260,18 +260,26 @@ class TiviateActivity : ComponentActivity() {
         graph.player.foreground = true
         super.onStart()
         // Settings → Sync: the other devices' changes come in when the app opens.
-        graph.deviceSync.auto()
+        runCatching { graph.deviceSync.auto() }
+            .onFailure { app.tiviate.data.EventLog.note("Start", "device sync auto failed: ${it.javaClass.simpleName}") }
         // Back from the TV's sleep or home screen: an old guide updates as it does when Tiviate starts (Reddit, n8th8n:
         // sync ran on wake, the guide check only at the first start). The first start is AppRoot's.
         if (wasHidden) lifecycleScope.launch {
             // TV: coming back counts as a start — sources and EPG update again,
-            // each under its own switch. Phone keeps its schedule.
+            // each under its own switch. Phone keeps its schedule. Guarded as a
+            // whole: a settings/WorkManager refusal on return must not crash.
+            try {
             graph.settings.turnOnNewDefaults()
             val s = graph.settings.settings.first()
             if (BuildConfig.FORM_FACTOR == "tv") {
                 if (s.sourceUpdateOnStart || s.epgUpdateOnStart) SyncScheduler.syncNow(this@TiviateActivity, atStart = true, delaySec = SyncScheduler.TV_START_DELAY_SEC, forceStart = true)
             } else {
                 if (graph.playlists.needsStartSync(s.playlistUpdate, s.updateOnStart)) SyncScheduler.syncNow(this@TiviateActivity, atStart = true, delaySec = 45)
+            }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                app.tiviate.data.EventLog.note("Start", "return-to-app sync failed: ${e.javaClass.simpleName}: ${e.message}")
             }
         }
     }
@@ -286,7 +294,7 @@ class TiviateActivity : ComponentActivity() {
         // Free the provider connection (many accounts allow only one) whenever the app leaves the screen,
         // unless "Keep playing in the background" goes on with it.
         if (!isChangingConfigurations && !playingInBackground) graph.player.onAppHidden()
-        if (!isChangingConfigurations) graph.deviceSync.auto()
+        if (!isChangingConfigurations) runCatching { graph.deviceSync.auto() }
         // A new app icon picked in Settings: switched once Tiviate itself leaves the screen (see AppIcons). Not while a
         // file picker, an external player or the installer runs in Tiviate's task: switching closes the task with them.
         // The pending check first: it is a local read, while asking the system about the task can wait on it.
