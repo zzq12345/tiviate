@@ -1819,5 +1819,15 @@
   "Works on TVs with Android 9 and older. Newer Android opens apps at start-up only with \"Display over other apps\", which the Google Play version doesn't ask for.": "適用於 Android 9 及更早版本的電視。較新的 Android 僅在獲得\"顯示在其他應用上層\"權限時才會在開機時打開應用，而 Google Play 版本不會申請此權限。",
   "2. Update TVphile on Google Play first": "2. 請先在 Google Play 上更新 TVphile",
   "Version 1.6.0 or newer takes every setting along": "1.6.0 或更高版本會帶走所有設置",
-  "Manual download: get %s from %s and put it in Download/Xivimate/models/, then come back here — it is detected on this screen and the row above imports it without network. Or scan the code with your phone to download it there first.": "手動下載：下載 %s（地址：%s），放到 Download/Xivimate/models/，再回到這個頁面——這裡會自動檢測到，點上方那一行即可離線匯入。也可以用手機掃描下方二維碼，先在手機上下載。"
+  "Manual download: get %s from %s and put it in Download/Xivimate/models/, then come back here — it is detected on this screen and the row above imports it without network. Or scan the code with your phone to download it there first.": "手動下載：下載 %s（地址：%s），放到 Download/Xivimate/models/，再回到這個頁面——這裡會自動檢測到，點上方那一行即可離線匯入。也可以用手機掃描下方二維碼，先在手機上下載。",
+"Whole pictures for the video decoder": "為影片解碼器提供完整畫面",
+"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "開啟：.ts 頻道的畫面整幅送達解碼器。如果原本播放正常的頻道不再正常，請關閉。",
+"Each picture now reaches the video decoder in one piece.": "現在每幅畫面都整幅送達影片解碼器。",
+"Search on big playlists": "在大型播放清單中搜尋",
+"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "搜尋不再讓整個應用等待，搜尋進行時電影和劇集清單保持原位。",
+"Playlists survive a damaged database": "資料庫損壞時播放清單得以保留",
+"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "如果裝置損壞了資料庫，播放清單、收藏和分組會在下次啟動時自行恢復。",
+"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "第二播放器的首次啟動、從最後一個循環到第一個的分組、沒有畫面的 HLS 頻道，以及用代碼加入同步。",
+"TVphile sends problem reports by itself": "Xivimate 會自動傳送問題報告",
+"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "當畫面卡頓、定格或應用意外關閉時，其記錄會傳送給開發者以查找原因。記錄包含裝置、播放過的頻道和供應商的伺服器名稱。登入資訊會被去除。可在 設定 → 關於 中關閉。"
 }
