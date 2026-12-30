@@ -1,5 +1,10 @@
 # Changelog
 
+### 2026-12-30 VerifyError 啟動閃退（R8 優化壞 dex）
+- `app/proguard-rules.pro`：加 `-dontoptimize`。實機 crash log（Android 17/API 37）`VerifyError: l9.k4` 多個 `(Object,Object)` 方法 invocation 參數寄存器錯誤，崩在 `TiviateApp.onCreate` 初始化鏈；R8 優化生成壞 dex，關優化保留縮減/混淆。
+- `app/build.gradle.kts`：預設規則由 `proguard-android-optimize.txt` 改 `proguard-android.txt`，與 `-dontoptimize` 一致。AGP 8.13.2／Kotlin 2.3.21／compileSdk 36 四樹一致，待升版後實機複驗再考慮開優化。
+
+
 ### 2026-12-30 啟動閃退審計修正（provider 精準移除）
 - `app/src/main/AndroidManifest.xml`：InitializationProvider 不再整刪，只摘 WorkManagerInitializer meta-data，保留 ProcessLifecycle/ProfileInstaller；export 另移除 MlKitInitProvider，ML Kit 按需初始化。
 - `app/src/main/java/app/tiviate/data/Logs.kt`：keepCrashes 冪等，attachBaseContext 與 onCreate 重複呼叫只裝一次，不再鏈式寫兩份。
