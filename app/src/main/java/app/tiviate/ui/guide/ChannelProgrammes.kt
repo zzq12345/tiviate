@@ -3,8 +3,6 @@ package app.tiviate.ui.guide
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,7 +39,6 @@ import app.tiviate.ui.LocalGraph
 import app.tiviate.ui.components.formatTime
 import app.tiviate.ui.t
 import app.tiviate.ui.theme.Tokens
-import kotlinx.coroutines.flow.first
 
 private const val DAY = 86_400_000L
 private val ON_AIR get() = if (Tokens.IsTv) Tokens.Raised else Color(0xFF0F1A2E)
@@ -63,12 +60,7 @@ fun rememberChannelProgrammes(channel: ChannelEntity?, pastDays: Int, now: Long,
         // A failed query shows "No programme information" and retries at the next
         // five-minute reload, instead of crashing the guide.
         value = ref to if (ref == null) emptyList() else runCatching {
-            var list = graph.db.epg().programmesFor(listOf(ref), now - back * DAY, now + 2 * DAY)
-            // GitHub #142: a Stalker portal's guide holds about a day of the past; the archive's other days come from it now.
-            if (archive && channel != null && graph.stalkerPastDays.fill(channel, back)) {
-                list = graph.db.epg().programmesFor(listOf(ref), now - back * DAY, now + 2 * DAY)
-            }
-            list
+            graph.db.epg().programmesFor(listOf(ref), now - back * DAY, now + 2 * DAY)
         }.getOrDefault(emptyList())
     }
     return if (loaded.first == ref) loaded.second else emptyList()
@@ -77,49 +69,6 @@ fun rememberChannelProgrammes(channel: ChannelEntity?, pastDays: Int, now: Long,
 /** Where a channel's list starts: the programme on air, else the next one, else the last. */
 fun onAirIndex(programmes: List<ProgrammeEntity>, now: Long): Int =
     programmes.indexOfFirst { it.stopMs > now }.let { if (it < 0) programmes.lastIndex else it }
-
-/**
- * Centre item [index] in this list's viewport (GitHub #213: the phone's programme list opens on
- * what's on, centred, and follows it when the next programme starts). Row heights vary (a day
- * heading, a wrapped title, a description), so the row is measured where it lands and the list
- * scrolled by the difference, instead of guessing a number of rows of context above. Near either
- * end of the list there may not be enough programmes to centre it; it then sits as close as the
- * list can scroll.
- */
-suspend fun LazyListState.centerOnItem(index: Int, animate: Boolean) {
-    if (index < 0) return
-    fun delta(): Float? {
-        val info = layoutInfo
-        val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return null
-        if (item.size <= 0) return null
-        val viewportCentre = (info.viewportStartOffset + info.viewportEndOffset) / 2f
-        return item.offset + item.size / 2f - viewportCentre
-    }
-    // Already on screen (the next programme starting under the centred one): one smooth scroll.
-    // Only then: on opening or switching channel the layout still describes the previous list,
-    // whose row heights say nothing about this one, so those go through scrollToItem and measure.
-    if (animate) delta()?.let {
-        if (kotlin.math.abs(it) >= 1f) animateScrollBy(it)
-        return
-    }
-    if (animate) animateScrollToItem(index) else scrollToItem(index)
-    // The row is measured on the next layout pass (on opening, the list may not be laid out yet,
-    // and until it is, the layout still describes the previous channel's list). It has landed
-    // when the row is the first visible one, or the list is scrolled as far as it goes.
-    fun settledDelta(): Float? {
-        val info = layoutInfo
-        val first = info.visibleItemsInfo.firstOrNull() ?: return null
-        if (first.index != index && info.visibleItemsInfo.last().index != info.totalItemsCount - 1) return null
-        return delta()
-    }
-    val by = (kotlinx.coroutines.withTimeoutOrNull(1_000) {
-        androidx.compose.runtime.snapshotFlow { settledDelta() }.first { v -> v != null }
-    } ?: delta()) ?: return
-    if (kotlin.math.abs(by) >= 1f) {
-        if (animate) animateScrollBy(by)
-        else scrollBy(by)
-    }
-}
 
 /**
  * One channel's programmes as a list (GitHub issue #5): day, time, title, and ↺ on what can be watched again
@@ -195,7 +144,6 @@ private fun ProgrammeLine(channel: ChannelEntity, p: ProgrammeEntity, now: Long,
 /** "TV guide · This channel" above the TV guide: Up from the top row reaches them, Left and Right switch, a click picks one. */
 @Composable
 internal fun GuideTabs(listView: Boolean, focused: Boolean, onPick: (list: Boolean) -> Unit) {
-    val cable = LocalCableGuide.current
     Row(
         Modifier.padding(start = 4.dp, bottom = 6.dp).then(if (focused) Modifier.testTag("guide_tabs_focused") else Modifier),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -208,11 +156,11 @@ internal fun GuideTabs(listView: Boolean, focused: Boolean, onPick: (list: Boole
                     .focusProperties { canFocus = false }
                     .clickable { onPick(list) }
                     .testTag(if (list) "guide_tab_this_channel" else "guide_tab_tv_guide")
-                    .background(if (on && focused) { if (cable) CableStyle.Highlight else Tokens.Selector } else if (on) { if (cable) CableStyle.Cell else Tokens.Raised } else Color.Transparent, Tokens.PillShape)
-                    .then(if (on && focused && !cable) Modifier.border(if (Tokens.IsTv) 3.dp else 2.dp, Tokens.Selector, Tokens.PillShape) else Modifier)
+                    .background(if (on && focused) Tokens.Selector else if (on) Tokens.Raised else Color.Transparent, Tokens.PillShape)
+                    .then(if (on && focused) Modifier.border(if (Tokens.IsTv) 3.dp else 2.dp, Tokens.Selector, Tokens.PillShape) else Modifier)
                     .padding(horizontal = 14.dp, vertical = 4.dp),
                 style = TextStyle(
-                    color = if (cable) CableStyle.Text else if (on && focused) Tokens.Background else if (on) Tokens.Text else Tokens.TextSecondary,
+                    color = if (on && focused) Tokens.Background else if (on) Tokens.Text else Tokens.TextSecondary,
                     fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold,
                 ),
             )

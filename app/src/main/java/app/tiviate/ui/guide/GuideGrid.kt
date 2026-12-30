@@ -185,28 +185,15 @@ fun GuideRow(
     compact: Boolean = false,
     /** TV multi-column guide tab: time-scaled programme columns instead of one programme beside the preview. */
     multiColumn: Boolean = false,
-    /** A heart on the channel (the classic cable box style). */
-    favorite: Boolean = false,
 ) {
     val tv = Tokens.IsTv
-    val cable = LocalCableGuide.current
     Row(
-        Modifier.fillMaxWidth().height(rowHeight)
-            // Cable: no frame, its highlighted cell stands out by colour. Phone: one frame
-            // around the selected row. TV: the frame is on the channel cell only (see
-            // ChannelCell), never around the channel and several programmes at once.
-            .then(if (cable) Modifier else Modifier.padding(vertical = 2.dp))
-            .then(
-                when {
-                    focused == null -> Modifier
-                    cable -> Modifier.testTag("guide_selected_row")
-                    !tv -> Modifier.border(3.dp, Tokens.Selector, Tokens.SmallShape).testTag("guide_selected_row")
-                    else -> Modifier
-                },
-            ),
+        Modifier.fillMaxWidth().height(rowHeight).padding(vertical = 2.dp)
+            // Phone: one frame around the selected row. TV: the frame is on the channel cell only
+            // (see ChannelCell), never around the channel and several programmes at once.
+            .then(if (!tv && focused != null) Modifier.border(3.dp, Tokens.Selector, Tokens.SmallShape).testTag("guide_selected_row") else Modifier),
     ) {
-        if (cable) CableChannelCell(channel, isPlaying, showNumber, favorite, channelWidth, number)
-        else ChannelCell(channel, isPlaying, showNumber, rowFocused = focused != null, width = channelWidth, number = number)
+        ChannelCell(channel, isPlaying, showNumber, rowFocused = focused != null, width = channelWidth, number = number)
         Box(Modifier.width(stripWidth).fillMaxHeight().clipToBounds().slide(slide)) {
             if (tv && !multiColumn) {
                 // TV beside the preview: one EPG programme only (the focused one, else the one on air); no preview tiles.
@@ -334,10 +321,6 @@ private fun TvProgrammeTile(p: ProgrammeEntity, nowMs: Long, focused: Boolean, r
 /** The strip of a channel with no guide: one quiet dashed row; on the selected row it takes the focus look. */
 @Composable
 private fun NoGuideRow(focused: Boolean, hint: Boolean, framed: Boolean = true) {
-    if (LocalCableGuide.current) {
-        CableNoGuideRow(focused, if (hint) t("No guide") + " · " + t("OK plays the channel") else t("No guide"))
-        return
-    }
     val outline = Tokens.Outline
     Box(
         Modifier
@@ -537,10 +520,6 @@ private fun ProgrammeBlock(
     /** Several short shows in one tile ([GuideRow]): the line under the title ("6:11 pm  +3"); no progress bar of its own. */
     cluster: String? = null,
 ) {
-    if (LocalCableGuide.current) {
-        CableProgrammeBlock(title, startMs, stopMs, viewStartMs, windowMs, stripWidth, focused, empty, replay, reminded, recorded, isNew, genre, slide)
-        return
-    }
     val place = blockPlace(startMs, stopMs, viewStartMs, windowMs)
     val hidden = stripWidth * place.hidden
     val past = stopMs <= nowMs
