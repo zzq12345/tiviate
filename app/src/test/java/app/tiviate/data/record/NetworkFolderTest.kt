@@ -82,7 +82,7 @@ class NetworkFolderTest {
 
     @Test
     fun copiesStartOnlyOnceTurnedOnWithAServerAndAShare() {
-        val on = AppSettings(nas = NasPrefs(nasEnabled = true, nasHost = " nas.local ", nasShare = "/Media/", nasPass = "p"))
+        val on = AppSettings().copy(nas = NasPrefs(nasEnabled = true, nasHost = " nas.local ", nasShare = "/Media/", nasPass = "p"))
         assertEquals(NasConfig("nas.local", "Media", "", "", "p"), NasConfig.ifOn(on))
         assertNull(NasConfig.ifOn(on.copy(nas = on.nas.copy(nasEnabled = false))))
         assertNull(NasConfig.ifOn(on.copy(nas = on.nas.copy(nasShare = " "))))
