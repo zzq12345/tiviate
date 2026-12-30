@@ -18,9 +18,6 @@ import java.io.File
 import app.tiviate.BuildConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.catch
-import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
-import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.coroutines.flow.onEach
 
 /** Enum names shown on screen, in the viewer's language. */
@@ -166,7 +163,7 @@ val DEFAULT_OPTION_CARDS = if (BuildConfig.FORM_FACTOR == "tv") listOf(
     "option_channels", "option_guide", "option_exit", "option_library", "option_recordings", "option_archive", "option_start_over", "option_playpause", "option_reload", "option_previous", "option_audio", "option_speed", "option_subtitles", "option_display", "option_zoom",
     "option_quality", "option_audio_sync", "option_subtitle_sync", "option_stats", "option_sleep", "option_screen_off", "option_record", "option_multiview", "option_favorite", "option_channel", "option_pip",
     // GitHub #206 (zlxyc): Sources could be neither hidden nor moved; last, where it always showed.
-    "option_external", "option_player", "option_search", "option_assistant", "option_settings", "option_this_game", "option_sources",
+    "option_external", "option_search", "option_assistant", "option_settings", "option_this_game", "option_sources",
 )
 
 /** The TV default order before the bottom row followed the viewer's order; an untouched saved copy migrates. */
@@ -199,10 +196,6 @@ val NEWER_CARDS = mapOf("option_this_game" to "option_sources", "option_live_tra
 /** The TV side menu's entries that can be hidden or moved, in their default order (GitHub #198). The playlist, the
  *  profile and Settings stay where they are. */
 val DEFAULT_MENU_ENTRIES = listOf("rail_search", "rail_assistant", "rail_tv", "rail_sports", "rail_radar", "rail_library", "rail_recordings")
-
-/** How the TV guide looks: Tiviate's own, or flat blue like a classic cable box. */
-/** ("Default", not the app's name: the Play build has another one.) */
-enum class GuideStyle(override val english: String) : Labelled { TIVIATE("Default"), CABLE("Classic cable box") }
 
 /** How the TV guide marks programmes on air. */
 enum class GuideHighlight(override val english: String) : Labelled { ON_AIR("On-air programmes"), PROGRESS("Progress only"), NONE("None") }
@@ -261,8 +254,6 @@ data class SportsPrefs(
     val sportsPreview: Boolean = false,
     /** Sports → "Live events only" (Reddit, flchamp89): what is on now and the provider's event channels, not what starts later. */
     val sportsLiveOnly: Boolean = false,
-    /** Discussion #184 (drnks1-rgb): games none of the viewer's channels shows stay out of the scores (finished ones stay). */
-    val sportsWithChannelOnly: Boolean = false,
     /** Choose a channel's remembered picks, each as [SportsPicks] keeps it. */
     val sportsPicks: Set<String> = emptySet(),
     /** Countries ("US", "GB") whose channels a game's list puts first; empty: none. */
@@ -296,12 +287,12 @@ data class NasPrefs(
  * box learned. A nested class keeps [AppSettings]' constructor under the JVM's 255-parameter limit.
  */
 data class AvsPrefs(
-    /** Global native decoding (DIYP mode), on by default on the TV build only (AVS2_ROUTE
-     *  "private"; phone has no AVS2 native route, so it defaults off there): every live channel change is handed straight to the system MediaPlayer (the
+    /** Global native decoding (DIYP mode), on by default on TV (off on phone, and its row is
+     *  TV-only): every live channel change is handed straight to the system MediaPlayer (the
      *  firmware's own decoder chain), whatever the codec, with no Media3 identification first;
      *  if that fails, Media3 (the public library) takes over silently. Off: Media3 first, and
      *  only learned or MStar AVS2 channels use the system player (TvAvs2NativeRoute.kt). */
-    val globalNativeDecoding: Boolean = BuildConfig.AVS2_ROUTE == "private",
+    val globalNativeDecoding: Boolean = BuildConfig.FORM_FACTOR == "tv",
     /** Off by default: after the system player fails (format/no picture), try the named AVS2 MediaCodec component directly (Avs2CodecFallback.kt). Video only. */
     val tryNamedAvs2Decoder: Boolean = false,
     /** Channel keys whose picture only the system player could show; kept on this box across restarts. */
@@ -315,715 +306,447 @@ data class AvsPrefs(
     val neighborResolvePrewarm: Boolean = true,
 )
 
-/**
- * Sync between devices (Settings → Sync), nested so [AppSettings]' copy$default stays under
- * the dex 8-bit invoke argument count: 250+ fields plus mask parameters overflowed it and
- * Android 17 rejected the class with VerifyError. Kept on this device only (never in backups
- * or synced setups, "sync_" keys), except [cloudSyncLogins].
- */
-data class SyncPrefs(
-    val syncMode: String = "off",
-    val syncAuto: Boolean = true,
-    val syncWebdavUrl: String? = null,
-    val syncWebdavUser: String? = null,
-    val syncWebdavPass: String? = null,
-    val syncDriveClientId: String? = null,
-    val syncDriveClientSecret: String? = null,
-    val syncDriveRefresh: String? = null,
-    val syncFolder: String? = null,
-    val syncCloudCode: String? = null,
-    val syncCloudDevice: String? = null,
-    val cloudSyncLogins: Boolean = false,
-    val syncBases: String? = null,
-    val syncLastAt: Long = 0L,
-    val syncLastResult: String? = null,
-)
-
 data class AppSettings(
-    val activePlaylistId: Long?,
-    val bufferPreset: BufferPreset,
-    val preferSoftwareDecoder: Boolean,
+    val activePlaylistId: Long? = null,
+    val bufferPreset: BufferPreset = BufferPreset.MEDIUM,
+    val preferSoftwareDecoder: Boolean = false,
     /** TV only: which decoder plays. Native hardware by default, so the box chip is called first. */
-    val decoderMode: DecoderMode,
+    val decoderMode: DecoderMode = if (BuildConfig.FORM_FACTOR == "tv") DecoderMode.HARDWARE else DecoderMode.DEFAULT,
     /** Dolby Vision handling on both form factors; see [DolbyVisionPolicy]. */
-    val dolbyVisionPolicy: DolbyVisionPolicy,
+    val dolbyVisionPolicy: DolbyVisionPolicy = DolbyVisionPolicy.AUTO,
     /** Decoder component name to try first for video/audio; null = platform order. Never forces an incompatible codec. */
-    val preferredVideoDecoder: String?,
-    val preferredAudioDecoder: String?,
-    /** Settings → Playback: a channel the usual player can't play (its picture or format) is tried with mpv; on by default. */
-    val secondPlayer: Boolean,
-    val tunneling: Boolean,
+    val preferredVideoDecoder: String? = null,
+    val preferredAudioDecoder: String? = null,
+    val tunneling: Boolean = false,
     /**
      * Learned on this device (GitHub #170), kept across restarts: video decoders that gave their pictures out of
      * order or failed, so the next one is tried first; and channels that only played smoothly with tunneling
      * (the chip deinterlaces), by engine channel key. Device-only: never in a backup or a synced setup, as
      * decoder names and channel keys belong to this box and its playlists. Changing the decoder mode clears both.
      */
-    val avoidedDecoders: Set<String>,
-    val tunnelingChannels: Set<String>,
+    val avoidedDecoders: Set<String> = emptySet(),
+    val tunnelingChannels: Set<String> = emptySet(),
     /** Always play the best quality the TV supports; off = automatic (adapts to the connection). */
-    val highestQuality: Boolean,
-    val matchRefreshRate: Boolean,
-    val defaultUserAgent: String?,
+    val highestQuality: Boolean = true,
+    val matchRefreshRate: Boolean = false,
+    val defaultUserAgent: String? = null,
     /** Channel numbers beside names; off by default on TV (owner, 27 Dec), on on the phone. */
-    val showChannelNumbers: Boolean,
-    val showClock: Boolean,
-    val bannerTimeoutMs: Int,
-    val lastChannelKey: String?,
+    val showChannelNumbers: Boolean = BuildConfig.FORM_FACTOR != "tv",
+    val showClock: Boolean = true,
+    val bannerTimeoutMs: Int = 4_000,
+    val lastChannelKey: String? = null,
     /** The playlist the last channel came from: a favourite from another playlist resumes too (GitHub #70); null = the active one. */
-    val lastChannelPlaylistId: Long?,
+    val lastChannelPlaylistId: Long? = null,
     /** Last opened category (group, Favorites, Recent or a custom group), see [Category.remember]. */
-    val lastGroup: String?,
+    val lastGroup: String? = null,
     /** Open straight into the last channel fullscreen; off = start on the TV guide with the preview. */
-    val startFullscreen: Boolean,
+    val startFullscreen: Boolean = false,
     /** Settings → Playlists → Sort favorites: My order (as added or moved), Name or Number (Reddit, r/Tiviate). */
-    val favoritesSort: ChannelSort,
+    val favoritesSort: ChannelSort = ChannelSort.MANUAL,
     /** Favorites counted 1, 2, 3… in their list, and the number keys pick from them there (Reddit, r/Tiviate). */
-    val numberFavorites: Boolean,
+    val numberFavorites: Boolean = false,
     /** Every group counts its channels from 1, and a number picks that place in the group (GitHub discussion #56). */
-    val numberEachGroup: Boolean,
+    val numberEachGroup: Boolean = false,
     /** Phones upright: the last channel plays on start below the list, without going fullscreen (GitHub discussion #42). */
-    val resumeOnPhone: Boolean,
+    val resumeOnPhone: Boolean = false,
     /** "Easier with your phone" asks for this code (6+ digits) instead of a new random one each time (GitHub #140); null = random. */
-    val phoneFixedCode: String?,
+    val phoneFixedCode: String? = null,
     /** Back on the guide asks for a second press before leaving. */
-    val confirmExit: Boolean,
+    val confirmExit: Boolean = true,
     /** Back in the TV guide goes to the playing channel instead of leaving Tiviate (GitHub #63, trmdi). */
-    val guideBackToVideo: Boolean,
+    val guideBackToVideo: Boolean = false,
     /** Back in the TV guide opens the groups, then the side menu, then leaves Tiviate (GitHub #198). */
-    val backThroughMenus: Boolean,
-    val upDownMode: UpDownMode,
+    val backThroughMenus: Boolean = false,
+    val upDownMode: UpDownMode = UpDownMode.UP_NEXT_DOWN_OPTIONS,
     /** Left/Right in fullscreen switch to the previous/next channel (instead of groups / TV guide). */
-    val leftRightZap: Boolean,
+    val leftRightZap: Boolean = false,
     /** Up / CH+ go to the previous channel and Down / CH- to the next (as some remotes and players have it). */
-    val invertChannelKeys: Boolean,
+    val invertChannelKeys: Boolean = false,
     /** OK while watching opens the channel list instead of the options (GitHub issue #10); long OK and Menu still open them. */
-    val okOpensChannelList: Boolean,
+    val okOpensChannelList: Boolean = false,
     /** OK while watching shows the info bar, which hides by itself (a viewer's email); off: the options (or the list, above). */
-    val okShowsInfo: Boolean,
+    val okShowsInfo: Boolean = false,
     /** A single press past the last channel, programme row or option card goes round to the first and back (Reddit, email). */
-    val wrapLists: Boolean,
+    val wrapLists: Boolean = true,
     /** Headphone, Bluetooth and car steering-wheel Next/Previous change channel (GitHub #76): Tiviate offers a media session. */
-    val mediaButtons: Boolean,
+    val mediaButtons: Boolean = false,
     /** Phones held upright: the status bar (clock, battery) stays visible (GitHub #73). Fullscreen still hides it. */
-    val statusBarUpright: Boolean,
+    val statusBarUpright: Boolean = true,
     /** Channels of hidden groups aren't loaded at all (no guide either): for very big playlists. */
-    val skipHiddenGroups: Boolean,
+    val skipHiddenGroups: Boolean = false,
     /** A channel listed several times (multi-source) keeps one number when the list has no tvg-chno. */
-    val oneNumberForRepeats: Boolean,
+    val oneNumberForRepeats: Boolean = false,
     /** Movies & Series: when an episode ends, the next one plays. */
-    val autoNextEpisode: Boolean,
+    val autoNextEpisode: Boolean = true,
     /** Skip intro / recap and Next episode at the credits from IntroDB's times (introdb.app; off until the viewer turns it on). */
-    val introDb: Boolean,
+    val introDb: Boolean = false,
     /** The viewer's own keys for online extras (Settings → API keys); null = not used. */
-    val tmdbKey: String?,
-    val omdbKey: String?,
-    val openSubtitlesKey: String?,
+    val tmdbKey: String? = null,
+    val omdbKey: String? = null,
+    val openSubtitlesKey: String? = null,
     /** Trakt and Simkl (Settings → API keys), this device only; nested: the constructor is at the JVM's parameter limit. */
-    val watchSync: WatchSync,
+    val watchSync: WatchSync = WatchSync(),
     /** TV guide, channels with an archive: Left on what's on now goes back to what aired; a long Left opens the groups. */
-    val leftToArchive: Boolean,
+    val leftToArchive: Boolean = false,
     /** Off: no TV guide screen; Tiviate opens fullscreen and Back leaves the app. */
-    val guideScreen: Boolean,
+    val guideScreen: Boolean = true,
     /** Audio language picked "for all channels" (ISO 639 code from the stream). */
-    val preferredAudioLanguage: String?,
-    val subtitlesForAll: Boolean,
-    val preferredTextLanguage: String?,
+    val preferredAudioLanguage: String? = null,
+    val subtitlesForAll: Boolean = false,
+    val preferredTextLanguage: String? = null,
     /** Beta: put DVB subtitle pages on the stream's own clock (see SubtitleClock.kt). Off keeps main's extractors. */
-    val syncDvbSubtitles: Boolean,
+    val syncDvbSubtitles: Boolean = false,
     /** Reports 278, 279, 330: live HLS channels of plain TS segments read as one stream, so every sound track shows (HlsAsTsDataSource). */
-    val hlsAllAudio: Boolean,
-    val displayMode: DisplayMode,
-    val zoomPercent: Int,
-    val autoStartOnBoot: Boolean,
-    val epgPastDays: Int,
-    val updateOnStart: Boolean,
+    val hlsAllAudio: Boolean = false,
+    val displayMode: DisplayMode = DisplayMode.FIT,
+    val zoomPercent: Int = 100,
+    val autoStartOnBoot: Boolean = false,
+    val epgPastDays: Int = 1,
+    val updateOnStart: Boolean = true,
     /** TV: programme sources update on every start, independently of the EPG switch below. */
-    val sourceUpdateOnStart: Boolean,
+    val sourceUpdateOnStart: Boolean = true,
     /** TV: the EPG programme guide updates on every start, independently of the source switch above. */
-    val epgUpdateOnStart: Boolean,
-    val updateIntervalHours: Int,
+    val epgUpdateOnStart: Boolean = true,
+    val updateIntervalHours: Int = 12,
     /** How many channels the Recent list keeps, and how long a channel must play to be added. */
-    val recentCount: Int,
-    val recentDelaySec: Int,
+    val recentCount: Int = 50,
+    val recentDelaySec: Int = 5,
     /** Channel list: the programme on now under each name; the description in the details card. */
-    val listShowProgramme: Boolean,
-    val listShowDescription: Boolean,
+    val listShowProgramme: Boolean = true,
+    val listShowDescription: Boolean = true,
     /** TV: the focused channel's programmes beside the channel list, Right goes into them (GitHub #83, #84). */
-    val programmesBesideList: Boolean,
+    val programmesBesideList: Boolean = true,
     /** Discussion #131 (baloo2): the channel's details card beside the list; off with the programmes off = the list alone. */
-    val detailsBesideList: Boolean,
+    val detailsBesideList: Boolean = true,
     /** The "Catch-up" badge in the corner while the archive plays (GitHub #105: some want it gone). */
-    val catchupBadge: Boolean,
-    val guideHighlight: GuideHighlight,
-    /** Settings → Appearance → Guide style. */
-    val guideStyle: GuideStyle,
+    val catchupBadge: Boolean = true,
+    val guideHighlight: GuideHighlight = GuideHighlight.ON_AIR,
     /** Channel list and options close after this many idle seconds; 0 = stay until closed (10 by default: owner, discussion #42). */
-    val panelTimeoutSec: Int,
+    val panelTimeoutSec: Int = if (BuildConfig.FORM_FACTOR == "tv") 5 else 10,
     /** Display mode chosen for single channels ("<playlistId>:<stableKey>"), overriding [displayMode]. */
-    val channelDisplayModes: Map<String, DisplayMode>,
+    val channelDisplayModes: Map<String, DisplayMode> = emptyMap(),
     /** Subtitle delay (ms) chosen for single channels ("<playlistId>:<stableKey>"), overriding [subtitleOffsetMs]. */
-    val channelSubtitleOffsets: Map<String, Int>,
+    val channelSubtitleOffsets: Map<String, Int> = emptyMap(),
     // --- B2: organising
-    val channelSort: ChannelSort,
-    val playlistUpdate: PlaylistUpdate,
-    val openPlaylistOn: OpenOn,
+    val channelSort: ChannelSort = ChannelSort.PLAYLIST,
+    val playlistUpdate: PlaylistUpdate = PlaylistUpdate.DAILY,
+    val openPlaylistOn: OpenOn = OpenOn.ALL,
     // --- B2: screens
     /** TV guide drawn over the full-screen video (instead of the preview window). */
-    val guideOverlay: Boolean,
+    val guideOverlay: Boolean = false,
     /** A smaller video preview at the top of the TV guide, so more of the guide fits (Reddit, 5 Dec 2026). */
-    val guideSmallPreview: Boolean,
+    val guideSmallPreview: Boolean = false,
     /** Phone guide tab last chosen. TV has no This channel tab: OK on a channel opens it, Back returns. */
-    val guideThisChannel: Boolean,
+    val guideThisChannel: Boolean = false,
     /** Channel list with the video in a small window (instead of over the full-screen video). */
-    val listPreview: Boolean,
-    val stayOnList: Boolean,
+    val listPreview: Boolean = false,
+    val stayOnList: Boolean = false,
     /** Tune the focused channel after this many seconds of browsing the list; 0 = off. */
-    val autoplayDelaySec: Int,
+    val autoplayDelaySec: Int = 0,
     // --- B2: player
-    val optionCards: List<String>,
-    val hiddenOptionCards: Set<String>,
+    val optionCards: List<String> = DEFAULT_OPTION_CARDS,
+    val hiddenOptionCards: Set<String> = DEFAULT_HIDDEN_OPTION_CARDS,
     /** The TV side menu's entries in the viewer's order, and the hidden ones (GitHub #198); TV always shows. */
-    val menuEntries: List<String>,
-    val hiddenMenuEntries: Set<String>,
+    val menuEntries: List<String> = DEFAULT_MENU_ENTRIES,
+    val hiddenMenuEntries: Set<String> = emptySet(),
     /** TV: the bottom playback menu row (Settings → Remote control); off leaves only the info and seek bar. */
-    val showBottomMenu: Boolean,
+    val showBottomMenu: Boolean = true,
     /** TV bottom menu scale percent (Settings → Appearance); 100 = twice the old compact size. */
-    val bottomMenuScalePercent: Int,
+    val bottomMenuScalePercent: Int = 100,
     /** Subtitles on by default when the channel's sound is English (Hindi and other channels stay off). */
-    val englishSubtitles: Boolean,
+    val englishSubtitles: Boolean = true,
     /** Look for a new Tiviate on GitHub Releases once a day. */
-    val checkUpdates: Boolean,
+    val checkUpdates: Boolean = true,
     /** "Test builds": pre-releases with the newest fixes are offered too (a report's fix early). */
-    val testBuilds: Boolean,
+    val testBuilds: Boolean = false,
     /** After an update, a short list of what's new in it (assets/whats_new.json). */
-    val whatsNew: Boolean,
+    val whatsNew: Boolean = true,
     /** The versionCode whose "What's new" was shown or skipped (this device only: each device sees its own). */
-    val seenVersionCode: Int,
+    val seenVersionCode: Int = 0,
     // --- Parental control
     /** Hash of the parental PIN (see [Parental]); null = no PIN. */
-    val pinHash: String?,
+    val pinHash: String? = null,
     /** A word that opens the parental lock when the PIN is forgotten (an imd-tv idea, 0.7.4); stored hashed, like the PIN. */
-    val pinRecoveryHash: String?,
+    val pinRecoveryHash: String? = null,
     /** Locked channels as "playlistId:stableKey" and groups as "playlistId|group": they need the PIN to play. */
-    val lockedChannels: Set<String>,
-    val lockedGroups: Set<String>,
+    val lockedChannels: Set<String> = emptySet(),
+    val lockedGroups: Set<String> = emptySet(),
     /** Playlists (ids) locked with the PIN (Settings → Playlists): switching to them, their channels and their settings ask for it. */
-    val lockedPlaylists: Set<String>,
+    val lockedPlaylists: Set<String> = emptySet(),
     /** Grown-up profiles (ids) that ask for the PIN before someone switches to them. */
-    val lockedProfiles: Set<String>,
+    val lockedProfiles: Set<String> = emptySet(),
     /** Record series rules ([app.tiviate.data.record.SeriesRecordings.Rule.stored]). */
-    val seriesRecordings: Set<String>,
+    val seriesRecordings: Set<String> = emptySet(),
     /** Probe catch-up on channels whose playlist says nothing about it (many servers keep one anyway). */
-    val catchupGuess: Boolean,
+    val catchupGuess: Boolean = false,
     /** Settings open only with the PIN. */
-    val lockSettings: Boolean,
+    val lockSettings: Boolean = false,
     /** Programme reminders, as [Reminders.encode] writes them. */
-    val reminders: Set<String>,
+    val reminders: Set<String> = emptySet(),
     /** Series with "Notify me" on, as [Follows.encode] writes them (JSON). */
-    val followedSeries: String?,
+    val followedSeries: String? = null,
     /** Where recordings go (a folder from [app.tiviate.data.record.Recordings.folders]); null = the device. */
-    val recordingFolder: String?,
+    val recordingFolder: String? = null,
     /** [NasPrefs]: one class, as AppSettings' constructor and copy() would pass the JVM's limit of 255 parameters. */
-    val nas: NasPrefs,
+    val nas: NasPrefs = NasPrefs(),
     /** [AvsPrefs]: the AVS2 system-player switch and its learned channels (one constructor slot). */
-    val avs: AvsPrefs,
-    val lastUpdateCheck: Long,
-    /** [SyncPrefs]: sync between devices, nested to keep copy$default under the dex limit. */
-    val sync: SyncPrefs,
+    val avs: AvsPrefs = AvsPrefs(),
+    val lastUpdateCheck: Long = 0,
+    // Sync between devices (Settings → Sync). Kept on this device only: never in backups or synced setups ("sync_" keys).
+    /** off, cloud (a sync code), wifi, drive, webdav or folder. */
+    val syncMode: String = "off",
+    val syncAuto: Boolean = true,
+    val syncWebdavUrl: String? = null,
+    val syncWebdavUser: String? = null,
+    val syncWebdavPass: String? = null,
+    /** The viewer's own Google Cloud OAuth client ("TVs and Limited Input devices"), and the sign-in it gave. */
+    val syncDriveClientId: String? = null,
+    val syncDriveClientSecret: String? = null,
+    val syncDriveRefresh: String? = null,
+    /** A folder the viewer picked (a content:// tree): Syncthing, Dropbox, OneDrive, a USB drive… */
+    val syncFolder: String? = null,
+    /** "Sync code" (data/backup/CloudSync.kt): the code, and this device's id in the code's device list. */
+    val syncCloudCode: String? = null,
+    val syncCloudDevice: String? = null,
+    /** Playlist logins travel with a sync code too; off: each device keeps its own. Synced, so all devices of a code agree. */
+    val cloudSyncLogins: Boolean = false,
+    /** Per store: the fingerprints of this device's setup and the store's after the last sync (JSON). */
+    val syncBases: String? = null,
+    val syncLastAt: Long = 0,
+    val syncLastResult: String? = null,
     /** The version the viewer said "Later" to (not offered again; a newer one is). */
-    val skippedUpdate: String?,
-    val preferSurround: Boolean,
+    val skippedUpdate: String? = null,
+    val preferSurround: Boolean = false,
     /** Prefer an AAC sound track when a channel offers several (FongMi's prefer-AAC choice). */
-    val preferAac: Boolean,
+    val preferAac: Boolean = false,
     /** Audio delay against the picture, ms (+ = sound later). */
-    val audioOffsetMs: Int,
+    val audioOffsetMs: Int = 0,
     /** Subtitle delay against the picture, ms (+ = subtitles later, - = earlier). */
-    val subtitleOffsetMs: Int,
-    val pipOnHome: Boolean,
+    val subtitleOffsetMs: Int = 0,
+    val pipOnHome: Boolean = false,
     /** Phones and tablets: leaving Tiviate or turning the screen off keeps the sound playing (notification controls). */
-    val backgroundPlayback: Boolean,
+    val backgroundPlayback: Boolean = false,
     /** Settings → Remote buttons: key code → its own action in fullscreen (see RemoteButtons); absent = as always. */
-    val buttonActions: Map<Int, String>,
+    val buttonActions: Map<Int, String> = emptyMap(),
     /** The same for a double press and for a hold (unset: the button does what it always did). */
-    val buttonDoubleActions: Map<Int, String>,
-    val buttonLongActions: Map<Int, String>,
+    val buttonDoubleActions: Map<Int, String> = emptyMap(),
+    val buttonLongActions: Map<Int, String> = emptyMap(),
     /** Remote buttons' advanced mode: OK, the arrows and CH± can be given actions too (holding Back turns it off). */
-    val remoteAdvanced: Boolean,
+    val remoteAdvanced: Boolean = false,
     /** The spinning wheel while a channel opens or changes (a Reddit request to turn it off). */
-    val loadingSpinner: Boolean,
+    val loadingSpinner: Boolean = true,
     /** Off: Record disappears everywhere, so nobody fills the storage by mistake (a Reddit request). */
-    val recordingAllowed: Boolean,
+    val recordingAllowed: Boolean = true,
     /** A scheduled recording starts this many minutes before the programme… */
-    val recordEarlyMin: Int,
+    val recordEarlyMin: Int = 1,
     /** …and runs this many minutes past the guide's end. */
-    val recordLateMin: Int,
+    val recordLateMin: Int = 2,
     /** Films and episodes get a Speed button, 0.5× to 2×. */
-    val filmSpeed: Boolean,
+    val filmSpeed: Boolean = true,
     /** Multi-view: one big tile and three small ones, instead of 2 × 2 (off by default). */
-    val multiViewBig: Boolean,
+    val multiViewBig: Boolean = false,
     /** Multi-view with two pictures side by side (Reddit, dberthia); over [multiViewBig]. */
-    val multiViewTwo: Boolean,
+    val multiViewTwo: Boolean = false,
     /** Multi-view's newer layouts by name (BIG_TWO, PIP; D#122); "" = the two switches above decide. */
-    val multiViewLayout: String,
+    val multiViewLayout: String = "",
     /** Films and episodes get a Download button; downloads list with the recordings. */
-    val downloads: Boolean,
+    val downloads: Boolean = true,
     /** Rewind live TV (off by default): live channels play from Tiviate's own buffer on the device, this many minutes long. */
-    val liveRewind: Boolean,
-    val liveRewindMinutes: Int,
+    val liveRewind: Boolean = false,
+    val liveRewindMinutes: Int = 30,
     /** How far Left/Right (and the remote's rewind and fast-forward keys) skip in the archive, in seconds (GitHub #53). */
-    val archiveSkipSec: Int,
+    val archiveSkipSec: Int = 10,
     /** A crash is sent to the developer by itself at the next start (Settings → About; off until the viewer turns it on). */
-    val autoCrashReports: Boolean,
+    val autoCrashReports: Boolean = false,
     /** Household profiles (Settings → Profiles, off by default) and the one watching now. */
-    val profiles: Boolean,
-    val activeProfileId: Long?,
+    val profiles: Boolean = false,
+    val activeProfileId: Long? = null,
     /** How many minutes before a programme starts its reminder comes. */
-    val reminderLeadMinutes: Int,
+    val reminderLeadMinutes: Int = 1,
     /** GitHub #94: a reminder left unanswered switches to its channel when the programme starts. */
-    val reminderAutoSwitch: Boolean,
+    val reminderAutoSwitch: Boolean = false,
     /** Reddit (dberthia): the TV guide's own text size; null follows [fontSize]. */
-    val guideFontSize: FontSize?,
+    val guideFontSize: FontSize? = null,
     /** GitHub #89: the minutes across the phone guide (twice that on wide screens); fewer make the tiles wider. */
-    val phoneGuideMinutes: Int,
+    val phoneGuideMinutes: Int = 60,
     /** Search: favourite channels above the others. */
-    val searchFavoritesFirst: Boolean,
+    val searchFavoritesFirst: Boolean = true,
     /** Search: the last searches show under the empty field. */
-    val searchHistoryOn: Boolean,
+    val searchHistoryOn: Boolean = true,
     /** Newest first, at most [MAX_RECENT_SEARCHES]. */
-    val recentSearches: List<String>,
+    val recentSearches: List<String> = emptyList(),
     /** The app's own (FFmpeg) audio decoder first, the device's only as a fallback. */
-    val preferSoftwareAudio: Boolean,
+    val preferSoftwareAudio: Boolean = false,
     /** Off: the guide keeps titles and times only (saves space on small devices). */
-    val guideDescriptions: Boolean,
+    val guideDescriptions: Boolean = true,
     /** Reload a playlist when switching to it (Settings → Playlists). */
-    val updateOnSwitch: Boolean,
+    val updateOnSwitch: Boolean = false,
     /** "Show Favorites only": the groups list offers Favorites alone and every playlist opens on it. */
-    val favoritesOnly: Boolean,
+    val favoritesOnly: Boolean = false,
     /** Search also lists films and series whose name matches. */
-    val searchLibrary: Boolean,
+    val searchLibrary: Boolean = true,
     /** Discussion #176: search also looks in programme descriptions and in series' cast, director, genre and plot (slower on big guides). */
-    val searchDetails: Boolean,
+    val searchDetails: Boolean = false,
     /** Discussion #177 (Parental control): films and series marked for adults stay out of every list. */
-    val hideAdult: Boolean,
+    val hideAdult: Boolean = false,
     /** D#177 (Parental control, with a PIN): films and series TMDB rates for this age or older ask for the PIN; 0 = off. */
-    val pinAgeLimit: Int,
+    val pinAgeLimit: Int = 0,
     /** After the PIN: 0 = locked again when Tiviate leaves the screen, [UNLOCK_EVERY_TIME] = asked each time, else unlocked for this many minutes. */
-    val unlockMinutes: Int,
+    val unlockMinutes: Int = 0,
     /** Five wrong PINs in a row pause the PIN pad for a minute. */
-    val pinLockout: Boolean,
+    val pinLockout: Boolean = true,
     /** udpxy-style proxy for udp:// and rtp:// channels ("192.168.1.1:4022"); null = play them directly. */
-    val udpProxy: String?,
+    val udpProxy: String? = null,
     /** Dolby / DTS go to the TV or receiver as they are when it can take them; off = Tiviate decodes them. */
-    val audioPassthrough: Boolean,
+    val audioPassthrough: Boolean = true,
     /** Channel logos: the guide's icon before the playlist's logo. */
-    val guideLogosFirst: Boolean,
+    val guideLogosFirst: Boolean = false,
     /** "Logos folder": a picked folder (document tree link) whose pictures replace channel logos. */
-    val logoFolder: String?,
+    val logoFolder: String? = null,
     /** Programmes watched for a minute or more ([WatchedProgramme] entries), newest first. */
-    val programmeHistory: List<String>,
-    val programmeHistoryOn: Boolean,
+    val programmeHistory: List<String> = emptyList(),
+    val programmeHistoryOn: Boolean = true,
     /** Live TV keeps playing while Settings is open (a small picture on TVs and tablets). */
-    val playInSettings: Boolean,
+    val playInSettings: Boolean = false,
     /** Channel logos a fifth bigger, for reading from the sofa (GitHub discussion #20). */
-    val bigLogos: Boolean,
+    val bigLogos: Boolean = false,
     /** The PIN screen closes by itself after this many seconds without a key (0 = never; at least 30 when on). */
-    val pinTimeoutSec: Int,
-    val alwaysExternalPlayer: Boolean,
-    val blackOnSwitch: Boolean,
+    val pinTimeoutSec: Int = 0,
+    val alwaysExternalPlayer: Boolean = false,
+    val blackOnSwitch: Boolean = false,
     /** Phones/tablets: vertical swipes in the screen's outer quarters change brightness (left) / volume (right); the middle still zaps. */
-    val touchSideGestures: Boolean,
+    val touchSideGestures: Boolean = true,
     /** Phones/tablets: the screen turns with the device even with auto-rotate off (discussion #69). */
-    val followTilt: Boolean,
+    val followTilt: Boolean = false,
     /** Phones: the fullscreen button keeps the screen upright, the player filling it (Reddit, kaczi99). */
-    val fullscreenUpright: Boolean,
+    val fullscreenUpright: Boolean = false,
     /** A channel that can't play is played from the same channel in another playlist (another provider account). */
-    val failoverToOtherPlaylists: Boolean,
+    val failoverToOtherPlaylists: Boolean = true,
     /** The video renders through a TextureView instead of a SurfaceView: switching keeps the last picture, at the cost of HDR/overlay on some TVs. */
-    val videoTextureView: Boolean,
+    val videoTextureView: Boolean = false,
     /** A channel that can't play first tries the same channel's other streams inside its own playlist (multi-source lists). */
-    val failoverWithinPlaylist: Boolean,
+    val failoverWithinPlaylist: Boolean = true,
     /** A channel listed several times (multi-source lists) plays as one row, with its repeats as its sources. */
-    val repeatsAsSources: Boolean,
+    val repeatsAsSources: Boolean = false,
     /** One channel listed per quality (SD/HD/FHD/4K) shows once, its best variant; the rest are its sources (#202, TV). */
-    val groupQualityVariants: Boolean,
+    val groupQualityVariants: Boolean = false,
     /** GitHub #202: a channel's quality copies ("DAZN F1 4K", "DAZN F1 HD") show as one row, the others play as its sources. */
-    val qualityCopiesAsOne: Boolean,
-    val preferredQuality: PreferredQuality,
+    val qualityCopiesAsOne: Boolean = false,
+    val preferredQuality: PreferredQuality = PreferredQuality.BEST,
     // --- Sports
     /** [SportsPrefs]: one class, as AppSettings' constructor and copy() would pass the JVM's limit of 255 parameters. */
-    val sports: SportsPrefs,
+    val sports: SportsPrefs = SportsPrefs(),
     /** Sports in the menus and the empty Search (Settings → Sports); off hides it for viewers who don't watch any. */
-    val showSports: Boolean,
+    val showSports: Boolean = true,
     /** Radar in the side menus (Reddit, WillingObscurity: some never use it); Search keeps its button. */
-    val showRadar: Boolean,
+    val showRadar: Boolean = true,
     /** A channel still loading after this long starts again (Reddit, azione1992: 5–30 s like another player); 20 s before. */
-    val stuckRestartSec: Int,
+    val stuckRestartSec: Int = 20,
     /** Subtitle look (GitHub #165): each over the TV's caption setting, which stays the default. */
-    val subtitleSize: SubtitleSize,
-    val subtitlePosition: SubtitlePosition,
+    val subtitleSize: SubtitleSize = SubtitleSize.TV,
+    val subtitlePosition: SubtitlePosition = SubtitlePosition.BOTTOM,
     /** GitHub #172: subtitles sent as pictures (DVB) moved down (+) or up (−), in % of the picture's height. */
-    val pictureSubtitleShift: Int,
-    val subtitleBackground: SubtitleBackground,
+    val pictureSubtitleShift: Int = 0,
+    val subtitleBackground: SubtitleBackground = SubtitleBackground.TV,
     /** The AI assistant (owner, 21 Dec 2026): the viewer's own AI service and key; off until the viewer picks one. */
-    val aiService: app.tiviate.data.ai.AiService,
+    val aiService: app.tiviate.data.ai.AiService = app.tiviate.data.ai.AiService.OFF,
     /** GitHub #200 (trmdi): off hides every Ask Tiviate button (side menu, options, search, phone bar); the key stays. */
-    val assistantShown: Boolean,
-    val aiKey: String?,
+    val assistantShown: Boolean = true,
+    val aiKey: String? = null,
     /** null: the service's default ([app.tiviate.data.ai.AiService.defaultModel]); else the one picked from its list. */
-    val aiModel: String?,
+    val aiModel: String? = null,
     /** null: the service's own address; set for Ollama, another service, or a service that moved. */
-    val aiAddress: String?,
+    val aiAddress: String? = null,
     /** The assistant may change settings (each change shows Undo); off: it only says where they are. */
-    val aiChangesSettings: Boolean,
+    val aiChangesSettings: Boolean = true,
     /** AI subtitles (owner, 21 Dec): text subtitles translated by the AI service as they appear; off until turned on. */
-    val aiSubtitles: Boolean,
+    val aiSubtitles: Boolean = false,
     /** The language they're translated into; null = the app's language. */
-    val aiSubtitleLanguage: String?,
+    val aiSubtitleLanguage: String? = null,
     /** Translation backend (owner, 30 Dec): local offline by default, Google free, or the custom large model below — none of them the AI assistant. A stored "AI" (the removed AI-service backend) falls back to local in read(). */
-    val aiTranslationBackend: app.tiviate.data.ai.TranslationBackend,
+    val aiTranslationBackend: app.tiviate.data.ai.TranslationBackend = app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE,
     /** Custom large model for subtitle translation (owner, 30 Dec): its own OpenAI-compatible address, filled in under Live translation, apart from the AI assistant's service above. */
-    val llmAddress: String?,
+    val llmAddress: String? = null,
     /** Its key; empty for a local model that needs none. */
-    val llmKey: String?,
+    val llmKey: String? = null,
     /** Its model name. */
-    val llmModel: String?,
+    val llmModel: String? = null,
     /** The original line above the translation (discussion #175); kept in step with [aiSubtitleDisplayMode]. */
-    val aiSubtitlesBilingual: Boolean,
+    val aiSubtitlesBilingual: Boolean = true,
     /** Subtitle display: bilingual (default, owner screenshot), translation only, or original only. */
-    val aiSubtitleDisplayMode: SubtitleDisplayMode,
+    val aiSubtitleDisplayMode: SubtitleDisplayMode = SubtitleDisplayMode.BILINGUAL,
     /** Discussion #175: the translated line's colour, apart from the original's. */
-    val aiTranslationColor: SubtitleColor,
+    val aiTranslationColor: SubtitleColor = SubtitleColor.TV,
     /** Live subtitles from the sound (a test, off by default): recognised on this device (sherpa-onnx) only — the cloud source went with the AI-service backend (owner, 30 Dec). */
-    val aiLiveSubtitles: Boolean,
+    val aiLiveSubtitles: Boolean = false,
     /** The on-device language pack's code ([app.tiviate.data.ai.SherpaLanguagePack]); unknown codes fall back to zh-en. */
-    val aiLiveSubtitlePack: String,
+    val aiLiveSubtitlePack: String = app.tiviate.data.ai.SherpaLanguagePack.DEFAULT.code,
     /** Optional local MCP server for external AI assistants (GitHub #140, off by default; requires [phoneFixedCode]). */
-    val mcpEnabled: Boolean,
+    val mcpEnabled: Boolean = false,
     /** Optional local Skill / REST API server exposing all tools and /skill.md (GitHub #140, off by default; requires [phoneFixedCode]). */
-    val skillServerEnabled: Boolean,
+    val skillServerEnabled: Boolean = false,
     /** Port for the local MCP / Skill server (default 8787, outside PhoneLink's 8765–8775 range). */
-    val mcpPort: Int,
+    val mcpPort: Int = McpServer.DEFAULT_PORT,
     /** The number of channels beside each group (Reddit, flchamp89: some want them gone); off on TV by default (owner, 25 Dec). */
-    val groupCounts: Boolean,
+    val groupCounts: Boolean = BuildConfig.FORM_FACTOR != "tv",
     /** Several playlists: "All playlists" and each playlist as a section in the groups (owner 11 Dec, LAUNCHdano); off = one list. */
-    val playlistSections: Boolean,
+    val playlistSections: Boolean = true,
     /** A goal of a followed team (football, hockey) pops up over any screen while Tiviate is open. */
-    val goalAlerts: Boolean,
+    val goalAlerts: Boolean = true,
     // --- B2: appearance
-    val accent: AccentColor,
-    val backgroundTheme: BackgroundTheme,
+    val accent: AccentColor = if (BuildConfig.FORM_FACTOR == "tv") AccentColor.AMBER else AccentColor.CYAN,
+    val backgroundTheme: BackgroundTheme = if (BuildConfig.FORM_FACTOR == "tv") BackgroundTheme.BLUE_GREY else BackgroundTheme.DARK,
     /** Medium by default, TV included (owner, 25 Dec); the TV type scale still multiplies on top. */
-    val fontSize: FontSize,
+    val fontSize: FontSize = FontSize.MEDIUM,
     /** Panel transparency, 0 (solid) to 60 %. */
-    val panelTransparency: Int,
-    val clockSize: ClockSize,
-    val clockShowDate: Boolean,
-    val clockFormat: ClockFormat,
-    val clockBackground: ClockBackground,
+    val panelTransparency: Int = 0,
+    val clockSize: ClockSize = ClockSize.MEDIUM,
+    val clockShowDate: Boolean = false,
+    val clockFormat: ClockFormat = ClockFormat.H24,
+    val clockBackground: ClockBackground = ClockBackground.OPAQUE,
     /** The resolution, frame rate and sound format beside the channel's name in the info bar (Reddit, Fickle_Orange_1787). */
-    val showStreamBadges: Boolean,
+    val showStreamBadges: Boolean = true,
     /** The info bar on solid black instead of a fade over the picture (Reddit, Academic-Chance4660). */
-    val solidInfoBar: Boolean,
+    val solidInfoBar: Boolean = false,
     /** Discussion #183: the info bar's own see-through, 0 (dark) to 60 %. "Panel transparency" thinned it with the guide's. */
-    val infoBarTransparency: Int,
-    val clockCorner: ClockCorner,
-    val logoStyle: LogoStyle,
-    val twoLineNames: Boolean,
-    val twoLineTitles: Boolean,
+    val infoBarTransparency: Int = 0,
+    val clockCorner: ClockCorner = ClockCorner.OFF,
+    val logoStyle: LogoStyle = LogoStyle.ROUNDED,
+    val twoLineNames: Boolean = false,
+    val twoLineTitles: Boolean = false,
     /** TV guide: a coloured edge on each show by genre (movies, sport, news…). */
-    val genreColours: Boolean,
-    val showPlaylistAndGroup: Boolean,
+    val genreColours: Boolean = false,
+    val showPlaylistAndGroup: Boolean = false,
     // TV: the groups list starts without All/Favorites/Recent (owner 24 Dec); each is a
     // switch under Appearance -> Groups list. Phone keeps them shown by default.
-    val showAllChannels: Boolean,
-    val showFavoritesGroup: Boolean,
+    val showAllChannels: Boolean = BuildConfig.FORM_FACTOR != "tv",
+    val showFavoritesGroup: Boolean = BuildConfig.FORM_FACTOR != "tv",
     /** GitHub #139: one group with every enabled playlist's channels; off by default, as big playlists make it very long. */
-    val allPlaylistsChannels: Boolean,
-    val showRecentGroup: Boolean,
+    val allPlaylistsChannels: Boolean = false,
+    val showRecentGroup: Boolean = BuildConfig.FORM_FACTOR != "tv",
     /** A Catch-up group with every channel that has an archive (an imd-tv idea). */
-    val showCatchupGroup: Boolean,
+    val showCatchupGroup: Boolean = true,
     /** Tidier channel names (an imd-tv idea): plain letters for styled ones, separator rows hidden. */
-    val plainChannelNames: Boolean,
+    val plainChannelNames: Boolean = true,
     /** Guide matching that finds more (an imd-tv idea): "&" = "and", one letter apart, a copy's guide. */
-    val looseGuideMatch: Boolean,
+    val looseGuideMatch: Boolean = true,
     /** Guides only by `tvg-id`, never by name (GitHub discussion #19). */
-    val guideIdOnly: Boolean,
+    val guideIdOnly: Boolean = false,
     /** Films and episodes not finished in the Android TV home screen's Watch Next row (an imd-tv idea). */
-    val homeWatchNext: Boolean,
+    val homeWatchNext: Boolean = true,
     /** Guide time per guide channel (an imd-tv idea): "sourceId:xmltvId␟minutes" (␟ = ). */
-    val guideOffsets: Set<String>,
-    val animations: Boolean,
+    val guideOffsets: Set<String> = emptySet(),
+    val animations: Boolean = true,
     /** UI language tag, null = the TV's language. */
-    val language: String?,
-    val stereoUpmixMode: StereoUpmixMode,
-    val rearSpeakerPercent: Int,
+    val language: String? = null,
+    val stereoUpmixMode: StereoUpmixMode = StereoUpmixMode.OFF,
+    val rearSpeakerPercent: Int = DEFAULT_REAR_PERCENT,
     /** Volume boost in dB (0 = off), for decoded sound (Reddit, iAm_Dhillon). */
-    val volumeBoostDb: Int,
+    val volumeBoostDb: Int = 0,
     /** Night mode: loud parts quieter, quiet speech louder (decoded sound). */
-    val nightMode: Boolean,
+    val nightMode: Boolean = false,
 ) {
-    // No default values on the primary constructor: with 250+ parameters the synthetic
-    // defaults constructor overflows the dex invoke argument count (8-bit) and Android 17
-    // rejects the class with VerifyError. Defaults live in this secondary constructor,
-    // whose delegation call fits the primary constructor's slot count.
-    constructor() : this(
-        activePlaylistId = null,
-        bufferPreset = BufferPreset.MEDIUM,
-        preferSoftwareDecoder = false,
-        decoderMode = if (BuildConfig.FORM_FACTOR == "tv") DecoderMode.HARDWARE else DecoderMode.DEFAULT,
-        dolbyVisionPolicy = DolbyVisionPolicy.AUTO,
-        preferredVideoDecoder = null,
-        preferredAudioDecoder = null,
-        secondPlayer = false,
-        tunneling = false,
-        avoidedDecoders = emptySet(),
-        tunnelingChannels = emptySet(),
-        highestQuality = true,
-        matchRefreshRate = false,
-        defaultUserAgent = null,
-        showChannelNumbers = BuildConfig.FORM_FACTOR != "tv",
-        showClock = true,
-        bannerTimeoutMs = 4_000,
-        lastChannelKey = null,
-        lastChannelPlaylistId = null,
-        lastGroup = null,
-        startFullscreen = false,
-        favoritesSort = ChannelSort.MANUAL,
-        numberFavorites = false,
-        numberEachGroup = false,
-        resumeOnPhone = false,
-        phoneFixedCode = null,
-        confirmExit = true,
-        guideBackToVideo = false,
-        backThroughMenus = false,
-        upDownMode = UpDownMode.UP_NEXT_DOWN_OPTIONS,
-        leftRightZap = false,
-        invertChannelKeys = false,
-        okOpensChannelList = false,
-        okShowsInfo = false,
-        wrapLists = true,
-        mediaButtons = false,
-        statusBarUpright = true,
-        skipHiddenGroups = false,
-        oneNumberForRepeats = false,
-        autoNextEpisode = true,
-        introDb = false,
-        tmdbKey = null,
-        omdbKey = null,
-        openSubtitlesKey = null,
-        watchSync = WatchSync(),
-        leftToArchive = false,
-        guideScreen = true,
-        preferredAudioLanguage = null,
-        subtitlesForAll = false,
-        preferredTextLanguage = null,
-        syncDvbSubtitles = false,
-        hlsAllAudio = false,
-        displayMode = DisplayMode.FIT,
-        zoomPercent = 100,
-        autoStartOnBoot = false,
-        epgPastDays = 1,
-        updateOnStart = true,
-        sourceUpdateOnStart = true,
-        epgUpdateOnStart = true,
-        updateIntervalHours = 12,
-        recentCount = 50,
-        recentDelaySec = 5,
-        listShowProgramme = true,
-        listShowDescription = true,
-        programmesBesideList = true,
-        detailsBesideList = true,
-        catchupBadge = true,
-        guideHighlight = GuideHighlight.ON_AIR,
-        guideStyle = GuideStyle.TIVIATE,
-        panelTimeoutSec = if (BuildConfig.FORM_FACTOR == "tv") 5 else 10,
-        channelDisplayModes = emptyMap(),
-        channelSubtitleOffsets = emptyMap(),
-        channelSort = ChannelSort.PLAYLIST,
-        playlistUpdate = PlaylistUpdate.DAILY,
-        openPlaylistOn = OpenOn.ALL,
-        guideOverlay = false,
-        guideSmallPreview = false,
-        guideThisChannel = false,
-        listPreview = false,
-        stayOnList = false,
-        autoplayDelaySec = 0,
-        optionCards = DEFAULT_OPTION_CARDS,
-        hiddenOptionCards = DEFAULT_HIDDEN_OPTION_CARDS,
-        menuEntries = DEFAULT_MENU_ENTRIES,
-        hiddenMenuEntries = emptySet(),
-        showBottomMenu = true,
-        bottomMenuScalePercent = 100,
-        englishSubtitles = true,
-        checkUpdates = true,
-        testBuilds = false,
-        whatsNew = true,
-        seenVersionCode = 0,
-        pinHash = null,
-        pinRecoveryHash = null,
-        lockedChannels = emptySet(),
-        lockedGroups = emptySet(),
-        lockedPlaylists = emptySet(),
-        lockedProfiles = emptySet(),
-        seriesRecordings = emptySet(),
-        catchupGuess = false,
-        lockSettings = false,
-        reminders = emptySet(),
-        followedSeries = null,
-        recordingFolder = null,
-        nas = NasPrefs(),
-        avs = AvsPrefs(),
-        lastUpdateCheck = 0,
-        sync = SyncPrefs(),
-        skippedUpdate = null,
-        preferSurround = false,
-        preferAac = false,
-        audioOffsetMs = 0,
-        subtitleOffsetMs = 0,
-        pipOnHome = false,
-        backgroundPlayback = false,
-        buttonActions = emptyMap(),
-        buttonDoubleActions = emptyMap(),
-        buttonLongActions = emptyMap(),
-        remoteAdvanced = false,
-        loadingSpinner = true,
-        recordingAllowed = true,
-        recordEarlyMin = 1,
-        recordLateMin = 2,
-        filmSpeed = true,
-        multiViewBig = false,
-        multiViewTwo = false,
-        multiViewLayout = "",
-        downloads = true,
-        liveRewind = false,
-        liveRewindMinutes = 30,
-        archiveSkipSec = 10,
-        autoCrashReports = false,
-        profiles = false,
-        activeProfileId = null,
-        reminderLeadMinutes = 1,
-        reminderAutoSwitch = false,
-        guideFontSize = null,
-        phoneGuideMinutes = 60,
-        searchFavoritesFirst = true,
-        searchHistoryOn = true,
-        recentSearches = emptyList(),
-        preferSoftwareAudio = false,
-        guideDescriptions = true,
-        updateOnSwitch = false,
-        favoritesOnly = false,
-        searchLibrary = true,
-        searchDetails = false,
-        hideAdult = false,
-        pinAgeLimit = 0,
-        unlockMinutes = 0,
-        pinLockout = true,
-        udpProxy = null,
-        audioPassthrough = true,
-        guideLogosFirst = false,
-        logoFolder = null,
-        programmeHistory = emptyList(),
-        programmeHistoryOn = true,
-        playInSettings = false,
-        bigLogos = false,
-        pinTimeoutSec = 0,
-        alwaysExternalPlayer = false,
-        blackOnSwitch = false,
-        touchSideGestures = true,
-        followTilt = false,
-        fullscreenUpright = false,
-        failoverToOtherPlaylists = true,
-        videoTextureView = false,
-        failoverWithinPlaylist = true,
-        repeatsAsSources = false,
-        groupQualityVariants = false,
-        qualityCopiesAsOne = false,
-        preferredQuality = PreferredQuality.BEST,
-        sports = SportsPrefs(),
-        showSports = true,
-        showRadar = true,
-        stuckRestartSec = 20,
-        subtitleSize = SubtitleSize.TV,
-        subtitlePosition = SubtitlePosition.BOTTOM,
-        pictureSubtitleShift = 0,
-        subtitleBackground = SubtitleBackground.TV,
-        aiService = app.tiviate.data.ai.AiService.OFF,
-        assistantShown = true,
-        aiKey = null,
-        aiModel = null,
-        aiAddress = null,
-        aiChangesSettings = true,
-        aiSubtitles = false,
-        aiSubtitleLanguage = null,
-        aiTranslationBackend = app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE,
-        llmAddress = null,
-        llmKey = null,
-        llmModel = null,
-        aiSubtitlesBilingual = true,
-        aiSubtitleDisplayMode = SubtitleDisplayMode.BILINGUAL,
-        aiTranslationColor = SubtitleColor.TV,
-        aiLiveSubtitles = false,
-        aiLiveSubtitlePack = app.tiviate.data.ai.SherpaLanguagePack.DEFAULT.code,
-        mcpEnabled = false,
-        skillServerEnabled = false,
-        mcpPort = McpServer.DEFAULT_PORT,
-        groupCounts = BuildConfig.FORM_FACTOR != "tv",
-        playlistSections = true,
-        goalAlerts = true,
-        accent = if (BuildConfig.FORM_FACTOR == "tv") AccentColor.AMBER else AccentColor.CYAN,
-        backgroundTheme = if (BuildConfig.FORM_FACTOR == "tv") BackgroundTheme.BLUE_GREY else BackgroundTheme.DARK,
-        fontSize = FontSize.MEDIUM,
-        panelTransparency = 0,
-        clockSize = ClockSize.MEDIUM,
-        clockShowDate = false,
-        clockFormat = ClockFormat.H24,
-        clockBackground = ClockBackground.OPAQUE,
-        showStreamBadges = true,
-        solidInfoBar = false,
-        infoBarTransparency = 0,
-        clockCorner = ClockCorner.OFF,
-        logoStyle = LogoStyle.ROUNDED,
-        twoLineNames = false,
-        twoLineTitles = false,
-        genreColours = false,
-        showPlaylistAndGroup = false,
-        showAllChannels = BuildConfig.FORM_FACTOR != "tv",
-        showFavoritesGroup = BuildConfig.FORM_FACTOR != "tv",
-        allPlaylistsChannels = false,
-        showRecentGroup = BuildConfig.FORM_FACTOR != "tv",
-        showCatchupGroup = true,
-        plainChannelNames = true,
-        looseGuideMatch = true,
-        guideIdOnly = false,
-        homeWatchNext = true,
-        guideOffsets = emptySet(),
-        animations = true,
-        language = null,
-        stereoUpmixMode = StereoUpmixMode.OFF,
-        rearSpeakerPercent = DEFAULT_REAR_PERCENT,
-        volumeBoostDb = 0,
-        nightMode = false,
-    )
-
     val stereoUpmix: Boolean get() = stereoUpmixMode != StereoUpmixMode.OFF
-
-    // SyncPrefs shortcuts, so existing settings.syncMode-style reads keep working.
-    val syncMode: String get() = sync.syncMode
-    val syncAuto: Boolean get() = sync.syncAuto
-    val syncWebdavUrl: String? get() = sync.syncWebdavUrl
-    val syncWebdavUser: String? get() = sync.syncWebdavUser
-    val syncWebdavPass: String? get() = sync.syncWebdavPass
-    val syncDriveClientId: String? get() = sync.syncDriveClientId
-    val syncDriveClientSecret: String? get() = sync.syncDriveClientSecret
-    val syncDriveRefresh: String? get() = sync.syncDriveRefresh
-    val syncFolder: String? get() = sync.syncFolder
-    val syncCloudCode: String? get() = sync.syncCloudCode
-    val syncCloudDevice: String? get() = sync.syncCloudDevice
-    val cloudSyncLogins: Boolean get() = sync.cloudSyncLogins
-    val syncBases: String? get() = sync.syncBases
-    val syncLastAt: Long get() = sync.syncLastAt
-    val syncLastResult: String? get() = sync.syncLastResult
 
     fun displayModeFor(channelKey: String?): DisplayMode = channelKey?.let { channelDisplayModes[it] } ?: displayMode
 
@@ -1032,19 +755,7 @@ data class AppSettings(
 
 class SettingsStore private constructor(private val store: DataStore<Preferences>) {
 
-    val settings: Flow<AppSettings> = store.data
-        .catch { e ->
-            // A damaged settings file must not close the app at start (owner, 30 Dec):
-            // fall back to defaults for this run; the corruption handler below
-            // replaces the file itself so the next start is clean.
-            EventLog.note("Settings", "settings unreadable, using defaults: ${e.javaClass.simpleName}: ${e.message}")
-            emit(emptyPreferences())
-        }
-        .map { p -> runCatching { read(p) }.getOrElse { e ->
-            EventLog.note("Settings", "settings parse failed, using defaults: ${e.javaClass.simpleName}: ${e.message}")
-            AppSettings()
-        } }
-        .onEach { latest = it }
+    val settings: Flow<AppSettings> = store.data.map(::read).onEach { latest = it }
 
     /**
      * The settings as last read (AppRoot reads them all the time): a screen's first frame starts from these, not from
@@ -1091,7 +802,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
     suspend fun turnOnNewDefaults() {
         store.edit { p ->
             val version = p[DEFAULTS_VERSION] ?: 0
-            if (version >= 11) return@edit
+            if (version >= 10) return@edit
             if (version < 1) {
                 for (key in listOf(SEARCH_FAVORITES_FIRST, SHOW_CATCHUP, PLAIN_NAMES, LOOSE_GUIDE, SPORTS_BEST_QUALITY, HOME_WATCH_NEXT, FILM_SPEED, DOWNLOADS)) p[key] = true
             }
@@ -1129,10 +840,10 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             // codec, and only falls back to Media3 (the public library) when
             // that cannot show it. An earlier install saved the switch off
             // with every other setting, so it is turned on once here; turning
-            // it off afterwards stays off. Phone untouched, and so is the
-            // (The switch was renamed from force_native_avs2; a value
-            // stored under the old key is read as this switch, see read().)
-            if (version < 5 && BuildConfig.AVS2_ROUTE == "private") {
+            // it off afterwards stays off. Phone untouched. (The switch was
+            // renamed from force_native_avs2; a value stored under the old
+            // key is read as this switch, see read().)
+            if (version < 5 && BuildConfig.FORM_FACTOR == "tv") {
                 p[GLOBAL_NATIVE_DECODING] = true
                 p.remove(FORCE_NATIVE_AVS2_LEGACY)
             }
@@ -1217,7 +928,6 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[DOLBY_VISION_POLICY] = next.dolbyVisionPolicy.name
             p.setOrRemove(PREFERRED_VIDEO_DECODER, next.preferredVideoDecoder)
             p.setOrRemove(PREFERRED_AUDIO_DECODER, next.preferredAudioDecoder)
-            p[SECOND_PLAYER] = next.secondPlayer
             p[TUNNELING] = next.tunneling
             p[AVOIDED_DECODERS] = next.avoidedDecoders
             p[TUNNELING_CHANNELS] = next.tunnelingChannels
@@ -1286,7 +996,6 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[DETAILS_BESIDE_LIST] = next.detailsBesideList
             p[CATCHUP_BADGE] = next.catchupBadge
             p[GUIDE_HIGHLIGHT] = next.guideHighlight.name
-            p[GUIDE_STYLE] = next.guideStyle.name
             p[PANEL_TIMEOUT] = next.panelTimeoutSec
             p[CHANNEL_DISPLAY] = next.channelDisplayModes.map { (k, v) -> "${v.name}=$k" }.toSet()
             p[CHANNEL_SUBTITLE_OFFSETS] = next.channelSubtitleOffsets.map { (k, v) -> "$v=$k" }.toSet()
@@ -1452,7 +1161,6 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p[SPORTS_HIDE_SCORES] = next.sports.sportsHideScores.name
             p[SPORTS_PREVIEW] = next.sports.sportsPreview
             p[SPORTS_LIVE_ONLY] = next.sports.sportsLiveOnly
-            p[SPORTS_WITH_CHANNEL_ONLY] = next.sports.sportsWithChannelOnly
             p[GOAL_ALERTS] = next.goalAlerts
             p[SPORTS_PICKS] = next.sports.sportsPicks
             p[SPORTS_COUNTRIES] = next.sports.sportsCountries
@@ -1500,7 +1208,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         }
     }
 
-    private fun read(p: Preferences) = AppSettings().copy(
+    private fun read(p: Preferences) = AppSettings(
         activePlaylistId = p[ACTIVE_PLAYLIST],
         bufferPreset = BufferPreset.fromStored(p[BUFFER]),
         preferSoftwareDecoder = p[SOFTWARE_DECODER] ?: false,
@@ -1514,17 +1222,15 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         dolbyVisionPolicy = enumOr(p[DOLBY_VISION_POLICY], DolbyVisionPolicy.AUTO),
         preferredVideoDecoder = p[PREFERRED_VIDEO_DECODER],
         preferredAudioDecoder = p[PREFERRED_AUDIO_DECODER],
-        secondPlayer = p[SECOND_PLAYER] ?: false,
         tunneling = p[TUNNELING] ?: false,
         avoidedDecoders = p[AVOIDED_DECODERS] ?: emptySet(),
         tunnelingChannels = p[TUNNELING_CHANNELS] ?: emptySet(),
         avs = AvsPrefs(
             // Renamed switch: a value stored under the old force_native_avs2 key (an earlier
             // install, or a backup from one) is this switch's value, so the viewer's choice
-            // survives the rename. No stored choice at all: the TV (private) route defaults
-            // on, phone (none) stays off.
+            // survives the rename. No stored choice at all: TV defaults on, phone stays off.
             globalNativeDecoding = p[GLOBAL_NATIVE_DECODING] ?: p[FORCE_NATIVE_AVS2_LEGACY]
-                ?: (BuildConfig.AVS2_ROUTE == "private"),
+                ?: (BuildConfig.FORM_FACTOR == "tv"),
             tryNamedAvs2Decoder = p[TRY_NAMED_AVS2_DECODER] ?: false,
             neighborResolvePrewarm = p[NEIGHBOR_RESOLVE_PREWARM] ?: true,
             nativeAvs2Channels = p[NATIVE_AVS2_CHANNELS] ?: emptySet(),
@@ -1588,7 +1294,6 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         detailsBesideList = p[DETAILS_BESIDE_LIST] ?: true,
         catchupBadge = p[CATCHUP_BADGE] ?: true,
         guideHighlight = p[GUIDE_HIGHLIGHT]?.let { runCatching { GuideHighlight.valueOf(it) }.getOrNull() } ?: GuideHighlight.ON_AIR,
-        guideStyle = p[GUIDE_STYLE]?.let { runCatching { GuideStyle.valueOf(it) }.getOrNull() } ?: AppSettings().guideStyle,
         panelTimeoutSec = p[PANEL_TIMEOUT] ?: if (BuildConfig.FORM_FACTOR == "tv") 5 else 10,
         channelDisplayModes = p[CHANNEL_DISPLAY].orEmpty().mapNotNull { entry ->
             val mode = runCatching { DisplayMode.valueOf(entry.substringBefore('=')) }.getOrNull() ?: return@mapNotNull null
@@ -1640,23 +1345,21 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         followedSeries = p[FOLLOWED_SERIES],
         recordingFolder = p[RECORDING_FOLDER],
         lastUpdateCheck = p[LAST_UPDATE_CHECK] ?: 0L,
-        sync = SyncPrefs(
-            syncMode = p[SYNC_MODE] ?: "off",
-            syncAuto = p[SYNC_AUTO] ?: true,
-            syncWebdavUrl = p[SYNC_WEBDAV_URL],
-            syncWebdavUser = p[SYNC_WEBDAV_USER],
-            syncWebdavPass = p[SYNC_WEBDAV_PASS],
-            syncDriveClientId = p[SYNC_DRIVE_CLIENT_ID],
-            syncDriveClientSecret = p[SYNC_DRIVE_CLIENT_SECRET],
-            syncDriveRefresh = p[SYNC_DRIVE_REFRESH],
-            syncFolder = p[SYNC_FOLDER],
-            syncCloudCode = p[SYNC_CLOUD_CODE],
-            syncCloudDevice = p[SYNC_CLOUD_DEVICE],
-            cloudSyncLogins = p[CLOUD_SYNC_LOGINS] ?: false,
-            syncBases = p[SYNC_BASES],
-            syncLastAt = p[SYNC_LAST_AT] ?: 0L,
-            syncLastResult = p[SYNC_LAST_RESULT],
-        ),
+        syncMode = p[SYNC_MODE] ?: "off",
+        syncAuto = p[SYNC_AUTO] ?: true,
+        syncWebdavUrl = p[SYNC_WEBDAV_URL],
+        syncWebdavUser = p[SYNC_WEBDAV_USER],
+        syncWebdavPass = p[SYNC_WEBDAV_PASS],
+        syncDriveClientId = p[SYNC_DRIVE_CLIENT_ID],
+        syncDriveClientSecret = p[SYNC_DRIVE_CLIENT_SECRET],
+        syncDriveRefresh = p[SYNC_DRIVE_REFRESH],
+        syncFolder = p[SYNC_FOLDER],
+        syncCloudCode = p[SYNC_CLOUD_CODE],
+        syncCloudDevice = p[SYNC_CLOUD_DEVICE],
+        cloudSyncLogins = p[CLOUD_SYNC_LOGINS] ?: false,
+        syncBases = p[SYNC_BASES],
+        syncLastAt = p[SYNC_LAST_AT] ?: 0L,
+        syncLastResult = p[SYNC_LAST_RESULT],
         skippedUpdate = p[SKIPPED_UPDATE],
         audioOffsetMs = p[AUDIO_OFFSET] ?: 0,
         subtitleOffsetMs = p[SUBTITLE_OFFSET] ?: 0,
@@ -1796,7 +1499,6 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             sportsHideScores = enumOr(p[SPORTS_HIDE_SCORES], ScoreSpoilers.OFF),
             sportsPreview = p[SPORTS_PREVIEW] ?: false,
             sportsLiveOnly = p[SPORTS_LIVE_ONLY] ?: false,
-            sportsWithChannelOnly = p[SPORTS_WITH_CHANNEL_ONLY] ?: false,
             sportsPicks = p[SPORTS_PICKS] ?: emptySet(),
             sportsCountries = p[SPORTS_COUNTRIES] ?: emptySet(),
             sportsPlaylistId = p[SPORTS_PLAYLIST],
@@ -1830,7 +1532,6 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val DOLBY_VISION_POLICY = stringPreferencesKey("dolby_vision_policy")
         private val PREFERRED_VIDEO_DECODER = stringPreferencesKey("preferred_video_decoder")
         private val PREFERRED_AUDIO_DECODER = stringPreferencesKey("preferred_audio_decoder")
-        private val SECOND_PLAYER = booleanPreferencesKey("second_player")
         private val TUNNELING = booleanPreferencesKey("tunneling")
         private val AVOIDED_DECODERS = stringSetPreferencesKey("avoided_decoders")
         private val TUNNELING_CHANNELS = stringSetPreferencesKey("tunneling_channels")
@@ -1900,7 +1601,6 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val DETAILS_BESIDE_LIST = booleanPreferencesKey("details_beside_list")
         private val CATCHUP_BADGE = booleanPreferencesKey("catchup_badge")
         private val GUIDE_HIGHLIGHT = stringPreferencesKey("guide_highlight")
-        private val GUIDE_STYLE = stringPreferencesKey("guide_style")
         private val PANEL_TIMEOUT = intPreferencesKey("panel_timeout_sec")
         private val CHANNEL_DISPLAY = stringSetPreferencesKey("channel_display_modes")
         private val CHANNEL_SUBTITLE_OFFSETS = stringSetPreferencesKey("channel_subtitle_offsets")
@@ -2093,7 +1793,6 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val SPORTS_HIDE_SCORES = stringPreferencesKey("sports_hide_scores")
         private val SPORTS_PREVIEW = booleanPreferencesKey("sports_preview")
         private val SPORTS_LIVE_ONLY = booleanPreferencesKey("sports_live_only")
-        private val SPORTS_WITH_CHANNEL_ONLY = booleanPreferencesKey("sports_with_channel_only")
         private val GOAL_ALERTS = booleanPreferencesKey("goal_alerts")
         private val SPORTS_PICKS = stringSetPreferencesKey("sports_picks")
         private val SPORTS_COUNTRIES = stringSetPreferencesKey("sports_countries")
@@ -2136,12 +1835,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
 
         fun create(context: Context): SettingsStore = forFile(context.preferencesDataStoreFile("settings"))
 
-        fun forFile(file: File): SettingsStore = SettingsStore(
-            PreferenceDataStoreFactory.create(
-                corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
-                produceFile = { file },
-            ),
-        )
+        fun forFile(file: File): SettingsStore = SettingsStore(PreferenceDataStoreFactory.create(produceFile = { file }))
     }
 }
 
@@ -2168,7 +1862,7 @@ fun AppSettings.withPhoneKeys(fields: Map<String, String>): AppSettings {
     fun given(name: String) = fields[name]?.trim()?.ifEmpty { null }
     return copy(
         tmdbKey = given("tmdb") ?: tmdbKey, omdbKey = given("omdb") ?: omdbKey, openSubtitlesKey = given("opensubtitles") ?: openSubtitlesKey,
-        aiKey = given("ai") ?: aiKey, sync = sync.copy(syncDriveClientId = given("drive_id") ?: syncDriveClientId, syncDriveClientSecret = given("drive_secret") ?: syncDriveClientSecret),
+        aiKey = given("ai") ?: aiKey, syncDriveClientId = given("drive_id") ?: syncDriveClientId, syncDriveClientSecret = given("drive_secret") ?: syncDriveClientSecret,
         watchSync = watchSync.copy(traktClientId = given("trakt_id") ?: watchSync.traktClientId, simklClientId = given("simkl_id") ?: watchSync.simklClientId),
     )
 }
