@@ -63,7 +63,7 @@ class DeviceSyncManager(private val graph: AppGraph, private val context: Contex
     fun store(s: AppSettings): SyncStore? = when (s.syncMode) {
         "webdav" -> s.syncWebdavUrl?.takeIf { it.isNotBlank() }?.let { WebDavStore(graph.http, it, s.syncWebdavUser, s.syncWebdavPass) }
         "drive" -> if (s.syncDriveClientId.isNullOrBlank() || s.syncDriveClientSecret.isNullOrBlank() || s.syncDriveRefresh.isNullOrBlank()) null
-            else DriveStore(graph.http, DriveAuth(graph.http, s.syncDriveClientId, s.syncDriveClientSecret), s.syncDriveRefresh)
+            else DriveStore(graph.http, DriveAuth(graph.http, s.syncDriveClientId!!, s.syncDriveClientSecret!!), s.syncDriveRefresh!!)
         "folder" -> s.syncFolder?.let { FolderStore(context, Uri.parse(it)) }
         "cloud" -> s.syncCloudCode?.let { cloudStore(it, s.syncCloudDevice.orEmpty()) }
         else -> null
