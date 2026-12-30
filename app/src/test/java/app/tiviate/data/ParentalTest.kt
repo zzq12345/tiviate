@@ -20,7 +20,7 @@ class ParentalTest {
         val me = app.tiviate.data.db.ProfileEntity(id = 1, name = "Me")
         val dad = app.tiviate.data.db.ProfileEntity(id = 2, name = "Dad")
         val kid = app.tiviate.data.db.ProfileEntity(id = 3, name = "Kid", kids = true)
-        val s = AppSettings().copy(pinHash = Parental.hash("1234"), lockedProfiles = setOf("2"))
+        val s = AppSettings(pinHash = Parental.hash("1234"), lockedProfiles = setOf("2"))
         assertTrue(Profiles.needsPin(s, active = me, target = dad))
         assertFalse(Profiles.needsPin(s, active = dad, target = me))
         assertFalse("already watching", Profiles.needsPin(s, active = dad, target = dad))
@@ -31,7 +31,7 @@ class ParentalTest {
     /** A user's wish: a playlist locked with the PIN locks every channel and film of it, and only of it. */
     @Test
     fun aLockedPlaylistLocksItsChannelsAndFilms() {
-        val s = AppSettings().copy(pinHash = Parental.hash("1234"), lockedPlaylists = setOf("3"))
+        val s = AppSettings(pinHash = Parental.hash("1234"), lockedPlaylists = setOf("3"))
         assertTrue(Parental.playlistLocked(s, 3))
         assertFalse("another playlist", Parental.playlistLocked(s, 4))
         assertTrue("any of its channels", Parental.locked(s, channel("a", "News")))
@@ -46,7 +46,7 @@ class ParentalTest {
     @Test
     fun aLockedLibraryGroupLocksItsTitlesOnly() {
         val key = Parental.libraryGroupKey(3, series = false, "Kids")
-        val s = AppSettings().copy(pinHash = Parental.hash("1234"), lockedGroups = setOf(key))
+        val s = AppSettings(pinHash = Parental.hash("1234"), lockedGroups = setOf(key))
         assertTrue(Parental.libraryLocked(s, 3, series = false, "Kids"))
         assertFalse("the series' group of that name", Parental.libraryLocked(s, 3, series = true, "Kids"))
         assertFalse("another playlist's", Parental.libraryLocked(s, 4, series = false, "Kids"))
@@ -61,7 +61,7 @@ class ParentalTest {
         assertEquals(64, hash.length)
         assertNotEquals("1234", hash)
         assertEquals("the same PIN always gives the same hash", hash, Parental.hash("1234"))
-        val s = AppSettings().copy(pinHash = hash)
+        val s = AppSettings(pinHash = hash)
         assertTrue(Parental.matches(s, "1234"))
         assertFalse(Parental.matches(s, "4321"))
         assertFalse("no PIN set: nothing matches", Parental.matches(AppSettings(), "1234"))
@@ -71,7 +71,7 @@ class ParentalTest {
     fun aChannelIsLockedByItselfOrByItsGroup() {
         val kids = channel("k1", "Kids")
         val news = channel("n1", "News")
-        val s = AppSettings().copy(pinHash = Parental.hash("1234"), lockedChannels = setOf("3:n1"), lockedGroups = setOf("3|Kids"))
+        val s = AppSettings(pinHash = Parental.hash("1234"), lockedChannels = setOf("3:n1"), lockedGroups = setOf("3|Kids"))
         assertTrue(Parental.locked(s, kids))
         assertTrue(Parental.locked(s, news))
         assertFalse(Parental.locked(s, channel("m1", "Movies")))
@@ -99,9 +99,9 @@ class ParentalTest {
     /** imd-tv idea (0.7.4): the recovery word opens a forgotten PIN; its case and spaces don't matter. */
     @Test
     fun theRecoveryWordOpensAForgottenPin() {
-        val s = AppSettings().copy(pinHash = Parental.hash("2468"), pinRecoveryHash = Parental.recoveryHash("Sunflower"))
+        val s = AppSettings(pinHash = Parental.hash("2468"), pinRecoveryHash = Parental.recoveryHash("Sunflower"))
         org.junit.Assert.assertTrue(Parental.recovers(s, "  sunflower "))
         org.junit.Assert.assertFalse(Parental.recovers(s, "sunflowers"))
-        org.junit.Assert.assertFalse("none set, none works", Parental.recovers(AppSettings().copy(pinHash = Parental.hash("2468")), "sunflower"))
+        org.junit.Assert.assertFalse("none set, none works", Parental.recovers(AppSettings(pinHash = Parental.hash("2468")), "sunflower"))
     }
 }
