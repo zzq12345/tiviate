@@ -1067,9 +1067,9 @@ private fun ProgrammeSection(
     reopen: FocusRequester? = null,
     /** The card the focus rests on (Sports shows its details beside the preview). */
     onFocus: (app.tiviate.data.ProgrammeHit) -> Unit = {},
-    onClick: (app.tiviate.data.ProgrammeHit) -> Unit,
     /** Long OK / long press on a card (Catch-up results: watch again or download, GitHub #142). */
     onLongClick: ((app.tiviate.data.ProgrammeHit) -> Unit)? = null,
+    onClick: (app.tiviate.data.ProgrammeHit) -> Unit,
 ) {
     if (hits.isEmpty()) return
     val now = System.currentTimeMillis()
