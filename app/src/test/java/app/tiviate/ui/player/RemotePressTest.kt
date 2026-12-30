@@ -73,7 +73,7 @@ class RemotePressTest {
     /** Holding Back (the failsafe) gives OK, the arrows and CH± their own keys back; the extra buttons keep their choices. */
     @Test
     fun theFailsafeBringsBackTheNormalKeys() {
-        val s = AppSettings().copy(
+        val s = AppSettings(
             remoteAdvanced = true,
             buttonActions = mapOf(KeyEvent.KEYCODE_PROG_RED to "option_guide", KeyEvent.KEYCODE_DPAD_CENTER to RemoteButtons.NOTHING),
             buttonDoubleActions = mapOf(KeyEvent.KEYCODE_DPAD_RIGHT to RemoteButtons.NEXT_PLAYLIST, KeyEvent.KEYCODE_PROG_BLUE to RemoteButtons.EXIT),
