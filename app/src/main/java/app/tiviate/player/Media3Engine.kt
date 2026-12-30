@@ -1616,7 +1616,9 @@ class Media3Engine(
         }
     }
 
-    private val mpvListener = object : MpvPlayer.Listener {
+    // Lazy (30 Dec): built only when mpv is first used, so constructing the engine on the start-up
+    // path does not load MpvPlayer/libmpv classes at all.
+    private val mpvListener: MpvPlayer.Listener by lazy { object : MpvPlayer.Listener {
         override fun onPlaying() {
             if (!mpvActive) return
             request = request?.copy(played = true)
@@ -1651,7 +1653,7 @@ class Media3Engine(
             leaveMpv()
             gaveUp(PlaybackIssue.UNSUPPORTED_FORMAT, detail)
         }
-    }
+    } }
 
     /**
      * Options → Player: this channel plays with the other player, from now on (remembered for the channel). Null when it
