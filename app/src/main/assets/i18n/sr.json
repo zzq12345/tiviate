@@ -1532,5 +1532,15 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "Тај модел није доступан. Изаберите други у Подешавања → AI помоћник.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "OpenRouter za ovaj model traži kredite na vašem nalogu. Modeli koji se završavaju na :free rade bez kredita: izaberite jedan u Подешавања → AI помоћник → Модел.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "Ваш налог код ове AI услуге нема више кредита. Додајте кредит на сајту услуге или у Подешавања → AI помоћник изаберите услугу са бесплатним планом (Gemini или Groq).",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Нека AI помоћник на вашој Wi-Fi мрежи подеси Tiviate и управља њиме (Подешавања → AI помоћник)."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Нека AI помоћник на вашој Wi-Fi мрежи подеси Tiviate и управља њиме (Подешавања → AI помоћник).",
+"Whole pictures for the video decoder": "Целе слике за видео декодер",
+"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "Укључено: слика .ts канала стиже декодеру у једном комаду. Искључите ако канал који је добро радио више не ради.",
+"Each picture now reaches the video decoder in one piece.": "Свака слика сада стиже видео декодеру у једном комаду.",
+"Search on big playlists": "Претрага великих листа",
+"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "Претрага више не оставља целу апликацију да чека, а листе филмова и серија остају на месту док траје.",
+"Playlists survive a damaged database": "Листе преживљавају оштећену базу података",
+"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "Ако уређај оштети базу података, листе, омиљени и групе се сами враћају при следећем покретању.",
+"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "Прво покретање другог плејера, групе које се врте са последње на прву, HLS канали без слике и придруживање синхронизацији кодом.",
+"TVphile sends problem reports by itself": "TVphile сам шаље извештаје о проблемима",
+"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "Када слика трза или се замрзне, или се апликација затвори, њен дневник иде програмеру да нађе узрок. Наводи уређај, пуштене канале и сервер провајдера. Подаци за пријаву се уклањају. Можете то искључити у Подешавања → О апликацији."
 }
