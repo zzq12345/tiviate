@@ -149,7 +149,7 @@ internal fun SyncSection() {
         Caption(t("Keeps your playlists, favourites, groups, watch progress and settings the same on your devices, without an account with us. When both devices changed since the last sync, the one you sync from wins."))
         ValueRow(t("Way to sync"), modeLabel(settings.syncMode), "setting_sync_mode") {
             graph.appScope.launch {
-                graph.settings.update { it.copy(sync = it.sync.copy(syncMode = MODES[(MODES.indexOf(it.syncMode) + 1) % MODES.size])) }
+                graph.settings.update { it.copy(syncMode = MODES[(MODES.indexOf(it.syncMode) + 1) % MODES.size]) }
             }
             choosing = null
             message = null
@@ -162,7 +162,7 @@ internal fun SyncSection() {
             "folder" -> FolderSync()
         }
         if (settings.syncMode in setOf("cloud", "drive", "webdav", "folder") && graph.deviceSync.store(settings) != null) {
-            ToggleRow(t("Sync by itself"), settings.syncAuto, { graph.appScope.launch { graph.settings.update { it.copy(sync = it.sync.copy(syncAuto = !it.syncAuto)) } } }, tag = "setting_sync_auto", caption = t("When the app opens, when you leave it, and soon after you change something."))
+            ToggleRow(t("Sync by itself"), settings.syncAuto, { graph.appScope.launch { graph.settings.update { it.copy(syncAuto = !it.syncAuto) } } }, tag = "setting_sync_auto", caption = t("When the app opens, when you leave it, and soon after you change something."))
             NavRow(if (busy) t("Syncing…") else t("Sync now"), { run(null) }, tag = "setting_sync_now")
         }
         val choice = choosing
@@ -240,7 +240,7 @@ private fun CloudSync(onJoined: suspend (SyncResult) -> Unit) {
         NavRow(if (shown) t("Hide the code") else t("Show the code"), { shown = !shown }, tag = "sync_cloud_show")
         ToggleRow(
             t("Sync playlist logins"), settings.cloudSyncLogins,
-            { graph.appScope.launch { graph.settings.update { it.copy(sync = it.sync.copy(cloudSyncLogins = !it.cloudSyncLogins)) }; graph.deviceSync.syncNow() } },
+            { graph.appScope.launch { graph.settings.update { it.copy(cloudSyncLogins = !it.cloudSyncLogins) }; graph.deviceSync.syncNow() } },
             tag = "sync_cloud_logins",
             caption = t("Usernames, passwords and playlist links go to your other devices too, locked like the rest. Off: everything else still syncs (favourites, channel names and numbers, settings); enter each playlist's login once on each device."),
         )
@@ -288,8 +288,6 @@ internal fun CloudJoin(
     onJoined: suspend (SyncResult) -> Unit,
     /** The code field takes the remote's focus at once (the first screen's dialog). */
     autoFocus: Boolean = false,
-    /** The first screen's restore takes the other devices' setup: a new device has nothing to keep (GitHub #222). */
-    direction: SyncDirection = SyncDirection.AUTO,
     onEdit: (app.tiviate.data.db.PlaylistEntity) -> Unit = run { val nav = app.tiviate.ui.LocalNavigator.current; { p -> nav.push(app.tiviate.ui.Screen.AddPlaylist(p.type, p.id)) } },
 ) {
     val graph = LocalGraph.current
@@ -318,7 +316,7 @@ internal fun CloudJoin(
                     return@launch
                 }.also { taken[l] = it }
             }
-            val result = graph.deviceSync.joinCloud(real, direction)
+            val result = graph.deviceSync.joinCloud(real)
             val lacking = graph.db.playlists().all().filter { it.needsLogin }
             scope.launch {
                 busy = false
@@ -365,7 +363,6 @@ internal fun SyncCodeDialog(onClose: () -> Unit) {
         if (!lacking) Caption(t("On one of your other devices, open Settings → Sync and choose \"Link a device with a one-time code\", then enter that code here (its sync code works too). Their playlists, favourites and settings come to this one."))
         CloudJoin(
             autoFocus = true,
-            direction = SyncDirection.TAKE,
             onJoined = { result ->
                 if (result == SyncResult.FAILED) return@CloudJoin
                 // As after restoring a backup: the screens start again with the setup.
@@ -456,7 +453,7 @@ private fun DriveSync() {
                 error = null
                 graph.appScope.launch {
                     try {
-                        graph.settings.update { it.copy(sync = it.sync.copy(syncDriveClientId = clientId.ifEmpty { null }, syncDriveClientSecret = secret.ifEmpty { null })) }
+                        graph.settings.update { it.copy(syncDriveClientId = clientId.ifEmpty { null }, syncDriveClientSecret = secret.ifEmpty { null }) }
                         code = runCatching { DriveAuth(graph.http, clientId, secret).start() }.onFailure { e -> error = t("Google refused the key. Check the client ID and secret.") + (e.message?.let { "\n($it)" } ?: "") }.getOrNull()
                     } finally {
                         startingState.value = false
@@ -465,7 +462,7 @@ private fun DriveSync() {
             }
         }, tag = "sync_drive_sign_in", primary = true)
     } else {
-        NavRow(t("Sign out"), { graph.appScope.launch { graph.settings.update { it.copy(sync = it.sync.copy(syncDriveRefresh = null)) } } }, tag = "sync_drive_sign_out", caption = t("Signed in to Google Drive."))
+        NavRow(t("Sign out"), { graph.appScope.launch { graph.settings.update { it.copy(syncDriveRefresh = null) } } }, tag = "sync_drive_sign_out", caption = t("Signed in to Google Drive."))
     }
     code?.let { c ->
         Text(tf("On your phone or computer, open %s and enter:", c.url), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize))
@@ -480,7 +477,7 @@ private fun DriveSync() {
                 val outcome = runCatching { auth.poll(c) }
                 val refresh = outcome.getOrNull()
                 if (refresh != null) {
-                    graph.settings.update { it.copy(sync = it.sync.copy(syncDriveRefresh = refresh)) }
+                    graph.settings.update { it.copy(syncDriveRefresh = refresh) }
                     code = null
                     return@LaunchedEffect
                 }
@@ -522,7 +519,7 @@ private fun WebDavSync() {
             note = t("Enter an address starting with http:// or https://")
         } else {
             note = null
-            graph.appScope.launch { graph.settings.update { it.copy(sync = it.sync.copy(syncWebdavUrl = url.ifEmpty { null }, syncWebdavUser = user.ifEmpty { null }, syncWebdavPass = pass.ifEmpty { null })) } }
+            graph.appScope.launch { graph.settings.update { it.copy(syncWebdavUrl = url.ifEmpty { null }, syncWebdavUser = user.ifEmpty { null }, syncWebdavPass = pass.ifEmpty { null }) } }
         }
     }, tag = "sync_webdav_save", primary = true)
     note?.let { Caption(it) }
@@ -544,7 +541,7 @@ private fun FolderSync() {
             }.isSuccess
             if (kept) {
                 note = null
-                graph.appScope.launch { graph.settings.update { it.copy(sync = it.sync.copy(syncFolder = uri.toString())) } }
+                graph.appScope.launch { graph.settings.update { it.copy(syncFolder = uri.toString()) } }
             } else {
                 note = t("This device can't pick a folder.")
             }
