@@ -257,8 +257,6 @@ fun PlayerScreen() {
     val hasRecordings by remember { graph.db.recordings().observeAll() }.collectAsStateWithLifecycle(emptyList())
     val kidsOn by graph.profiles.kidsOn.collectAsStateWithLifecycle(false)
 
-    // Report 478: Android 7 boxes (and builds without libmpv for the device) get no Player card that would do nothing.
-    val secondPlayerSupported = remember { app.tiviate.player.SecondPlayerSupport.supported(context) }
     fun optionItems(subtitle: String): List<OptionItem> {
         fun pick(tag: String, kind: PickerKind) { vm.lastOptionTag = tag; vm.open(Overlay.Picker(kind)) }
         val ch = current
@@ -345,16 +343,6 @@ fun PlayerScreen() {
             } else null,
             // GitHub #87: a stream that froze starts again from here, without zapping away and back.
             if (ch != null) OptionItem("option_reload", t("Reload"), null) { vm.lastOptionTag = "option_reload"; vm.close(); graph.player.retry() } else null,
-            // The second player by hand (Settings → Playback): this channel plays with mpv from now on, or back with the usual one.
-            if (ch != null && catchup == null && secondPlayerSupported) OptionItem("option_player", t("Player"), if (graph.player.engine.onSecondPlayer) "mpv" else t("Usual")) {
-                vm.lastOptionTag = "option_player"
-                vm.close()
-                vm.showToast(when (graph.player.engine.switchPlayer()) {
-                    true -> t("This channel now plays with mpv")
-                    false -> t("This channel now plays with the usual player")
-                    null -> t("The second player can't play this here")
-                })
-            } else null,
             OptionItem("option_audio", t(if (Tokens.IsTv) "Audio track" else "Audio"), playback.audioTrackLabel ?: playback.audioLabel ?: t("Default")) { pick("option_audio", PickerKind.AUDIO) },
             if (catchup != null) OptionItem("option_speed", t("Speed"), app.tiviate.ui.library.speedLabel(engine.speed)) { pick("option_speed", PickerKind.SPEED) } else null,
             graph.player.previous.value?.let { prev ->
@@ -492,7 +480,6 @@ fun PlayerScreen() {
             RemoteButtons.LIBRARY -> if (!kidsProfile) { vm.close(); nav.push(Screen.Library) } // a viewer's email: no key went there
             RemoteButtons.SPORTS -> if (!kidsProfile) { vm.close(); nav.push(Screen.Sports) }
             RemoteButtons.CHANNEL_UP -> vm.zap(forward = true)
-            RemoteButtons.HIDE_CHANNEL -> if (!kidsProfile) vm.hideCurrent()
             RemoteButtons.CHANNEL_DOWN -> vm.zap(forward = false)
             RemoteButtons.NEXT_PLAYLIST, RemoteButtons.PREVIOUS_PLAYLIST -> {
                 val enabled = vm.playlists.value.filter { it.enabled }
@@ -514,7 +501,6 @@ fun PlayerScreen() {
             } ?: optionItems(subtitle = "").firstOrNull { it.tag == action }?.onClick?.invoke()
         }
     }
-
 
     var archiveSkipAt by remember { mutableLongStateOf(0L) }
     // A held Left/Right in the archive: a few steps a second whatever the remote's repeat rate, growing while held (GitHub #81).
@@ -871,8 +857,6 @@ fun PlayerScreen() {
             kotlinx.coroutines.delay(2_000)
         }
     }
-    // GitHub #150: on a channel that can be rewound, the seek bar is the one bar (no programme progress line too).
-    val seekShown = rememberSeekShown(engine)
         when (val o = overlay) {
             Overlay.None -> Unit
             Overlay.Banner -> bannerChannel?.let {
@@ -889,7 +873,6 @@ fun PlayerScreen() {
                         catchup = catchup,
                         number = bannerPlace,
                         signal = tvheadendSignal.takeIf { pending == null },
-                        seekable = seekShown,
                     )
                 }
             }
@@ -1059,7 +1042,6 @@ fun PlayerScreen() {
                     bottomMenuScalePercent = settings.bottomMenuScalePercent,
                     initialInfoMenu = optionsInfoMenu,
                     source = if (settings.showPlaylistAndGroup) listOfNotNull(playlist?.name, ch?.groupName).joinToString("  ·  ").ifEmpty { null } else null,
-                    seekable = seekShown,
                 )
             }
             is Overlay.Picker -> {

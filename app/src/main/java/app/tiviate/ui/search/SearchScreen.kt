@@ -137,8 +137,6 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     val radarList = androidx.compose.foundation.lazy.rememberLazyListState()
     // OK on a show still to come: the guide's choices (remind, record, watch the channel now).
     var upcoming by remember { mutableStateOf<app.tiviate.data.ProgrammeHit?>(null) }
-    // Long OK on a Catch-up result (GitHub #142): watch it again, or download it to a file.
-    var archiveChoice by remember { mutableStateOf<app.tiviate.data.ProgrammeHit?>(null) }
     val liveOnlyChip = remember { FocusRequester() }
     // "Choose a channel": each row's label and channel, for a game in the guide or on the board alike.
     var choosing by remember { mutableStateOf<List<Pair<String, ChannelEntity>>?>(null) }
@@ -208,7 +206,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
                     val pid = graph.settings.settings.first().activePlaylistId
                     if (radar) radarNow = pid?.let { graph.channels.radar(it) } ?: app.tiviate.data.RadarNow(emptyList(), emptyList())
                     else if (sports || sportsShown) games = pid?.let { graph.channels.sports(it) } ?: SportsNow(emptyList(), emptyList())
-                    if (showBoard) board = graph.scores.board(pid, day)?.let { b -> if (graph.settings.latest.sports.sportsWithChannelOnly) withChannelsOnly(b) else b }
+                    if (showBoard) board = graph.scores.board(pid, day)
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) {
                     // One failed refresh must not end the loop: the board stayed a skeleton
@@ -520,24 +518,6 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
         }
     }
 
-    /** GitHub #216 (Romerski): without the internet's scores the side held only "Live events only"; a header instead. */
-    @Composable
-    fun SportsHeader() {
-        val liveOnly = searchSettings.sports.sportsLiveOnly
-        Row(
-            Modifier.fillMaxWidth().padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, top = Tokens.SafeMargin),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(Modifier.size(44.dp).background(Tokens.Cyan.copy(alpha = 0.16f), androidx.compose.foundation.shape.RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-                androidx.tv.material3.Icon(androidx.compose.material.icons.Icons.Rounded.SportsSoccer, contentDescription = null, tint = Tokens.Cyan, modifier = Modifier.size(24.dp))
-            }
-            Text(t("Sports"), modifier = Modifier.weight(1f), style = TextStyle(color = Tokens.Text, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp))
-            app.tiviate.ui.library.Chip(
-                t("Live events only") + ": " + (if (liveOnly) t("On") else t("Off")), liveOnly, "sports_live_only", Modifier.focusRequester(liveOnlyChip),
-            ) { graph.appScope.launch { graph.settings.update { it.copy(sports = it.sports.copy(sportsLiveOnly = !it.sports.sportsLiveOnly)) } } }
-        }
-    }
-
     @Composable
     fun SportsTop() {
         val b = board
@@ -597,13 +577,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     // The guard lets a field being edited keep Left/Right for its cursor (see tvMainMenuEdges).
     androidx.compose.runtime.CompositionLocalProvider(app.tiviate.ui.components.LocalSettingsLeftGuard provides remember { mutableStateOf(0) }) {
     Column(
-        // GitHub #210 (trmdi): on a phone the video sits at the very top, so no background is drawn over
-        // its slot at all (the hole's top edge left a black strip over the picture); everything below
-        // the video carries the background instead (the wrapper column under the slot). TVs keep the
-        // hole for the preview beside the title.
-        Modifier.fillMaxSize()
-            .then(if (phone && current != null) Modifier else Modifier.backgroundWithHole(Tokens.Background, { videoRect.takeIf { current != null } }))
-            .imePadding().testTag(if (sports) "sports_screen" else if (radar) "radar_screen" else "search_screen")
+        Modifier.fillMaxSize().backgroundWithHole(Tokens.Background, { videoRect.takeIf { current != null } }).imePadding().testTag(if (sports) "sports_screen" else if (radar) "radar_screen" else "search_screen")
             .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) moved = true; false }
             // TV: Left at the first level (the rows'/timeline's left edge) and Right at the last
             // (the Sports/Radar side column, a row's right edge) flip to the main side menu, focus
@@ -618,9 +592,6 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     if (phone && current != null) {
         VideoSlot(app.tiviate.data.DisplayMode.FIT, 100, Modifier.fillMaxWidth().heightIn(max = 280.dp).aspectRatio(16f / 9f).testTag("search_video"), onBounds = { videoRect = it })
     }
-    // Below the video (GitHub #210): on a phone this wrapper's background starts exactly at the
-    // video's bottom edge, so nothing is ever drawn over the picture itself.
-    Column(Modifier.weight(1f).fillMaxWidth().then(if (phone && current != null) Modifier.background(Tokens.Background) else Modifier)) {
     // The title and the field stay put while the results scroll beneath them: after a search scrolled
     // down, typing again needed scrolling all the way back up to reach the field.
     if (!tvSports && !tvRadar) Column(Modifier.fillMaxWidth().padding(Tokens.SafeMargin), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -883,7 +854,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
         )
         ProgrammeSection(t("On now & next"), result.programmes, "search_programme", withDay = false, reopen = reopen) { play(it.channel) }
         ProgrammeSection(t("Later this week"), result.later, "search_later", withDay = true, reminds = true, reopen = reopen, onClick = ::remind)
-        ProgrammeSection(t("Catch-up"), result.archive, "search_archive", withDay = true, reopen = reopen, onClick = ::playArchive, onLongClick = { archiveChoice = it })
+        ProgrammeSection(t("Catch-up"), result.archive, "search_archive", withDay = true, reopen = reopen, onClick = ::playArchive)
         if (titles.isNotEmpty()) {
             Section(t("Movies & Series"), titles.size) {
                 LazyRow(Modifier.roomForFocus(), state = rowAtOpened("search_title_"), contentPadding = FocusRoom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -916,16 +887,12 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     }
     when {
         tvSports -> Row(Modifier.weight(1f).fillMaxWidth()) {
-            // Upstream: the side column only when there is a board or Sports Mode; it stays
-            // on the right, where the custom layout put it (see below).
-            val sideNeeded = (showBoard && scoresOn == true) || sportsMode
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                if (!sideNeeded) SportsHeader()
                 SportsTop()
                 if (liveTv) SportsLiveTv(activePid ?: searchSettings.activePlaylistId, current, ::play, Modifier.weight(1f).padding(start = Tokens.SafeMargin - 14.dp, end = Tokens.SafeMargin - 14.dp, top = 6.dp))
                 else bodyColumn()
             }
-            if (sideNeeded) SportsSide()
+            SportsSide()
         }
         tvRadar -> Row(Modifier.weight(1f).fillMaxWidth()) {
             timeline(Modifier.padding(start = 20.dp, top = Tokens.SafeMargin - 8.dp).width(380.dp).fillMaxHeight())
@@ -960,7 +927,6 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     // Phones: the tabs stay at the foot of Search (owner, 15 Dec), out of the way while typing.
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     if (phone && !sports && !radar && !androidx.compose.foundation.layout.WindowInsets.isImeVisible) app.tiviate.ui.phone.PhoneBottomBar(app.tiviate.ui.phone.PhoneTab.SEARCH)
-    } // the below-the-video wrapper
     }
     }
     // Over the screen, so it shows however far down the rows go.
@@ -1037,16 +1003,6 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
         app.tiviate.ui.guide.UpcomingChoices(hit.channel, hit.programme, onClose = ::close, onMessage = { toast = it }) { close(); play(hit.channel) }
         BackHandler { close() }
     }
-    archiveChoice?.let { hit ->
-        // The dialog had the focus; hand it back to the card long-pressed (lastOpened), or the remote is dead.
-        fun close() { archiveChoice = null; scope.launch { focusSoon(reopen) } }
-        app.tiviate.ui.guide.ArchiveChoices(
-            hit.channel, hit.programme, onClose = ::close, onMessage = { toast = it },
-            // As OK on the card does: from the archive, or the channel live when it has none after all.
-            onWatch = { archiveChoice = null; playArchive(hit); true },
-        )
-        BackHandler { close() }
-    }
     detailsFor?.let { g ->
         GameDetailsDialog(g, hidden(g)) { detailsFor = null; closeMenu() }
         BackHandler { detailsFor = null; closeMenu() }
@@ -1067,8 +1023,6 @@ private fun ProgrammeSection(
     reopen: FocusRequester? = null,
     /** The card the focus rests on (Sports shows its details beside the preview). */
     onFocus: (app.tiviate.data.ProgrammeHit) -> Unit = {},
-    /** Long OK / long press on a card (Catch-up results: watch again or download, GitHub #142). */
-    onLongClick: ((app.tiviate.data.ProgrammeHit) -> Unit)? = null,
     onClick: (app.tiviate.data.ProgrammeHit) -> Unit,
 ) {
     if (hits.isEmpty()) return
@@ -1090,7 +1044,6 @@ private fun ProgrammeSection(
                     modifier = (if (i == 0 && first != null) Modifier.focusRequester(first) else Modifier).reopenAt("${tag}_$i", reopen).onFocusChanged { if (it.isFocused) onFocus(hit) },
                     played = if (live) ((now - p.startMs).toFloat() / (p.stopMs - p.startMs).coerceAtLeast(1)).coerceIn(0f, 1f) else null,
                     bell = reminds && p.startMs > now,
-                    onLongClick = onLongClick?.let { hold -> { lastOpened = "${tag}_$i"; hold(hit) } },
                 ) { lastOpened = "${tag}_$i"; onClick(hit) }
             }
         }
@@ -1111,10 +1064,9 @@ private fun rowAtOpened(prefix: String) = androidx.compose.foundation.lazy.remem
 @Composable
 private fun ProgrammeCard(
     channel: app.tiviate.data.db.ChannelEntity?, channelName: String, title: String, whenText: String, tag: String,
-    modifier: Modifier = Modifier, played: Float? = null, bell: Boolean = false,
-    onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
+    modifier: Modifier = Modifier, played: Float? = null, bell: Boolean = false, onClick: () -> Unit,
 ) {
-    FocusSurface(onClick = onClick, onLongClick = onLongClick, modifier = modifier.width(290.dp).testTag(tag), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) {
+    FocusSurface(onClick = onClick, modifier = modifier.width(290.dp).testTag(tag), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(horizontal = 15.dp, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 channel?.let { ChannelLogo(it, 30.dp) }
