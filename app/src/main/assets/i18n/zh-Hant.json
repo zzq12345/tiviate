@@ -1730,6 +1730,7 @@
   "Local offline translation does not support Cantonese recognition yet; choose another recognition language or backend.": "本地離線翻譯暫不支援粵語辨識；請選擇其他辨識語種或翻譯後端。",
   "Import language pack from Download": "從 Download 匯入語言包",
   "Extracting language pack…": "正在解壓語言包…",
+  "Extracting language pack… %d%%": "正在解壓語言包… %d%%",
   "Downloading… %d MB": "正在下載… %d MB",
   "Found %s in Download/Xivimate/models/ — import without network": "在 Download/Xivimate/models/ 找到 %s，可離線匯入",
   "Language pack: not downloaded (download about %d MB, or place %s in Download/Xivimate/models/ yourself)": "語言包：未下載（下載約 %d MB，或把 %s 放到 Download/Xivimate/models/）",
