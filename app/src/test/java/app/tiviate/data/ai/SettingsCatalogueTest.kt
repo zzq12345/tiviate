@@ -50,7 +50,7 @@ class SettingsCatalogueTest {
         CATALOGUE.filter { it.section in setOf("Parental control", "Profiles", "API keys", "Sync", "AI assistant") }
             .forEach { assertNull("${it.id} must not be changed by the assistant", it.change) }
         assertNull(CATALOGUE.first { it.id == "setting_ai_changes" }.change)
-        // No live-translation rows in this build: the AI subtitle switches are gone with the feature.
+        assertNull("subtitles by AI are the viewer's own switch", CATALOGUE.first { it.id == "setting_ai_subtitles" }.change)
     }
 
     @Test
