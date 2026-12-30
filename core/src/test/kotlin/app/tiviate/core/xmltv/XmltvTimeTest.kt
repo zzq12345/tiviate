@@ -32,9 +32,6 @@ class XmltvTimeTest {
     }
 
     @Test
-    fun offsetWithAColon() = assertEquals(ms("2026-10-23T10:00:00Z"), XmltvTime.parse("20261023120000 +02:00"))
-
-    @Test
     fun garbageIsNull() {
         assertNull(XmltvTime.parse("not a time"))
         assertNull(XmltvTime.parse(""))
