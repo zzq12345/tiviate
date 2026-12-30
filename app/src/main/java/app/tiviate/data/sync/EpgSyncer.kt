@@ -321,8 +321,7 @@ class EpgSyncer(
         if (ok > 0) db.epg().deleteEndedBefore(clock() - pastMs, clock() - archiveMs)
         // Discussion #50: a refresh writes the whole guide again; the database's write-ahead log stays that big unless cut back.
         // PASSIVE, not TRUNCATE: truncating waits for every reader and stalls the UI on a big guide.
-        // Read, not only asked: a query runs when its first row is read, and closed unread this one never ran (upstream 1.6.1).
-        runCatching { db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(PASSIVE)").use { it.moveToFirst() } }
+        runCatching { db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(PASSIVE)").close() }
         return EpgSyncResult(total, ok, failed)
     }
 
