@@ -1,5 +1,24 @@
 # Changelog
 
+### 2026-12-30 無翻譯版全面靜態審計（對照 main，本地未推送）
+
+對照 main（唯一編譯成功＋實機正常）審計與 main 差約 133 檔（多為無翻譯差異：無 sherpa/ML Kit/三後端、phone/tv/box、AVS2_ROUTE none/private/public）。用戶定案複核正確不改：盒子 AVS2_ROUTE=public（MediaCodec 公共庫優先）、電視 private＋globalNativeDecoding/forceNativeAvs2 預設只在 private 開（DIYP 全局原生）、phone none 兩者皆關；secondPlayer 預設關、release minify/shrinkResources 關、provider 只摘 WorkManagerInitializer（無 ML Kit provider）、keepCrashes 冪等＋attachBaseContext 麵包屑、HomeCards graph 守衛、Settings SyncPrefs 巢狀（AppSettings 231 參數、無雙逗號）、DeviceSyncManager smart cast、SearchScreen onClick、Guide 上鍵 wrapLists 均已與 main 一致。真缺口一次修齊逐檔：
+
+- `app/src/main/java/app/tiviate/ui/guide/ChannelProgrammes.kt`：補回被刪的 `import kotlinx.coroutines.flow.first`（檔內 `snapshotFlow{}.first{…}` 無 import 必編譯失敗），與 main 相同。
+- `app/src/main/java/app/tiviate/data/Logs.kt`：breadcrumb 呼叫的 `writeToDownload` 本樹缺定義（stray，必編譯失敗）；照 main 補 MediaStore Downloads 實作（Android 10+ 同名覆寫、舊版公開 Download、全程 runCatching）＋ContentValues/Environment/MediaStore import；本樹 crashText/crashFileName/saveCrashToDownloads 保留。
+- `app/src/main/java/app/tiviate/ui/organise/ContextSheet.kt`：刪重複的 `import kotlinx.coroutines.launch`（出現兩次，main 已修本樹漏），與 main 相同。
+- `app/src/main/java/app/tiviate/player/SecondPlayerChannels.kt`：新增 `SecondPlayerSupport.supported()`（只查 API≥26＋nativeLibraryDir 有 libmpv.so，不載 MpvPlayer/libmpv 類；比 main 多 nativeLibraryDir null＋runCatching 守衛）。
+- `app/src/main/java/app/tiviate/player/MpvPlayer.kt`：`supported()` 改委派 SecondPlayerSupport。
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`、`app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：第二播放器支援檢查改走 SecondPlayerSupport，首屏 compose 不載 MpvPlayer 類。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：`mpvListener` 改 `by lazy`，引擎建構（啟動路徑）不載 MpvPlayer 類，首次用 mpv 才建。
+- `app/src/main/java/app/tiviate/AppIcons.kt`：applyPending 補停用 `.icon.Tiviate` 別名（main 已加），保持只有一個 launcher 別名啟用；本樹 runCatching 守衛保留。
+- `app/proguard-rules.pro`：補 androidx.startup/profileinstaller 與 Room `*_Impl` keep（main 有、本樹漏；不加 ML Kit keep，無翻譯）；minify 目前關，此為日後重開的防護。
+- `app/src/main/AndroidManifest.xml`：provider 註解更正（本樹無 ML Kit，WorkManager 手動初始化）；InitializationProvider 只摘 WorkManagerInitializer 不變。
+- workflow staging `build-tiviate-no-translation.yml`（未推送，需上傳覆蓋該分支 `.github/workflows/`）：Verify 加恰好 6 個具名 APK 核對、tv/box 必含 activity-alias＋LEANBACK_LAUNCHER；其餘核對無改——checkout `xivimate-no-live-translation`、圖標 alias/字體下載（含 TTF 魔數校驗）、產出 `xivimate-no-live-translation-{phone,tv,box}-{abi}` 共 6、artifact `xivimate-no-live-translation-apks`、actions checkout/upload v6・setup-java/cache/setup-gradle v5（與 main 同版）。
+- `CHANGELOG.md`：本條目。
+
+靜態驗證（本機無 Java/JDK，未編譯、未實機）：重複 import/雙逗號/衝突標記全樹 0、first import 與 writeToDownload 定義齊、SecondPlayerSupport 引用 4 處且 UI 無 MpvPlayer.supported、mpvListener lazy、workflow YAML 解析通過。推送清單 `tiviate-nt-042b327-push.txt` 補 AndroidManifest/AppIcons/MpvPlayer/SecondPlayerChannels（共 98 檔）。
+
 ### 2026-12-30 AppSettings copy$default VerifyError 預防（SyncPrefs 巢狀分組）
 - `app/src/main/java/app/tiviate/data/Settings.kt`：同步設定 15 欄位（syncMode/syncAuto/syncWebdav*/syncDrive*/syncFolder/syncCloud*/cloudSyncLogins/syncBases/syncLast*）巢狀成 `SyncPrefs`，AppSettings 欄位數降至 238 以下，data class 合成 `copy$default`（欄位＋mask＋this/handler）由約 262 參數降至 248 以下，不再溢出 dex 8-bit invoke 參數計數。類內加唯讀捷徑屬性，`settings.syncMode` 等既有讀取不變；read()/次建構子改建 SyncPrefs，DataStore key 不變。withPhoneKeys 改巢狀 copy。
 - `app/src/main/java/app/tiviate/data/backup/DeviceSyncManager.kt`、`app/src/main/java/app/tiviate/ui/settings/SyncSection.kt`：`copy(sync欄位=…)` 改 `copy(sync = it.sync.copy(…))`。

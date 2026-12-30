@@ -55,3 +55,12 @@
 -keep class app.tiviate.BootReceiver { *; }
 -keep class app.tiviate.player.BackgroundPlayback { *; }
 -keep class app.tiviate.player.PlayerChosenReceiver { *; }
+
+# Start-up reflection (30 Dec, phone/TV/box all closed at start in release): these are reached by name
+# from merged manifests / Room's generated code, before any screen draws, so R8 must not strip or
+# rename them even if a library's consumer rules change. (No ML Kit keep: this build has no
+# live translation.) Minify is currently off; these guard re-enabling it.
+-keep class androidx.startup.** { *; }
+-keep class androidx.profileinstaller.** { *; }
+# Room's generated database/DAO implementations are instantiated by name.
+-keep class app.tiviate.data.db.*_Impl { *; }
