@@ -262,6 +262,20 @@
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
             android:exported="false"
+            tools:node="merge">
+            <!-- Only WorkManager is taken out of App Startup (initialised manually in
+                 TiviateApp.onCreate); ProcessLifecycle/ProfileInstaller stay. -->
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
+        <!-- ML Kit initialises on first translation use; its provider must not run
+             Firebase/GMS init before Application.onCreate (30 Dec start crash audit). -->
+        <provider
+            android:name="com.google.mlkit.common.internal.MlKitInitProvider"
+            android:authorities="${applicationId}.mlkitinitprovider"
+            android:exported="false"
             tools:node="remove" />
         <!-- Lets the system profiler (simpleperf / Perfetto) measure release builds; no effect for viewers. -->
         <profileable android:shell="true" />
