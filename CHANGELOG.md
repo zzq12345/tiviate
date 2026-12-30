@@ -4,6 +4,11 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 main 樹＋workflow 靜態審計修復（未推送）
+
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：目錄缺 25 個設定行 tag（時鐘顯示/背景/格式、底部菜單大小、Dolby Vision、信息欄透明度/別名行、頻道列表預覽/節目/說明、最近頻道別名行、偏好 AAC、偏好解碼器、UDP 代理等，`SettingsCatalogueTest.everySettingsRowIsInTheList` 必失敗）；手寫合併生成器多出的 32 行（另含 Tvheadend、按鈕隱藏開關、清空歷史、AVS2 三路線自檢、顯示底部菜單、Play 更新行），224→256 行、可改 136→158，保留手寫即時翻譯 10 行與備份/隱私行（直接跑生成器會丟掉它們，檔內已註明只能合併新行）。未編譯、未實機驗證。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-30 上游 open issues 解決（#221/#210/#205/#170/#142，除 #226，未推送）
 
 - #221 HLS 無 IDR：官方學習重試複核在；`player/Media3Engine.kt` FrozenPicture 路徑加 queuedInput==0 守衛（HLS 未學 non-IDR 先學習重建，其餘 0-in 不黏軟解/不 tunneling），AVS-stuck 同加守衛。
