@@ -462,6 +462,11 @@ fun PlayerScreen() {
                     }
                 } else vm.showToast(t("Live translation off"))
             } else null,
+            // Right of the translation switch: recognition language, switchable without leaving playback.
+            if (Tokens.IsTv) OptionItem(
+                "option_live_language", t("Language"),
+                t(app.tiviate.data.ai.SherpaLanguagePack.fromCode(settings.aiLiveSubtitlePack).english),
+            ) { pick("option_live_language", PickerKind.LIVE_LANGUAGE) } else null,
             OptionItem("option_settings", t("Settings"), null) { vm.close(); nav.push(Screen.Settings) },
             // Ask Tiviate as an option card, so a remote button can open it too (Settings → Remote control → Remote buttons).
             if (!kidsOn && settings.assistantShown) OptionItem("option_assistant", t("Ask Tiviate"), null) { vm.close(); nav.push(Screen.Assistant) } else null,
@@ -1569,6 +1574,23 @@ internal fun PlayerPicker(
             title = t("Speed"),
             choices = app.tiviate.ui.library.SPEEDS.map { v -> Choice(app.tiviate.ui.library.speedLabel(v), v == engine.speed) { engine.setSpeed(v); done() } },
             tag = "speed_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
+        )
+        PickerKind.LIVE_LANGUAGE -> ChoiceDialog(
+            title = t("Recognition language"),
+            choices = app.tiviate.data.ai.SherpaLanguagePack.entries.map { pack ->
+                Choice(
+                    t(pack.english) + if (app.tiviate.data.ai.SherpaModelManager.isInstalled(pack)) "" else " (" + t("Not downloaded") + ")",
+                    pack.code == settings.aiLiveSubtitlePack,
+                ) {
+                    graph.appScope.launch { graph.settings.update { it.copy(aiLiveSubtitlePack = pack.code) } }
+                    app.tiviate.data.ai.LiveCaptions.clear()
+                    graph.subtitleTranslator.clear()
+                    if (!app.tiviate.data.ai.SherpaModelManager.isInstalled(pack))
+                        vm.showToast(t("Download the local speech model in Settings → Live translation first"))
+                    done()
+                }
+            },
+            tag = "live_language_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
         )
         PickerKind.SLEEP -> ChoiceDialog(
             title = t("Sleep timer"),
