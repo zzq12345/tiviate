@@ -55,7 +55,7 @@ class DeviceSyncManager(private val graph: AppGraph, private val context: Contex
             map().optJSONArray(storeId)?.let { it.optString(0).ifEmpty { null } to it.optString(1).ifEmpty { null } } ?: (null to null)
         override suspend fun set(storeId: String, local: String?, remote: String?) {
             val m = map().put(storeId, JSONArray().put(local.orEmpty()).put(remote.orEmpty()))
-            graph.settings.update { it.copy(sync = it.sync.copy(syncBases = m.toString())) }
+            graph.settings.update { it.copy(syncBases = m.toString()) }
         }
     }
 
@@ -63,7 +63,7 @@ class DeviceSyncManager(private val graph: AppGraph, private val context: Contex
     fun store(s: AppSettings): SyncStore? = when (s.syncMode) {
         "webdav" -> s.syncWebdavUrl?.takeIf { it.isNotBlank() }?.let { WebDavStore(graph.http, it, s.syncWebdavUser, s.syncWebdavPass) }
         "drive" -> if (s.syncDriveClientId.isNullOrBlank() || s.syncDriveClientSecret.isNullOrBlank() || s.syncDriveRefresh.isNullOrBlank()) null
-            else DriveStore(graph.http, DriveAuth(graph.http, s.syncDriveClientId!!, s.syncDriveClientSecret!!), s.syncDriveRefresh!!)
+            else DriveStore(graph.http, DriveAuth(graph.http, s.syncDriveClientId, s.syncDriveClientSecret), s.syncDriveRefresh)
         "folder" -> s.syncFolder?.let { FolderStore(context, Uri.parse(it)) }
         "cloud" -> s.syncCloudCode?.let { cloudStore(it, s.syncCloudDevice.orEmpty()) }
         else -> null
@@ -86,7 +86,7 @@ class DeviceSyncManager(private val graph: AppGraph, private val context: Contex
         val code = SyncCode.new()
         val device = java.util.UUID.randomUUID().toString()
         cloudStore(code, device).create(side.snapshot())
-        graph.settings.update { it.copy(sync = it.sync.copy(syncMode = "cloud", syncCloudCode = code, syncCloudDevice = device)) }
+        graph.settings.update { it.copy(syncMode = "cloud", syncCloudCode = code, syncCloudDevice = device) }
         syncNow()
         return code
     }
@@ -97,19 +97,13 @@ class DeviceSyncManager(private val graph: AppGraph, private val context: Contex
      */
     suspend fun joinCloud(code: String, direction: SyncDirection = SyncDirection.AUTO): SyncResult {
         val before = graph.settings.settings.first()
-        // GitHub #222: the relay lists a device as soon as it reads the setup, before the restore is done; a new id on each
-        // try listed the same TV twice. A try again keeps this device's id (a removed one gets a new id, see syncNow).
-        val device = before.syncCloudDevice ?: joinDevice ?: java.util.UUID.randomUUID().toString().also { joinDevice = it }
-        graph.settings.update { it.copy(sync = it.sync.copy(syncMode = "cloud", syncCloudCode = code, syncCloudDevice = device)) }
+        graph.settings.update { it.copy(syncMode = "cloud", syncCloudCode = code, syncCloudDevice = java.util.UUID.randomUUID().toString()) }
         val result = syncNow(direction)
         if (result == SyncResult.FAILED && graph.settings.latest.syncCloudCode == code) {
-            graph.settings.update { it.copy(sync = it.sync.copy(syncMode = before.syncMode, syncCloudCode = before.syncCloudCode, syncCloudDevice = before.syncCloudDevice)) }
+            graph.settings.update { it.copy(syncMode = before.syncMode, syncCloudCode = before.syncCloudCode, syncCloudDevice = before.syncCloudDevice) }
         }
         return result
     }
-
-    /** The id a join that failed used, for the next try in this run (GitHub #222). */
-    private var joinDevice: String? = null
 
     /** A one-time link code that brings this device's sync code to a new one (null without a sync code). */
     suspend fun offerCloudLink(): String? = graph.settings.settings.first().syncCloudCode?.let { CloudLinks(graph.http).offer(it) }
@@ -131,7 +125,7 @@ class DeviceSyncManager(private val graph: AppGraph, private val context: Contex
         val code = SyncCode.new()
         val device = s.syncCloudDevice.orEmpty()
         runCatching { cloudStore(code, device).create(side.snapshot()); old.delete() }.onFailure { return null }
-        graph.settings.update { it.copy(sync = it.sync.copy(syncCloudCode = code)) }
+        graph.settings.update { it.copy(syncCloudCode = code) }
         syncNow()
         return code
     }
@@ -156,7 +150,7 @@ class DeviceSyncManager(private val graph: AppGraph, private val context: Contex
     }
 
     private suspend fun forgetCloud() {
-        graph.settings.update { it.copy(sync = it.sync.copy(syncMode = "off", syncCloudCode = null, syncCloudDevice = null)) }
+        graph.settings.update { it.copy(syncMode = "off", syncCloudCode = null, syncCloudDevice = null) }
         _cloudDevices.value = emptyList()
     }
 
@@ -172,13 +166,10 @@ class DeviceSyncManager(private val graph: AppGraph, private val context: Contex
             if (target is CloudStore) {
                 _cloudDevices.value = target.devices
                 // The code was changed or deleted elsewhere, or this device was removed: it stops (Settings says why).
-                if (problem is CloudGone || problem is CloudRemoved) {
-                    joinDevice = null
-                    graph.settings.update { it.copy(sync = it.sync.copy(syncMode = "off", syncCloudCode = null, syncCloudDevice = null)) }
-                }
+                if (problem is CloudGone || problem is CloudRemoved) graph.settings.update { it.copy(syncMode = "off", syncCloudCode = null, syncCloudDevice = null) }
             }
             app.tiviate.data.EventLog.note("Sync", "${target.id.substringBefore(':')}: $result" + (problem?.let { " ($it)" } ?: ""))
-            graph.settings.update { it.copy(sync = it.sync.copy(syncLastAt = System.currentTimeMillis(), syncLastResult = result.name)) }
+            graph.settings.update { it.copy(syncLastAt = System.currentTimeMillis(), syncLastResult = result.name) }
             result
         } finally {
             _running.value = false
