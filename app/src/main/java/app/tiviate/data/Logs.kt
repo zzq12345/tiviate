@@ -95,7 +95,6 @@ object Logs {
                 File(dir, name).writeText(text)
             }
         }
-        writeFallback(context, name, text)
     }
 
     /**
