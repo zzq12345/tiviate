@@ -1,9 +1,3 @@
-# VerifyError start crash (30 Dec, Android 17/API 37 strict verifier): R8 optimisation
-# generated invalid dex (l9.k4 methods rejecting invocation, expected 1 argument registers)
-# crashing in TiviateApp.onCreate before any screen. Shrinking/obfuscation stay on;
-# only optimisation is off until AGP/R8 is upgraded and re-verified on device.
--dontoptimize
-
 # Tiviate R8 rules. Libraries (Media3, Room, OkHttp, Coil, Compose) ship their own consumer rules.
 # XmlPullParser is provided by the Android platform at runtime.
 -dontwarn org.xmlpull.v1.**
@@ -55,32 +49,3 @@
 # (owner phone one-click test crash, 29 Dec 2026; debug/desktop never rename).
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
-
-# The second player (libmpv, upstream 1.6.0): its native code calls back into these classes by name.
--keep class dev.jdtech.mpv.** { *; }
-
-# Start-up reflection (30 Dec, phone/TV closed at start in release): these are reached by name
-# from merged manifests / WorkManager's own database, before any screen draws, so R8 must not strip or
-# rename them even if a library's consumer rules change. A missing one is a ClassNotFoundException in
-# a ContentProvider or the first WorkManager call -- an instant close with no screen.
-# (cn-box has no ML Kit/Firebase, so main's keeps for those are not carried over; the ONNX
-# Runtime keep above stays.)
--keep class androidx.startup.** { *; }
--keep class androidx.profileinstaller.** { *; }
--keep class * extends androidx.work.ListenableWorker {
-    <init>(android.content.Context, androidx.work.WorkerParameters);
-}
-# Room's generated database/DAO implementations are instantiated by name.
--keep class app.tiviate.data.db.*_Impl { *; }
-# Manifest components (application, launcher activity, providers, receiver):
-# the system starts these by name before any app code runs.
--keep class app.tiviate.TiviateApp { *; }
--keep class app.tiviate.TiviateActivity { *; }
--keep class app.tiviate.HomeCards { *; }
--keep class app.tiviate.BootReceiver { *; }
--keep class app.tiviate.player.BackgroundPlayback { *; }
--keep class app.tiviate.player.PlayerChosenReceiver { *; }
-# libmpv's optional parts must not fail the build or the first load.
--dontwarn dev.jdtech.mpv.**
-# Media3 finds the FFmpeg video renderer by class name too (audio kept above).
--keep class androidx.media3.decoder.ffmpeg.FfmpegVideoRenderer { *; }
