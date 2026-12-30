@@ -43,7 +43,11 @@ jobs:
           mkdir -p app/src/main/res/font
           for f in montserrat_light montserrat_medium montserrat_regular montserrat_semibold; do
             curl -fsSL --retry 3 "https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res/font/$f.ttf" -o "app/src/main/res/font/$f.ttf"
-            test -s "app/src/main/res/font/$f.ttf"
+            # A truncated/HTML download passes test -s but crashes the cable guide
+            # when Compose loads the font: require a real, full-size TrueType file.
+            test "$(stat -c%s "app/src/main/res/font/$f.ttf")" -gt 100000 || { echo "FONT TOO SMALL $f"; exit 1; }
+            magic="$(head -c4 "app/src/main/res/font/$f.ttf" | od -An -tx1 | tr -d ' \n')"
+            case "$magic" in 00010000|4f54544f|74727565) ;; *) echo "FONT NOT TTF $f magic=$magic"; exit 1;; esac
           done
 
 
@@ -252,6 +256,14 @@ jobs:
           "$AAPT" dump badging out/xivimate-export-box-tv-arm64-v8a.apk | grep -q "name='app.xivimate.custom.tv'"
           "$AAPT" dump badging out/xivimate-export-box-box-arm64-v8a.apk | grep -q "name='app.xivimate.custom.box'"
           echo "APK packages verified"
+          # The second player must really be inside the ARM APKs (a missing
+          # libmpv.so leaves Options -> Player dead and, on some boxes, the
+          # first tune crashing instead of falling back to Media3).
+          for apk in out/*arm64-v8a.apk out/*armeabi-v7a.apk; do
+            unzip -l "$apk" | grep -q "libmpv.so" || { echo "MISSING libmpv.so in $apk"; exit 1; }
+            unzip -l "$apk" | grep -q "libplayer.so" || { echo "MISSING libplayer.so in $apk"; exit 1; }
+            echo "mpv OK $apk"
+          done
 
       - uses: actions/upload-artifact@v6
         with:
