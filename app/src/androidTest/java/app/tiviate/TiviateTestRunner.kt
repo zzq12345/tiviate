@@ -3,7 +3,6 @@ package app.tiviate
 import android.os.Bundle
 import androidx.test.runner.AndroidJUnitRunner
 import app.tiviate.data.GuideStyle
-import app.tiviate.data.Reports
 import app.tiviate.ui.FormFactor
 import app.tiviate.ui.forcedFormFactor
 
@@ -28,7 +27,6 @@ class TiviateTestRunner : AndroidJUnitRunner() {
         waitForIdleSync() // the main thread first finishes the app's own onCreate (which makes the graph)
         val app = targetContext.applicationContext as TiviateApp
         kotlinx.coroutines.runBlocking { app.graph.settings.update { it.copy(seenVersionCode = BuildConfig.VERSION_CODE, guideStyle = if (cable) GuideStyle.CABLE else it.guideStyle) } }
-        Reports.noticed(app) // Release161Test shows it itself
         super.onStart()
     }
 }
