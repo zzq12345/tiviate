@@ -100,7 +100,7 @@ class Release087Test {
     /** Settings → Sync → WebDAV: Sync now sends this TV's setup; another device's change then comes back here. */
     @Test
     fun syncSendsTheSetupAndTakesAnotherDevicesChange() {
-        start { it.copy(sync = it.sync.copy(syncMode = "webdav", syncWebdavUrl = fixtures.url("/dav").toString())) }
+        start { it.copy(syncMode = "webdav", syncWebdavUrl = fixtures.url("/dav").toString()) }
         Remote.right()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("guide_screen") }
         Remote.left(); rule.waitUntil(3_000) { rule.onAllNodesWithTagExists("guide_groups") }
@@ -114,7 +114,7 @@ class Release087Test {
         val before = runBlocking { graph.settings.settings.first().syncLastAt }
         rule.onNodeWithTag("setting_sync_now").activate()
         rule.waitUntil(15_000) { fixtures.davFile != null && runBlocking { graph.settings.settings.first().syncLastAt } != before && !graph.deviceSync.running.value }
-        assertEquals("Xivimate", JSONObject(fixtures.davFile!!).getString("app"))
+        assertEquals("Tiviate", JSONObject(fixtures.davFile!!).getString("app"))
 
         // Another device added a favourite and synced.
         val beacon = runBlocking { graph.db.channels().allInPlaylist(playlistId).first { it.name == "Beacon Sports" }.stableKey }
