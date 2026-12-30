@@ -626,10 +626,18 @@ private fun GuideScreenBody() {
         val rows = items.itemCount
         state.keepUpWith(System.currentTimeMillis(), rowProgrammes(state.row)) // Up/Down land on what is on now
         when (native.keyCode) {
-            // Up on the top row: the phone tabs above the guide; on TV there are none, so it stays.
-            AndroidKeyEvent.KEYCODE_DPAD_UP -> if (native.repeatCount == 0) { if (state.row == 0) { if (!Tokens.IsTv) tabsFocused = true } else guideHold.start(-1, scope) }
+            // Up on the top row: the phone tabs above the guide (GitHub #5); on TV there are
+            // none, so "Loop lists" wraps to this group's last row instead of staying put.
+            // keepRowVisible() below scrolls it into view at the bottom. A held Up still
+            // stops at the top (guideHold), it does not loop round and round.
+            AndroidKeyEvent.KEYCODE_DPAD_UP -> if (native.repeatCount == 0) when {
+                state.row > 0 -> guideHold.start(-1, scope)
+                !Tokens.IsTv -> tabsFocused = true
+                settings.wrapLists && rows > 1 -> state.focusRow(rows - 1, rowProgrammes(rows - 1))
+                else -> Unit
+            }
             AndroidKeyEvent.KEYCODE_DPAD_DOWN -> if (native.repeatCount == 0) {
-                // "Loop lists": Down on the last row goes back to the first (Up on the first stays the tabs' key, GitHub #5).
+                // "Loop lists": Down on the last row goes back to the first.
                 if (settings.wrapLists && rows > 1 && state.row == rows - 1) {
                     state.focusRow(0, rowProgrammes(0))
                     scope.launch { listState.scrollToItem(0) }
