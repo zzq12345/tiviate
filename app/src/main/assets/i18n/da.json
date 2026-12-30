@@ -1527,5 +1527,15 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "Den model er ikke tilgængelig. Vælg en anden under Indstillinger → AI-assistent.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "OpenRouter kræver kreditter på din konto til denne model. Modeller, der ender på :free, virker uden kreditter: vælg en under Indstillinger → AI-assistent → Model.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "Din konto hos denne AI-tjeneste har ingen kredit tilbage. Tilføj kredit på tjenestens websted, eller vælg en tjeneste med gratis plan (Gemini eller Groq) i Indstillinger → AI-assistent.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Lad en AI-assistent på dit Wi-Fi opsætte og styre Tiviate (Indstillinger → AI-assistent)."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Lad en AI-assistent på dit Wi-Fi opsætte og styre Tiviate (Indstillinger → AI-assistent).",
+"Whole pictures for the video decoder": "Hele billeder til videodekoderen",
+"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "Til: billedet fra en .ts-kanal når dekoderen i ét stykke. Slå fra, hvis en kanal, der spillede fint, ikke gør det mere.",
+"Each picture now reaches the video decoder in one piece.": "Hvert billede når nu videodekoderen i ét stykke.",
+"Search on big playlists": "Søgning i store playlister",
+"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "En søgning lader ikke længere hele appen vente, og film- og serielisterne bliver på plads, mens den kører.",
+"Playlists survive a damaged database": "Playlister overlever en beskadiget database",
+"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "Hvis enheden beskadiger databasen, kommer playlister, favoritter og grupper tilbage af sig selv ved næste start.",
+"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "Den anden afspillers første start, grupper der går rundt fra den sidste til den første, HLS-kanaler uden billede og tilslutning til synkronisering med en kode.",
+"TVphile sends problem reports by itself": "TVphile sender selv problemrapporter",
+"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "Når et billede hakker eller fryser, eller appen lukker, sendes dens log til udvikleren for at finde årsagen. Den nævner enheden, de afspillede kanaler og udbyderens server. Logins fjernes. Du kan slå det fra i Indstillinger → Om."
 }

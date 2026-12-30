@@ -1532,5 +1532,15 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "Ese modelo no está disponible. Elige otro en Ajustes → Asistente de IA.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "OpenRouter necesita créditos en tu cuenta para este modelo. Los modelos que terminan en :free funcionan sin créditos: elige uno en Ajustes → Asistente de IA → Modelo.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "Tu cuenta en este servicio de IA no tiene saldo. Añade saldo en la web del servicio o elige un servicio con plan gratuito (Gemini o Groq) en Ajustes → Asistente de IA.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Deja que un asistente de IA de tu Wi-Fi configure y controle Tiviate (Ajustes → Asistente de IA)."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Deja que un asistente de IA de tu Wi-Fi configure y controle Tiviate (Ajustes → Asistente de IA).",
+"Whole pictures for the video decoder": "Imágenes completas para el decodificador de vídeo",
+"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "Activado: la imagen de un canal .ts llega al decodificador en una sola pieza. Desactívalo si un canal que se veía bien deja de hacerlo.",
+"Each picture now reaches the video decoder in one piece.": "Cada imagen llega ahora al decodificador de vídeo en una sola pieza.",
+"Search on big playlists": "Búsqueda en listas grandes",
+"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "Una búsqueda ya no deja esperando a toda la app, y las listas de películas y series siguen en su sitio mientras dura.",
+"Playlists survive a damaged database": "Las listas sobreviven a una base de datos dañada",
+"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "Si el dispositivo daña la base de datos, las listas, los favoritos y los grupos vuelven solos en el siguiente inicio.",
+"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "El primer arranque del segundo reproductor, grupos que dan la vuelta del último al primero, canales HLS sin imagen y unirse a una sincronización con un código.",
+"TVphile sends problem reports by itself": "TVphile envía informes de problemas por sí solo",
+"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "Cuando una imagen da tirones o se congela, o la app se cierra, su registro va al desarrollador para encontrar la causa. Indica el dispositivo, los canales vistos y el servidor del proveedor. Los datos de acceso se eliminan. Puedes desactivarlo en Ajustes → Acerca de."
 }
