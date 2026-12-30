@@ -24,10 +24,8 @@ android {
         applicationId = if (play) "com.amitdevstudio.couchwave" else "app.xivimate.custom"
         minSdk = 24
         targetSdk = if (play) 36 else 35
-        versionCode = 83
-        // Version follows upstream 1.6.0 for both builds; the custom builds keep the Xivimate name
-        // (upstream renamed Tiviate to TVphile in 1.6.0, which the custom builds do not follow).
-        versionName = "1.6.0"
+        versionCode = 79
+        versionName = if (play) "1.4.0" else "0.9.28"
         resValue("string", "app_name", if (play) "TVphile" else "Xivimate")
         testInstrumentationRunner = "app.tiviate.TiviateTestRunner"
         // Each instrumented test runs in a fresh process with cleared app data.
@@ -52,6 +50,8 @@ android {
     if (project.hasProperty("fdroid")) sourceSets["release"].manifest.srcFile("src/fdroid/AndroidManifest.xml")
     if (play) {
         sourceSets["release"].manifest.srcFile("src/play/AndroidManifest.xml")
+        // Build types' resources win over main's: TVphile's icon and banner replace Tiviate's.
+        listOf("debug", "release").forEach { sourceSets[it].res.srcDir("src/play/res") }
     }
 
     // No Google-encrypted dependency list in the APK: F-Droid and IzzyOnDroid reject it.
@@ -91,8 +91,6 @@ android {
             if (!play) applicationIdSuffix = ".tv"
             versionNameSuffix = "-tv"
             buildConfigField("String", "FORM_FACTOR", "\"tv\"")
-            // TV build: firmware private route first (system player, global
-            // native on by default), Media3 public library silent fallback.
         }
     }
     splits {
@@ -107,9 +105,9 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
-            isMinifyEnabled = false // R8 8.13 generates bad dex (VerifyError on Android 17); re-enable after AGP/R8 upgrade verified on device
-            isShrinkResources = false
-            proguardFiles(getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
@@ -140,21 +138,6 @@ android {
 
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
-        jniLibs {
-            // The second player's libraries (libmpv) come compressed: stored as they are they added ~115 MB to the one APK.
-            useLegacyPackaging = true
-            pickFirsts += "**/libc++_shared.so"
-        }
-    }
-}
-
-// The GitHub APK leaves the second player out for x86 boxes (few, and ~25 MB more): it says so there. Debug builds keep it,
-// for the emulators.
-androidComponents {
-    onVariants(selector().withBuildType("release")) { variant ->
-        // libc++_shared too: only libmpv brings it (nothing else in the APK needs one).
-        val mpvLibs = listOf("libmpv", "libplayer", "libavcodec", "libavdevice", "libavfilter", "libavformat", "libavutil", "libswresample", "libswscale", "libc++_shared")
-        for (abi in listOf("x86", "x86_64")) for (lib in mpvLibs) variant.packaging.jniLibs.excludes.add("lib/$abi/$lib.so")
     }
 }
 
@@ -198,7 +181,6 @@ dependencies {
     implementation(libs.room.paging)
     // AC3/E-AC3/DTS/MP2 audio the TV chip cannot decode (GPL-3.0; see NOTICE).
     implementation(libs.media3.ffmpeg.decoder)
-    implementation(libs.libmpv)
     ksp(libs.room.compiler)
     androidTestImplementation(libs.room.testing)
     // room-testing reads schemas with kotlinx-serialization-json 1.8.1; tests resolve against the app's

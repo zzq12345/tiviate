@@ -1,9 +1,3 @@
-# VerifyError start crash (30 Dec, Android 17/API 37 strict verifier): R8 optimisation
-# generated invalid dex (l9.k4 methods rejecting invocation, expected 1 argument registers)
-# crashing in TiviateApp.onCreate before any screen. Shrinking/obfuscation stay on;
-# only optimisation is off until AGP/R8 is upgraded and re-verified on device.
--dontoptimize
-
 # Tiviate R8 rules. Libraries (Media3, Room, OkHttp, Coil, Compose) ship their own consumer rules.
 # XmlPullParser is provided by the Android platform at runtime.
 -dontwarn org.xmlpull.v1.**
@@ -39,21 +33,3 @@
 
 # ML Kit Translation (local offline subtitles) ships its own consumer R8 rules in the AAR;
 # no app-side keep rules are needed for com.google.mlkit:translate.
-
-# The second player (libmpv): its native code calls back into these classes by name.
--keep class dev.jdtech.mpv.** { *; }
-
-# Start-up reflection (30 Dec, phone/TV/box all closed at start in release): these are reached by name
-# from merged manifests / WorkManager's own database, before any screen draws, so R8 must not strip or
-# rename them even if a library's consumer rules change. A missing one is a ClassNotFoundException in
-# a ContentProvider or the first WorkManager call -- an instant close with no screen.
--keep class androidx.startup.** { *; }
--keep class androidx.profileinstaller.** { *; }
--keep class * extends androidx.work.ListenableWorker {
-    <init>(android.content.Context, androidx.work.WorkerParameters);
-}
--keep class com.google.mlkit.** { *; }
--keep class com.google.firebase.components.** { *; }
--dontwarn com.google.android.gms.**
-# Room's generated database/DAO implementations are instantiated by name.
--keep class app.tiviate.data.db.*_Impl { *; }
