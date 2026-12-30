@@ -1,5 +1,25 @@
 # Changelog
 
+### 2026-12-30 回退 14:03（xivimate-no-live-translation，本地未推送）
+
+回退目標：無翻譯手機+電視+盒子 6 APK、1.6.0／versionCode 83。撤銷上游 1.6.1 同步；98 檔靜態審計修復屬編譯／啟動修復，全部保留（見下）。未編譯、未實機、未推送。回退前整樹備份 `tiviate-rollback-backup-20261230/nt/`。逐檔：
+
+- `app/build.gradle.kts`：versionCode 84→83、versionName 1.6.1→1.6.0（flavor／包名／無 ML Kit 不變）。
+- 刪除 1.6.1 新增檔：`player/WholePictures.kt`、`data/db/DamageGuard.kt`、`androidTest/Release161Test.kt`、`test/player/WholePicturesTest.kt`、`test/data/db/DamageGuardTest.kt`。
+- `player/SubtitleClock.kt`、`data/db/Daos.kt`、`player/Recovery.kt`（去 JerkWatch）、`data/backup/Backup.kt`、`data/backup/DeviceSyncManager.kt`、`data/Reports.kt`（去自動報告提示）、`assets/whats_new.json`（去 1.6.1 條）：還原 1.6.0 版。
+- `data/sync/EpgSyncer.kt`：WAL checkpoint 還原原寫法。
+- `player/MpvPlayer.kt`：還原 1.6.0（去非阻塞啟動／字體快取）；審計修復保留——`supported()` 仍委派 SecondPlayerSupport（首屏不載 MpvPlayer 類）。
+- `TiviateApp.kt`：去 DamageGuard 還原啟動；`data/db/TiviateDatabase.kt`：去 DamageGuard openHelperFactory。
+- `data/Logs.kt`：去 1.6.1 螢幕模式記錄；審計修復保留——`writeToDownload` 定義（MediaStore Downloads）不動。
+- `data/Settings.kt`：去 TsReading／wholePictures／WHOLE_PICTURES key，syncDvbSubtitles 還原平面欄位（DataStore key 不變）；`data/ai/SettingsCatalogue.kt`：去 setting_whole_pictures 行、sync 行改平面欄位（245 行／158 可改）；`ui/settings/SettingsScreen.kt`：去 Whole pictures 開關、Sync DVB 改平面欄位；`test/data/SettingsTest.kt`：同步改回平面欄位斷言。
+- `player/Media3Engine.kt`：去 fieldsTogether／wholePictures 接線、凍結先換新硬解（newDecoderChannels）、JerkWatch 卡頓記錄、playedNote／pictureCounts、noPictureInput 早觸發與 nonIdr 跨運行持久化（還原本次運行記憶）；審計修復保留——`mpvListener by lazy` 不動。MPD/DRM 路徑未碰。
+- `ui/guide/GuideSideNav.kt`：去 1.6.1 wrapLists／長按條件與未定義的 topFocus/bottomFocus 引用（原碼必編譯失敗）；`ui/player/ChannelPanel.kt`：去 wrapLists／長按條件（面板比例等本地版不動）；`ui/player/PlayerScreen.kt`：去 #184 收藏鍵／tiviate://live 選單開啟時處理（SecondPlayerSupport 審計修復保留）。
+- 測試還原 1.6.0：`androidTest/GuideTest.kt`、`PhoneFlowTest.kt`、`FixtureServer.kt`、`TiviateTestRunner.kt`、`test/data/db/DaoTest.kt`、`test/player/RecoveryTest.kt`。
+- `assets/i18n/*.json`（42 檔）：各刪 11 個 1.6.1 字串鍵（Whole pictures 開關、whats_new 1.6.1、自動報告提示）。
+- 審計修復保留確認：`ui/guide/ChannelProgrammes.kt` 的 `import kotlinx.coroutines.flow.first`、`data/Logs.kt` 的 `writeToDownload`、`ui/organise/ContextSheet.kt` 去重複 launch import、`player/SecondPlayerChannels.kt` SecondPlayerSupport、PlayerScreen／SettingsScreen 改走 SecondPlayerSupport、`player/Media3Engine.kt` mpvListener lazy、`AppIcons.kt`、proguard keep、AndroidManifest provider 註解——均未動。
+- workflow staging `build-tiviate-no-translation.yml`：未改，核對仍 phone/tv/box × armeabi-v7a/arm64-v8a 共 6 APK、Verify 恰好 6 個具名 APK。
+- `CHANGELOG.md`：本條目；刪 1.6.1 同步條目與上游 1.6.1 說明段。
+
 ### 2026-12-30 無翻譯版全面靜態審計（對照 main，本地未推送）
 
 對照 main（唯一編譯成功＋實機正常）審計與 main 差約 133 檔（多為無翻譯差異：無 sherpa/ML Kit/三後端、phone/tv/box、AVS2_ROUTE none/private/public）。用戶定案複核正確不改：盒子 AVS2_ROUTE=public（MediaCodec 公共庫優先）、電視 private＋globalNativeDecoding/forceNativeAvs2 預設只在 private 開（DIYP 全局原生）、phone none 兩者皆關；secondPlayer 預設關、release minify/shrinkResources 關、provider 只摘 WorkManagerInitializer（無 ML Kit provider）、keepCrashes 冪等＋attachBaseContext 麵包屑、HomeCards graph 守衛、Settings SyncPrefs 巢狀（AppSettings 231 參數、無雙逗號）、DeviceSyncManager smart cast、SearchScreen onClick、Guide 上鍵 wrapLists 均已與 main 一致。真缺口一次修齊逐檔：
@@ -51,6 +71,8 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 - `app/build.gradle.kts`: release 關 minify/shrinkResources，R8 生成壞 dex 致 Android 17 VerifyError 閃退，待 AGP/R8 升版實機驗證後再開。
+
+## 1.6.0 — 2026-12-29
 
 ### 2026-12-30 啟動閃退共同點修復＋崩潰日誌寫 Download（未推送）
 
@@ -2300,3 +2322,5 @@ First public release, by Amit Kumar.
 - M3U, Xtream Codes and local files; playlist updates on start / daily / weekly / monthly.
 - Modern TV design, 12 accent colours, font sizes, clock options, 40 languages.
 - About screen with the author and a legal notice.
+
+- 2026-12-30 跨樹審計補修：zh/zh-Hant Signal 格式 %.1f→%s；SettingsTest/Release087Test 備份前綴與 app 斷言改 Xivimate。
