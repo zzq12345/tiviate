@@ -4,6 +4,18 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 啟動閃退防護（同步 main，未推送）
+
+把 main 樹的啟動閃退防護移植到無翻譯版，保留本樹差異：無即時翻譯／sherpa／ML Kit、defaults_version 維持 3（不帶 main v4–v11 遷移）、phone/tv/box 三產出、電視全局原生預設開／盒子公共庫優先（AVS2_ROUTE private/public 不變）。main 的 RouteSelfCheck 本樹沒有該檔，不帶入其初始化。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：DataStore 加 `ReplaceFileCorruptionHandler { emptyPreferences() }`，設定檔損壞自動重置不閃退；`settings` flow 加 `catch`（損壞落空設定＋EventLog 記錄，CancellationException 照常往外拋不吞）與 parse `runCatching`（解析失敗落 `AppSettings()` 預設值＋EventLog）；補 `catch`／`ReplaceFileCorruptionHandler`／`emptyPreferences` import。defaults 遷移與欄位不動。
+- `app/src/main/java/app/tiviate/TiviateApp.kt`：啟動麵包屑（`Start: app create, version …`／`graph ready` 寫 EventLog，下次閃退看得到死在哪一步）；`turnOnNewDefaults()` 與 `deviceSync.watchChanges()` 改 runCatching 失敗只記 EventLog 不崩；`Logs.keepCrashes`／`EventLog.init` 各自 runCatching，filesDir 異常也不擋啟動。無翻譯初始化可帶。
+- `app/src/main/java/app/tiviate/data/db/TiviateDatabase.kt`：加 `fallbackToDestructiveMigration(dropAllTables = true)`，Room identity hash 不符（改 schema 沒升版）重建資料庫不閃退（代價清單重加）；既有 migrations 1–15 與降級 fallback 不動。
+- `app/src/main/java/app/tiviate/MainActivity.kt`（複查真缺口，main 亦未修）：lifecycleScope 無 exception handler，WorkManager 排程（`SyncScheduler.schedulePeriodic`／`Follows.schedule`／`SportsAlertWorker.schedule`／`TrackerWorker.schedule`）、`graph.mcp.sync` 與同步呼叫的 `HomeChannels.start` 原本任一拋錯即首屏閃退（電視固件 WorkManager 初始化失敗是常見型），全改 runCatching＋EventLog 記錄、失敗只少該背景工作。
+- `CHANGELOG.md`：本條逐檔說明。
+
+複查無改（結論）：AppGraph 全 lazy＋appScope 有 SupervisorJob／CoroutineExceptionHandler；Migrations 1–15 齊、schema 15.json 在；mpv（dev.jdtech.mpv）首次播放才載入、啟動不載，proguard 已 keep `dev.jdtech.mpv.**` 與 AVS+/DRA JNI bridge，無 sherpa/onnx keep 需求；AVS+ 軟解 `System.loadLibrary` 在 lazy runCatching 內；box/tv manifest 只有 sensorLandscape、繼承 main 的 LEANBACK_LAUNCHER alias，phone manifest 只放寬 leanback feature；banner／ic_launcher／Theme.Tiviate／network_security_config 資源引用齊；翻譯殘留 grep（sherpa/ML Kit/OPUS/onnx/TranslationBackend/LiveSubtitle/option_live_translation）為 0，`aiSubtitles` 等惰性欄位只存不用、保留相容。未編譯、未實機驗證。
+
 ### 2026-12-30 無翻譯版真缺陷檢查修復（未推送）
 
 同步 1.6.0／issues 後靜態檢查（無 JDK，未編譯未實機）：翻譯殘留 grep 0（sherpa/ML Kit/OPUS/三後端/option_live_translation 全無，aiSubtitles 等惰性欄位保留相容）、phone/tv/box 三產出與 AVS2_ROUTE（none/private/public）、電視全局原生預設開、defaults_version 3、AppSettings 245 參數（上限 255 內）、i18n zh/zh-Hant 各 1733 條 key 一致、內部 import 與 R 資源引用零未解析。修真缺陷逐檔：
