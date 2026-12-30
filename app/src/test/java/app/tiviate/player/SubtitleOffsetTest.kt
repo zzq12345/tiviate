@@ -264,7 +264,7 @@ class SubtitleOffsetTest {
             assertEquals(-1_250, engine.subtitleOffsetMs)
             assertSame("negative subtitle offset update must not rebuild the player", before, engine.player)
 
-            engine.reconfigure(AppSettings().copy(subtitleOffsetMs = 500))
+            engine.reconfigure(AppSettings(subtitleOffsetMs = 500))
             assertSame("subtitleOffsetMs change in reconfigure must not rebuild the player", before, engine.player)
         } finally {
             engine.release()
