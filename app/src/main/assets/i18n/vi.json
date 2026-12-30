@@ -1532,5 +1532,15 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "Mô hình này không khả dụng. Hãy chọn mô hình khác trong Cài đặt → Trợ lý AI.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "OpenRouter cần tín dụng trong tài khoản của bạn cho mô hình này. Các mô hình kết thúc bằng :free chạy không cần tín dụng: chọn một mô hình trong Cài đặt → Trợ lý AI → Mô hình.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "Tài khoản của bạn ở dịch vụ AI này đã hết tín dụng. Hãy nạp thêm trên trang web của dịch vụ, hoặc chọn một dịch vụ có gói miễn phí (Gemini hoặc Groq) trong Cài đặt → Trợ lý AI.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Để một trợ lý AI trong mạng Wi-Fi của bạn thiết lập và điều khiển Tiviate (Cài đặt → Trợ lý AI)."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Để một trợ lý AI trong mạng Wi-Fi của bạn thiết lập và điều khiển Tiviate (Cài đặt → Trợ lý AI).",
+"Whole pictures for the video decoder": "Hình ảnh nguyên vẹn cho bộ giải mã video",
+"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "Bật: hình của kênh .ts đến bộ giải mã nguyên một khối. Tắt nếu một kênh đang phát tốt không còn phát được.",
+"Each picture now reaches the video decoder in one piece.": "Mỗi hình giờ đến bộ giải mã video nguyên một khối.",
+"Search on big playlists": "Tìm kiếm trong danh sách phát lớn",
+"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "Tìm kiếm không còn bắt cả ứng dụng phải chờ, và danh sách phim và phim bộ vẫn ở nguyên chỗ trong lúc tìm.",
+"Playlists survive a damaged database": "Danh sách phát sống sót khi cơ sở dữ liệu hỏng",
+"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "Nếu thiết bị làm hỏng cơ sở dữ liệu, danh sách phát, mục yêu thích và nhóm tự quay lại ở lần mở sau.",
+"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "Lần khởi động đầu của trình phát thứ hai, các nhóm vòng từ cuối về đầu, kênh HLS không có hình và tham gia đồng bộ bằng mã.",
+"TVphile sends problem reports by itself": "TVphile tự gửi báo cáo sự cố",
+"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "Khi hình bị giật hoặc đứng, hoặc ứng dụng tự đóng, nhật ký của nó được gửi cho nhà phát triển để tìm nguyên nhân. Nhật ký ghi thiết bị, các kênh đã phát và máy chủ của nhà cung cấp. Thông tin đăng nhập được gỡ bỏ. Bạn có thể tắt trong Cài đặt → Giới thiệu."
 }

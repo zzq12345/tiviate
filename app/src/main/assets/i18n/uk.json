@@ -1532,5 +1532,15 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "Ця модель недоступна. Виберіть іншу: Налаштування → ШІ-помічник.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "Для цієї моделі OpenRouter потрібні кредити на вашому рахунку. Моделі з закінченням :free працюють без кредитів: виберіть таку в розділі Налаштування → ШІ-помічник → Модель.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "На вашому рахунку в цьому ШІ-сервісі закінчилися кошти. Поповніть його на сайті сервісу або виберіть сервіс із безкоштовним тарифом (Gemini чи Groq) у Налаштування → ШІ-помічник.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Дозвольте ШІ-помічнику у вашій мережі Wi-Fi налаштовувати Tiviate й керувати ним (Налаштування → ШІ-помічник)."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Дозвольте ШІ-помічнику у вашій мережі Wi-Fi налаштовувати Tiviate й керувати ним (Налаштування → ШІ-помічник).",
+"Whole pictures for the video decoder": "Цілі кадри для відеодекодера",
+"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "Увімк.: кадр каналу .ts надходить до декодера цілим. Вимкніть, якщо канал, який ішов добре, перестав іти.",
+"Each picture now reaches the video decoder in one piece.": "Кожен кадр тепер надходить до відеодекодера цілим.",
+"Search on big playlists": "Пошук у великих плейлистах",
+"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "Пошук більше не змушує чекати весь застосунок, а списки фільмів і серіалів лишаються на місці, поки він триває.",
+"Playlists survive a damaged database": "Плейлисти переживають пошкодження бази даних",
+"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "Якщо пристрій пошкодить базу даних, плейлисти, обране та групи самі повернуться під час наступного запуску.",
+"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "Перший запуск другого плеєра, групи, які йдуть по колу з останньої на першу, HLS-канали без картинки та приєднання до синхронізації за кодом.",
+"TVphile sends problem reports by itself": "TVphile сам надсилає звіти про проблеми",
+"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "Коли картинка смикається чи завмирає або застосунок закривається, його журнал надсилається розробнику, щоб знайти причину. У ньому вказано пристрій, відкриті канали та сервер провайдера. Дані входу вилучаються. Вимкнути можна в Налаштування → Про застосунок."
 }

@@ -1532,5 +1532,15 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "இந்த மாதிரி கிடைக்கவில்லை. அமைப்புகள் → AI உதவியாளர் இல் வேறொன்றைத் தேர்ந்தெடுக்கவும்.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "இந்த மாடலுக்கு OpenRouter-க்கு உங்கள் கணக்கில் கிரெடிட் தேவை. :free என முடியும் மாடல்கள் கிரெடிட் இல்லாமல் இயங்கும்: அமைப்புகள் → AI உதவியாளர் → மாதிரி இல் ஒன்றைத் தேர்ந்தெடுக்கவும்.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "இந்த AI சேவையில் உங்கள் கணக்கில் கிரெடிட் இல்லை. சேவையின் இணையதளத்தில் கிரெடிட் சேர்க்கவும், அல்லது அமைப்புகள் → AI உதவியாளர் இல் இலவசத் திட்டமுள்ள சேவையை (Gemini அல்லது Groq) தேர்ந்தெடுக்கவும்.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "உங்கள் Wi-Fi இல் உள்ள AI உதவியாளர் Tiviate-ஐ அமைக்கவும் கட்டுப்படுத்தவும் அனுமதியுங்கள் (அமைப்புகள் → AI உதவியாளர்)."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "உங்கள் Wi-Fi இல் உள்ள AI உதவியாளர் Tiviate-ஐ அமைக்கவும் கட்டுப்படுத்தவும் அனுமதியுங்கள் (அமைப்புகள் → AI உதவியாளர்).",
+"Whole pictures for the video decoder": "வீடியோ டிகோடருக்கு முழுப் படங்கள்",
+"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "இயக்கம்: .ts சேனலின் படம் டிகோடரை ஒரே துண்டாகச் சென்றடையும். நன்றாக இயங்கிய சேனல் இப்போது இயங்காவிட்டால் அணைக்கவும்.",
+"Each picture now reaches the video decoder in one piece.": "ஒவ்வொரு படமும் இப்போது வீடியோ டிகோடரை ஒரே துண்டாகச் சென்றடைகிறது.",
+"Search on big playlists": "பெரிய பிளேலிஸ்ட்களில் தேடல்",
+"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "தேடல் இனி முழு ஆப்பையும் காத்திருக்க வைக்காது, அது நடக்கும்போது திரைப்பட, தொடர் பட்டியல்கள் இடத்திலேயே இருக்கும்.",
+"Playlists survive a damaged database": "தரவுத்தளம் சேதமடைந்தாலும் பிளேலிஸ்ட்கள் தப்பும்",
+"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "சாதனம் தரவுத்தளத்தைச் சேதப்படுத்தினால், பிளேலிஸ்ட்கள், பிடித்தவை, குழுக்கள் அடுத்த தொடக்கத்தில் தாமாகத் திரும்பும்.",
+"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "இரண்டாவது பிளேயரின் முதல் தொடக்கம், கடைசியிலிருந்து முதலுக்குச் சுற்றும் குழுக்கள், படம் இல்லாத HLS சேனல்கள், குறியீட்டுடன் ஒத்திசைவில் சேர்தல்.",
+"TVphile sends problem reports by itself": "TVphile சிக்கல் அறிக்கைகளைத் தானே அனுப்பும்",
+"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "படம் தடுமாறினாலோ உறைந்தாலோ, ஆப் மூடினாலோ, காரணம் அறிய அதன் பதிவு டெவலப்பருக்குச் செல்லும். அதில் சாதனம், இயக்கிய சேனல்கள், வழங்குநரின் சர்வர் பெயர் இருக்கும். உள்நுழைவு விவரங்கள் நீக்கப்படும். அமைப்புகள் → பற்றி என்பதில் இதை அணைக்கலாம்."
 }
