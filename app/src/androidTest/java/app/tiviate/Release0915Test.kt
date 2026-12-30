@@ -57,7 +57,7 @@ class Release0915Test {
 
     private fun openSettings() {
         rule.openCategories()
-        rule.downUntilFocused("Settings") // the last entry; one press more goes round to the first ("Loop lists")
+        Remote.down(8) // Settings is the last entry
         Remote.ok()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("settings_screen") }
         rule.waitForIdle()
@@ -94,8 +94,7 @@ class Release0915Test {
 
         // The fixture guide's descriptions read "Episode 3 of Aurora News."; no title has "episode".
         rule.openCategories()
-        // The walk down to Settings may have settled on a group, and the list opens there again: up to Search from wherever it is.
-        rule.downUntilFocused("Search", press = { Remote.up() })
+        Remote.up(2)
         Remote.ok()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("search_screen") }
         rule.waitForIdle()
