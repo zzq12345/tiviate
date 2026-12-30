@@ -1532,15 +1532,5 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "ਇਹ ਮਾਡਲ ਉਪਲਬਧ ਨਹੀਂ ਹੈ। ਸੈਟਿੰਗਾਂ → AI ਸਹਾਇਕ ਵਿੱਚ ਕੋਈ ਹੋਰ ਚੁਣੋ।",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "ਇਸ ਮਾਡਲ ਲਈ OpenRouter ਨੂੰ ਤੁਹਾਡੇ ਖਾਤੇ ਵਿੱਚ ਕ੍ਰੈਡਿਟ ਚਾਹੀਦੇ ਹਨ। :free ਨਾਲ ਖਤਮ ਹੋਣ ਵਾਲੇ ਮਾਡਲ ਕ੍ਰੈਡਿਟ ਤੋਂ ਬਿਨਾਂ ਚੱਲਦੇ ਹਨ: ਸੈਟਿੰਗਾਂ → AI ਸਹਾਇਕ → ਮਾਡਲ ਵਿੱਚ ਇੱਕ ਚੁਣੋ।",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "ਇਸ AI ਸੇਵਾ 'ਤੇ ਤੁਹਾਡੇ ਖਾਤੇ ਵਿੱਚ ਕ੍ਰੈਡਿਟ ਨਹੀਂ ਬਚਿਆ। ਸੇਵਾ ਦੀ ਵੈੱਬਸਾਈਟ 'ਤੇ ਕ੍ਰੈਡਿਟ ਜੋੜੋ, ਜਾਂ ਸੈਟਿੰਗਾਂ → AI ਸਹਾਇਕ ਵਿੱਚ ਮੁਫ਼ਤ ਪਲਾਨ ਵਾਲੀ ਸੇਵਾ (Gemini ਜਾਂ Groq) ਚੁਣੋ।",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "ਆਪਣੇ Wi-Fi 'ਤੇ ਕਿਸੇ AI ਸਹਾਇਕ ਨੂੰ Tiviate ਸੈੱਟ ਅੱਪ ਅਤੇ ਕੰਟਰੋਲ ਕਰਨ ਦਿਓ (ਸੈਟਿੰਗਾਂ → AI ਸਹਾਇਕ)।",
-"Whole pictures for the video decoder": "ਵੀਡੀਓ ਡੀਕੋਡਰ ਲਈ ਪੂਰੀਆਂ ਤਸਵੀਰਾਂ",
-"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "ਚਾਲੂ: .ts ਚੈਨਲ ਦੀ ਤਸਵੀਰ ਡੀਕੋਡਰ ਤੱਕ ਇੱਕ ਟੁਕੜੇ ਵਿੱਚ ਪਹੁੰਚਦੀ ਹੈ। ਜੇ ਚੰਗਾ ਚੱਲਦਾ ਚੈਨਲ ਹੁਣ ਨਹੀਂ ਚੱਲਦਾ ਤਾਂ ਬੰਦ ਕਰੋ।",
-"Each picture now reaches the video decoder in one piece.": "ਹਰ ਤਸਵੀਰ ਹੁਣ ਵੀਡੀਓ ਡੀਕੋਡਰ ਤੱਕ ਇੱਕ ਟੁਕੜੇ ਵਿੱਚ ਪਹੁੰਚਦੀ ਹੈ।",
-"Search on big playlists": "ਵੱਡੀਆਂ ਪਲੇਲਿਸਟਾਂ ਵਿੱਚ ਖੋਜ",
-"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "ਖੋਜ ਹੁਣ ਪੂਰੀ ਐਪ ਨੂੰ ਉਡੀਕ ਨਹੀਂ ਕਰਾਉਂਦੀ, ਅਤੇ ਖੋਜ ਚੱਲਦਿਆਂ ਫ਼ਿਲਮਾਂ ਅਤੇ ਸੀਰੀਜ਼ ਦੀਆਂ ਸੂਚੀਆਂ ਆਪਣੀ ਥਾਂ ਰਹਿੰਦੀਆਂ ਹਨ।",
-"Playlists survive a damaged database": "ਡੇਟਾਬੇਸ ਖ਼ਰਾਬ ਹੋਣ 'ਤੇ ਵੀ ਪਲੇਲਿਸਟਾਂ ਬਚਦੀਆਂ ਹਨ",
-"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "ਜੇ ਡਿਵਾਈਸ ਡੇਟਾਬੇਸ ਖ਼ਰਾਬ ਕਰ ਦੇਵੇ, ਤਾਂ ਪਲੇਲਿਸਟਾਂ, ਮਨਪਸੰਦ ਅਤੇ ਗਰੁੱਪ ਅਗਲੀ ਵਾਰ ਸ਼ੁਰੂ ਹੋਣ 'ਤੇ ਆਪਣੇ ਆਪ ਵਾਪਸ ਆ ਜਾਂਦੇ ਹਨ।",
-"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "ਦੂਜੇ ਪਲੇਅਰ ਦੀ ਪਹਿਲੀ ਸ਼ੁਰੂਆਤ, ਆਖ਼ਰੀ ਤੋਂ ਪਹਿਲੇ 'ਤੇ ਘੁੰਮਣ ਵਾਲੇ ਗਰੁੱਪ, ਬਿਨਾਂ ਤਸਵੀਰ ਵਾਲੇ HLS ਚੈਨਲ, ਅਤੇ ਕੋਡ ਨਾਲ ਸਿੰਕ ਵਿੱਚ ਜੁੜਨਾ।",
-"TVphile sends problem reports by itself": "TVphile ਸਮੱਸਿਆ ਰਿਪੋਰਟਾਂ ਆਪਣੇ ਆਪ ਭੇਜਦਾ ਹੈ",
-"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "ਜਦੋਂ ਤਸਵੀਰ ਝਟਕੇ ਖਾਵੇ ਜਾਂ ਰੁਕ ਜਾਵੇ, ਜਾਂ ਐਪ ਬੰਦ ਹੋ ਜਾਵੇ, ਤਾਂ ਕਾਰਨ ਲੱਭਣ ਲਈ ਇਸਦਾ ਲੌਗ ਡਿਵੈਲਪਰ ਨੂੰ ਜਾਂਦਾ ਹੈ। ਇਸ ਵਿੱਚ ਡਿਵਾਈਸ, ਚਲਾਏ ਚੈਨਲ ਅਤੇ ਪ੍ਰੋਵਾਈਡਰ ਦੇ ਸਰਵਰ ਦਾ ਨਾਂ ਹੁੰਦਾ ਹੈ। ਲੌਗਇਨ ਜਾਣਕਾਰੀ ਹਟਾ ਦਿੱਤੀ ਜਾਂਦੀ ਹੈ। ਇਸਨੂੰ ਸੈਟਿੰਗਾਂ → ਬਾਰੇ ਵਿੱਚ ਬੰਦ ਕਰ ਸਕਦੇ ਹੋ।"
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "ਆਪਣੇ Wi-Fi 'ਤੇ ਕਿਸੇ AI ਸਹਾਇਕ ਨੂੰ Tiviate ਸੈੱਟ ਅੱਪ ਅਤੇ ਕੰਟਰੋਲ ਕਰਨ ਦਿਓ (ਸੈਟਿੰਗਾਂ → AI ਸਹਾਇਕ)।"
 }

@@ -1532,15 +1532,5 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "ഈ മോഡൽ ലഭ്യമല്ല. ക്രമീകരണം → AI സഹായി ൽ മറ്റൊന്ന് തിരഞ്ഞെടുക്കുക.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "ഈ മോഡലിന് OpenRouter-ന് നിങ്ങളുടെ അക്കൗണ്ടിൽ ക്രെഡിറ്റ് വേണം. :free എന്ന് അവസാനിക്കുന്ന മോഡലുകൾ ക്രെഡിറ്റ് ഇല്ലാതെ പ്രവർത്തിക്കും: ക്രമീകരണം → AI സഹായി → മോഡൽ എന്നതിൽ ഒന്ന് തിരഞ്ഞെടുക്കുക.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "ഈ AI സേവനത്തിലെ നിങ്ങളുടെ അക്കൗണ്ടിൽ ക്രെഡിറ്റ് ബാക്കിയില്ല. സേവനത്തിന്റെ വെബ്സൈറ്റിൽ ക്രെഡിറ്റ് ചേർക്കുക, അല്ലെങ്കിൽ ക്രമീകരണം → AI സഹായി എന്നതിൽ സൗജന്യ പ്ലാനുള്ള സേവനം (Gemini അല്ലെങ്കിൽ Groq) തിരഞ്ഞെടുക്കുക.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "നിങ്ങളുടെ Wi-Fi-യിലെ ഒരു AI സഹായിയെ Tiviate സജ്ജമാക്കാനും നിയന്ത്രിക്കാനും അനുവദിക്കുക (ക്രമീകരണം → AI സഹായി).",
-"Whole pictures for the video decoder": "വീഡിയോ ഡീകോഡറിന് പൂർണ്ണ ചിത്രങ്ങൾ",
-"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "ഓൺ: .ts ചാനലിന്റെ ചിത്രം ഡീകോഡറിൽ ഒറ്റ കഷണമായി എത്തുന്നു. നന്നായി പ്ലേ ചെയ്തിരുന്ന ചാനൽ ഇപ്പോൾ ചെയ്യുന്നില്ലെങ്കിൽ ഓഫ് ചെയ്യുക.",
-"Each picture now reaches the video decoder in one piece.": "ഓരോ ചിത്രവും ഇപ്പോൾ വീഡിയോ ഡീകോഡറിൽ ഒറ്റ കഷണമായി എത്തുന്നു.",
-"Search on big playlists": "വലിയ പ്ലേലിസ്റ്റുകളിൽ തിരയൽ",
-"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "തിരയൽ ഇനി ആപ്പിനെ മുഴുവൻ കാത്തുനിർത്തുന്നില്ല, അത് നടക്കുമ്പോൾ സിനിമകളുടെയും സീരീസിന്റെയും പട്ടികകൾ സ്ഥാനത്തുതന്നെ നിൽക്കുന്നു.",
-"Playlists survive a damaged database": "ഡാറ്റാബേസ് കേടായാലും പ്ലേലിസ്റ്റുകൾ നിലനിൽക്കും",
-"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "ഉപകരണം ഡാറ്റാബേസ് കേടാക്കിയാൽ, പ്ലേലിസ്റ്റുകളും പ്രിയപ്പെട്ടവയും ഗ്രൂപ്പുകളും അടുത്ത തവണ തുറക്കുമ്പോൾ തനിയെ തിരികെ വരും.",
-"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "രണ്ടാമത്തെ പ്ലെയറിന്റെ ആദ്യ തുടക്കം, അവസാനത്തേതിൽ നിന്ന് ആദ്യത്തേതിലേക്ക് ചുറ്റുന്ന ഗ്രൂപ്പുകൾ, ചിത്രമില്ലാത്ത HLS ചാനലുകൾ, കോഡ് ഉപയോഗിച്ച് സിങ്കിൽ ചേരൽ.",
-"TVphile sends problem reports by itself": "TVphile പ്രശ്ന റിപ്പോർട്ടുകൾ തനിയെ അയയ്ക്കുന്നു",
-"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "ചിത്രം വിറയ്ക്കുകയോ നിശ്ചലമാവുകയോ ആപ്പ് അടയുകയോ ചെയ്താൽ, കാരണം കണ്ടെത്താൻ അതിന്റെ ലോഗ് ഡെവലപ്പർക്ക് പോകുന്നു. അതിൽ ഉപകരണം, പ്ലേ ചെയ്ത ചാനലുകൾ, ദാതാവിന്റെ സെർവർ എന്നിവയുണ്ട്. ലോഗിൻ വിവരങ്ങൾ നീക്കം ചെയ്യുന്നു. ക്രമീകരണങ്ങൾ → വിവരം എന്നതിൽ ഇത് ഓഫ് ചെയ്യാം."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "നിങ്ങളുടെ Wi-Fi-യിലെ ഒരു AI സഹായിയെ Tiviate സജ്ജമാക്കാനും നിയന്ത്രിക്കാനും അനുവദിക്കുക (ക്രമീകരണം → AI സഹായി)."
 }
