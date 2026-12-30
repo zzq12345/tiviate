@@ -15,40 +15,16 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
     lateinit var graph: AppGraph
         private set
 
-    override fun attachBaseContext(base: android.content.Context) {
-        super.attachBaseContext(base)
-        // Earliest point we own: providers run after this, so a provider/native-adjacent crash
-        // still leaves Download/Xivimate/last-crash.txt (30 Dec four-APK start crash, no folder).
-        runCatching { app.tiviate.data.Logs.keepCrashes(this) }
-        runCatching { app.tiviate.data.Logs.breadcrumb(this, "attachBaseContext (providers next)") }
-    }
-
     override fun onCreate() {
         super.onCreate()
         // The language table's state is made here, before any screen draws: made first by a background thread (a restore)
         // while a screen was drawing, reading it closed Tiviate ("created after the snapshot was taken", restore tests).
-        // Crash diary first, so even a failure in the next init steps leaves a
-        // report in Download/<app>/; no single init step may stop the start
-        // (EventLog.note is safe before init).
-        runCatching { app.tiviate.data.Logs.keepCrashes(this) }
-        runCatching { app.tiviate.data.EventLog.init(this) }
-        runCatching { app.tiviate.ui.I18n.current }
-        app.tiviate.data.EventLog.note("Start", "app create, version ${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()}")
-        runCatching { androidx.work.WorkManager.initialize(this, androidx.work.Configuration.Builder().build()) }
+        app.tiviate.ui.I18n.current
+        app.tiviate.data.Logs.keepCrashes(this)
+        app.tiviate.data.EventLog.init(this)
         graph = AppGraph(this)
-        app.tiviate.data.EventLog.note("Start", "graph ready")
         // Owner (0.7.7): useful features on by default, also for earlier installs, once.
-        graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { graph.settings.turnOnNewDefaults() }.onFailure { app.tiviate.data.EventLog.note("Start", "defaults migration failed: ${it.javaClass.simpleName}: ${it.message}") } }
-        // A playlist deleted just before Tiviate was closed: its channels, films and guide go now (the playlist went at once).
-        graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { graph.playlists.deleteLeftovers() } }
-        // GitHub #202: quality copies named in new ways ("HD 1080 (B)") join their channel without waiting for a playlist update.
-        graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val prefs = getSharedPreferences("quality_family", MODE_PRIVATE)
-            if (runCatching { prefs.getInt("version", 1) }.getOrDefault(1) < app.tiviate.core.match.QualityFamily.VERSION) runCatching {
-                graph.channels.forgetQuality()
-                prefs.edit().putInt("version", app.tiviate.core.match.QualityFamily.VERSION).apply()
-            }
-        }
+        graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { graph.settings.turnOnNewDefaults() }
         // Problems Tiviate notices go to the developer when the viewer turned automatic reports on (Settings → About).
         app.tiviate.data.EventLog.onProblem = { note ->
             graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -57,7 +33,7 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
         }
         // Parental control's "Hide adult films and series" (discussion #177): the film and series lists read it from the database.
         // Settings → Sync → "Sync by itself": changes made here go out soon after (GitHub #203).
-        runCatching { graph.deviceSync.watchChanges() }.onFailure { app.tiviate.data.EventLog.note("Start", "device sync watch failed: ${it.javaClass.simpleName}") }
+        graph.deviceSync.watchChanges()
         graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             graph.settings.settings.map { it.hideAdult }.distinctUntilChanged().collect { graph.library.hideAdult(it) }
         }
@@ -105,10 +81,7 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        // A damaged logo-links preference must not close the app on its first picture.
-        runCatching { app.tiviate.ui.components.LogoUrls.init(this) }
-            .onFailure { app.tiviate.data.EventLog.note("Start", "logo links init failed: ${it.javaClass.simpleName}") }
-        return runCatching { buildImageLoader(this, graph.http) }
-            .getOrElse { ImageLoader.Builder(this).build() }
+        app.tiviate.ui.components.LogoUrls.init(this)
+        return buildImageLoader(this, graph.http)
     }
 }

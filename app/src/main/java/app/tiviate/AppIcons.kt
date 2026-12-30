@@ -29,11 +29,11 @@ object AppIcons {
     private fun prefs(context: Context) = context.getSharedPreferences("app_icon", Context.MODE_PRIVATE)
     private fun component(context: Context, c: Choice) = ComponentName(context.packageName, c.alias)
 
-    /** The icon the launcher shows now. A component the system doesn't know (a renamed alias) reads as not shown, never a crash. */
+    /** The icon the launcher shows now. */
     fun current(context: Context): Choice {
         val pm = context.packageManager
         return all.firstOrNull { c ->
-            when (runCatching { pm.getComponentEnabledSetting(component(context, c)) }.getOrNull()) {
+            when (pm.getComponentEnabledSetting(component(context, c))) {
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
                 PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> c == all.first() // as the manifest says
                 else -> false
@@ -42,40 +42,20 @@ object AppIcons {
     }
 
     /** The icon picked but not shown yet (it changes when Tiviate leaves the screen), or null. */
-    fun pending(context: Context): Choice? =
-        runCatching { prefs(context).getString("pending", null) }.getOrNull()?.let { k -> all.firstOrNull { it.key == k } }
+    fun pending(context: Context): Choice? = prefs(context).getString("pending", null)?.let { k -> all.firstOrNull { it.key == k } }
 
     fun choose(context: Context, choice: Choice) {
-        runCatching {
-            prefs(context).edit().apply { if (choice == current(context)) remove("pending") else putString("pending", choice.key) }.apply()
-        }
+        prefs(context).edit().apply { if (choice == current(context)) remove("pending") else putString("pending", choice.key) }.apply()
     }
 
-    /**
-     * Shows the pending icon in the launcher: the new one is switched on first, so there is always one.
-     * Runs from onStop: a component the system refuses must not close the app on its way out, and
-     * if the new alias cannot be switched on the others stay as they are (one entry always remains).
-     */
+    /** Shows the pending icon in the launcher: the new one is switched on first, so there is always one. */
     fun applyPending(context: Context) {
         val choice = pending(context) ?: return
-        runCatching { prefs(context).edit().remove("pending").apply() }
+        prefs(context).edit().remove("pending").apply()
         val pm = context.packageManager
-        val on = runCatching {
-            pm.setComponentEnabledSetting(component(context, choice), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
-        }.isSuccess
-        if (!on) return
+        pm.setComponentEnabledSetting(component(context, choice), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
         for (other in all) if (other != choice) {
-            runCatching {
-                pm.setComponentEnabledSetting(component(context, other), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
-            }
-        }
-        // The pre-TVphile Tiviate alias (manifest, disabled by default, not in the picker): keep the
-        // exactly-one-enabled invariant even if something enabled it, or two launcher entries show.
-        runCatching {
-            pm.setComponentEnabledSetting(
-                ComponentName(context.packageName, "app.tiviate.icon.Tiviate"),
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP,
-            )
+            pm.setComponentEnabledSetting(component(context, other), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
         }
     }
 }
