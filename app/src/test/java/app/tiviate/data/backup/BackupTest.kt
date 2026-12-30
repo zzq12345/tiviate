@@ -47,40 +47,6 @@ class BackupTest {
         )
     }
 
-    /**
-     * The move to the Google Play build on the same device (owner, 29 Dec 2026: "nothing lost, even the smallest setting"):
-     * this device's own settings (AI key, sync code, sign-ins) and the small stores outside the settings come along; only
-     * which version was last seen stays. A plain backup still leaves the device's own settings out.
-     */
-    @Test
-    fun theMoveToTheOtherBuildCarriesEverySettingAndTheSmallStores() = runBlocking {
-        val pid = source.playlists().insert(PlaylistEntity(name = "My IPTV", type = PlaylistType.M3U_URL, url = "http://h/list.m3u"))
-        val settings = newSettings()
-        settings.update { it.copy(activePlaylistId = pid, aiKey = "sk-moved", seenVersionCode = 83, zoomPercent = 130) }
-        context.getSharedPreferences("second_player", android.content.Context.MODE_PRIVATE).edit().putStringSet("channels", setOf("1:k:9")).apply()
-        context.getSharedPreferences("track_picks", android.content.Context.MODE_PRIVATE).edit().putString("1:k:9", "audio=eng").apply()
-
-        val plain = Backup(source, settings, "1.6.0").toJson()
-        assertTrue("a plain backup leaves this device's AI key out", "sk-moved" !in plain)
-        val move = Backup(source, settings, "1.6.0").toMoveJson(AppMove.prefsJson(context))
-
-        // The other build: an empty app (its own prefs cleared), which last showed What's New for an older version.
-        context.getSharedPreferences("second_player", android.content.Context.MODE_PRIVATE).edit().clear().apply()
-        context.getSharedPreferences("track_picks", android.content.Context.MODE_PRIVATE).edit().clear().apply()
-        val there = newSettings()
-        there.update { it.copy(seenVersionCode = 80) }
-        Backup(target, there, "1.6.0").restore(move) {}
-        AppMove.restorePrefs(context, move)
-
-        val s = there.settings.first()
-        assertEquals("sk-moved", s.aiKey)
-        assertEquals(130, s.zoomPercent)
-        assertEquals("What's New is the new copy's own", 80, s.seenVersionCode)
-        assertEquals(setOf("1:k:9"), context.getSharedPreferences("second_player", android.content.Context.MODE_PRIVATE).getStringSet("channels", null))
-        assertEquals("audio=eng", context.getSharedPreferences("track_picks", android.content.Context.MODE_PRIVATE).getString("1:k:9", null))
-        assertEquals("My IPTV", target.playlists().get(pid)?.name)
-    }
-
     @Test
     fun everythingTheViewerSetUpComesBackOnAnEmptyTv() = runBlocking {
         // A TV with a playlist (and its login), favourites, an own group, a hidden and a renamed channel,
@@ -101,7 +67,7 @@ class BackupTest {
         settings.update { it.copy(activePlaylistId = pid, channelSort = ChannelSort.NAME, zoomPercent = 120, hiddenOptionCards = setOf("option_stats")) }
 
         val json = Backup(source, settings, "0.1.0").toJson(nowMs = 42)
-        assertEquals("Xivimate", JSONObject(json).getString("app")) // this build keeps its own name (not upstream's TVphile)
+        assertEquals("Xivimate", JSONObject(json).getString("app"))
 
         val restored = newSettings()
         var reloaded = emptyList<Long>()
@@ -134,7 +100,7 @@ class BackupTest {
     fun backupsAndSyncedSetupsLeaveOutThisDevicesSyncSettings() = runBlocking {
         val pid = source.playlists().insert(PlaylistEntity(name = "P", type = PlaylistType.M3U_URL, url = "http://x/list.m3u", lastSyncAt = 77))
         val settings = newSettings()
-        settings.update { it.copy(activePlaylistId = pid, zoomPercent = 110, sync = it.sync.copy(syncMode = "webdav", syncWebdavPass = "secret")) }
+        settings.update { it.copy(activePlaylistId = pid, syncMode = "webdav", syncWebdavPass = "secret", zoomPercent = 110) }
         val backup = Backup(source, settings, "1").toJson()
         val snapshot = Backup(source, settings, "1").snapshot()
         for (json in listOf(backup, snapshot)) {
@@ -155,7 +121,7 @@ class BackupTest {
         source.channels().setHidden(1, listOf("A"), true)
         source.favorites().toggle(1, "B", nowMs = 5)
         val theirs = newSettings().also { it.update { s -> s.copy(activePlaylistId = 1, zoomPercent = 130) } }
-        val mine = newSettings().also { it.update { s -> s.copy(activePlaylistId = 1, sync = s.sync.copy(syncMode = "webdav", syncWebdavUrl = "https://dav/x")) } }
+        val mine = newSettings().also { it.update { s -> s.copy(activePlaylistId = 1, syncMode = "webdav", syncWebdavUrl = "https://dav/x") } }
 
         var reloaded = 0
         Backup(target, mine, "1").applySync(Backup(source, theirs, "1").snapshot()) { reloaded++ }
