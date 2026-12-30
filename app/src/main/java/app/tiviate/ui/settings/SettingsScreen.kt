@@ -2489,7 +2489,7 @@ private fun RemoteSection() {
         }
         ToggleRow(t("Loop lists"), settings.wrapLists, {
             scope.launch { graph.settings.update { it.copy(wrapLists = !it.wrapLists) } }
-        }, tag = "setting_wrap_lists", caption = t("Down on the last channel or TV guide row goes back to the first. The channel list and the option cards also go round the other way."))
+        }, tag = "setting_wrap_lists", caption = t("Up on the first TV guide row goes to the last, and Down on the last goes back to the first. The channel list and the option cards also go round both ways."))
         ToggleRow(t("Media buttons change channel"), settings.mediaButtons, {
             scope.launch { graph.settings.update { it.copy(mediaButtons = !it.mediaButtons) } }
         }, tag = "setting_media_buttons", caption = t("Next and Previous on headphones, Bluetooth remotes and car steering wheels switch channels, and Play/Pause pauses."))
