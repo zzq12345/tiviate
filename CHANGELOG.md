@@ -1,5 +1,39 @@
 # Changelog
 
+### 2026-12-30 中國版電視＋盒子（box flavor＋同步 main 已驗證修復，未推送）
+
+用戶定案：中國版同時出電視與盒子，OPUS 本地翻譯不靠 Google（保留，手動導入保留），盒子優先 MediaCodec 公共庫解碼 AVS（全局原生預設關、系統播放器兜底），電視優先 DIYP 全局原生（預設開）。逐檔 diff main（tiviate-custom，唯一編譯成功＋實機正常）約 38 檔，把 main 啟動／編譯修復移植，保留 cn 的 OPUS／無 ML Kit／手動導入差異。未編譯（本機無 Java）、未實機驗證、未推送。逐檔：
+
+- `app/build.gradle.kts`：加 box flavor——`AVS2_ROUTE` phone=`none`／tv=`private`／box=`public`；box 包名後綴 `.box`（`app.xivimate.custom.box`）、`versionNameSuffix=-box`、顯示名 `Xivimate機頂盒`、`FORM_FACTOR` 仍 `tv`（同電視界面）；ksp 串行清單加 Box 六個任務。依賴仍 ONNX Runtime、無 ML Kit。
+- `app/src/box/AndroidManifest.xml`（新檔）：同 tv／export，只鎖橫屏；ORT telemetry provider 移除在 main manifest（authorities `${applicationId}.onnxruntime_telemetry_initializer`，隨 flavor 包名走，註解無雙連字號、XML 合法），三種產出共同生效。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：`globalNativeDecoding` 預設與 read() 無存值時改看 `AVS2_ROUTE=="private"`（電視開、手機／盒子關，不再看 FORM_FACTOR）；defaults 遷移 v5 步 guard 改 private 路線，新增 v12 步：盒子（public）一次性關全局原生（舊 FORM_FACTOR 判斷或備份還原寫開的糾正，之後手動開保持），`defaults_version` 升 12、早退 guard 同步。OPUS 相關欄位與 SyncPrefs 巢狀分組保留不動（AppSettings 236 欄位）。
+- `app/src/main/java/app/tiviate/MainActivity.kt`：同步 main——onStart deviceSync.auto、回前景 turnOnNewDefaults＋syncNow、onStop deviceSync／AppIcons.applyPending 全加 runCatching 記 log，啟動／回前景失敗不閃退。
+- `app/src/main/java/app/tiviate/TiviateApp.kt`：同步 main——onCreate 第一行裝崩潰處理器（冪等，attachBaseContext 已裝）、I18n 初始化 runCatching、newImageLoader 對 lateinit graph 加守衛；保留 cn 的三階段啟動麵包屑。
+- `app/src/main/java/app/tiviate/AppGraph.kt`：hookLiveCaptions 初始化加 runCatching 守衛（sherpa／OPUS init 失敗不擋 graph 與首屏）；保留 cn 的 LocalTranslation.init（OPUS 模型目錄）。
+- `app/src/main/java/app/tiviate/AppIcons.kt`：同步 main——applyPending 一併停用 `.icon.Tiviate` 別名，保持只有一個 launcher 別名啟用（檔案改 LF）。
+- `app/src/main/java/app/tiviate/data/Logs.kt`：同步 main——MediaStore 寫 `Download/Xivimate/last-crash.txt`（免權限、同名覆寫）、崩潰文本含包名／FORM_FACTOR／AVS2_ROUTE／機型／執行緒／事件日誌尾段、keepCrashes 冪等；保留 cn 麵包屑完整文本（階段＋包名＋路線）與 app 專屬 Download 兜底副本。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：同步 main——`mpvListener` 改 lazy，引擎建構（啟動路徑）不載 MpvPlayer／libmpv 類。main 無 buildPlayer runCatching（只有 export 有），未移植。
+- `app/src/main/java/app/tiviate/player/SecondPlayerChannels.kt`：同步 main——新增 `SecondPlayerSupport`（只查 API 與 libmpv.so 檔案，不載 MpvPlayer 類）。
+- `app/src/main/java/app/tiviate/player/MpvPlayer.kt`：`supported()` 改委派 `SecondPlayerSupport`。
+- `app/src/main/java/app/tiviate/ui/AppRoot.kt`：同步 main——啟動 LaunchedEffect 整段 try/catch（Cancellation 照拋），DB／設定／WorkManager 失敗記 log 落 Welcome，不逃出 effect 殺進程。
+- `app/src/main/java/app/tiviate/ui/organise/ContextSheet.kt`：刪重複的 `import kotlinx.coroutines.launch`（main 全面審計修復）。
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`、`app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：第二播放器支援檢查改走 `SecondPlayerSupport`，首屏 compose 不載 MpvPlayer 類；SettingsScreen 的 OPUS 手動導入／下載 UI 保留不動。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：補 main 有、cn 缺的 7 條目錄（setting_show_bottom_menu／add_tvheadend／setting_route_self_check／setting_button_menu_hide／setting_player_clear_history／setting_player_panel_timeout／update_play，tag 在 cn 設定頁都存在）；OPUS／手動導入條目保留。
+- `app/proguard-rules.pro`：補 main 啟動反射 keep（androidx.startup／profileinstaller／WorkManager Worker 子類／Room *_Impl）與 export 的 manifest 元件 keep、libmpv dontwarn、FfmpegVideoRenderer keep；cn 的 ONNX Runtime keep（`ai.onnxruntime.**`）與 FFmpeg JNI keep 保留，ML Kit／Firebase keep 不帶（cn 無此依賴）。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：全局原生預設／遷移測試改 AVS2_ROUTE 版（含盒子 v12 一次性關閉用例）；cn 翻譯後端遷移測試保留。
+- workflow staging `build-tiviate-cn-box.yml`（未推送，需上傳覆蓋 `xivimate-cn-box` 分支 `.github/workflows/`）：compile／assemble 加 Box，產出 `xivimate-cn-box-{phone,tv,box}-{armeabi-v7a,arm64-v8a}.apk` 共 6 個，artifact `xivimate-cn-box-apks`；驗證加三包名精確核對與 ARM 包必含 libmpv.so／libplayer.so，字體下載加大小與 TTF 魔數校驗；sherpa＋ONNX Runtime 必含、ML Kit 必無的驗證保留。
+- `CHANGELOG.md`：本條目。
+
+複核未改（已與 main 一致或屬翻譯差異）：HomeCards provider 守衛、Guide 上鍵迴圈、SearchScreen onClick 在 cn 已與 main 相同；Media3Engine／VideoSurface／AppRoot 其餘差異為翻譯文案；LocalTranslation（OPUS）／SentencePiece／GoogleFreeTranslation／SubtitleTranslator／LiveCaptions／SherpaModels／TranslationBackend／zh・zh-Hant 字串保留 cn 版（無 ML Kit、OPUS 手動導入），main 的 ML Kit 文案不帶入。靜態審計（無 Java、未編譯）：改動檔括號／雙逗號／重複 import 與 main 同法對照無新增異常，manifest XML 全解析通過，BuildConfig 引用欄位三 flavor 齊全，when 窮盡（TranslationBackend 三後端）與 smart cast 候選逐一核對無真缺陷。
+
+
+### 2026-12-30 cn-box 全面靜態審計修正（未推送）
+- `app/src/androidTest/java/app/tiviate/SettingsTest.kt`：備份檔名前綴由上游 `tvphile-backup-` 改 `xivimate-backup-`（cn-box 非 Play 版 `APP_NAME="Xivimate"`，`BackupFiles` 前綴隨之），註解同步；原寫法儀器測試等不到檔案必紅。
+- `app/src/androidTest/java/app/tiviate/Release087Test.kt`：同步檔 `app` 欄位斷言由 `"Tiviate"` 改 `"Xivimate"`（`Backup.kt` 寫入 `APP_NAME`），與 BackupTest 一致。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：`Signal %s dBm` 譯文格式符由 `%.1f` 改 `%s`（呼叫端傳已格式化的字串，`%.1f` 會拋 IllegalFormatConversionException 被 tf 兜底成英文，中文介面看不到中文訊號標籤）。
+- `CHANGELOG.md`：本條目。
+- 審計無缺陷未改：539 個 Kotlin 檔括號平衡、無合併衝突/`;;`/雙逗號（字串外）；內部 import 未解析僅生成碼 R/BuildConfig；重複宣告僅合法 overload；AppSettings 主建構子 236 參數與無參次建構子同序齊全、read() copy 236 欄齊全、巢狀 copy 全正確；when 窮盡與 smart-cast 候選逐一核對皆合法；OPUS/翻譯（SubtitleTranslator overload、LocalTranslation OrtSession 非空、SentencePiece、Sherpa）與上游 1.6.0 新檔（MpvPlayer、SecondPlayerChannels、CableGuide、GuideLinks、BatchDelete、StalkerPastDays、ShareLinks）引用簽名吻合；無 ML Kit import/依賴；SettingsCatalogue 253 條涵蓋 SettingsScreen 195 個 row tag；zh/zh-Hant 各 1821 key 對齊。已知待核對（未改）：`R.font.montserrat_*` 四字體不在 repo，靠 workflow 建置時下載，workflow 缺下載步驟會編譯失敗，推送前須核對 cn-box workflow 含字體下載；`docs/openapi.yaml` title 為 TVphile 與 runtime Xivimate 不一致（文件層面）。未編譯、未實機驗證；只改本地、未推送，workflow 無需重傳（字體下載步驟除外，見上）。
+
 ### 2026-12-30 AppSettings copy$default VerifyError 預防（SyncPrefs 巢狀分組）
 - `app/src/main/java/app/tiviate/data/Settings.kt`：同步設定 15 欄位（syncMode/syncAuto/syncWebdav*/syncDrive*/syncFolder/syncCloud*/cloudSyncLogins/syncBases/syncLast*）巢狀成 `SyncPrefs`，AppSettings 欄位數降至 238 以下，data class 合成 `copy$default`（欄位＋mask＋this/handler）由約 262 參數降至 248 以下，不再溢出 dex 8-bit invoke 參數計數。類內加唯讀捷徑屬性，`settings.syncMode` 等既有讀取不變；read()/次建構子改建 SyncPrefs，DataStore key 不變。withPhoneKeys 改巢狀 copy。
 - `app/src/main/java/app/tiviate/data/backup/DeviceSyncManager.kt`、`app/src/main/java/app/tiviate/ui/settings/SyncSection.kt`：`copy(sync欄位=…)` 改 `copy(sync = it.sync.copy(…))`。

@@ -101,6 +101,11 @@ fun AppRoot() {
     }
 
     LaunchedEffect(Unit) {
+      // Start-up must never close the app (30 Dec: phone/TV/box all flashed closed at start): a database,
+      // settings or WorkManager failure here used to escape the effect and kill the process before any
+      // screen showed. Log it, land on Welcome (playlists unreadable) or stay on the player, and let the
+      // viewer retry from a screen instead of a crash loop.
+      try {
         val opening = graph.openChannel.value != null // started from a channel on the TV home screen
         val playlists = graph.db.playlists().all()
         if (playlists.isEmpty()) {
@@ -140,6 +145,12 @@ fun AppRoot() {
             // A playlist that never loaded goes now; a routine refresh waits until the viewer has settled in.
             SyncScheduler.syncNow(context, atStart = true, delaySec = if (playlists.any { it.lastSyncAt == null }) 0 else 45)
         }
+      } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+      } catch (e: Throwable) {
+        app.tiviate.data.EventLog.note("Start", "start-up failed, showing welcome: ${e.javaClass.simpleName}: ${e.message}")
+        if (nav.current == Screen.Loading) nav.replaceAll(Screen.Welcome)
+      }
     }
 
     // Once a day: is there a newer Tiviate on GitHub Releases?

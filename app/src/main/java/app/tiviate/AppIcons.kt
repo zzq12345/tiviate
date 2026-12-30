@@ -57,5 +57,13 @@ object AppIcons {
         for (other in all) if (other != choice) {
             pm.setComponentEnabledSetting(component(context, other), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
         }
+        // The pre-TVphile Tiviate alias (manifest, disabled by default, not in the picker): keep the
+        // exactly-one-enabled invariant even if something enabled it, or two launcher entries show.
+        runCatching {
+            pm.setComponentEnabledSetting(
+                ComponentName(context.packageName, "app.tiviate.icon.Tiviate"),
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP,
+            )
+        }
     }
 }

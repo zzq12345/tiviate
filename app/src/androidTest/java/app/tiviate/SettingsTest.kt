@@ -112,12 +112,12 @@ class SettingsTest {
             rule.onNodeWithTag("backup_pick").activate()
             rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("browser_system_picker") }
             // It opens in the folder the backup was saved to, listing only backups.
-            rule.waitUntil(5_000) { rule.textExists("📄  tvphile-backup-") } // TVphile's backups since 1.6.0
+            rule.waitUntil(5_000) { rule.textExists("📄  xivimate-backup-") } // Xivimate's backups (APP_NAME, non-Play)
             org.junit.Assert.assertFalse("only backups are listed", rule.textExists(".m3u"))
             Thread.sleep(500)
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("screencap -p /sdcard/tiviate-restore-browser.png").close()
             Thread.sleep(800)
-            val file = androidx.compose.ui.test.hasText("📄  tvphile-backup-", substring = true)
+            val file = androidx.compose.ui.test.hasText("📄  xivimate-backup-", substring = true)
             rule.onAllNodes(androidx.compose.ui.test.hasClickAction() and (file or androidx.compose.ui.test.hasAnyDescendant(file)))[0].activate()
             rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("backup_confirm") && !rule.onAllNodesWithTagExists("browser_system_picker") }
         } finally {

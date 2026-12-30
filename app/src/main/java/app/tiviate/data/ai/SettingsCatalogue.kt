@@ -262,4 +262,11 @@ internal val SETTINGS_CATALOGUE: List<SettingInfo> = listOf(
     SettingInfo("setting_preferred_audio_decoder", "Preferred audio decoder", "Playback", null, null),
     SettingInfo("setting_preferred_video_decoder", "Preferred video decoder", "Playback", null, null),
     SettingInfo("setting_player_recent_count", "Channels to keep", "Appearance", "History / current channel", null, Change.Choice(listOf("20", "50", "100").map { it to it }, { it.recentCount.toString() }, { s, v -> s.copy(recentCount = v.toInt()) })),
+    SettingInfo("setting_show_bottom_menu", "Show bottom menu", "Remote control", null, "Off hides the whole bottom menu while watching; only the channel info and seek bar show. Turn it back on here.", Change.Switch({ it.showBottomMenu }, { s, v -> s.copy(showBottomMenu = v) })),
+    SettingInfo("add_tvheadend", "Tvheadend", "Playlists", null, "Server address and login (password optional)"),
+    SettingInfo("setting_route_self_check", "AVS2 route self-check (no ADB)", "Playback", null, "Shows the system-player, Media3 hardware and proxy routes on this TV: SoC, registered AVS decoders, switches and recent playback events. Screenshot it to report a problem."),
+    SettingInfo("setting_button_menu_hide", "Button hide switches", "Appearance", null, "Choose which buttons show in the one bottom menu row. Same setting as Remote control → Menu buttons."),
+    SettingInfo("setting_player_clear_history", "Clear history", "Appearance", null, null),
+    SettingInfo("setting_player_panel_timeout", "Panel timeout (seconds)", "Appearance", null, "The info box and bottom menu close by themselves after this many idle seconds.", Change.Choice(listOf("5", "10", "20", "30", "0").map { it to it }, { it.panelTimeoutSec.toString() }, { s, v -> s.copy(panelTimeoutSec = v.toInt()) })),
+    SettingInfo("update_play", "Updates come from Google Play", "About", null, "Opens its page on Google Play"),
 )

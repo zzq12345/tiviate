@@ -79,8 +79,7 @@ internal class MpvPlayer(private val context: Context) {
          * Whether this device can have the second player at all, without starting it: Android 8 or later, and this build's
          * libmpv for its processor (report 478: on Android 7 the option was there and did nothing).
          */
-        fun supported(context: Context): Boolean =
-            android.os.Build.VERSION.SDK_INT >= 26 && java.io.File(context.applicationInfo.nativeLibraryDir, "libmpv.so").exists()
+        fun supported(context: Context): Boolean = SecondPlayerSupport.supported(context)
     }
 
     private fun lib(): MPVLib? {

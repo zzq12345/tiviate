@@ -26,10 +26,13 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        // First of all (30 Dec): if anything below closes the app at start, the stack trace must already
+        // have somewhere to go (Download/Xivimate/last-crash.txt) -- it used to be installed after I18n.
+        // Idempotent: attachBaseContext already installed it before the providers ran.
+        app.tiviate.data.Logs.keepCrashes(this)
         // The language table's state is made here, before any screen draws: made first by a background thread (a restore)
         // while a screen was drawing, reading it closed Tiviate ("created after the snapshot was taken", restore tests).
-        app.tiviate.ui.I18n.current
-        app.tiviate.data.Logs.keepCrashes(this)
+        runCatching { app.tiviate.ui.I18n.current }
         app.tiviate.data.EventLog.init(this)
         app.tiviate.data.EventLog.note("Start", "app create, version ${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()}")
         runCatching { app.tiviate.player.RouteSelfCheck.init(filesDir) }
@@ -108,6 +111,9 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         app.tiviate.ui.components.LogoUrls.init(this)
-        return buildImageLoader(this, graph.http)
+        // graph is lateinit and assigned in onCreate; a provider asking Coil for the loader before
+        // that must not crash on the uninitialised graph (30 Dec start-up hardening).
+        val http = if (::graph.isInitialized) graph.http else app.tiviate.data.sync.HttpClients.create()
+        return buildImageLoader(this, http)
     }
 }

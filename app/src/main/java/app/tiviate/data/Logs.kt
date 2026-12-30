@@ -1,8 +1,11 @@
 package app.tiviate.data
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import app.tiviate.BuildConfig
 import java.io.File
@@ -11,6 +14,7 @@ import kotlinx.coroutines.withContext
 
 /** "Send logs" (Settings → About): Tiviate's own recent log as a text file, with logins taken out, to attach to a bug report. */
 object Logs {
+    @Volatile private var crashHandlerInstalled = false
     private val USER_INFO = Regex("""(://)[^/\s@"'<>]+@""")
     private val LINK = Regex("""\b([a-z][a-z0-9+.-]*://[^/\s"'<>?#]+)[^\s"'<>]*""", RegexOption.IGNORE_CASE)
     private val SECRET = Regex("""(?i)\b(user(?:name)?|pass(?:word)?|mac|token|key)=([^&\s"'<>]+)""")
@@ -37,40 +41,7 @@ object Logs {
      * has it (an imd-tv idea, 0.7.4). Nothing is sent anywhere by itself.
      */
     fun keepCrash(dir: File, e: Throwable, version: String, atMs: Long) {
-        val text = clean("${app.tiviate.APP_NAME} $version crashed at ${java.util.Date(atMs)} (${heap()})\n" + e.stackTraceToString()).take(100_000)
-        runCatching { File(dir, CRASH).writeText(text) }
-        // Also where the viewer can actually reach it with a file manager when the app
-        // will not open at all (startup crash on phone/TV/box, 30 Dec 2026): the public
-        // Download/Xivimate folder (writable with all-files access / on older Android)
-        // and, in keepCrashes below, the app-specific Download folder, which always is.
-        runCatching {
-            val downloads = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-            File(downloads, "Xivimate").apply { mkdirs() }.resolve("xivimate-crash.txt").writeText(text)
-        }
-    }
-
-    /**
-     * Startup breadcrumb in Download (same reachable places as the crash file): each
-     * stage overwrites xivimate-startup.txt, so after a startup crash the last stage
-     * written says how far the process got -- "attachBaseContext" alone means a
-     * ContentProvider died before Application.onCreate (the ORT telemetry provider
-     * did exactly that), "graph ready" means the crash is in the first screen.
-     */
-    internal fun writeFallback(context: Context, name: String, text: String) {
-        runCatching { context.getExternalFilesDir(null)?.let { File(it, name).writeText(text) } }
-    }
-
-    fun breadcrumb(context: Context, stage: String) {
-        val text = "${app.tiviate.APP_NAME} ${BuildConfig.VERSION_NAME} start stage: $stage at ${java.util.Date()}\n" +
-            "Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL} · ${context.packageName}\n"
-        runCatching {
-            val downloads = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-            File(downloads, "Xivimate").apply { mkdirs() }.resolve("xivimate-startup.txt").writeText(text)
-        }
-        runCatching {
-            context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)?.resolve("xivimate-startup.txt")?.writeText(text)
-        }
-        runCatching { File(context.filesDir, "startup-stage.txt").writeText(text) }
+        runCatching { File(dir, CRASH).writeText(clean("${app.tiviate.APP_NAME} $version crashed at ${java.util.Date(atMs)} (${heap()})\n" + e.stackTraceToString()).take(100_000)) }
     }
 
     // Fire TV crashes ran out of the heap (reports 280, 289) or the disk (SQLITE_FULL) and no report said how close it was.
@@ -88,28 +59,91 @@ object Logs {
         File(dir, CRASH).delete()
     }
 
-    @Volatile private var crashHandlerInstalled = false
+    /** Where the viewer can actually find the crash file without ADB/root: Download/Xivimate/last-crash.txt. */
+    const val DOWNLOAD_CRASH_PATH = "Download/Xivimate/last-crash.txt"
 
     /**
-     * At start: a crash is written down before the app closes, then handled as before.
-     * Installed from TiviateApp.attachBaseContext, i.e. before ContentProviders run and
-     * before Application.onCreate: a provider dying at startup (ORT telemetry loading
-     * its native library) used to crash with no log anywhere the viewer could reach.
-     * Idempotent, so the old onCreate call site stays harmless.
+     * Writes [text] to Download/Xivimate/[name], replacing the previous copy. Android 10+ goes through
+     * MediaStore's Downloads collection (no storage permission needed for the app's own file); older
+     * versions write the public Download folder directly (the manifest's WRITE_EXTERNAL_STORAGE up to
+     * API 28 covers it once granted, and a refusal is silent). Never throws: this runs in the crash
+     * handler, where a second failure would lose the original stack trace.
      */
+    fun writeToDownload(context: Context, name: String, text: String) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val resolver = context.contentResolver
+                val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val relative = "${Environment.DIRECTORY_DOWNLOADS}/Xivimate"
+                // Reuse the file from the last crash instead of piling up "last-crash (1).txt" copies.
+                var uri: android.net.Uri? = null
+                resolver.query(
+                    collection, arrayOf(MediaStore.Downloads._ID),
+                    "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH}=?",
+                    arrayOf(name, "$relative/"), null,
+                )?.use { c -> if (c.moveToFirst()) uri = android.content.ContentUris.withAppendedId(collection, c.getLong(0)) }
+                val target = uri ?: resolver.insert(collection, ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(MediaStore.Downloads.RELATIVE_PATH, relative)
+                })
+                if (target != null) resolver.openOutputStream(target, "wt")?.use { it.write(text.toByteArray()) }
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Xivimate")
+                dir.mkdirs()
+                File(dir, name).writeText(text)
+            }
+        }
+    }
+
+    /**
+     * At start: a crash is written down before the app closes, then handled as before. Two copies: the
+     * app-private one the next Send logs attaches, and Download/Xivimate/last-crash.txt the viewer can
+     * open with any file manager and send back when the app won't even start (30 Dec: phone, TV and box
+     * all closed at start and there was no way to get the stack trace off the device). The event diary's
+     * tail rides along, so the last start breadcrumbs ("app create", "graph ready") are in the same file.
+     */
+    /** Synchronous start-stage marker: proves how far start-up got even if the next step is a native crash. */
+    internal fun writeFallback(context: Context, name: String, text: String) {
+        runCatching { context.getExternalFilesDir(null)?.let { File(it, name).writeText(text) } }
+    }
+
+    fun breadcrumb(context: Context, stage: String) {
+        // cn-box keeps the fuller marker: after a start crash the last stage
+        // written says how far the process got (attachBaseContext alone means
+        // a ContentProvider died before onCreate, graph ready means the first
+        // screen), and package/route say which of phone/tv/box it was.
+        val text = "${app.tiviate.APP_NAME} ${BuildConfig.VERSION_NAME} start stage: $stage at ${java.util.Date()}\n" +
+            "Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL} · ${context.packageName} · ${BuildConfig.FORM_FACTOR}/${BuildConfig.AVS2_ROUTE}\n"
+        writeToDownload(context, "xivimate-startup.txt", text)
+        writeFallback(context, "xivimate-startup.txt", text)
+        runCatching { File(context.filesDir, "startup-stage.txt").writeText(text) }
+    }
+
     fun keepCrashes(context: Context) {
+        // Idempotent: attachBaseContext and onCreate both call this, only the
+        // first installs (a second would chain handlers and write two copies).
         if (crashHandlerInstalled) return
         crashHandlerInstalled = true
         val appContext = context.applicationContext ?: context
         val before = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
-            keepCrash(appContext.filesDir, e, BuildConfig.VERSION_NAME, System.currentTimeMillis())
-            // App-specific Download folder: always writable, no permission needed
-            // (Android/data/<package>/files/Download/xivimate-crash.txt).
+            val atMs = System.currentTimeMillis()
+            keepCrash(appContext.filesDir, e, BuildConfig.VERSION_NAME, atMs)
+            val text = clean(
+                "${app.tiviate.APP_NAME} ${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID}, ${BuildConfig.FORM_FACTOR}/${BuildConfig.AVS2_ROUTE}) crashed at ${java.util.Date(atMs)} " +
+                    "on Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL} (${heap()})\n" +
+                    "thread: ${thread.name}\n" + e.stackTraceToString() +
+                    "\n--- last events ---\n" + EventLog.text().takeLast(20_000),
+            ).take(120_000)
+            writeToDownload(appContext, CRASH, text)
+            // App-specific Download folder too: always writable, no permission
+            // needed (Android/data/<package>/files/Download/last-crash.txt),
+            // for boxes where MediaStore Downloads is refused.
             runCatching {
-                val text = lastCrash(appContext.filesDir) ?: clean(e.stackTraceToString()).take(100_000)
-                appContext.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
-                    ?.resolve("xivimate-crash.txt")?.writeText(text)
+                appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                    ?.resolve(CRASH)?.writeText(text)
             }
             before?.uncaughtException(thread, e)
         }
