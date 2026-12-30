@@ -268,10 +268,17 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
         <!-- ONNX Runtime ships a telemetry initializer provider; the domestic-box
-             branch runs fully offline after the model download, so remove it. -->
+             branch runs fully offline after the model download, so remove it.
+             The authorities must match the AAR's own exactly
+             (${applicationId}.onnxruntime_telemetry_initializer): a provider's
+             manifest-merger key is its authorities, so the earlier
+             ".onnxruntime-telemetry" value silently removed nothing and the
+             provider ran at every start -- before Application.onCreate -- doing
+             System.loadLibrary("onnxruntime") on phone, TV and box alike
+             (startup crash on all three, 30 Dec 2026; main has no ORT). -->
         <provider
             android:name="ai.onnxruntime.TelemetryInitializer"
-            android:authorities="${applicationId}.onnxruntime-telemetry"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
             tools:node="remove" />
     </application>
 </manifest>
