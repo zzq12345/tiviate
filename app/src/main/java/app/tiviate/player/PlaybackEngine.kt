@@ -37,12 +37,6 @@ data class PlaybackStats(
     val streamKind: String? = null,
     /** Tune request to first playing picture, ms; null until this channel has played. */
     val tuneMs: Long? = null,
-    /** Which player plays it ("Media3", "mpv" when the second player took over, or the system player). */
-    val engine: String? = null,
-    /** The video decoder in use, as the second player names it; Media3's is [videoDecoder]. */
-    val decoder: String? = null,
-    /** The picture's HDR kind as the stream states it; null: SDR or not said. Media3's fuller label is [hdrFormat]. */
-    val hdr: String? = null,
 )
 
 data class PlaybackState(
