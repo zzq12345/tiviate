@@ -44,9 +44,12 @@ internal class SubtitleClockPayloadReaderFactory(
     private val tvAvs: Boolean = false,
     /** The subtitle clock guard itself; off still observes, so AVS can ride this factory alone. */
     private val guardSubtitles: Boolean = true,
+    /** The video in whole pictures as well (WholePictures.kt); [joinFields] as there. */
+    wholePictures: Boolean = false,
+    joinFields: Boolean = false,
 ) : TsPayloadReader.Factory {
 
-    private val delegate = DefaultTsPayloadReaderFactory(flags, subtitleFormats)
+    private val delegate: TsPayloadReader.Factory = DefaultTsPayloadReaderFactory(flags, subtitleFormats).let { if (wholePictures) WholePictureReaders(it, joinFields) else it }
 
     /** One clock for every track of this extractor. */
     private val clock = SubtitleStreamClock()
@@ -232,6 +235,8 @@ internal class SubtitleClockExtractorsFactory(
     private val tsSubtitleFormats: List<Format>,
     private val tvAvs: Boolean = false,
     private val guardSubtitles: Boolean = true,
+    private val wholePictures: Boolean = false,
+    private val joinFields: Boolean = false,
 ) : ExtractorsFactory {
 
     private var subtitleParserFactory: SubtitleParser.Factory = DefaultSubtitleParserFactory()
@@ -276,7 +281,7 @@ internal class SubtitleClockExtractorsFactory(
                 // single PMT and the default timestamp search, as EXTRACTORS in Media3Engine uses.
                 TsExtractor(
                     TsExtractor.MODE_SINGLE_PMT, extractorFlags, parserFactory, TimestampAdjuster(0),
-                    SubtitleClockPayloadReaderFactory(tsPayloadReaderFlags, tsSubtitleFormats, tvAvs, guardSubtitles),
+                    SubtitleClockPayloadReaderFactory(tsPayloadReaderFlags, tsSubtitleFormats, tvAvs, guardSubtitles, wholePictures, joinFields),
                     TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES,
                 )
             } else {

@@ -1440,6 +1440,7 @@ private fun CategoriesRail(
     /** GitHub #198: Left past the groups opens the side menu (non-TV rail; TV uses [onLeftMenu]). */
     onMenu: (() -> Unit)? = null,
 ) {
+    val graph = app.tiviate.ui.LocalGraph.current
     val counts = groupCountsShown()
     // Playlists as sections ([railTree]): OK on the open one closes it, and opens it again.
     val tree = entries.any { it is RailEntry.Header }
@@ -1541,7 +1542,7 @@ private fun CategoriesRail(
                     }
                     // TV: Up on the first group wraps to the last row, Down on the last to the
                     // first, instead of stopping dead at the end of the column.
-                    leftSide && (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
+                    leftSide && e.nativeKeyEvent.repeatCount == 0 && graph.settings.latest.wrapLists && (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
                         val focusable = shown.indices.filter { !(shown[it] is RailEntry.Header && (shown[it] as RailEntry.Header).playlist == null) }
                         val current = focusedRailKey?.let { rowKeys.indexOf(it) }?.takeIf { it >= 0 } ?: focusedRailIndex
                         when {

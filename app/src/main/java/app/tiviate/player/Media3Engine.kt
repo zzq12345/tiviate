@@ -157,6 +157,8 @@ class Media3Engine(
         // channels that still go straight to the system player.
         onLearnedNativeAvs2?.invoke(nativeChannels.keys.take(MAX_NATIVE_AVS2_CHANNELS).toSet())
     }
+    /** Plain TS channels whose interlaced pictures go to the decoder with both fields in one input (WholePictures.kt), for this run. */
+    private val fieldsTogether = mutableSetOf<String>()
     @Volatile private var videoDecoderName: String? = null
     @Volatile private var videoDecoderKind: String? = null
     @Volatile private var audioDecoderName: String? = null
@@ -567,6 +569,7 @@ class Media3Engine(
                     stillHereAtMs = SystemClock.elapsedRealtime()
                     Thread { runCatching { app.tiviate.data.stalker.StalkerLinks.stillHere(playing) } }.start()
                 }
+                if (buffering && request?.played == false && SystemClock.elapsedRealtime() - requestedAtMs >= 3_000 && p.totalBufferedDuration >= 5_000) noPictureInput(p)
                 // Tunnelled video shows frames the app can't check for a frozen picture; a software decoder in use has nothing to fall back to.
                 // Tunneling forced for this channel (stutter recovery) is still checked: the rendered count advances
                 // tunnelled (see tunnelledRate), and a picture frozen even tunnelled must fall through to the next route.
@@ -590,7 +593,17 @@ class Media3Engine(
                             } else {
                                 app.tiviate.data.EventLog.note("Player", "Picture frozen with nothing reaching the decoder (0 in): decoder not blamed, no tunneling/software learned for this channel")
                             }
+                        } else if (!tunnelingForced && !interlacedBroadcast(video.height, video.frameRate) &&
+                            TvAvs.kindForFormat(video.label, video.sampleMimeType) == null &&
+                            request?.channelKey?.let { newDecoderChannels.add(it) } == true
+                        ) {
+                            // Upstream 1.6.1: a frozen picture first gets a new hardware decoder (the old one was
+                            // often kept from the channel before); the routes below only if it freezes again.
+                            // Interlaced/AVS keep the chip routes first (tunneling/native), as before.
+                            app.tiviate.data.EventLog.problem("Player", "The picture stopped while the sound played (${video.sampleMimeType} ${video.width}×${video.height}): a new decoder for this channel")
+                            rebuildAndResume()
                         } else if (!avsSoftwareFallback(video, "hardware decoder produced no picture")) {
+
                             // AVS: the box decoder opened but shows nothing (black/frozen
                             // while the sound plays) -- route to FFmpeg software instead
                             // of staying black. Hardware was tried first.
@@ -709,6 +722,14 @@ class Media3Engine(
                             failed != null && switchOtherAudioTrack(failed) -> Unit
                             else -> app.tiviate.data.EventLog.note("Player", "Picture playing but no sound renders (${failed?.sampleMimeType}); no other sound route left")
                         }
+                    }
+                }
+                // Not while a film plays faster: pictures are left out on purpose then.
+                if (video != null && !settings.useTunneling) p.videoDecoderCounters?.let { c ->
+                    c.ensureUpdated()
+                    if (jerking.onSample(SystemClock.elapsedRealtime(), p.isPlaying && p.playbackParameters.speed == 1f, c.renderedOutputBufferCount.toLong(), c.droppedBufferCount.toLong())) {
+                        val at = SystemClock.elapsedRealtime() - requestedAtMs
+                        app.tiviate.data.EventLog.problem("Player", "The picture jerks (${video.sampleMimeType} ${video.width}×${video.height}). ${playedNote(p, at).orEmpty()}")
                     }
                 }
                 // Tunnelled frames never reach frameRateMeter: count them instead, for "Match refresh rate".
@@ -1414,7 +1435,7 @@ class Media3Engine(
             newSettings.tunneling != settings.tunneling ||
             newSettings.videoTextureView != settings.videoTextureView ||
             // The subtitle clock is chosen when the media source is built: rebuild to apply it now.
-            newSettings.syncDvbSubtitles != settings.syncDvbSubtitles ||
+            newSettings.ts != settings.ts ||
             newSettings.hlsAllAudio != settings.hlsAllAudio ||
             newSettings.aiLiveSubtitles != settings.aiLiveSubtitles
         val prefsChanged = newSettings.preferAac != settings.preferAac ||
@@ -1490,6 +1511,9 @@ class Media3Engine(
         alternatives: List<String>, subtitle: ExternalSubtitle?, quick: Boolean,
     ) {
         main.removeCallbacks(retryRunnable)
+        val waited = SystemClock.elapsedRealtime() - requestedAtMs
+        // A picture that jerks leaves no line of its own: what a channel that played was given and showed, for the report.
+        if (request?.played == true && !mpvActive && waited >= 10_000) playedNote(player, waited)?.let { app.tiviate.data.EventLog.note("Player", it) }
         leaveMpv()
         mpvTried = false
         mpvRestarts = 0
@@ -1517,7 +1541,6 @@ class Media3Engine(
         TvHdr.clearDetected()
         // Reports 327, 336: viewers left channels that never started before the 20 s check, so the log never said which
         // decoder held them. Now a channel left loading after 3 s or more notes how far each decoder got.
-        val waited = SystemClock.elapsedRealtime() - requestedAtMs
         if (request?.played == false && player.playbackState == Player.STATE_BUFFERING && waited >= 3_000) {
             app.tiviate.data.EventLog.note("Player", "Left after ${waited / 1000} s without starting (${player.totalBufferedDuration} ms loaded); ${decoderCounts(player)}")
         }
@@ -1578,6 +1601,7 @@ class Media3Engine(
         silentAudioWatch.reset()
         interlacedTriedKey = null
         // avs4kTriedKeys deliberately survives a channel change (A->B->A).
+        if (channelKey in newDecoderChannels) rebuildBeforeStart = true
         _state.value = PlaybackState(channelKey = channelKey, isBuffering = true)
         // Global native decoding (DIYP mode, on by default on TV): every
         // live zap is handed straight to the system player -- the firmware's
@@ -1904,6 +1928,7 @@ class Media3Engine(
         main.removeCallbacks(retryRunnable)
         reconnector.onStarted()
         frozenPicture.reset()
+        jerking.reset()
         outOfOrder.reset()
         // A player-side client: same pool as the app's, plus the catch-up end tag (see SealCatchupInterceptor).
         val network = OkHttpDataSource.Factory(http.newBuilder().addInterceptor(SealCatchupInterceptor()).addInterceptor(ManifestTokenInterceptor()).build())
@@ -1947,14 +1972,13 @@ class Media3Engine(
         // Beta setting (Settings → Playback): off keeps main's extractors exactly; on adds the subtitle clock guard (SubtitleClock.kt).
         // The TV build always reads TS through that factory too, for AVS+/AVS2/AVS3 pictures the
         // box decodes itself (TvAvs.kt), and FLV through its own extractor (TvFlvExtractor.kt).
-        val syncSubtitleClock = settings.syncDvbSubtitles
-        // Phone and TV alike: TS AVS+/AVS2/AVS3, DRA and AV3A tracks are read for the
-        // device's own decoder (or the AVS+/DRA software fallback), and FLV through the
-        // extractor that knows HEVC/AV1/VVC/AVS tags. The phone build previously dropped
-        // those TS tracks and read FLV as H.264/AAC only.
+        // Plain TS links hand the decoder whole pictures (WholePictures.kt, upstream 1.6.1) unless
+        // Settings → Playback turns it off; a channel whose decoder gave its pictures out of order
+        // gets the two fields of a picture as one input. AVS/DRA/AV3A readers are unchanged.
+        val syncSubtitleClock = settings.ts.syncDvbSubtitles
+        val together = r.channelKey in fieldsTogether
         val extractors = FlvFixingExtractors(
-            SubtitleClockExtractorsFactory(EXTRACTORS, TS_PAYLOAD_READER_FLAGS, TS_SUBTITLE_FORMATS, tvAvs = true, guardSubtitles = syncSubtitleClock),
-            tv = true,
+            SubtitleClockExtractorsFactory(EXTRACTORS, TS_PAYLOAD_READER_FLAGS, TS_SUBTITLE_FORMATS, tvAvs = true, guardSubtitles = syncSubtitleClock, wholePictures = settings.ts.wholePictures, joinFields = together),
         )
         val factory = DefaultMediaSourceFactory(if (live) androidx.media3.datasource.DataSource.Factory { LengthUnknown(dataSource.createDataSource()) } else dataSource, extractors)
         r.drm?.let { spec -> val manager = DrmSupport.sessionManager(spec, network, r.drmRetries); factory.setDrmSessionManagerProvider { manager } }
@@ -2083,11 +2107,44 @@ class Media3Engine(
     private val drmStages = HashMap<String, Int>()
 
     /**
+     * Channels whose picture froze once: they start on a decoder of their own, not the one kept from the channel before. In
+     * the reports 13 of 14 such freezes came on a kept decoder, and the software decoder they went to is too slow for
+     * Full HD on many boxes. A second freeze gives them the software one, for this run of the app.
+     */
+    private val newDecoderChannels = mutableSetOf<String>()
+    /**
      * GitHub #221 (tv.team on an Amlogic box): HLS channels whose H.264 has no IDR frames at all. Media3's HLS reader then
      * marks no sample as a keyframe and gives the decoder nothing ("picture 0 in"); after such a stall the channel's I-frames
-     * count as keyframes, as on plain TS links, for this run of the app.
+     * count as keyframes, as on plain TS links. Kept between runs: the channel then starts at once the next day too.
      */
-    private val nonIdrHlsChannels = mutableSetOf<String>()
+    private val nonIdrPrefs get() = context.getSharedPreferences("non_idr_hls", Context.MODE_PRIVATE)
+    private val nonIdrHlsChannels: MutableSet<String> = runCatching { nonIdrPrefs.getStringSet("channels", emptySet()).orEmpty().toMutableSet() }.getOrDefault(mutableSetOf())
+
+    /** True when [key] is newly noted. */
+    private fun noteNonIdr(key: String): Boolean {
+        if (!nonIdrHlsChannels.add(key)) return false
+        // shortcut: past 500 channels the list starts again, and those are found once more when they are next watched.
+        if (nonIdrHlsChannels.size > 500) { nonIdrHlsChannels.clear(); nonIdrHlsChannels += key }
+        runCatching { nonIdrPrefs.edit().putStringSet("channels", HashSet(nonIdrHlsChannels)).apply() }
+        return true
+    }
+
+    /**
+     * GitHub #221, report 481: seconds of the stream loaded, the sound decoding, and the picture's decoder given nothing.
+     * That is such a channel, and it doesn't wait for the "stuck loading" time (20 s for some) to be read the other way.
+     */
+    private fun noPictureInput(p: ExoPlayer) {
+        val hlsKey = hlsChannelKey ?: return
+        if (hlsKey in nonIdrHlsChannels || p.videoFormat == null) return
+        val video = p.videoDecoderCounters?.also { it.ensureUpdated() } ?: return
+        val sound = p.audioDecoderCounters?.also { it.ensureUpdated() } ?: return
+        if (video.queuedInputBufferCount != 0 || sound.queuedInputBufferCount == 0) return
+        noteNonIdr(hlsKey)
+        app.tiviate.data.EventLog.note("Player", "No picture reaches the decoder with ${p.totalBufferedDuration} ms of the stream loaded: the stream's I-frames count as keyframes for this channel")
+        main.removeCallbacks(retryRunnable)
+        reconnector.reset()
+        rebuildAndResume()
+    }
     /** The channel playing now when its stream is HLS (read by [stuckWithData]). */
     private var hlsChannelKey: String? = null
 
@@ -2107,6 +2164,7 @@ class Media3Engine(
     val onSecondPlayer: Boolean get() = mpvActive
 
     private val frozenPicture = FrozenPictureWatch()
+    private val jerking = JerkWatch()
 
     /** When the current AVS picture started buffering with data but no frame out (tick watch). */
     private var avsStuckSinceMs = 0L
@@ -2139,6 +2197,14 @@ class Media3Engine(
         val name = videoDecoderName ?: return
         val mime = format.sampleMimeType ?: return
         val decoders = runCatching { MediaCodecUtil.getDecoderInfos(mime, false, false) }.getOrDefault(emptyList())
+        // Upstream 1.6.1 (GitHub #170): before the decoder is given up, it gets a picture's two fields
+        // together (plain TS links only: HLS is read by Media3's own HLS part).
+        val key = request?.channelKey
+        if (settings.ts.wholePictures && key != null && key != hlsChannelKey && fieldsTogether.add(key)) {
+            app.tiviate.data.EventLog.problem("Player", "The video decoder $name gave its pictures out of order (the picture stuttered): both fields of a picture go to it together on this channel")
+            rebuildAndResume()
+            return
+        }
         // Out of order on a software decoder: the existing route goes back to the chip.
         if (decoders.firstOrNull { it.name == name }?.hardwareAccelerated == false) {
             stutterFallback("pictures out of order")
@@ -2251,6 +2317,27 @@ class Media3Engine(
         }
     }
 
+    /**
+     * For the log, when a channel that played is left: the pictures its decoder was given, how many were shown and how
+     * many came too late, and the video's rate against the screen's. A picture that jerks shows here and nowhere else.
+     */
+    private fun playedNote(p: ExoPlayer, playedMs: Long): String? {
+        val c = p.videoDecoderCounters ?: return null
+        c.ensureUpdated()
+        fun rate(f: Float) = String.format(java.util.Locale.ROOT, "%.2f", f)
+        val screen = runCatching {
+            (context.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplay(android.view.Display.DEFAULT_DISPLAY)?.refreshRate
+        }.getOrNull()
+        val rates = listOfNotNull(_state.value.frameRate?.let { "${rate(it)} fps" }, screen?.let { "screen ${rate(it)} Hz" }).joinToString(", ")
+        return "Watched ${playedMs / 1000} s: pictures ${c.queuedInputBufferCount} in, ${c.renderedOutputBufferCount} shown, " +
+            "${c.droppedBufferCount} late (${c.maxConsecutiveDroppedBufferCount} in a row), ${c.skippedOutputBufferCount} skipped" +
+            (if (rates.isEmpty()) "" else "; $rates") + (videoDecoderName?.let { "; $it" } ?: "")
+    }
+
+    /** For tests: the inputs the video decoder was given and the pictures shown, since the stream last started. */
+    @androidx.annotation.VisibleForTesting
+    fun pictureCounts(): Pair<Int, Int>? = player.videoDecoderCounters?.let { it.ensureUpdated(); it.queuedInputBufferCount to it.renderedOutputBufferCount }
+
     /** For the log: how much each decoder took in and gave out, which shows which one a stall is in (report 318). */
     private fun decoderCounts(p: ExoPlayer): String {
         fun of(name: String, c: androidx.media3.exoplayer.DecoderCounters?) =
@@ -2288,22 +2375,22 @@ class Media3Engine(
             forceTunneling("stuck with the stream downloaded and no pictures out")) return true
         if (pictureStuck && nativeFallback(p.videoFormat, "hardware decoder stuck with no pictures out")) return true
         when {
-            pictureNoInput && hlsKey != null && nonIdrHlsChannels.add(hlsKey) ->
+            pictureNoInput && hlsKey != null && noteNonIdr(hlsKey) ->
                 app.tiviate.data.EventLog.note("Player", "Stuck with the stream downloaded and no picture reaching the decoder: the stream's I-frames count as keyframes for this channel")
             ownSound -> {
                 softwareAudio = true
-                app.tiviate.data.EventLog.note("Player", "Stuck with the stream downloaded: Tiviate's own sound decoder (${p.audioFormat?.sampleMimeType}) from now on")
+                app.tiviate.data.EventLog.problem("Player", "Stuck with the stream downloaded: Tiviate's own sound decoder (${p.audioFormat?.sampleMimeType}) from now on")
             }
             pictureStuck && !pictureNoInput && !softwareVideo && !settings.preferSoftwareVideo && !settings.useTunneling &&
                 settings.softwareFallbackAllowed &&
                 (BuildConfig.FORM_FACTOR != "tv" || hasSoftwareVideo(p.videoFormat?.sampleMimeType)) -> {
                 softwareVideo = true
                 request?.channelKey?.let(softwareVideoChannels::add)
-                app.tiviate.data.EventLog.note("Player", "Stuck with the stream downloaded and no pictures out: software video decoder for this channel")
+                app.tiviate.data.EventLog.problem("Player", "Stuck with the stream downloaded and no pictures out: software video decoder for this channel")
             }
             !softwareAudio && !settings.preferSoftwareAudio && p.audioFormat != null -> {
                 softwareAudio = true
-                app.tiviate.data.EventLog.note("Player", "Stuck with the stream downloaded: Tiviate's own sound decoder (${p.audioFormat?.sampleMimeType}) from now on")
+                app.tiviate.data.EventLog.problem("Player", "Stuck with the stream downloaded: Tiviate's own sound decoder (${p.audioFormat?.sampleMimeType}) from now on")
             }
             else -> return false
         }

@@ -232,6 +232,7 @@ fun GroupsColumn(
     /** Bumped when a sheet/dialog over the column closes: the focus comes back to the current group. */
     refocusKey: Int = 0,
 ) {
+    val graph = app.tiviate.ui.LocalGraph.current
     val cable = LocalCableGuide.current
     val counts = app.tiviate.ui.player.groupCountsShown()
     // Playlists as sections ([groupTree]): OK on the open one closes it, and opens it again.
@@ -311,7 +312,7 @@ fun GroupsColumn(
             .onPreviewKeyEvent { e ->
                 // TV only: Up on the first group wraps to the last, Down on the last to
                 // the first, instead of a focus dead end.
-                if (!leftSide || !active || e.type != KeyEventType.KeyDown || focusableIdx.size < 2) return@onPreviewKeyEvent false
+                if (!leftSide || !active || e.type != KeyEventType.KeyDown || e.nativeKeyEvent.repeatCount != 0 || focusableIdx.size < 2 || !graph.settings.latest.wrapLists) return@onPreviewKeyEvent false
                 val at = focusedKey?.let { rowKeys.indexOf(it) } ?: -1
                 val target = when {
                     e.key == Key.DirectionUp && at == focusableIdx.first() -> focusableIdx.last()
@@ -397,6 +398,8 @@ fun GroupsColumn(
                         .focusRequester(rowHandles.getOrPut(rowKeys[i]) { FocusRequester() })
                         .focusProperties { canFocus = !leftSide || active }
                         .then(if (i == playlistsAt) Modifier.focusRequester(playlistFocus) else Modifier)
+                        .then(if (i == topIndex) Modifier.focusRequester(topFocus) else Modifier)
+                        .then(if (i == bottomIndex) Modifier.focusRequester(bottomFocus) else Modifier)
                         // A section's lists sit a little in from its title.
                         .padding(start = if (tree && e is GroupEntry.Pick) 12.dp else 0.dp)
                         .fillMaxWidth()
