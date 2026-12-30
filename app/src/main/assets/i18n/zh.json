@@ -1693,7 +1693,7 @@
 "Full HD": "全高清",
 "Settings → API keys: connect with a code, and what you watch is marked watched there.": "设置 → API 密钥：用代码连接后，你观看的内容会在那边标为已看。",
 "Signal %d%%": "信号 %d%%",
-"Signal %s dBm": "信号 %.1f dBm",
+"Signal %s dBm": "信号 %s dBm",
 "SNR %d%%": "信噪比 %d%%",
 "Global native decoding (DIYP mode)": "全局原生解码（DIYP 模式）",
 "Try a named AVS2 decoder after the system player": "系统播放器失败后尝试命名 AVS2 解码器",

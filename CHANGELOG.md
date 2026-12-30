@@ -2841,3 +2841,5 @@ First public release, by Amit Kumar.
 - M3U, Xtream Codes and local files; playlist updates on start / daily / weekly / monthly.
 - Modern TV design, 12 accent colours, font sizes, clock options, 40 languages.
 - About screen with the author and a legal notice.
+
+- 2026-12-30 跨樹審計補修：zh/zh-Hant Signal 格式 %.1f→%s；SettingsTest/Release087Test 備份前綴與 app 斷言改 Xivimate。
