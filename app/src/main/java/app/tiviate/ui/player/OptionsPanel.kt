@@ -155,8 +155,6 @@ fun OptionsPanel(
      *  Null (phone, other callers) keeps the row wrapping at its left end. The seek line's
      *  Left/Right always seek and never flip. */
     onFlipToMainMenu: (() -> Unit)? = null,
-    /** The seek bar shows ([top]): the programme's own progress line is left out (#150). */
-    seekable: Boolean = false,
 ) {
     val now = rememberNow()
     val focus = remember { FocusRequester() }
@@ -453,7 +451,7 @@ fun OptionsPanel(
                             .border(2.dp, if (infoFocused) Tokens.Selector else Color.Transparent, Tokens.SmallShape)
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                             .testTag("options_info"),
-                    ) { ChannelInfo(it, info, playback, showNumber, now, source = source, catchup = catchup, number = number, signal = signal, seekable = seekable) }
+                    ) { ChannelInfo(it, info, playback, showNumber, now, source = source, catchup = catchup, number = number, signal = signal) }
                 }
                 Box(
                     Modifier.focusRequester(seekFocus).focusGroup()
@@ -526,7 +524,7 @@ fun OptionsPanel(
         val backing = if (app.tiviate.ui.theme.ThemeState.solidInfoBar) Brush.verticalGradient(listOf(Color.Black, Color.Black))
             else Brush.verticalGradient(0f to Color.Transparent, 0.12f to Tokens.InfoScrim, 1f to Tokens.InfoScrim)
         Column(Modifier.fillMaxWidth().background(backing).padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, top = 24.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            channel?.let { ChannelInfo(it, info, playback, showNumber, now, source = source, catchup = catchup, number = number, signal = signal, seekable = seekable) }
+            channel?.let { ChannelInfo(it, info, playback, showNumber, now, source = source, catchup = catchup, number = number, signal = signal) }
             top()
             // Tiles are sized so a whole number fits the width: no tile is cut at the screen edge.
             BoxWithConstraints(Modifier.fillMaxWidth()) {
