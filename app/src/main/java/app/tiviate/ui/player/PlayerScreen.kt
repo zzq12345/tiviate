@@ -258,7 +258,7 @@ fun PlayerScreen() {
     val kidsOn by graph.profiles.kidsOn.collectAsStateWithLifecycle(false)
 
     // Report 478: Android 7 boxes (and builds without libmpv for the device) get no Player card that would do nothing.
-    val secondPlayerSupported = remember { app.tiviate.player.MpvPlayer.supported(context) }
+    val secondPlayerSupported = remember { app.tiviate.player.SecondPlayerSupport.supported(context) }
     fun optionItems(subtitle: String): List<OptionItem> {
         fun pick(tag: String, kind: PickerKind) { vm.lastOptionTag = tag; vm.open(Overlay.Picker(kind)) }
         val ch = current

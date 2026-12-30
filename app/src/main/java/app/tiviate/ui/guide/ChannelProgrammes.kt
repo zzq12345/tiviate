@@ -41,6 +41,7 @@ import app.tiviate.ui.LocalGraph
 import app.tiviate.ui.components.formatTime
 import app.tiviate.ui.t
 import app.tiviate.ui.theme.Tokens
+import kotlinx.coroutines.flow.first
 
 private const val DAY = 86_400_000L
 private val ON_AIR get() = if (Tokens.IsTv) Tokens.Raised else Color(0xFF0F1A2E)
