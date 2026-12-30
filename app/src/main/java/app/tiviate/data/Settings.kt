@@ -327,7 +327,7 @@ data class AppSettings(
     val preferredVideoDecoder: String? = null,
     val preferredAudioDecoder: String? = null,
     /** Settings → Playback: a channel the usual player can't play (its picture or format) is tried with mpv; on by default. */
-    val secondPlayer: Boolean = true,
+    val secondPlayer: Boolean = false,
     val tunneling: Boolean = false,
     /**
      * Learned on this device (GitHub #170), kept across restarts: video decoders that gave their pictures out of
@@ -1252,7 +1252,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         dolbyVisionPolicy = enumOr(p[DOLBY_VISION_POLICY], DolbyVisionPolicy.AUTO),
         preferredVideoDecoder = p[PREFERRED_VIDEO_DECODER],
         preferredAudioDecoder = p[PREFERRED_AUDIO_DECODER],
-        secondPlayer = p[SECOND_PLAYER] ?: true,
+        secondPlayer = p[SECOND_PLAYER] ?: false,
         tunneling = p[TUNNELING] ?: false,
         avoidedDecoders = p[AVOIDED_DECODERS] ?: emptySet(),
         tunnelingChannels = p[TUNNELING_CHANNELS] ?: emptySet(),

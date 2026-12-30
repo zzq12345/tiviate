@@ -1,5 +1,11 @@
 # Changelog
 
+### 2026-12-30 啟動閃退（provider 前崩潰無 log）
+- `app/src/main/AndroidManifest.xml`：移除 androidx.startup InitializationProvider（WorkManager 改 onCreate 手動 initialize），provider 不再於 Application 前載入。
+- `app/src/main/java/app/tiviate/TiviateApp.kt`：attachBaseContext 最先裝崩潰處理器＋同步啟動麵包屑；WorkManager 手動初始化 runCatching。
+- `app/src/main/java/app/tiviate/data/Logs.kt`：breadcrumb 寫 Download/Xivimate/xivimate-startup.txt；writeToDownload 另寫外部 files 目錄兜底（Android/data/<包名>/files/）。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：第二播放器（mpv）預設關，首屏不載 mpv 類/native（已存值不變）。
+
 All notable changes to Tiviate. Versions follow `versionName` in `app/build.gradle.kts`.
 
 ## Xivimate 自訂版更新說明

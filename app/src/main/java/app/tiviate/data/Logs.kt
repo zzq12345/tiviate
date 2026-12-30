@@ -94,6 +94,7 @@ object Logs {
                 File(dir, name).writeText(text)
             }
         }
+        writeFallback(context, name, text)
     }
 
     /**
@@ -103,6 +104,16 @@ object Logs {
      * all closed at start and there was no way to get the stack trace off the device). The event diary's
      * tail rides along, so the last start breadcrumbs ("app create", "graph ready") are in the same file.
      */
+    /** Synchronous start-stage marker: proves how far start-up got even if the next step is a native crash. */
+    internal fun writeFallback(context: Context, name: String, text: String) {
+        runCatching { context.getExternalFilesDir(null)?.let { File(it, name).writeText(text) } }
+    }
+
+    fun breadcrumb(context: Context, stage: String) {
+        writeToDownload(context, "xivimate-startup.txt", "${java.util.Date()} $stage\n")
+        runCatching { context.getExternalFilesDir(null)?.let { File(it, "xivimate-startup.txt").writeText("${java.util.Date()} $stage\n") } }
+    }
+
     fun keepCrashes(context: Context) {
         val before = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
