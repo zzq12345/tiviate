@@ -114,7 +114,7 @@ class Release087Test {
         val before = runBlocking { graph.settings.settings.first().syncLastAt }
         rule.onNodeWithTag("setting_sync_now").activate()
         rule.waitUntil(15_000) { fixtures.davFile != null && runBlocking { graph.settings.settings.first().syncLastAt } != before && !graph.deviceSync.running.value }
-        assertEquals("Tiviate", JSONObject(fixtures.davFile!!).getString("app"))
+        assertEquals("Xivimate", JSONObject(fixtures.davFile!!).getString("app"))
 
         // Another device added a favourite and synced.
         val beacon = runBlocking { graph.db.channels().allInPlaylist(playlistId).first { it.name == "Beacon Sports" }.stableKey }
