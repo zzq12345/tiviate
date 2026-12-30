@@ -27,6 +27,10 @@ internal object SecondPlayerChannels {
  * on Android 7 the option was there and did nothing).
  */
 internal object SecondPlayerSupport {
-    fun supported(context: Context): Boolean =
-        Build.VERSION.SDK_INT >= 26 && File(context.applicationInfo.nativeLibraryDir, "libmpv.so").exists()
+    fun supported(context: Context): Boolean = runCatching {
+        // nativeLibraryDir is a platform type: null on some boxes, and this is
+        // read while the player screen draws -- it must answer, not throw.
+        Build.VERSION.SDK_INT >= 26 &&
+            context.applicationInfo.nativeLibraryDir?.let { File(it, "libmpv.so").exists() } == true
+    }.getOrDefault(false)
 }

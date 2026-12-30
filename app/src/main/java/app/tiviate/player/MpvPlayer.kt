@@ -69,7 +69,7 @@ internal class MpvPlayer(private val context: Context) {
     }
 
     /** False where this build has no libmpv for the device (x86 boxes: left out of the GitHub APK to keep it small), or mpv stopped answering. */
-    fun available(): Boolean = !stuck && lib() != null
+    fun available(): Boolean = !stuck && supported(context) && runCatching { lib() }.getOrNull() != null
 
     companion object {
         /** How long the screen's thread waits for one mpv call; a healthy one answers in milliseconds. */
