@@ -98,19 +98,23 @@ class TiviateActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch(Dispatchers.IO) {
-            SyncScheduler.schedulePeriodic(this@TiviateActivity, graph.settings.settings.first().updateIntervalHours)
-            // Series followed on another device or in a restored backup ("Notify me") get their daily check here too.
-            if (app.tiviate.data.Follows.decode(graph.settings.settings.first().followedSeries).isNotEmpty()) app.tiviate.data.Follows.schedule(this@TiviateActivity, true)
+            // Background scheduling must never close the app at start (30 Dec):
+            // WorkManager failing to initialise on a box loses reminders, not the app.
+            runCatching {
+                SyncScheduler.schedulePeriodic(this@TiviateActivity, graph.settings.settings.first().updateIntervalHours)
+                // Series followed on another device or in a restored backup ("Notify me") get their daily check here too.
+                if (app.tiviate.data.Follows.decode(graph.settings.settings.first().followedSeries).isNotEmpty()) app.tiviate.data.Follows.schedule(this@TiviateActivity, true)
+            }.onFailure { app.tiviate.data.EventLog.note("Start", "background scheduling failed: ${it.javaClass.simpleName}: ${it.message}") }
         }
         // Settings → Sports → Sports alerts when Tiviate is closed: the 15-minute look runs while it, the scores and a followed
         // team are on, and stops when any of them goes (also after a restore, a synced setup or an update).
         lifecycleScope.launch(Dispatchers.IO) {
             graph.settings.settings.map(app.tiviate.data.SportsAlertWorker::wanted).distinctUntilChanged()
-                .collect { app.tiviate.data.SportsAlertWorker.schedule(this@TiviateActivity, it) }
+                .collect { on -> runCatching { app.tiviate.data.SportsAlertWorker.schedule(this@TiviateActivity, on) } }
         }
         // Trakt and Simkl: their lists once a day while an account is connected; no work at all otherwise.
         lifecycleScope.launch(Dispatchers.IO) {
-            graph.trackers.connected.map { it.isNotEmpty() }.distinctUntilChanged().collect { app.tiviate.data.TrackerWorker.schedule(this@TiviateActivity, it) }
+            graph.trackers.connected.map { it.isNotEmpty() }.distinctUntilChanged().collect { on -> runCatching { app.tiviate.data.TrackerWorker.schedule(this@TiviateActivity, on) } }
         }
         // Sleep timer fired: playback has stopped; leave the app so the TV can go to sleep.
         lifecycleScope.launch {
@@ -127,7 +131,8 @@ class TiviateActivity : ComponentActivity() {
                         .map { listOf(it.mcpEnabled, it.skillServerEnabled, it.mcpPort, it.phoneFixedCode) }
                         .distinctUntilChanged()
                         .collect {
-                            graph.mcp.sync(graph.settings.settings.first(), foreground = true)
+                            val current = graph.settings.settings.first()
+                            runCatching { graph.mcp.sync(current, foreground = true) }
                         }
                 } finally {
                     if (!isChangingConfigurations) graph.mcp.stop()
