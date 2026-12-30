@@ -298,6 +298,52 @@ class SettingsTest {
         assertTrue("not set twice", earlier.settings.first().aiLiveSubtitles)
     }
 
+    /** Owner (30 Dec): translation backends are local / Google free / custom large model and
+     *  recognition is on-device only — neither depends on the AI assistant. A backend saved as
+     *  the old AI service lands on local once, the legacy cloud-source keys are dropped, and
+     *  the custom large model's address/key/model are seeded from the assistant's fields
+     *  without overwriting its own. (cn-box: no aiLiveSubtitleSource field to assert.) */
+    @Test
+    fun translationBackendsLeaveTheAiAssistantOnce() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        fun store(name: String) = SettingsStore.forFile(File(context.filesDir, "$name-${System.nanoTime()}.preferences_pb"))
+
+        val earlier = store("settings-backend-old")
+        earlier.importRaw(mapOf(
+            "ai_translation_backend" to "AI",
+            "ai_live_subtitle_source" to "CLOUD",
+            "ai_speech_model" to "whisper-1",
+            "ai_address" to "https://example.com/v1",
+            "ai_key" to "assistant-key",
+            "ai_model" to "assistant-model",
+            "defaults_version" to 10,
+        ))
+        // Even before the migration, the removed enum value reads as local (enumOr).
+        assertEquals(app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE, earlier.settings.first().aiTranslationBackend)
+        earlier.turnOnNewDefaults()
+        val migrated = earlier.settings.first()
+        assertEquals(app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE, migrated.aiTranslationBackend)
+        assertEquals("seeded from the assistant", "https://example.com/v1", migrated.llmAddress)
+        assertEquals("assistant-key", migrated.llmKey)
+        assertEquals("assistant-model", migrated.llmModel)
+        // The assistant's own fields are left alone, and a backend picked afterwards stays.
+        assertEquals("https://example.com/v1", migrated.aiAddress)
+        earlier.update { it.copy(aiTranslationBackend = app.tiviate.data.ai.TranslationBackend.GOOGLE_FREE, llmModel = "mine") }
+        earlier.turnOnNewDefaults()
+        assertEquals("not migrated twice", app.tiviate.data.ai.TranslationBackend.GOOGLE_FREE, earlier.settings.first().aiTranslationBackend)
+        assertEquals("not seeded twice", "mine", earlier.settings.first().llmModel)
+
+        // A custom large model already filled in is never overwritten by the seed.
+        val filled = store("settings-backend-filled")
+        filled.importRaw(mapOf(
+            "ai_address" to "https://assistant.example/v1",
+            "llm_address" to "https://mine.example/v1",
+            "defaults_version" to 10,
+        ))
+        filled.turnOnNewDefaults()
+        assertEquals("https://mine.example/v1", filled.settings.first().llmAddress)
+    }
+
     /**
      * Reddit (Cool_Preference4053, 7 Dec 2026): Settings drew its switches from the defaults first and the saved values a
      * moment later. The store remembers what it read last, for a screen's first frame.
@@ -556,7 +602,7 @@ class SettingsTest {
     /** GitHub #197: keys sent from a phone replace the ones given, the Drive key included; empty fields leave the rest. */
     @Test
     fun keysFromAPhoneReplaceOnlyTheOnesGiven() {
-        val before = AppSettings(tmdbKey = "old-tmdb", aiKey = "old-ai", syncDriveClientId = "old-id")
+        val before = AppSettings().copy(tmdbKey = "old-tmdb", aiKey = "old-ai", sync = AppSettings().sync.copy(syncDriveClientId = "old-id"))
         val after = before.withPhoneKeys(mapOf("drive_id" to " new-id ", "drive_secret" to "new-secret", "tmdb" to "", "ai" to "new-ai", "trakt_id" to " own-trakt ", "simkl_id" to ""))
         assertEquals("own-trakt", after.watchSync.traktClientId)
         assertNull("an empty field leaves Tiviate's own", after.watchSync.simklClientId)

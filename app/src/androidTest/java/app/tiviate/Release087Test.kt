@@ -100,7 +100,7 @@ class Release087Test {
     /** Settings → Sync → WebDAV: Sync now sends this TV's setup; another device's change then comes back here. */
     @Test
     fun syncSendsTheSetupAndTakesAnotherDevicesChange() {
-        start { it.copy(syncMode = "webdav", syncWebdavUrl = fixtures.url("/dav").toString()) }
+        start { it.copy(sync = it.sync.copy(syncMode = "webdav", syncWebdavUrl = fixtures.url("/dav").toString())) }
         Remote.right()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("guide_screen") }
         Remote.left(); rule.waitUntil(3_000) { rule.onAllNodesWithTagExists("guide_groups") }
