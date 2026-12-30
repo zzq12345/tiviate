@@ -111,9 +111,9 @@ class Media3EngineTest {
     fun theFrameRateIsOnlyAskedForWithMatchRefreshRateOn() {
         val engine = Media3Engine(ApplicationProvider.getApplicationContext(), HttpClients.create(), AppSettings())
         assertEquals(androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF, engine.player.videoChangeFrameRateStrategy)
-        engine.reconfigure(AppSettings().copy(matchRefreshRate = true))
+        engine.reconfigure(AppSettings(matchRefreshRate = true))
         assertEquals(androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS, engine.player.videoChangeFrameRateStrategy)
-        engine.reconfigure(AppSettings().copy(matchRefreshRate = false))
+        engine.reconfigure(AppSettings(matchRefreshRate = false))
         assertEquals(androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF, engine.player.videoChangeFrameRateStrategy)
         engine.release()
     }
@@ -124,7 +124,7 @@ class Media3EngineTest {
         assertFalse(engine.state.value.isPlaying)
         assertEquals(null, engine.state.value.channelKey)
         val before = engine.player
-        engine.reconfigure(AppSettings().copy(bufferPreset = BufferPreset.LARGE))
+        engine.reconfigure(AppSettings(bufferPreset = BufferPreset.LARGE))
         assertFalse("buffer preset change must rebuild the player", before === engine.player)
         engine.release()
     }
@@ -135,7 +135,7 @@ class Media3EngineTest {
      */
     @Test
     fun learnedDecodersAndTunnelingChannelsAreRestoredThenClearedByADecoderModeChange() {
-        val learned = AppSettings().copy(
+        val learned = AppSettings(
             avoidedDecoders = setOf("OMX.amlogic.hevc.decoder.awesome"),
             tunnelingChannels = setOf("hk-terrestrial"),
         )
@@ -165,21 +165,21 @@ class Media3EngineTest {
         val engine = Media3Engine(ApplicationProvider.getApplicationContext(), HttpClients.create(), AppSettings())
         assertEquals(emptyList<String>(), engine.player.trackSelectionParameters.preferredAudioLanguages)
         val before = engine.player
-        engine.reconfigure(AppSettings().copy(preferredAudioLanguage = "hi"))
+        engine.reconfigure(AppSettings(preferredAudioLanguage = "hi"))
         assertEquals(listOf("hi"), engine.player.trackSelectionParameters.preferredAudioLanguages)
         assertTrue("a language change must not rebuild the player", before === engine.player)
-        engine.reconfigure(AppSettings().copy(preferredAudioLanguage = null))
+        engine.reconfigure(AppSettings(preferredAudioLanguage = null))
         assertEquals(emptyList<String>(), engine.player.trackSelectionParameters.preferredAudioLanguages)
         engine.release()
     }
 
     @Test
     fun subtitlesForAllChannelsTurnTextOnWithTheLanguage() {
-        val engine = Media3Engine(ApplicationProvider.getApplicationContext(), HttpClients.create(), AppSettings().copy(subtitlesForAll = true, preferredTextLanguage = "en"))
+        val engine = Media3Engine(ApplicationProvider.getApplicationContext(), HttpClients.create(), AppSettings(subtitlesForAll = true, preferredTextLanguage = "en"))
         val p = engine.player.trackSelectionParameters
         assertFalse(androidx.media3.common.C.TRACK_TYPE_TEXT in p.disabledTrackTypes)
         assertEquals(listOf("en"), p.preferredTextLanguages)
-        engine.reconfigure(AppSettings().copy(subtitlesForAll = false))
+        engine.reconfigure(AppSettings(subtitlesForAll = false))
         assertTrue(androidx.media3.common.C.TRACK_TYPE_TEXT in engine.player.trackSelectionParameters.disabledTrackTypes)
         engine.release()
     }
@@ -196,10 +196,10 @@ class Media3EngineTest {
         engine.player.trackSelectionParameters = engine.player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false).build()
         engine.selectText(TrackOption(0, 0, "English", selected = true, language = "en"))
-        engine.reconfigure(AppSettings().copy(preferredAudioLanguage = "hi"))
+        engine.reconfigure(AppSettings(preferredAudioLanguage = "hi"))
         assertFalse("the pick stays on", androidx.media3.common.C.TRACK_TYPE_TEXT in engine.player.trackSelectionParameters.disabledTrackTypes)
-        engine.reconfigure(AppSettings().copy(preferredAudioLanguage = "hi", subtitlesForAll = true))
-        engine.reconfigure(AppSettings().copy(preferredAudioLanguage = "hi", subtitlesForAll = false))
+        engine.reconfigure(AppSettings(preferredAudioLanguage = "hi", subtitlesForAll = true))
+        engine.reconfigure(AppSettings(preferredAudioLanguage = "hi", subtitlesForAll = false))
         assertTrue("the \"for all channels\" choice still decides", androidx.media3.common.C.TRACK_TYPE_TEXT in engine.player.trackSelectionParameters.disabledTrackTypes)
         engine.release()
     }
@@ -301,7 +301,7 @@ class Media3EngineTest {
                 else okhttp3.mockwebserver.MockResponse().setResponseCode(404)
         }
         server.start()
-        val engine = Media3Engine(ApplicationProvider.getApplicationContext(), okhttp3.OkHttpClient(), AppSettings().copy(liveRewind = true))
+        val engine = Media3Engine(ApplicationProvider.getApplicationContext(), okhttp3.OkHttpClient(), AppSettings(liveRewind = true))
         engine.play(server.url("/live/1.ts").toString(), emptyMap(), "ua", "live1")
         val until = System.currentTimeMillis() + 15_000
         while (engine.player.currentMediaItem?.localConfiguration?.uri?.scheme != "file") {
