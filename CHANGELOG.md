@@ -4,6 +4,28 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 語言包解壓卡住修復：進度百分比＋超時/停滯看門狗＋快速解壓＋取消生效（未推送）
+
+用戶實機（斐訊 N1）英文語言包 57MB「正在解壓語言包…」十分鐘不動、多次如此；昨天正常。舊版解壓不顯示百分比（看不出進度）、取消只取消網路 call（解壓階段按取消無效）、64KB 緩衝＋寫檔未緩衝、且把整個 tar.bz2 解完（含 test_wavs 等不需要的尾段）。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/SherpaModels.kt`：解壓進度改每 1MB 回報（減少設定頁重組與 bzip2 搶 CPU）；輸入/輸出緩衝 64KB→256KB、寫檔加 `BufferedOutputStream`；encoder/joiner 拿到 int8 且 decoder/tokens 齊全即提前結束、不再解壓檔案尾段（test_wavs/多餘變體；Paraformer encoder 非 int8 時照舊解完）；90 秒無壓縮字節進展判停滯失敗、總預算按檔案大小縮放（下限 8 分鐘，英文包約 8 分鐘）逾時失敗，錯誤訊息明示可重試或手動導入 `Download/Xivimate/models/`；新增 `cancelRequested` 旗標，解壓階段按取消真的中止（原只取消網路 call）；解壓起始進度改 0%（原先顯示 100% 再跳回）；EventLog 記解壓開始 MB 與完成秒數供診斷。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：解壓 caption 改顯示百分比「正在解壓語言包… N%」。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：各加「Extracting language pack… %d%%」簡繁 1 條。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+未編譯、未實機驗證；本地改、未推送。
+
+### 2026-12-30 編譯錯誤修復：刪 1.6.0 殘留 MpvPlayer／StalkerPastDays（未推送）
+
+回退今早成功版（0.9.28）後，1.6.0 新增檔在遠端殘留、引用已回退的 API 致編譯錯誤。本地樹核對兩檔已不存在且全樹無引用，遠端需刪同路徑兩檔（push-files 不能刪檔）。逐檔：
+
+- `app/src/main/java/app/tiviate/player/MpvPlayer.kt`：刪除（本地已無此檔）。
+- `app/src/main/java/app/tiviate/data/stalker/StalkerPastDays.kt`：刪除（本地已無此檔）。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+export-box 有 box flavor，workflow 的 compileBox/assembleBox 保留不動。未編譯、未實機驗證；本地改、未推送。
+
+
 ### 2026-12-30 翻譯後端三個（本地/谷歌免費/自定義大模型）＋即時字幕只留本機辨識
 
 用戶拍板：去掉「AI 服務」翻譯後端與雲端即時字幕來源，翻譯/字幕不再依賴 AI 助手（AI 助手本身保留其他用途）；免費後端只加回谷歌一個。box flavor 與預設差異（AVS2_ROUTE、全局原生預設）未動。用戶其後澄清：外貿盒子/電視谷歌服務可達、模型自動下載，不需要手動下載/導入 UI 明示（手動導入只做 main 與 cn-box），故本分支不加語言包下載地址/掃碼/路徑說明與 ML Kit 無法手動導入 caption，下載行維持原本顯示。逐檔：

@@ -1451,7 +1451,7 @@ private fun LiveTranslationSection() {
                     tag = "setting_ai_live_subtitle_model",
                     caption = when (state) {
                         is app.tiviate.data.ai.SherpaModelState.Downloading -> when {
-                            state.extracting -> t("Extracting language pack…")
+                            state.extracting -> tf("Extracting language pack… %d%%", state.percent)
                             state.totalBytes > 0 -> tf("Downloading… %d%%", state.percent)
                             else -> tf("Downloading… %d MB", state.downloadedBytes / 1_000_000)
                         }
