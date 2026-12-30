@@ -59,7 +59,7 @@
 # The second player (libmpv, upstream 1.6.0): its native code calls back into these classes by name.
 -keep class dev.jdtech.mpv.** { *; }
 
-# Start-up reflection (30 Dec, phone/TV/box all closed at start in release): these are reached by name
+# Start-up reflection (30 Dec, phone/TV closed at start in release): these are reached by name
 # from merged manifests / WorkManager's own database, before any screen draws, so R8 must not strip or
 # rename them even if a library's consumer rules change. A missing one is a ClassNotFoundException in
 # a ContentProvider or the first WorkManager call -- an instant close with no screen.

@@ -1,5 +1,37 @@
 # Changelog
 
+### 2026-12-30 回退 14:03 狀態（中國盒子 OPUS、手機＋電視 4 APK、1.6.0／83，未推送）
+
+撤銷 14:03 後的 box flavor 與上游 1.6.1 同步，回到中國盒子 OPUS（不靠 Google、無 ML Kit、手動導入保留）、手機＋電視、versionName 1.6.0／versionCode 83。下方「同步上游 1.6.1」「中國版電視＋盒子（box flavor…）」兩條與上游 1.6.1 說明段為歷史記錄，已被本條取代、不在本版建置內。未編譯（本機無 Java）、未實機驗證、未推送；workflow 需重新上傳覆蓋 `xivimate-cn-box` 分支 `.github/workflows/` 後 Run，產出 `xivimate-cn-box-{phone,tv}-{armeabi-v7a,arm64-v8a}.apk` 共 4 個。逐檔：
+
+- `app/build.gradle.kts`：versionCode 84→83、versionName 1.6.1→1.6.0；刪 box flavor（包名 `.box`、`Xivimate機頂盒`、AVS2_ROUTE public）與 KSP 串行清單的 Box 任務。phone AVS2_ROUTE `none`／tv `private` 保留（Logs 崩潰文本引用此欄位；電視全局原生預設開、手機關，與 14:03 行為相同），ONNX Runtime 依賴保留、無 ML Kit。
+- `app/src/box/AndroidManifest.xml`：刪除（box flavor 專屬清單）。
+- `app/src/main/java/app/tiviate/player/WholePictures.kt`、`data/db/DamageGuard.kt`：刪除（1.6.1 新增）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：撤 1.6.1 整幅畫面／fieldsTogether、凍結先換新硬解（newDecoderChannels）、JerkWatch 卡頓記錄、playedNote／pictureCounts、HLS 無 IDR 持久化與 noPictureInput 提前重試、EventLog.problem 改回 note；還原 1.6.1 合併遺失的 FLV `tv = true` 與 TS AVS 註解。保留 main 同步修復 `mpvListener` lazy（首屏不載 MpvPlayer 類）；另保留 export 對照版的 buildPlayer runCatching 兜底（調校版建置失敗落普通播放器，屬啟動修復，14:03 cn 版無此段，特此註明）。
+- `app/src/main/java/app/tiviate/player/MpvPlayer.kt`：撤 1.6.1 非阻塞啟動＋字體快取（starting／START_WAIT_MS／fontConfigDir），回 1.6.0 同步 start；保留 main 同步修復 `supported()` 委派 SecondPlayerSupport。
+- `app/src/main/java/app/tiviate/player/SecondPlayerChannels.kt`：保留 main 同步新增的 SecondPlayerSupport（只查 API 與 libmpv.so 檔案、不載 MpvPlayer 類），補 nativeLibraryDir 為 null 時的 runCatching 守衛（export 版 supported() 原有）。
+- `app/src/main/java/app/tiviate/player/SubtitleClock.kt`、`player/Recovery.kt`：撤 wholePictures／joinFields 參數與 JerkWatch，回 1.6.0。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：刪 TsReading 巢狀類與 whole_pictures 鍵，syncDvbSubtitles 回扁平 Boolean 欄位（主建構子／次建構子／read／save 同步）；刪 defaults v12 盒子一次性關全局原生步，defaults_version 回 11；OPUS／三翻譯後端／SyncPrefs 巢狀／AppSettings 無參次建構子保留。
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`、`ui/settings/SettingsScreen.kt`：刪「Whole pictures for the video decoder」行（setting_whole_pictures），Sync DVB 行回扁平欄位；保留 main 同步補的 7 條目錄、第二播放器檢查走 SecondPlayerSupport、OPUS 手動導入／下載 UI。
+- `app/src/main/java/app/tiviate/TiviateApp.kt`：刪 DamageGuard 損壞資料庫還原啟動塊；保留 main 同步修復（onCreate 第一行裝崩潰處理器、I18n runCatching、newImageLoader lateinit 守衛）與 cn 三階段啟動麵包屑。
+- `app/src/main/java/app/tiviate/data/db/TiviateDatabase.kt`：刪 DamageGuard openHelperFactory；Room fallback 啟動防護保留。
+- `app/src/main/java/app/tiviate/data/backup/Backup.kt`：TABLES 回私有清單、刪 DamageGuard 無 settings 匯入守衛。
+- `app/src/main/java/app/tiviate/data/Reports.kt`：刪 1.6.1 自動報告提示（noticeDue／noticed）。
+- `app/src/main/java/app/tiviate/data/backup/DeviceSyncManager.kt`：join 裝置 id 回記憶體保存（撤 1.6.1 持久化與記錄）；SyncPrefs 巢狀 copy 保留。
+- `app/src/main/java/app/tiviate/data/db/Daos.kt`：頻道搜尋回 1.6.0 JOIN 寫法（撤 1.6.1 子查詢）。
+- `app/src/main/java/app/tiviate/data/sync/EpgSyncer.kt`：WAL checkpoint 回 1.6.0 寫法（撤 1.6.1 讀取首行）。
+- `app/src/main/java/app/tiviate/ui/guide/GuideSideNav.kt`、`ui/player/ChannelPanel.kt`：分組迴圈撤 1.6.1 的 wrapLists／長按條件與 top／bottom focusRequester，回本地迴圈實作。
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：撤 1.6.1 #184（收藏按鍵與 tiviate://live 在選單開啟時生效兩塊）；保留第二播放器檢查走 SecondPlayerSupport。
+- `app/src/main/java/app/tiviate/data/Logs.kt`：刪 1.6.1 resources 的 screen() 螢幕模式段；保留 main 同步修復（MediaStore 寫 Download/Xivimate/last-crash.txt、崩潰文本含包名／FORM_FACTOR／AVS2_ROUTE／機型、keepCrashes 冪等）與 cn 麵包屑完整文本。
+- `app/src/main/AndroidManifest.xml`：ORT telemetry provider 精準移除保留（authorities `.onnxruntime_telemetry_initializer`），註解改手機＋電視。
+- `app/proguard-rules.pro`：保留 main 同步啟動反射 keep（androidx.startup／profileinstaller／WorkManager Worker／Room *_Impl）、manifest 元件 keep、libmpv dontwarn、FfmpegVideoRenderer／growOutputBuffer keep 與 cn 的 ONNX Runtime keep，註解改手機／電視。
+- i18n（`app/src/main/assets/i18n/*.json` 42 檔、`whats_new.json`）：刪 1.6.1 新增 10 鍵與 whats_new 1.6.1 段；zh／zh-Hant 只刪該 10 鍵，OPUS／手動導入自訂鍵保留。
+- 測試檔：刪 `Release161Test.kt`、`DamageGuardTest.kt`、`WholePicturesTest.kt`；`DaoTest`／`RecoveryTest` 刪 1.6.1 新增用例；`data/SettingsTest.kt` ts 欄位回扁平、刪盒子 v12 用例；androidTest（FeatureSprintTest／FixtureServer／GuideTest／PhoneFlowTest／Release0915Test／Release0918Test／Release0922Test／Release0924Test／TestSupport／TiviateTestRunner）回 1.6.0 版。
+- workflow staging `build-tiviate-cn-box.yml`（未推送，需上傳覆蓋）：compile／assemble 刪 Box，產出回手機＋電視 4 APK，刪 box 包名驗證，sherpa＋ONNX Runtime 必含、ML Kit 必無與 libmpv 驗證保留。
+- `CHANGELOG.md`：本條目。
+
+保留不回退（main 同步啟動／編譯修復，逐檔核對仍在）：`MainActivity.kt`（onStart／onStop 全 runCatching）、`TiviateApp.kt`、`AppGraph.kt`（hookLiveCaptions 守衛＋OPUS init）、`AppIcons.kt`（applyPending 停用 `.icon.Tiviate` 別名）、`data/Logs.kt`、`player/Media3Engine.kt`（mpvListener lazy）、`player/MpvPlayer.kt`＋`player/SecondPlayerChannels.kt`（SecondPlayerSupport）、`ui/AppRoot.kt`（啟動 LaunchedEffect try/catch）、`ui/organise/ContextSheet.kt`（重複 import 已刪）、`ui/player/PlayerScreen.kt`、`ui/settings/SettingsScreen.kt`、`data/ai/SettingsCatalogue.kt`（補 7 條）、`app/proguard-rules.pro`；另 `ui/guide/ChannelProgrammes.kt` 的 first lambda 修復保留（與 export 一致、未動）。靜態核對：全樹無 WholePictures／DamageGuard／JerkWatch／TsReading／box flavor 殘留引用，i18n JSON 與 manifest XML 可解析，workflow YAML 可解析；未編譯、未實機。
+
 ### 2026-12-30 同步上游 1.6.1（xivimate-cn-box）
 
 上游 Amitk2108/tiviate 1.6.1／versionCode 84（commit 35d0ff68，含 0f803a10）三方合併，保留全部 Xivimate 自訂（界面/導航/面板、AVS2 原生與公共庫路線、全局原生、翻譯、固定簽名、包名與名稱不跟 TVphile）。未編譯（本機無 Java）、未實機驗證，需 Run workflow 裝機確認。逐檔重點：
