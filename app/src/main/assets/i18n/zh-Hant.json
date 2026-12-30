@@ -951,7 +951,7 @@
 "Couldn't delete this backup. Delete it with a file manager.": "無法刪除此備份。請用檔案管理器刪除。",
 "OK shows the info bar": "按 OK 顯示資訊欄",
 "Loop lists": "列表迴圈",
-"Down on the last channel or TV guide row goes back to the first. The channel list and the option cards also go round the other way.": "在最後一個頻道或電視指南最後一行按下，會回到第一個。頻道列表和選項卡片也能反方向迴圈。",
+"Up on the first TV guide row goes to the last, and Down on the last goes back to the first. The channel list and the option cards also go round both ways.": "在電視指南第一行按上，會跳到最後一行；在最後一行按下，會回到第一行。頻道列表和選項卡片也能雙向迴圈。",
 "Media buttons change channel": "媒體按鍵切換頻道",
 "Next and Previous on headphones, Bluetooth remotes and car steering wheels switch channels, and Play/Pause pauses.": "耳機、藍芽遙控器和汽車方向盤上的下一個和上一個按鍵可切換頻道，播放/暫停按鍵可暫停。",
 "Screen off": "關閉螢幕",
