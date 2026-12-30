@@ -88,6 +88,7 @@ object Logs {
     internal fun resources(context: Context): String =
         "${heap()} · storage free ${context.filesDir.usableSpace / MB} MB · database ${context.getDatabasePath("tiviate.db").length() / MB} MB"
 
+
     private const val MB = 1024L * 1024L
 
     // An empty file (its write cut off by a full disk or a kill) is no crash: it sent empty crash reports (0.8.0).
