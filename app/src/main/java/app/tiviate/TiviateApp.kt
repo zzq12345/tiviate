@@ -15,6 +15,14 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
     lateinit var graph: AppGraph
         private set
 
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(base)
+        // Earliest point we own: providers run after this, so a provider/native-adjacent crash
+        // still leaves Download/Xivimate/last-crash.txt (30 Dec four-APK start crash, no folder).
+        runCatching { app.tiviate.data.Logs.keepCrashes(this) }
+        runCatching { app.tiviate.data.Logs.breadcrumb(this, "attachBaseContext (providers next)") }
+    }
+
     override fun onCreate() {
         super.onCreate()
         // The language table's state is made here, before any screen draws: made first by a background thread (a restore)
@@ -27,6 +35,7 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
         app.tiviate.data.EventLog.note("Start", "app create, version ${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()}")
         runCatching { app.tiviate.player.RouteSelfCheck.init(filesDir) }
             .onFailure { app.tiviate.data.EventLog.note("Start", "route self-check init failed: ${it.javaClass.simpleName}") }
+        runCatching { androidx.work.WorkManager.initialize(this, androidx.work.Configuration.Builder().build()) }
         graph = AppGraph(this)
         app.tiviate.data.EventLog.note("Start", "graph ready")
         // Owner (0.7.7): useful features on by default, also for earlier installs, once.
