@@ -174,6 +174,11 @@ jobs:
       - name: Verify APKs
         run: |
           AAPT="$(ls $ANDROID_HOME/build-tools/*/aapt | sort -V | tail -1)"
+          # Exactly the six named APKs (phone/tv/box x armeabi-v7a/arm64-v8a), no more, no fewer.
+          test "$(ls out/*.apk | wc -l)" -eq 6 || { echo "EXPECTED 6 APKs"; ls -lh out/; exit 1; }
+          for f in xivimate-no-live-translation-phone-armeabi-v7a.apk xivimate-no-live-translation-phone-arm64-v8a.apk xivimate-no-live-translation-tv-armeabi-v7a.apk xivimate-no-live-translation-tv-arm64-v8a.apk xivimate-no-live-translation-box-armeabi-v7a.apk xivimate-no-live-translation-box-arm64-v8a.apk; do
+            test -s "out/$f" || { echo "MISSING out/$f"; exit 1; }
+          done
           for apk in out/*.apk; do
             badging="$("$AAPT" dump badging "$apk")"
             echo "$badging" | grep -E "^package:|launchable-activity" || true
@@ -183,6 +188,15 @@ jobs:
           "$AAPT" dump badging out/xivimate-no-live-translation-tv-arm64-v8a.apk | grep -q "name='app.xivimate.custom.tv'"
           "$AAPT" dump badging out/xivimate-no-live-translation-box-arm64-v8a.apk | grep -q "name='app.xivimate.custom.box'"
           echo "APK packages verified"
+          # TV/box must carry the leanback launcher activity-alias (the icon
+          # aliases target .TiviateActivity); a missing alias means no TV
+          # home-screen entry even though the APK installs.
+          for apk in out/xivimate-no-live-translation-tv-*.apk out/xivimate-no-live-translation-box-*.apk; do
+            xml="$("$AAPT" dump xmltree "$apk" AndroidManifest.xml)"
+            echo "$xml" | grep -q "activity-alias" || { echo "NO activity-alias in $apk"; exit 1; }
+            echo "$xml" | grep -q "LEANBACK_LAUNCHER" || { echo "NO LEANBACK_LAUNCHER in $apk"; exit 1; }
+            echo "leanback alias OK $apk"
+          done
           # The second player must really be inside the ARM APKs (a missing
           # libmpv.so leaves Options -> Player dead and, on some boxes, the
           # first tune crashing instead of falling back to Media3).
