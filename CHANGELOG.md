@@ -1,5 +1,11 @@
 # Changelog
 
+### 2026-12-30 啟動閃退審計修正（provider 精準移除）
+- `app/src/main/AndroidManifest.xml`：InitializationProvider 不再整刪，只摘 WorkManagerInitializer meta-data，保留 ProcessLifecycle/ProfileInstaller；export 另移除 MlKitInitProvider，ML Kit 按需初始化。
+- `app/src/main/java/app/tiviate/data/Logs.kt`：keepCrashes 冪等，attachBaseContext 與 onCreate 重複呼叫只裝一次，不再鏈式寫兩份。
+- `app/src/main/java/app/tiviate/HomeCards.kt`：openFile 對 lateinit graph 加守衛，provider 搶先被 launcher 呼叫時回 FileNotFound 不閃退。
+- libmpv 複核：首屏不載 MpvPlayer 類（SecondPlayerSupport 只查檔案）、第二播放器預設關；libc++_shared pickFirst 保留（僅 libmpv 帶入，sherpa/ML Kit 靜態連結無衝突證據），不隔離依賴以免弄壞第二播放器。
+
 ### 2026-12-30 啟動閃退（provider 前崩潰無 log）
 - `app/src/main/AndroidManifest.xml`：移除 androidx.startup InitializationProvider（WorkManager 改 onCreate 手動 initialize），provider 不再於 Application 前載入。
 - `app/src/main/java/app/tiviate/TiviateApp.kt`：attachBaseContext 最先裝崩潰處理器＋同步啟動麵包屑；WorkManager 手動初始化 runCatching。
