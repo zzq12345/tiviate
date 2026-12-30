@@ -1,5 +1,10 @@
 # Changelog
 
+### 2026-12-30 VerifyError 真根因（AppSettings 合成建構子溢出）
+- `app/src/main/java/app/tiviate/data/Settings.kt`：AppSettings 主建構子移除全部預設值，預設改放無參次建構子。250+ 參數的合成預設建構子（參數＋mask）超過 dex invoke 8-bit 參數計數（264 截斷為 8），Android 17 以 VerifyError 拒絕；備份與現行 Kotlin 同為 2.3.21，降版無效。關 R8 後未混淆 crash log 證實此點。
+- 測試檔（ParentalTest/RemindersTest/SportsAlertTextTest/SettingsTest/UpmixSettingsTest/Media3EngineTest/SubtitleOffsetTest/NativeAvs2RouteTest/UiLogicTest/McpToolsTest/NetworkFolderTest）：`AppSettings(欄位=…)` 改 `AppSettings().copy(欄位=…)`。
+- `CHANGELOG.md`：本條目。
+
 ### 2026-12-30 VerifyError 啟動閃退（R8 優化壞 dex）
 - `app/proguard-rules.pro`：加 `-dontoptimize`。實機 crash log（Android 17/API 37）`VerifyError: l9.k4` 多個 `(Object,Object)` 方法 invocation 參數寄存器錯誤，崩在 `TiviateApp.onCreate` 初始化鏈；R8 優化生成壞 dex，關優化保留縮減/混淆。
 - `app/build.gradle.kts`：預設規則由 `proguard-android-optimize.txt` 改 `proguard-android.txt`，與 `-dontoptimize` 一致。AGP 8.13.2／Kotlin 2.3.21／compileSdk 36 四樹一致，待升版後實機複驗再考慮開優化。
