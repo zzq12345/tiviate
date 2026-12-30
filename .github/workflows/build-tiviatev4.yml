@@ -1,4 +1,4 @@
-name: Build Xivimate APK (phone/tv 32/64-bit)v4
+name: Build Xivimate APK (phone/tv/box 32/64-bit)v4
 
 on:
   workflow_dispatch:
@@ -43,7 +43,11 @@ jobs:
           mkdir -p app/src/main/res/font
           for f in montserrat_light montserrat_medium montserrat_regular montserrat_semibold; do
             curl -fsSL --retry 3 "https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res/font/$f.ttf" -o "app/src/main/res/font/$f.ttf"
-            test -s "app/src/main/res/font/$f.ttf"
+            # A truncated/HTML download passes test -s but crashes the cable guide
+            # when Compose loads the font: require a real, full-size TrueType file.
+            test "$(stat -c%s "app/src/main/res/font/$f.ttf")" -gt 100000 || { echo "FONT TOO SMALL $f"; exit 1; }
+            magic="$(head -c4 "app/src/main/res/font/$f.ttf" | od -An -tx1 | tr -d ' \n')"
+            case "$magic" in 00010000|4f54544f|74727565) ;; *) echo "FONT NOT TTF $f magic=$magic"; exit 1;; esac
           done
 
 
@@ -81,7 +85,7 @@ jobs:
       - name: Compile Kotlin first (fail fast)
         run: |
           chmod +x gradlew
-          ./gradlew :app:compilePhoneReleaseKotlin :app:compileTvReleaseKotlin --stacktrace
+          ./gradlew :app:compilePhoneReleaseKotlin :app:compileTvReleaseKotlin :app:compileBoxReleaseKotlin --stacktrace
 
       # Minimal static FFmpeg with AVS+ (cavs) + DRA software decoders only
       # (AVS2/AVS3 software cancelled 2026-12-24, hardware-only), cached
@@ -210,7 +214,7 @@ jobs:
         run: |
           chmod +x gradlew
           for i in 1 2 3; do
-            ./gradlew :app:assemblePhoneRelease :app:assembleTvRelease -PavsFfmpegDir=$PWD/avs-ffmpeg --stacktrace 2>&1 | tee build.log
+            ./gradlew :app:assemblePhoneRelease :app:assembleTvRelease :app:assembleBoxRelease -PavsFfmpegDir=$PWD/avs-ffmpeg --stacktrace 2>&1 | tee build.log
             if [ ${PIPESTATUS[0]} -eq 0 ]; then break; fi
             if grep -qiE "429|Too Many Requests|Could not GET|Could not resolve" build.log && [ $i -lt 3 ]; then
               sleep $((i * 60)); continue
@@ -226,6 +230,8 @@ jobs:
           cp app/build/outputs/apk/phone/release/*arm64-v8a*.apk out/xivimate-main-phone-arm64-v8a.apk
           cp app/build/outputs/apk/tv/release/*armeabi-v7a*.apk out/xivimate-main-tv-armeabi-v7a.apk
           cp app/build/outputs/apk/tv/release/*arm64-v8a*.apk out/xivimate-main-tv-arm64-v8a.apk
+          cp app/build/outputs/apk/box/release/*armeabi-v7a*.apk out/xivimate-main-box-armeabi-v7a.apk
+          cp app/build/outputs/apk/box/release/*arm64-v8a*.apk out/xivimate-main-box-arm64-v8a.apk
           ls -lh out/
 
       - name: Verify sherpa runtime is inside every APK
@@ -235,10 +241,10 @@ jobs:
             echo "OK $apk"
           done
 
-
-      # TV APKs report leanback-launchable-activity in aapt badging, phone
-      # reports launchable-activity; accept either (activity-alias launcher
-      # may report neither, then fall back to LEANBACK_LAUNCHER in manifest).
+      # TV/box APKs report leanback-launchable-activity in aapt badging,
+      # phone reports launchable-activity; accept either (an activity-alias
+      # launcher may report neither, then LEANBACK_LAUNCHER in the manifest
+      # counts), and check each APK really is the package its filename claims.
       - name: Verify APK packages
         run: |
           AAPT="$(ls $ANDROID_HOME/build-tools/*/aapt | sort -V | tail -1)"
@@ -247,7 +253,18 @@ jobs:
             echo "$badging" | grep -E "^package:|launchable-activity" || true
             echo "$badging" | grep -qE "^(leanback-)?launchable-activity:" || "$AAPT" dump xmltree "$apk" AndroidManifest.xml | grep -q "LEANBACK_LAUNCHER" || { echo "NO LAUNCHABLE ACTIVITY $apk"; exit 1; }
           done
+          "$AAPT" dump badging out/xivimate-main-phone-arm64-v8a.apk | grep -q "name='app.xivimate.custom.phone'"
+          "$AAPT" dump badging out/xivimate-main-tv-arm64-v8a.apk | grep -q "name='app.xivimate.custom.tv'"
+          "$AAPT" dump badging out/xivimate-main-box-arm64-v8a.apk | grep -q "name='app.xivimate.custom.box'"
           echo "APK packages verified"
+          # The second player must really be inside the ARM APKs (a missing
+          # libmpv.so leaves Options -> Player dead and, on some boxes, the
+          # first tune crashing instead of falling back to Media3).
+          for apk in out/*arm64-v8a.apk out/*armeabi-v7a.apk; do
+            unzip -l "$apk" | grep -q "libmpv.so" || { echo "MISSING libmpv.so in $apk"; exit 1; }
+            unzip -l "$apk" | grep -q "libplayer.so" || { echo "MISSING libplayer.so in $apk"; exit 1; }
+            echo "mpv OK $apk"
+          done
 
       - uses: actions/upload-artifact@v6
         with:
