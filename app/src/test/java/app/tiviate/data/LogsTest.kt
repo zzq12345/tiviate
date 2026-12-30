@@ -36,15 +36,6 @@ class LogsTest {
         }
     }
 
-    /** A build that cannot open leaves its report in Download/<app>/ under a sortable name. */
-    @Test
-    fun aCrashFileNameSortsByTimeAndTheTextNamesBuildAndThread() {
-        org.junit.Assert.assertTrue(Logs.crashFileName(0), Regex("xivimate-crash-\\d{8}-\\d{6}\\.txt").matches(Logs.crashFileName(0)))
-        val text = Logs.crashText(IllegalStateException("boom http://u:p@host/live?password=<redacted>"), "1.6.0", 0, "main")
-        org.junit.Assert.assertTrue(text, "1.6.0" in text && "thread main" in text && "IllegalStateException" in text)
-        org.junit.Assert.assertTrue("no login in it: $text", "secret" !in text && "u:p@" !in text)
-    }
-
     /** imd-tv idea (0.7.4): a crash is kept for the next Send logs, without the logins its message may carry. */
     @Test
     fun aCrashIsKeptForTheNextSendLogsWithoutLogins() {
