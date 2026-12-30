@@ -296,13 +296,13 @@ data class NasPrefs(
  * box learned. A nested class keeps [AppSettings]' constructor under the JVM's 255-parameter limit.
  */
 data class AvsPrefs(
-    /** Global native decoding (DIYP mode), on by default on TV only (off on phone/box -- the box
-     *  route is the public library first -- and its row is TV-interface only): every live
+    /** Global native decoding (DIYP mode), on by default on TV (off on phone, and its row is
+     *  TV-only): every live
      *  channel change is handed straight to the system MediaPlayer (the
      *  firmware's own decoder chain), whatever the codec, with no Media3 identification first;
      *  if that fails, Media3 (the public library) takes over silently. Off: Media3 first, and
      *  only learned or MStar AVS2 channels use the system player (TvAvs2NativeRoute.kt). */
-    val globalNativeDecoding: Boolean = BuildConfig.AVS2_ROUTE == "private",
+    val globalNativeDecoding: Boolean = BuildConfig.FORM_FACTOR == "tv",
     /** Off by default: after the system player fails (format/no picture), try the named AVS2 MediaCodec component directly (Avs2CodecFallback.kt). Video only. */
     val tryNamedAvs2Decoder: Boolean = false,
     /** Channel keys whose picture only the system player could show; kept on this box across restarts. */
@@ -338,14 +338,6 @@ data class SyncPrefs(
     val syncBases: String? = null,
     val syncLastAt: Long = 0L,
     val syncLastResult: String? = null,
-)
-
-/** Settings → Playback → Advanced: how plain MPEG-TS links are read. One class, as AppSettings' constructor is at the JVM's limit of parameters. */
-data class TsReading(
-    /** Each picture goes to the decoder in one piece (WholePictures.kt). Off reads these links as before 1.6.1. */
-    val wholePictures: Boolean = true,
-    /** Beta: put DVB subtitle pages on the stream's own clock (see SubtitleClock.kt). Off keeps main's extractors. */
-    val syncDvbSubtitles: Boolean = false,
 )
 
 data class AppSettings(
@@ -438,8 +430,8 @@ data class AppSettings(
     val preferredAudioLanguage: String?,
     val subtitlesForAll: Boolean,
     val preferredTextLanguage: String?,
-    /** How plain MPEG-TS links are read (upstream 1.6.1): whole pictures, DVB subtitle clock. */
-    val ts: TsReading,
+    /** Beta: put DVB subtitle pages on the stream's own clock (see SubtitleClock.kt). Off keeps main's extractors. */
+    val syncDvbSubtitles: Boolean,
     /** Reports 278, 279, 330: live HLS channels of plain TS segments read as one stream, so every sound track shows (HlsAsTsDataSource). */
     val hlsAllAudio: Boolean,
     val displayMode: DisplayMode,
@@ -829,7 +821,7 @@ data class AppSettings(
         preferredAudioLanguage = null,
         subtitlesForAll = false,
         preferredTextLanguage = null,
-        ts = TsReading(),
+        syncDvbSubtitles = false,
         hlsAllAudio = false,
         displayMode = DisplayMode.FIT,
         zoomPercent = 100,
@@ -1104,7 +1096,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
     suspend fun turnOnNewDefaults() {
         store.edit { p ->
             val version = p[DEFAULTS_VERSION] ?: 0
-            if (version >= 12) return@edit
+            if (version >= 11) return@edit
             if (version < 1) {
                 for (key in listOf(SEARCH_FAVORITES_FIRST, SHOW_CATCHUP, PLAIN_NAMES, LOOSE_GUIDE, SPORTS_BEST_QUALITY, HOME_WATCH_NEXT, FILM_SPEED, DOWNLOADS)) p[key] = true
             }
@@ -1142,14 +1134,10 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             // codec, and only falls back to Media3 (the public library) when
             // that cannot show it. An earlier install saved the switch off
             // with every other setting, so it is turned on once here; turning
-            // it off afterwards stays off. Phone untouched, and so is the
-            // box build: its interface is the TV one (FORM_FACTOR "tv") but
-            // its AVS2 route is the public library first, so global native
-            // stays off there by default (AVS2_ROUTE "public"; only the TV
-            // build's "private" route turns it on). (The switch was renamed
-            // from force_native_avs2; a value stored under the old key is
-            // read as this switch, see read().)
-            if (version < 5 && BuildConfig.AVS2_ROUTE == "private") {
+            // it off afterwards stays off. Phone untouched. (The switch was
+            // renamed from force_native_avs2; a value stored under the old
+            // key is read as this switch, see read().)
+            if (version < 5 && BuildConfig.FORM_FACTOR == "tv") {
                 p[GLOBAL_NATIVE_DECODING] = true
                 p.remove(FORCE_NATIVE_AVS2_LEGACY)
             }
@@ -1214,18 +1202,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
                 if (p[LLM_KEY].isNullOrBlank()) p[AI_KEY]?.takeIf { it.isNotBlank() }?.let { p[LLM_KEY] = it }
                 if (p[LLM_MODEL].isNullOrBlank()) p[AI_MODEL]?.takeIf { it.isNotBlank() }?.let { p[LLM_MODEL] = it }
             }
-            // Box correction (30 Dec, export-box merged into main): the
-            // version 5 step above used to key on FORM_FACTOR, which is
-            // "tv" for the box build too, so an earlier box install had
-            // global native decoding written on even though the box route
-            // is the public library first (global native off by default).
-            // Turn it off once here; turning it on afterwards stays on.
-            // TV (private) and phone (none) are untouched.
-            if (version < 12 && BuildConfig.AVS2_ROUTE == "public") {
-                p[GLOBAL_NATIVE_DECODING] = false
-                p.remove(FORCE_NATIVE_AVS2_LEGACY)
-            }
-            p[DEFAULTS_VERSION] = 12
+            p[DEFAULTS_VERSION] = 11
         }
     }
 
@@ -1296,8 +1273,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             p.setOrRemove(AUDIO_LANG, next.preferredAudioLanguage)
             p[SUBS_FOR_ALL] = next.subtitlesForAll
             p.setOrRemove(TEXT_LANG, next.preferredTextLanguage)
-            p[SYNC_DVB_SUBS] = next.ts.syncDvbSubtitles
-            p[WHOLE_PICTURES] = next.ts.wholePictures
+            p[SYNC_DVB_SUBS] = next.syncDvbSubtitles
             p[HLS_ALL_AUDIO] = next.hlsAllAudio
             p[DISPLAY_MODE] = next.displayMode.name
             p[ZOOM] = next.zoomPercent
@@ -1550,9 +1526,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         avs = AvsPrefs(
             // Renamed switch: a value stored under the old force_native_avs2 key (an earlier
             // install, or a backup from one) is this switch's value, so the viewer's choice
-            // survives the rename. No stored choice at all: TV (private route) defaults on, phone/box stay off.
+            // survives the rename. No stored choice at all: TV defaults on, phone stays off.
             globalNativeDecoding = p[GLOBAL_NATIVE_DECODING] ?: p[FORCE_NATIVE_AVS2_LEGACY]
-                ?: (BuildConfig.AVS2_ROUTE == "private"),
+                ?: (BuildConfig.FORM_FACTOR == "tv"),
             tryNamedAvs2Decoder = p[TRY_NAMED_AVS2_DECODER] ?: false,
             neighborResolvePrewarm = p[NEIGHBOR_RESOLVE_PREWARM] ?: true,
             nativeAvs2Channels = p[NATIVE_AVS2_CHANNELS] ?: emptySet(),
@@ -1597,7 +1573,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         preferredAudioLanguage = p[AUDIO_LANG],
         subtitlesForAll = p[SUBS_FOR_ALL] ?: false,
         preferredTextLanguage = p[TEXT_LANG],
-        ts = TsReading(wholePictures = p[WHOLE_PICTURES] ?: true, syncDvbSubtitles = p[SYNC_DVB_SUBS] ?: false),
+        syncDvbSubtitles = p[SYNC_DVB_SUBS] ?: false,
         hlsAllAudio = p[HLS_ALL_AUDIO] ?: false,
         displayMode = p[DISPLAY_MODE]?.let { runCatching { DisplayMode.valueOf(it) }.getOrNull() } ?: DisplayMode.FIT,
         zoomPercent = p[ZOOM] ?: 100,
@@ -1912,7 +1888,6 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         private val SUBS_FOR_ALL = booleanPreferencesKey("subtitles_for_all")
         private val TEXT_LANG = stringPreferencesKey("preferred_text_language")
         private val SYNC_DVB_SUBS = booleanPreferencesKey("sync_dvb_subtitles")
-        private val WHOLE_PICTURES = booleanPreferencesKey("whole_pictures")
         private val HLS_ALL_AUDIO = booleanPreferencesKey("hls_all_audio")
         private val DISPLAY_MODE = stringPreferencesKey("display_mode")
         private val ZOOM = intPreferencesKey("zoom_percent")
