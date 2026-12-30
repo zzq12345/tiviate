@@ -1,5 +1,11 @@
 # Changelog
 
+### 2026-12-30 AppSettings copy$default VerifyError 預防（SyncPrefs 巢狀分組）
+- `app/src/main/java/app/tiviate/data/Settings.kt`：同步設定 15 欄位（syncMode/syncAuto/syncWebdav*/syncDrive*/syncFolder/syncCloud*/cloudSyncLogins/syncBases/syncLast*）巢狀成 `SyncPrefs`，AppSettings 欄位數降至 238 以下，data class 合成 `copy$default`（欄位＋mask＋this/handler）由約 262 參數降至 248 以下，不再溢出 dex 8-bit invoke 參數計數。類內加唯讀捷徑屬性，`settings.syncMode` 等既有讀取不變；read()/次建構子改建 SyncPrefs，DataStore key 不變。withPhoneKeys 改巢狀 copy。
+- `app/src/main/java/app/tiviate/data/backup/DeviceSyncManager.kt`、`app/src/main/java/app/tiviate/ui/settings/SyncSection.kt`：`copy(sync欄位=…)` 改 `copy(sync = it.sync.copy(…))`。
+- 測試檔（Release087Test/Release0925Test/Release0926Test/Release0928Test/SettingsTest/BackupTest）：同步欄位 copy 改巢狀；Media3EngineTest/RemotePressTest 漏改的 `AppSettings(欄位=…)` 子集建構改 `AppSettings().copy(…)`。
+- `CHANGELOG.md`：本條目。
+
 ### 2026-12-30 VerifyError 真根因（AppSettings 合成建構子溢出）
 - `app/src/main/java/app/tiviate/data/Settings.kt`：AppSettings 主建構子移除全部預設值，預設改放無參次建構子。250+ 參數的合成預設建構子（參數＋mask）超過 dex invoke 8-bit 參數計數（264 截斷為 8），Android 17 以 VerifyError 拒絕；備份與現行 Kotlin 同為 2.3.21，降版無效。關 R8 後未混淆 crash log 證實此點。
 - 測試檔（ParentalTest/RemindersTest/SportsAlertTextTest/SettingsTest/UpmixSettingsTest/Media3EngineTest/SubtitleOffsetTest/NativeAvs2RouteTest/UiLogicTest/McpToolsTest/NetworkFolderTest）：`AppSettings(欄位=…)` 改 `AppSettings().copy(欄位=…)`。
