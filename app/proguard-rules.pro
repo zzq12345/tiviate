@@ -36,3 +36,18 @@
 
 # The second player (libmpv): its native code calls back into these classes by name.
 -keep class dev.jdtech.mpv.** { *; }
+
+# Start-up reflection (30 Dec, phone/TV/box all closed at start in release): these are reached by name
+# from merged manifests / WorkManager's own database, before any screen draws, so R8 must not strip or
+# rename them even if a library's consumer rules change. A missing one is a ClassNotFoundException in
+# a ContentProvider or the first WorkManager call -- an instant close with no screen.
+-keep class androidx.startup.** { *; }
+-keep class androidx.profileinstaller.** { *; }
+-keep class * extends androidx.work.ListenableWorker {
+    <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.firebase.components.** { *; }
+-dontwarn com.google.android.gms.**
+# Room's generated database/DAO implementations are instantiated by name.
+-keep class app.tiviate.data.db.*_Impl { *; }

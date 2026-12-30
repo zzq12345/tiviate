@@ -4,6 +4,22 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 main 啟動閃退二輪：崩潰日誌寫 Download＋啟動路徑去 mpv 類載入（未推送）
+
+用戶實機：手機／電視／盒子裝新版都閃退、編譯成功；DataStore／Room 防護已加仍崩，且拿不到 log（舊 `Logs.keepCrashes` 只寫 app 私有 `filesDir/last-crash.txt`，無 ADB／root 打不開）。靜態審計共同啟動路徑（TiviateApp→AppGraph→TiviateActivity→AppRoot/PhoneHome）找到的必崩／高風險點與修法，未編譯、未實機驗證。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Logs.kt`：`keepCrashes` 崩潰時除私有檔外再寫 `Download/Xivimate/last-crash.txt`（Android 10+ 走 MediaStore Downloads、免儲存權限且同名覆寫不堆副本；舊版寫公開 Download），內容含版本／form factor／Android 版本／機型／執行緒／完整 stack trace／事件日誌尾段（啟動麵包屑）；新增 `writeToDownload`／`DOWNLOAD_CRASH_PATH`，全程 runCatching 不二次崩。
+- `app/src/main/java/app/tiviate/TiviateApp.kt`：`keepCrashes` 移到 onCreate 第一行（原在 I18n 之後，I18n 崩就沒 log）；I18n 初始化加 runCatching；`newImageLoader` 在 graph 未初始化時不碰 lateinit graph（provider 先問 Coil 不崩）。
+- `app/src/main/java/app/tiviate/ui/AppRoot.kt`：啟動 LaunchedEffect（讀 DB 清單／turnOnNewDefaults／settings／SyncScheduler.syncNow→WorkManager）整段加 try/catch（CancellationException 照拋），失敗記 EventLog 並落 Welcome，不再逃出 effect 殺進程——這是此前未防護的共同啟動路徑。
+- `app/src/main/java/app/tiviate/MainActivity.kt`：onStart 的 `deviceSync.auto()`、回前景 lifecycleScope 的 turnOnNewDefaults＋syncNow（lifecycleScope 無 exception handler、拋錯即閃退）、onStop 的 deviceSync／AppIcons.applyPending 全加 runCatching 記 log。
+- `app/src/main/java/app/tiviate/player/SecondPlayerChannels.kt`：新增 `SecondPlayerSupport.supported()`（只看 API≥26＋nativeLibraryDir 有 libmpv.so），不載入 MpvPlayer／libmpv 類。
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`／`app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：第二播放器支援檢查改走 `SecondPlayerSupport`——原 `MpvPlayer.supported()` 在首屏 compose 時載入 MpvPlayer 類，libmpv 類缺失／被 R8 剝掉即啟動閃退（手機電視盒子共同路徑）。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：`mpvListener` 改 lazy，引擎建構（AppRoot VideoHost、啟動路徑）不再載入 MpvPlayer 類，首次用 mpv 才建。
+- `app/src/main/java/app/tiviate/player/MpvPlayer.kt`：`supported()` 改委派 `SecondPlayerSupport`。
+- `app/src/main/java/app/tiviate/AppIcons.kt`：applyPending 一併停用 `.icon.Tiviate` 別名（manifest 預設 `enabled=false`、預設啟用的是 `.MainActivity`＋`ic_launcher`，非 ic_launcher_tiviate），保持只有一個 launcher 別名啟用。
+- `app/proguard-rules.pro`：補啟動反射 keep——androidx.startup／profileinstaller、WorkManager ListenableWorker 子類建構子、ML Kit／firebase components、Room `*_Impl`；這些由合併 manifest／WorkManager DB 按名載入、首屏前就跑，缺一即 ClassNotFound 閃退。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2026-12-30 指南遙控上下循環（未推送）
 
 用戶 PHILIPS 電視實機：焦點在同組最頂電視台按遙控↑沒有回到這組最後一個。下鍵本來就有「列表迴圈」（wrapLists，預設開）最末↓回最頂，上鍵 TV 頂行卻停住不動（手機頂行↑是進上方分頁，保留）。未編譯、未實機驗證。逐檔：

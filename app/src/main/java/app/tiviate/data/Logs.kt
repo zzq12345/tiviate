@@ -1,8 +1,11 @@
 package app.tiviate.data
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import app.tiviate.BuildConfig
 import java.io.File
@@ -55,11 +58,63 @@ object Logs {
         File(dir, CRASH).delete()
     }
 
-    /** At start: a crash is written down before the app closes, then handled as before. */
+    /** Where the viewer can actually find the crash file without ADB/root: Download/Xivimate/last-crash.txt. */
+    const val DOWNLOAD_CRASH_PATH = "Download/Xivimate/last-crash.txt"
+
+    /**
+     * Writes [text] to Download/Xivimate/[name], replacing the previous copy. Android 10+ goes through
+     * MediaStore's Downloads collection (no storage permission needed for the app's own file); older
+     * versions write the public Download folder directly (the manifest's WRITE_EXTERNAL_STORAGE up to
+     * API 28 covers it once granted, and a refusal is silent). Never throws: this runs in the crash
+     * handler, where a second failure would lose the original stack trace.
+     */
+    fun writeToDownload(context: Context, name: String, text: String) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val resolver = context.contentResolver
+                val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val relative = "${Environment.DIRECTORY_DOWNLOADS}/Xivimate"
+                // Reuse the file from the last crash instead of piling up "last-crash (1).txt" copies.
+                var uri: android.net.Uri? = null
+                resolver.query(
+                    collection, arrayOf(MediaStore.Downloads._ID),
+                    "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH}=?",
+                    arrayOf(name, "$relative/"), null,
+                )?.use { c -> if (c.moveToFirst()) uri = android.content.ContentUris.withAppendedId(collection, c.getLong(0)) }
+                val target = uri ?: resolver.insert(collection, ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(MediaStore.Downloads.RELATIVE_PATH, relative)
+                })
+                if (target != null) resolver.openOutputStream(target, "wt")?.use { it.write(text.toByteArray()) }
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Xivimate")
+                dir.mkdirs()
+                File(dir, name).writeText(text)
+            }
+        }
+    }
+
+    /**
+     * At start: a crash is written down before the app closes, then handled as before. Two copies: the
+     * app-private one the next Send logs attaches, and Download/Xivimate/last-crash.txt the viewer can
+     * open with any file manager and send back when the app won't even start (30 Dec: phone, TV and box
+     * all closed at start and there was no way to get the stack trace off the device). The event diary's
+     * tail rides along, so the last start breadcrumbs ("app create", "graph ready") are in the same file.
+     */
     fun keepCrashes(context: Context) {
         val before = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
-            keepCrash(context.filesDir, e, BuildConfig.VERSION_NAME, System.currentTimeMillis())
+            val atMs = System.currentTimeMillis()
+            keepCrash(context.filesDir, e, BuildConfig.VERSION_NAME, atMs)
+            val text = clean(
+                "${app.tiviate.APP_NAME} ${BuildConfig.VERSION_NAME} (${BuildConfig.FORM_FACTOR}) crashed at ${java.util.Date(atMs)} " +
+                    "on Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL} (${heap()})\n" +
+                    "thread: ${thread.name}\n" + e.stackTraceToString() +
+                    "\n--- last events ---\n" + EventLog.text().takeLast(20_000),
+            ).take(120_000)
+            writeToDownload(context, CRASH, text)
             before?.uncaughtException(thread, e)
         }
     }
