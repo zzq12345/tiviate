@@ -98,23 +98,19 @@ class TiviateActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch(Dispatchers.IO) {
-            // Background scheduling must never close the app at start (30 Dec):
-            // WorkManager failing to initialise on a box loses reminders, not the app.
-            runCatching {
-                SyncScheduler.schedulePeriodic(this@TiviateActivity, graph.settings.settings.first().updateIntervalHours)
-                // Series followed on another device or in a restored backup ("Notify me") get their daily check here too.
-                if (app.tiviate.data.Follows.decode(graph.settings.settings.first().followedSeries).isNotEmpty()) app.tiviate.data.Follows.schedule(this@TiviateActivity, true)
-            }.onFailure { app.tiviate.data.EventLog.note("Start", "background scheduling failed: ${it.javaClass.simpleName}: ${it.message}") }
+            SyncScheduler.schedulePeriodic(this@TiviateActivity, graph.settings.settings.first().updateIntervalHours)
+            // Series followed on another device or in a restored backup ("Notify me") get their daily check here too.
+            if (app.tiviate.data.Follows.decode(graph.settings.settings.first().followedSeries).isNotEmpty()) app.tiviate.data.Follows.schedule(this@TiviateActivity, true)
         }
         // Settings → Sports → Sports alerts when Tiviate is closed: the 15-minute look runs while it, the scores and a followed
         // team are on, and stops when any of them goes (also after a restore, a synced setup or an update).
         lifecycleScope.launch(Dispatchers.IO) {
             graph.settings.settings.map(app.tiviate.data.SportsAlertWorker::wanted).distinctUntilChanged()
-                .collect { on -> runCatching { app.tiviate.data.SportsAlertWorker.schedule(this@TiviateActivity, on) } }
+                .collect { app.tiviate.data.SportsAlertWorker.schedule(this@TiviateActivity, it) }
         }
         // Trakt and Simkl: their lists once a day while an account is connected; no work at all otherwise.
         lifecycleScope.launch(Dispatchers.IO) {
-            graph.trackers.connected.map { it.isNotEmpty() }.distinctUntilChanged().collect { on -> runCatching { app.tiviate.data.TrackerWorker.schedule(this@TiviateActivity, on) } }
+            graph.trackers.connected.map { it.isNotEmpty() }.distinctUntilChanged().collect { app.tiviate.data.TrackerWorker.schedule(this@TiviateActivity, it) }
         }
         // Sleep timer fired: playback has stopped; leave the app so the TV can go to sleep.
         lifecycleScope.launch {
@@ -131,8 +127,7 @@ class TiviateActivity : ComponentActivity() {
                         .map { listOf(it.mcpEnabled, it.skillServerEnabled, it.mcpPort, it.phoneFixedCode) }
                         .distinctUntilChanged()
                         .collect {
-                            val current = graph.settings.settings.first()
-                            runCatching { graph.mcp.sync(current, foreground = true) }
+                            graph.mcp.sync(graph.settings.settings.first(), foreground = true)
                         }
                 } finally {
                     if (!isChangingConfigurations) graph.mcp.stop()
@@ -220,7 +215,6 @@ class TiviateActivity : ComponentActivity() {
         HomeChannels.parse(intent.dataString)?.let { graph.openChannel.value = it }
         HomeChannels.parseTitle(intent.dataString)?.let { graph.openTitle.value = it }
         backupFileIn(intent)?.let { graph.restoreRequest.value = it }
-        if (intent.data?.scheme == "tiviate" && intent.data?.host == "live") graph.openScreen.tryEmit(app.tiviate.ui.Screen.Player)
         intent.getStringExtra(app.tiviate.data.SportsAlertWorker.EXTRA_GAME)?.let {
             app.tiviate.ui.search.SportsMode.pendingGame = it
             graph.openScreen.tryEmit(app.tiviate.ui.Screen.Sports)
@@ -275,25 +269,19 @@ class TiviateActivity : ComponentActivity() {
         graph.player.foreground = true
         super.onStart()
         // Settings → Sync: the other devices' changes come in when the app opens.
-        // Guarded (30 Dec): a sync/WorkManager failure at start must not close the app.
-        runCatching { graph.deviceSync.auto() }
-            .onFailure { app.tiviate.data.EventLog.note("Start", "device sync auto failed: ${it.javaClass.simpleName}: ${it.message}") }
+        graph.deviceSync.auto()
         // Back from the TV's sleep or home screen: an old guide updates as it does when Tiviate starts (Reddit, n8th8n:
         // sync ran on wake, the guide check only at the first start). The first start is AppRoot's.
         if (wasHidden) lifecycleScope.launch {
-            // Guarded (30 Dec): lifecycleScope has no exception handler, so a WorkManager/settings
-            // failure here closed the app on return from Home/sleep.
-            runCatching {
-                // TV: coming back counts as a start — sources and EPG update again,
-                // each under its own switch. Phone keeps its schedule.
-                graph.settings.turnOnNewDefaults()
-                val s = graph.settings.settings.first()
-                if (BuildConfig.FORM_FACTOR == "tv") {
-                    if (s.sourceUpdateOnStart || s.epgUpdateOnStart) SyncScheduler.syncNow(this@TiviateActivity, atStart = true, delaySec = SyncScheduler.TV_START_DELAY_SEC, forceStart = true)
-                } else {
-                    if (graph.playlists.needsStartSync(s.playlistUpdate, s.updateOnStart)) SyncScheduler.syncNow(this@TiviateActivity, atStart = true, delaySec = 45)
-                }
-            }.onFailure { app.tiviate.data.EventLog.note("Start", "wake-up sync failed: ${it.javaClass.simpleName}: ${it.message}") }
+            // TV: coming back counts as a start — sources and EPG update again,
+            // each under its own switch. Phone keeps its schedule.
+            graph.settings.turnOnNewDefaults()
+            val s = graph.settings.settings.first()
+            if (BuildConfig.FORM_FACTOR == "tv") {
+                if (s.sourceUpdateOnStart || s.epgUpdateOnStart) SyncScheduler.syncNow(this@TiviateActivity, atStart = true, delaySec = SyncScheduler.TV_START_DELAY_SEC, forceStart = true)
+            } else {
+                if (graph.playlists.needsStartSync(s.playlistUpdate, s.updateOnStart)) SyncScheduler.syncNow(this@TiviateActivity, atStart = true, delaySec = 45)
+            }
         }
     }
 
@@ -311,11 +299,11 @@ class TiviateActivity : ComponentActivity() {
             pausedAtMs = 0L
             graph.player.onAppHidden()
         }
-        if (!isChangingConfigurations) runCatching { graph.deviceSync.auto() }
+        if (!isChangingConfigurations) graph.deviceSync.auto()
         // A new app icon picked in Settings: switched once Tiviate itself leaves the screen (see AppIcons). Not while a
         // file picker, an external player or the installer runs in Tiviate's task: switching closes the task with them.
         // The pending check first: it is a local read, while asking the system about the task can wait on it.
-        if (!isChangingConfigurations && AppIcons.pending(this) != null && tiviateOnTop()) runCatching { AppIcons.applyPending(this) }
+        if (!isChangingConfigurations && AppIcons.pending(this) != null && tiviateOnTop()) AppIcons.applyPending(this)
     }
 
     private fun tiviateOnTop(): Boolean = runCatching {
