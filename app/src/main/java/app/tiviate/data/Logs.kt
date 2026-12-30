@@ -48,16 +48,8 @@ object Logs {
     private fun heap(): String = Runtime.getRuntime().let { "heap ${(it.totalMemory() - it.freeMemory()) / MB} of ${it.maxMemory() / MB} MB" }
 
     internal fun resources(context: Context): String =
-        "${heap()} · storage free ${context.filesDir.usableSpace / MB} MB · database ${context.getDatabasePath("tiviate.db").length() / MB} MB" + screen(context)
+        "${heap()} · storage free ${context.filesDir.usableSpace / MB} MB · database ${context.getDatabasePath("tiviate.db").length() / MB} MB"
 
-    /** The screen's mode and the refresh rates it offers: a picture that jerks may only need another one. */
-    private fun screen(context: Context): String = runCatching {
-        val display = (context.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplay(android.view.Display.DEFAULT_DISPLAY)
-        val now = display.mode
-        fun hz(f: Float) = String.format(java.util.Locale.ROOT, "%.2f", f)
-        val rates = display.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }.map { hz(it.refreshRate) }.distinct()
-        " · screen ${now.physicalWidth}×${now.physicalHeight} ${hz(now.refreshRate)} Hz (offers ${rates.joinToString(", ")})"
-    }.getOrDefault("")
 
     private const val MB = 1024L * 1024L
 
@@ -131,7 +123,7 @@ object Logs {
             val atMs = System.currentTimeMillis()
             keepCrash(context.filesDir, e, BuildConfig.VERSION_NAME, atMs)
             val text = clean(
-                "${app.tiviate.APP_NAME} ${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID}, ${BuildConfig.FORM_FACTOR}/${BuildConfig.AVS2_ROUTE}) crashed at ${java.util.Date(atMs)} " +
+                "${app.tiviate.APP_NAME} ${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID}, ${BuildConfig.FORM_FACTOR}) crashed at ${java.util.Date(atMs)} " +
                     "on Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL} (${heap()})\n" +
                     "thread: ${thread.name}\n" + e.stackTraceToString() +
                     "\n--- last events ---\n" + EventLog.text().takeLast(20_000),

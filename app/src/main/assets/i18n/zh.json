@@ -1812,15 +1812,5 @@
 "Speech model": "语音模型",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → AI assistant → Model.": "此模型需要你的 OpenRouter 账户有余额。名称以 :free 结尾的模型无需余额即可使用：请在 设置 → AI 助手 → 模型 中选择一个。",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → AI assistant.": "你在此 AI 服务的账户已没有余额。请到该服务的网站充值，或在 设置 → AI 助手 中选择有免费套餐的服务（Gemini 或 Groq）。",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → AI assistant).": "让你 Wi-Fi 中的 AI 助手设置和控制 Tiviate（设置 → AI 助手）。",
-"Whole pictures for the video decoder": "为视频解码器提供完整画面",
-"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "开启：.ts 频道的画面整幅送达解码器。如果原本播放正常的频道不再正常，请关闭。",
-"Each picture now reaches the video decoder in one piece.": "现在每幅画面都整幅送达视频解码器。",
-"Search on big playlists": "在大型播放列表中搜索",
-"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "搜索不再让整个应用等待，搜索进行时电影和剧集列表保持原位。",
-"Playlists survive a damaged database": "数据库损坏时播放列表得以保留",
-"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "如果设备损坏了数据库，播放列表、收藏和分组会在下次启动时自行恢复。",
-"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "第二播放器的首次启动、从最后一个循环到第一个的分组、没有画面的 HLS 频道，以及用代码加入同步。",
-"TVphile sends problem reports by itself": "TVphile 会自动发送问题报告",
-"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "当画面卡顿、定格或应用意外关闭时，其日志会发送给开发者以查找原因。日志包含设备、播放过的频道和提供商的服务器名称。登录信息会被去除。可在 设置 → 关于 中关闭。"
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → AI assistant).": "让你 Wi-Fi 中的 AI 助手设置和控制 Tiviate（设置 → AI 助手）。"
 }
