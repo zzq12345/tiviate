@@ -998,7 +998,7 @@ data class AppSettings(
         twoLineNames = false,
         twoLineTitles = false,
         genreColours = false,
-        showPlaylistAndGroup = false,,
+        showPlaylistAndGroup = false,
         showAllChannels = BuildConfig.FORM_FACTOR != "tv",
         showFavoritesGroup = BuildConfig.FORM_FACTOR != "tv",
         allPlaylistsChannels = false,
