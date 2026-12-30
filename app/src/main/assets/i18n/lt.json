@@ -1531,15 +1531,5 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "Šis modelis neprieinamas. Pasirinkite kitą: Nustatymai → DI asistentas.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "OpenRouter šiam modeliui reikia kreditų jūsų paskyroje. Modeliai, kurių pavadinimas baigiasi :free, veikia be kreditų: pasirinkite vieną skiltyje Nustatymai → DI asistentas → Modelis.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "Jūsų paskyroje šioje DI paslaugoje nebeliko kredito. Papildykite jį paslaugos svetainėje arba pasirinkite paslaugą su nemokamu planu (Gemini ar Groq) skiltyje Nustatymai → DI asistentas.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Leiskite DI asistentui jūsų Wi-Fi tinkle nustatyti ir valdyti Tiviate (Nustatymai → DI asistentas).",
-"Whole pictures for the video decoder": "Visi kadrai vaizdo dekoderiui",
-"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "Įjungta: .ts kanalo kadras dekoderį pasiekia vienu gabalu. Išjunkite, jei gerai veikęs kanalas nebeveikia.",
-"Each picture now reaches the video decoder in one piece.": "Kiekvienas kadras dabar vaizdo dekoderį pasiekia vienu gabalu.",
-"Search on big playlists": "Paieška dideliuose grojaraščiuose",
-"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "Paieška nebeverčia laukti visos programėlės, o filmų ir serialų sąrašai jos metu lieka vietoje.",
-"Playlists survive a damaged database": "Grojaraščiai išlieka sugadinus duomenų bazę",
-"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "Jei įrenginys sugadina duomenų bazę, grojaraščiai, mėgstamiausi ir grupės patys grįžta kito paleidimo metu.",
-"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "Antrojo grotuvo pirmasis paleidimas, grupės, kurios sukasi nuo paskutinės prie pirmos, HLS kanalai be vaizdo ir prisijungimas prie sinchronizavimo kodu.",
-"TVphile sends problem reports by itself": "TVphile pats siunčia pranešimus apie problemas",
-"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "Kai vaizdas trūkčioja ar sustingsta arba programėlė užsidaro, jos žurnalas siunčiamas kūrėjui, kad rastų priežastį. Jame nurodytas įrenginys, leisti kanalai ir teikėjo serveris. Prisijungimo duomenys pašalinami. Išjungti galite Nustatymai → Apie."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "Leiskite DI asistentui jūsų Wi-Fi tinkle nustatyti ir valdyti Tiviate (Nustatymai → DI asistentas)."
 }

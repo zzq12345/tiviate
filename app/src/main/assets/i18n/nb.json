@@ -1528,15 +1528,5 @@
 "That model isn't available. Choose another in Settings → About → More → AI assistant.": "Den modellen er ikke tilgjengelig. Velg en annen under Innstillinger → AI-assistent.",
 "OpenRouter needs credits on your account for this model. Models ending in :free work without credits: choose one in Settings → About → More → AI assistant → Model.": "OpenRouter krever kreditter på kontoen din for denne modellen. Modeller som slutter på :free, virker uten kreditter: velg en under Innstillinger → AI-assistent → Modell.",
 "Your account with this AI service has no credit left. Add credit on the service's website, or choose a service with a free plan (Gemini or Groq) in Settings → About → More → AI assistant.": "Kontoen din hos denne AI-tjenesten har ingen kreditt igjen. Legg til kreditt på tjenestens nettsted, eller velg en tjeneste med gratisplan (Gemini eller Groq) i Innstillinger → AI-assistent.",
-"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "La en AI-assistent på Wi-Fi-en din sette opp og styre Tiviate (Innstillinger → AI-assistent).",
-"Whole pictures for the video decoder": "Hele bilder til videodekoderen",
-"On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more.": "På: bildet fra en .ts-kanal når dekoderen i ett stykke. Slå av hvis en kanal som spilte fint, ikke gjør det lenger.",
-"Each picture now reaches the video decoder in one piece.": "Hvert bilde når nå videodekoderen i ett stykke.",
-"Search on big playlists": "Søk i store spillelister",
-"A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs.": "Et søk lar ikke lenger hele appen vente, og film- og serielistene blir stående mens det pågår.",
-"Playlists survive a damaged database": "Spillelister overlever en skadet database",
-"If the device damages the database, the playlists, favourites and groups come back by themselves at the next start.": "Hvis enheten skader databasen, kommer spillelister, favoritter og grupper tilbake av seg selv ved neste start.",
-"The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code.": "Den andre spillerens første start, grupper som går rundt fra den siste til den første, HLS-kanaler uten bilde og tilkobling til synkronisering med en kode.",
-"TVphile sends problem reports by itself": "TVphile sender problemrapporter selv",
-"When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About.": "Når et bilde hakker eller fryser, eller appen lukkes, sendes loggen til utvikleren for å finne årsaken. Den nevner enheten, kanalene som ble spilt og leverandørens server. Pålogginger tas ut. Du kan slå det av i Innstillinger → Om."
+"Let an AI assistant on your Wi-Fi set up and control Tiviate (Settings → About → More → AI assistant).": "La en AI-assistent på Wi-Fi-en din sette opp og styre Tiviate (Innstillinger → AI-assistent)."
 }
