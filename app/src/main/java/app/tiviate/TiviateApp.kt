@@ -22,10 +22,13 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
         app.tiviate.ui.I18n.current
         app.tiviate.data.Logs.keepCrashes(this)
         app.tiviate.data.EventLog.init(this)
-        app.tiviate.player.RouteSelfCheck.init(filesDir)
+        app.tiviate.data.EventLog.note("Start", "app create, version ${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()}")
+        runCatching { app.tiviate.player.RouteSelfCheck.init(filesDir) }
+            .onFailure { app.tiviate.data.EventLog.note("Start", "route self-check init failed: ${it.javaClass.simpleName}") }
         graph = AppGraph(this)
+        app.tiviate.data.EventLog.note("Start", "graph ready")
         // Owner (0.7.7): useful features on by default, also for earlier installs, once.
-        graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { graph.settings.turnOnNewDefaults() }
+        graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { graph.settings.turnOnNewDefaults() }.onFailure { app.tiviate.data.EventLog.note("Start", "defaults migration failed: ${it.javaClass.simpleName}: ${it.message}") } }
         // A playlist deleted just before Tiviate was closed: its channels, films and guide go now (the playlist went at once).
         graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { graph.playlists.deleteLeftovers() } }
         // GitHub #202: quality copies named in new ways ("HD 1080 (B)") join their channel without waiting for a playlist update.
@@ -44,7 +47,7 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
         }
         // Parental control's "Hide adult films and series" (discussion #177): the film and series lists read it from the database.
         // Settings → Sync → "Sync by itself": changes made here go out soon after (GitHub #203).
-        graph.deviceSync.watchChanges()
+        runCatching { graph.deviceSync.watchChanges() }.onFailure { app.tiviate.data.EventLog.note("Start", "device sync watch failed: ${it.javaClass.simpleName}") }
         graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             graph.settings.settings.map { it.hideAdult }.distinctUntilChanged().collect { graph.library.hideAdult(it) }
         }

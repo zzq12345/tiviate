@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 main 啟動閃退防護（未推送）
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：DataStore 加 ReplaceFileCorruptionHandler（損壞自動重置）；settings flow 加 catch+parse runCatching，損壞/解析失敗用預設值不崩啟動收集者。
+- `app/src/main/java/app/tiviate/TiviateApp.kt`：啟動麵包屑（app create/graph ready）、RouteSelfCheck/deviceSync/turnOnNewDefaults 失敗不崩記 EventLog。
+- `app/src/main/java/app/tiviate/data/db/TiviateDatabase.kt`：加 fallbackToDestructiveMigration，identity hash 不符不崩啟動（代價清單重加）。
+- `CHANGELOG.md`：補本條。
+
 ### 2026-12-30 main 樹＋workflow 靜態審計修復（未推送）
 
 - `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：目錄缺 25 個設定行 tag（時鐘顯示/背景/格式、底部菜單大小、Dolby Vision、信息欄透明度/別名行、頻道列表預覽/節目/說明、最近頻道別名行、偏好 AAC、偏好解碼器、UDP 代理等，`SettingsCatalogueTest.everySettingsRowIsInTheList` 必失敗）；手寫合併生成器多出的 32 行（另含 Tvheadend、按鈕隱藏開關、清空歷史、AVS2 三路線自檢、顯示底部菜單、Play 更新行），224→256 行、可改 136→158，保留手寫即時翻譯 10 行與備份/隱私行（直接跑生成器會丟掉它們，檔內已註明只能合併新行）。未編譯、未實機驗證。
