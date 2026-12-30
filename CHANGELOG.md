@@ -4,6 +4,18 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 啟動閃退防護（cn-box，未推送）
+
+由 main 傳播啟動閃退防護，保留 cn 差異（OPUS 本地翻譯、無 ML Kit、手動導入、defaults_version 以 cn 現況 11 為準未改）。逐檔：
+
+- `app/src/main/java/app/tiviate/data/Settings.kt`：DataStore 加 `ReplaceFileCorruptionHandler`（設定檔損壞自動重置為空偏好）；`settings` flow 加 `catch`（讀取失敗落空偏好）＋`read()` 以 `runCatching` 包住（解析失敗落 `AppSettings()` 預設值），兩者都記 EventLog，不再因設定檔損壞啟動閃退。
+- `app/src/main/java/app/tiviate/TiviateApp.kt`：啟動麵包屑（`app create, version …`／`graph ready` 記 EventLog）；`RouteSelfCheck.init`、`turnOnNewDefaults()`、`deviceSync.watchChanges()` 改 `runCatching`，初始化失敗記 EventLog 不崩。
+- `app/src/main/java/app/tiviate/data/db/TiviateDatabase.kt`：加 `fallbackToDestructiveMigration(dropAllTables = true)`（identity hash 不符時重建資料庫而非啟動閃退；原 downgrade fallback 保留）。
+- `app/src/main/java/app/tiviate/MainActivity.kt`（cn 複查真缺口）：啟動時三處 `lifecycleScope` 背景排程（`SyncScheduler.schedulePeriodic`／`Follows.schedule`、`SportsAlertWorker.schedule`、`TrackerWorker.schedule`）與 MCP `graph.mcp.sync` 加 `runCatching`——`lifecycleScope` 無 exception handler，WorkManager 在個別固件初始化失敗原會直接閃退，現只記 EventLog／靜默略過，提醒排程失效但 app 照常啟動。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+複查無缺陷、未改：`AppGraph` 初始化只存欄位（`SherpaModelManager.init`／`LocalTranslation.init` 不載 native），ORT `System.loadLibrary("onnxruntime")` 只在翻譯引擎按需建立時執行且已 `catch Throwable` 轉 IOException，sherpa／AVS 軟解 native 同為按需載入＋runCatching，不在啟動路徑；`app/proguard-rules.pro` keep 齊全（`ai.onnxruntime.**`、`com.k2fsa.sherpa.onnx.**`、FFmpeg `growOutputBuffer`、`dev.jdtech.mpv.**`、AVS/DRA bridge）；Room 遷移 1→15 齊全、schema 1–15.json 齊全；`TiviateApp` 其餘背景協程走 `appScope`（已有 CoroutineExceptionHandler）不會拖崩程序；manifest Application／activity-alias target 正常。未編譯、未實機驗證；只改本地、未推送，workflow 無需重傳。
+
 ### 2026-12-30 cn-box 全面檢查修真缺陷（未推送）
 
 同步上游 1.6.0 傳播後逐項檢查（編譯必死點／workflow 對照／i18n／目錄行數／AppSettings 參數／OPUS keep），修掉真缺陷、保留 cn 差異（OPUS 本地翻譯無 ML Kit、手動導入、phone/tv、同 tv 包名）。逐檔：

@@ -37,6 +37,10 @@ abstract class TiviateDatabase : RoomDatabase() {
                 .addMigrations(*Migrations.ALL)
                 // Only a downgrade (older app over newer data) may start fresh; upgrades always migrate.
                 .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
+                // A database whose identity hash no longer matches (a schema change
+                // shipped without a version bump) must not close the app at start:
+                // starting fresh loses playlists, crashing loses everything.
+                .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
     }
 }
