@@ -68,17 +68,8 @@ object SyncScheduler {
 
     private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
-    /**
-     * Background refresh every [hours] (setting "Update every"); changing it reschedules the job.
-     * WorkManager.getInstance throws where its provider never ran (some boxes): scheduling is
-     * background work and must never close the app at start, whoever calls it.
-     */
+    /** Background refresh every [hours] (setting "Update every"); changing it reschedules the job. */
     fun schedulePeriodic(context: Context, hours: Int = 12) {
-        runCatching { schedulePeriodicOrThrow(context, hours) }
-            .onFailure { app.tiviate.data.EventLog.note("Start", "periodic sync schedule failed: ${it.javaClass.simpleName}: ${it.message}") }
-    }
-
-    private fun schedulePeriodicOrThrow(context: Context, hours: Int) {
         val h = hours.coerceIn(1, 72).toLong()
         val request = PeriodicWorkRequestBuilder<SyncWorker>(h, TimeUnit.HOURS)
             .setConstraints(network)
@@ -93,11 +84,6 @@ object SyncScheduler {
 
     /** [delaySec]: the start-up refresh waits a little, so downloading the guide doesn't slow the first zaps. */
     fun syncNow(context: Context, atStart: Boolean = false, delaySec: Long = 0, forceStart: Boolean = false) {
-        runCatching { syncNowOrThrow(context, atStart, delaySec, forceStart) }
-            .onFailure { app.tiviate.data.EventLog.note("Start", "sync now failed: ${it.javaClass.simpleName}: ${it.message}") }
-    }
-
-    private fun syncNowOrThrow(context: Context, atStart: Boolean, delaySec: Long, forceStart: Boolean) {
         val request = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(network)
             .setInitialDelay(delaySec, TimeUnit.SECONDS)
             .setInputData(workDataOf(SyncWorker.KEY_AT_START to atStart, SyncWorker.KEY_FORCE_START to forceStart)).build()
