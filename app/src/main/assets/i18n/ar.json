@@ -1486,7 +1486,6 @@
   "Channels without keyframes, streams that break for a moment and quality copies named in new ways now play or join their channel.": "القنوات بلا إطارات مفتاحية، والبث الذي ينقطع لحظة، ونسخ الجودة بأسماء جديدة تعمل الآن أو تنضم إلى قناتها.",
   "Stats tell more": "الإحصاءات تقول أكثر",
   "Stats show the player, the decoder in use and the picture's HDR kind.": "تعرض الإحصاءات المشغل ووحدة فك الترميز المستخدمة ونوع HDR للصورة.",
-  "Fixes from your reports": "إصلاحات من بلاغاتكم",
   "Crashes on big playlists, deleted playlists coming back, sync listing a TV twice, search and the phone's sheets.": "أعطال مع القوائم الكبيرة، وعودة قوائم محذوفة، وظهور التلفاز مرتين في المزامنة، والبحث، ولوحات الهاتف.",
   "Guide style": "نمط الدليل",
   "Classic cable box": "جهاز كابل كلاسيكي",
