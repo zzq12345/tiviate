@@ -113,7 +113,7 @@ suspend fun LazyListState.centerOnItem(index: Int, animate: Boolean) {
         return delta()
     }
     val by = (kotlinx.coroutines.withTimeoutOrNull(1_000) {
-        androidx.compose.runtime.snapshotFlow { settledDelta() }.first { it != null }
+        androidx.compose.runtime.snapshotFlow { settledDelta() }.first { v -> v != null }
     } ?: delta()) ?: return
     if (kotlin.math.abs(by) >= 1f) {
         if (animate) animateScrollBy(by)
