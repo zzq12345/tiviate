@@ -101,6 +101,11 @@ fun AppRoot() {
     }
 
     LaunchedEffect(Unit) {
+        // The first screen must open even if the database or settings refuse:
+        // a failure here used to close the app at start on every flavor, with
+        // nothing on screen. Land on Welcome (playlists can be re-added and
+        // the crash/event log sent) instead of crashing.
+        try {
         val opening = graph.openChannel.value != null // started from a channel on the TV home screen
         val playlists = graph.db.playlists().all()
         if (playlists.isEmpty()) {
@@ -139,6 +144,12 @@ fun AppRoot() {
         } else if (graph.playlists.needsStartSync(settings.playlistUpdate, settings.updateOnStart)) {
             // A playlist that never loaded goes now; a routine refresh waits until the viewer has settled in.
             SyncScheduler.syncNow(context, atStart = true, delaySec = if (playlists.any { it.lastSyncAt == null }) 0 else 45)
+        }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            app.tiviate.data.EventLog.note("Start", "start failed, opening Welcome: ${e.javaClass.simpleName}: ${e.message}")
+            nav.replaceAll(Screen.Welcome)
         }
     }
 
@@ -294,7 +305,7 @@ fun AppRoot() {
             LaunchedEffect(appSettings.profiles, nav.current) {
                 if (!askedAtStart && appSettings.profiles && nav.current == Screen.Player) {
                     askedAtStart = true
-                    if (graph.db.profiles().all().size > 1) graph.askProfile.value = true
+                    if (runCatching { graph.db.profiles().all().size }.getOrDefault(0) > 1) graph.askProfile.value = true
                 }
             }
             // Tiviate closed with a crash last time: offer to send the report, once (an imd-tv idea, 0.7.4).

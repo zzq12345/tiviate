@@ -69,7 +69,7 @@ internal class MpvPlayer(private val context: Context) {
     }
 
     /** False where this build has no libmpv for the device (x86 boxes: left out of the GitHub APK to keep it small), or mpv stopped answering. */
-    fun available(): Boolean = !stuck && lib() != null
+    fun available(): Boolean = !stuck && supported(context) && runCatching { lib() }.getOrNull() != null
 
     companion object {
         /** How long the screen's thread waits for one mpv call; a healthy one answers in milliseconds. */
@@ -79,8 +79,12 @@ internal class MpvPlayer(private val context: Context) {
          * Whether this device can have the second player at all, without starting it: Android 8 or later, and this build's
          * libmpv for its processor (report 478: on Android 7 the option was there and did nothing).
          */
-        fun supported(context: Context): Boolean =
-            android.os.Build.VERSION.SDK_INT >= 26 && java.io.File(context.applicationInfo.nativeLibraryDir, "libmpv.so").exists()
+        fun supported(context: Context): Boolean = runCatching {
+            // nativeLibraryDir is a platform type: null on some boxes, and this is
+            // read while the player screen draws -- it must answer, not throw.
+            android.os.Build.VERSION.SDK_INT >= 26 &&
+                context.applicationInfo.nativeLibraryDir?.let { java.io.File(it, "libmpv.so").exists() } == true
+        }.getOrDefault(false)
     }
 
     private fun lib(): MPVLib? {

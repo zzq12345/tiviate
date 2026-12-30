@@ -772,7 +772,9 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         .catch { e ->
             // A damaged settings file must not close the app at start (owner, 30 Dec):
             // fall back to defaults for this run; the corruption handler below
-            // replaces the file itself so the next start is clean.
+            // replaces the file itself so the next start is clean. Cancellation is
+            // the collector going away, not damage: it must keep propagating.
+            if (e is kotlinx.coroutines.CancellationException) throw e
             EventLog.note("Settings", "settings unreadable, using defaults: ${e.javaClass.simpleName}: ${e.message}")
             emit(emptyPreferences())
         }

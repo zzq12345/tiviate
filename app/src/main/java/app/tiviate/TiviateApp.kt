@@ -19,9 +19,11 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         // The language table's state is made here, before any screen draws: made first by a background thread (a restore)
         // while a screen was drawing, reading it closed Tiviate ("created after the snapshot was taken", restore tests).
-        app.tiviate.ui.I18n.current
-        app.tiviate.data.Logs.keepCrashes(this)
-        app.tiviate.data.EventLog.init(this)
+        // Crash diary first, so even a failure in the next init steps leaves a
+        // report in Download/<app>/; no single init step may stop the start.
+        runCatching { app.tiviate.data.Logs.keepCrashes(this) }
+        runCatching { app.tiviate.data.EventLog.init(this) }
+        runCatching { app.tiviate.ui.I18n.current }
         app.tiviate.data.EventLog.note("Start", "app create, version ${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()}")
         runCatching { app.tiviate.player.RouteSelfCheck.init(filesDir) }
             .onFailure { app.tiviate.data.EventLog.note("Start", "route self-check init failed: ${it.javaClass.simpleName}") }
@@ -34,7 +36,7 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
         // GitHub #202: quality copies named in new ways ("HD 1080 (B)") join their channel without waiting for a playlist update.
         graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val prefs = getSharedPreferences("quality_family", MODE_PRIVATE)
-            if (prefs.getInt("version", 1) < app.tiviate.core.match.QualityFamily.VERSION) runCatching {
+            if (runCatching { prefs.getInt("version", 1) }.getOrDefault(1) < app.tiviate.core.match.QualityFamily.VERSION) runCatching {
                 graph.channels.forgetQuality()
                 prefs.edit().putInt("version", app.tiviate.core.match.QualityFamily.VERSION).apply()
             }
@@ -98,6 +100,8 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
         // A damaged logo-links preference must not close the app on its first picture.
         runCatching { app.tiviate.ui.components.LogoUrls.init(this) }
             .onFailure { app.tiviate.data.EventLog.note("Start", "logo links init failed: ${it.javaClass.simpleName}") }
-        return buildImageLoader(this, graph.http)
+        // A loader that cannot build must not close the app on its first picture.
+        return runCatching { buildImageLoader(this, graph.http) }
+            .getOrElse { ImageLoader.Builder(this).build() }
     }
 }

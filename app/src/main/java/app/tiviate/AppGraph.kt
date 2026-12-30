@@ -73,7 +73,12 @@ class AppGraph(context: Context) {
     /** Subtitle translation: text subtitles translated by the chosen backend (Settings → Live translation, off by default). */
     val subtitleTranslator: app.tiviate.data.ai.SubtitleTranslator by lazy { app.tiviate.data.ai.SubtitleTranslator(this) }
 
-    init { hookLiveCaptions() }
+    init {
+        // Live-caption wiring is optional at start: a failure here must not
+        // stop the graph (and with it the first screen) from being created.
+        runCatching { hookLiveCaptions() }
+            .onFailure { app.tiviate.data.EventLog.note("Start", "live captions hook failed: ${it.javaClass.simpleName}: ${it.message}") }
+    }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun hookLiveCaptions() {
