@@ -39,8 +39,8 @@ class SettingsTest {
         assertTrue("native_avs2_channels", SettingsStore.syncLocal("native_avs2_channels"))
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = SettingsStore.forFile(File(context.filesDir, "settings-avs2-${System.nanoTime()}.preferences_pb"))
-        assertEquals("on by default on TV, off on phone/box",
-            app.tiviate.BuildConfig.AVS2_ROUTE == "private", store.settings.first().avs.globalNativeDecoding)
+        assertEquals("on by default on TV, off on phone",
+            app.tiviate.BuildConfig.FORM_FACTOR == "tv", store.settings.first().avs.globalNativeDecoding)
         store.update { it.copy(avs = it.avs.copy(globalNativeDecoding = true, nativeAvs2Channels = setOf("pl:1:ch:2"))) }
         val raw = store.exportRaw()
         assertEquals(true, raw["global_native_decoding"])
@@ -190,39 +190,27 @@ class SettingsTest {
     }
 
     /** Owner (27 Dec): global native decoding (DIYP mode) is on by default on TV,
-     *  Media3 fallback -- also on earlier installs, once; phone untouched. The
-     *  box build shares the TV interface but not the default: its route is the
-     *  public library first, so global native stays off there (and an earlier
-     *  box install the old FORM_FACTOR-keyed step wrote on is turned off once
-     *  by the version 12 step). */
+     *  Media3 fallback -- also on earlier installs, once; phone untouched. */
     @Test
     fun tvGlobalNativeAlsoForEarlierInstallsOnce() = runBlocking {
-        val privateRoute = app.tiviate.BuildConfig.AVS2_ROUTE == "private"
+        val tvBuild = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val fresh = SettingsStore.forFile(File(context.filesDir, "settings-avs2-default-${System.nanoTime()}.preferences_pb"))
-        assertEquals(privateRoute, fresh.settings.first().avs.globalNativeDecoding)
+        assertEquals(tvBuild, fresh.settings.first().avs.globalNativeDecoding)
         fresh.turnOnNewDefaults()
-        assertEquals("a fresh install keeps the route default", privateRoute, fresh.settings.first().avs.globalNativeDecoding)
+        assertEquals("a fresh install keeps the TV default", tvBuild, fresh.settings.first().avs.globalNativeDecoding)
 
         // An earlier install saved the switch off, under its old key.
         val earlier = SettingsStore.forFile(File(context.filesDir, "settings-avs2-old-${System.nanoTime()}.preferences_pb"))
         earlier.importRaw(mapOf("force_native_avs2" to false, "defaults_version" to 4))
         earlier.turnOnNewDefaults()
-        if (privateRoute) {
+        if (tvBuild) {
             assertEquals(true, earlier.settings.first().avs.globalNativeDecoding)
             earlier.update { it.copy(avs = it.avs.copy(globalNativeDecoding = false)) } // the viewer turns it off again
             earlier.turnOnNewDefaults()
             assertEquals("not set twice", false, earlier.settings.first().avs.globalNativeDecoding)
         } else {
-            assertEquals("the phone and the box are untouched", false, earlier.settings.first().avs.globalNativeDecoding)
-            // A box install the old step already wrote on (defaults 11) is corrected once.
-            val writtenOn = SettingsStore.forFile(File(context.filesDir, "settings-avs2-written-on-${System.nanoTime()}.preferences_pb"))
-            writtenOn.importRaw(mapOf("global_native_decoding" to true, "defaults_version" to 11))
-            writtenOn.turnOnNewDefaults()
-            assertEquals(
-                if (app.tiviate.BuildConfig.AVS2_ROUTE == "public") false else true,
-                writtenOn.settings.first().avs.globalNativeDecoding,
-            )
+            assertEquals("the phone is untouched", false, earlier.settings.first().avs.globalNativeDecoding)
         }
     }
 
@@ -482,8 +470,7 @@ class SettingsTest {
         assertNull(d.preferredAudioLanguage)
         assertFalse(d.subtitlesForAll)
         assertNull(d.preferredTextLanguage)
-        assertFalse(d.ts.syncDvbSubtitles)
-        assertTrue("plain TS links hand the decoder whole pictures", d.ts.wholePictures)
+        assertFalse(d.syncDvbSubtitles)
         assertFalse("every HLS sound track is off by default", d.hlsAllAudio)
         assertEquals(DisplayMode.FIT, d.displayMode)
         assertEquals(100, d.zoomPercent)
@@ -497,7 +484,7 @@ class SettingsTest {
         store.update {
             it.copy(
                 confirmExit = false, upDownMode = UpDownMode.ZAP, preferredAudioLanguage = "hi", subtitlesForAll = true,
-                preferredTextLanguage = "en", ts = TsReading(wholePictures = false, syncDvbSubtitles = true), hlsAllAudio = true, displayMode = DisplayMode.RATIO_16_9, zoomPercent = 120, autoStartOnBoot = true,
+                preferredTextLanguage = "en", syncDvbSubtitles = true, hlsAllAudio = true, displayMode = DisplayMode.RATIO_16_9, zoomPercent = 120, autoStartOnBoot = true,
                 epgPastDays = 3, updateOnStart = false, sourceUpdateOnStart = false, epgUpdateOnStart = true, updateIntervalHours = 24,
             )
         }
@@ -507,8 +494,7 @@ class SettingsTest {
         assertEquals("hi", s.preferredAudioLanguage)
         assertTrue(s.subtitlesForAll)
         assertEquals("en", s.preferredTextLanguage)
-        assertTrue(s.ts.syncDvbSubtitles)
-        assertFalse(s.ts.wholePictures)
+        assertTrue(s.syncDvbSubtitles)
         assertTrue(s.hlsAllAudio)
         assertEquals(DisplayMode.RATIO_16_9, s.displayMode)
         assertEquals(120, s.zoomPercent)
