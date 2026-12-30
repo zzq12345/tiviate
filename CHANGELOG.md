@@ -4,6 +4,17 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-30 cn-box 三端啟動閃退根因修復＋崩潰日誌到 Download（未推送）
+
+用戶手機／電視／盒子三端都啟動閃退。對照 main（無 ORT、ML Kit）差異審計共同啟動路徑，找到必崩點：`AndroidManifest.xml` 移除 ORT telemetry provider 的 authorities 寫錯——寫的是 `${applicationId}.onnxruntime-telemetry`，AAR 實際是 `${applicationId}.onnxruntime_telemetry_initializer`；provider 的 manifest 合併鍵是 authorities，對不上就靜默沒移除，`ai.onnxruntime.TelemetryInitializer` 每次啟動在 `Application.onCreate` 之前（ContentProvider 階段）就 `System.loadLibrary("onnxruntime")` 並建 HttpClient，三種產出共同、崩潰處理器（原在 onCreate 才裝）也來不及記。1.6.0 同步加 libmpv 後 `libc++_shared.so` pickFirst 衝突面更放大 native 載入崩潰。逐檔：
+
+- `app/src/main/AndroidManifest.xml`：telemetry provider 移除節點 authorities 改正確值 `.onnxruntime_telemetry_initializer`，註解寫明合併鍵與舊值後果；ORT 只在翻譯按需建立 session 時才載 native，不再進啟動路徑。
+- `app/src/main/java/app/tiviate/TiviateApp.kt`：新增 `attachBaseContext`——ContentProvider 與 onCreate 之前就裝崩潰處理器並寫啟動麵包屑；onCreate 建 graph 前後各寫一階段麵包屑（最後停在哪階段＝崩在哪一段）。
+- `app/src/main/java/app/tiviate/data/Logs.kt`：`keepCrashes` 改冪等（attach 與 onCreate 重複呼叫只裝一次）；崩潰除 filesDir 外同步寫 `Download/Xivimate/xivimate-crash.txt`（有全部檔案存取／舊 Android 時）與 app 專屬 `Android/data/<包名>/files/Download/xivimate-crash.txt`（免權限必寫）；新增 `breadcrumb()` 把啟動階段寫 `Download/Xivimate/xivimate-startup.txt`＋app 專屬 Download 同名檔。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+複查無必崩、未改：manifest activity-alias（`.MainActivity` enabled、target `.TiviateActivity` 存在、圖標/banner 資源齊）；mpv 懶載入＋`catch Throwable`、不在啟動路徑；sherpa 反射＋ORT／FFmpeg 回調／mpv R8 keep 齊全；`LocalTranslation.init`／`SherpaModelManager.init` 只存欄位不載 native；字體 Montserrat 四檔 cn 樹 `res/font/` 不在 repo、靠 workflow 建置時下載（main 樹有實檔），下載步驟缺失會建置缺資源失敗而非啟動閃退、且字體只在經典指南樣式載入——建議 workflow 核對下載步驟或比照 main 把字體入 repo（本輪未動二進位檔）。未編譯、未實機驗證；只改本地、未推送，workflow 無需重傳。若仍閃退：看 Download 裡 `xivimate-crash.txt`＋`xivimate-startup.txt` 最後階段。
+
 ### 2026-12-30 指南遙控上下循環（未推送）
 
 用戶 PHILIPS 電視實機：焦點在同組最頂電視台按遙控↑沒有回到這組最後一個。下鍵本來就有「列表迴圈」（wrapLists，預設開）最末↓回最頂，上鍵 TV 頂行卻停住不動（手機頂行↑是進上方分頁，保留）。未編譯、未實機驗證。逐檔：

@@ -15,6 +15,15 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
     lateinit var graph: AppGraph
         private set
 
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(base)
+        // Before ContentProviders and onCreate: a provider crashing at startup
+        // (ORT telemetry, 30 Dec 2026) must still leave xivimate-crash.txt in
+        // Download, and the breadcrumb's last stage then names the gap it died in.
+        runCatching { app.tiviate.data.Logs.keepCrashes(this) }
+        runCatching { app.tiviate.data.Logs.breadcrumb(this, "attachBaseContext (content providers next)") }
+    }
+
     override fun onCreate() {
         super.onCreate()
         // The language table's state is made here, before any screen draws: made first by a background thread (a restore)
@@ -25,8 +34,10 @@ class TiviateApp : Application(), SingletonImageLoader.Factory {
         app.tiviate.data.EventLog.note("Start", "app create, version ${runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()}")
         runCatching { app.tiviate.player.RouteSelfCheck.init(filesDir) }
             .onFailure { app.tiviate.data.EventLog.note("Start", "route self-check init failed: ${it.javaClass.simpleName}") }
+        runCatching { app.tiviate.data.Logs.breadcrumb(this, "app onCreate (providers done, building graph)") }
         graph = AppGraph(this)
         app.tiviate.data.EventLog.note("Start", "graph ready")
+        runCatching { app.tiviate.data.Logs.breadcrumb(this, "graph ready (first screen next)") }
         // Owner (0.7.7): useful features on by default, also for earlier installs, once.
         graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { graph.settings.turnOnNewDefaults() }.onFailure { app.tiviate.data.EventLog.note("Start", "defaults migration failed: ${it.javaClass.simpleName}: ${it.message}") } }
         // A playlist deleted just before Tiviate was closed: its channels, films and guide go now (the playlist went at once).
