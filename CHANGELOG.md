@@ -20,6 +20,7 @@
 All notable changes to Tiviate. Versions follow `versionName` in `app/build.gradle.kts`.
 
 ## Xivimate 自訂版更新說明
+- `app/build.gradle.kts`: release 關 minify/shrinkResources，R8 生成壞 dex 致 Android 17 VerifyError 閃退，待 AGP/R8 升版實機驗證後再開。
 
 ### 2026-12-30 main 啟動閃退二輪：崩潰日誌寫 Download＋啟動路徑去 mpv 類載入（未推送）
 
