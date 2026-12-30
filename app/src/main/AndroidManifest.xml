@@ -262,7 +262,14 @@
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
             android:exported="false"
-            tools:node="remove" />
+            tools:node="merge">
+            <!-- Only WorkManager is taken out of App Startup (initialised manually in
+                 TiviateApp.onCreate); ProcessLifecycle/ProfileInstaller stay. -->
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
         <!-- Lets the system profiler (simpleperf / Perfetto) measure release builds; no effect for viewers. -->
         <profileable android:shell="true" />
         <!-- WorkManager's foreground service, used while a recording runs. -->

@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 
 /** "Send logs" (Settings → About): Tiviate's own recent log as a text file, with logins taken out, to attach to a bug report. */
 object Logs {
+    @Volatile private var crashHandlerInstalled = false
     private val USER_INFO = Regex("""(://)[^/\s@"'<>]+@""")
     private val LINK = Regex("""\b([a-z][a-z0-9+.-]*://[^/\s"'<>?#]+)[^\s"'<>]*""", RegexOption.IGNORE_CASE)
     private val SECRET = Regex("""(?i)\b(user(?:name)?|pass(?:word)?|mac|token|key)=([^&\s"'<>]+)""")
@@ -108,6 +109,8 @@ object Logs {
     }
 
     fun keepCrashes(context: Context) {
+        if (crashHandlerInstalled) return
+        crashHandlerInstalled = true
         val app = context.applicationContext
         val before = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
