@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Search
@@ -699,6 +700,7 @@ fun optionIcon(tag: String): ImageVector = when (tag) {
     "option_search" -> Icons.Rounded.Search
     "option_live_translation" -> Icons.Rounded.Translate
     "option_live_language" -> Icons.Rounded.Language
+    "option_subtitle_font" -> Icons.Rounded.FormatSize
     "option_settings" -> Icons.Rounded.Settings
     else -> Icons.Rounded.MoreHoriz
 }
@@ -723,6 +725,7 @@ internal fun tvBottomLabel(option: OptionItem): String = when (option.tag) {
     // State visible in the row itself: "Live translation On" / "Live translation Off".
     "option_live_translation" -> option.title + " " + (option.value ?: t("Off"))
     "option_live_language" -> option.title + " " + (option.value ?: "").substringBefore("（").substringBefore("(").trim()
+    "option_subtitle_font" -> option.title
     "option_programme_guide" -> t("Programme guide")
     "option_guide" -> t("Guide")
     else -> option.title
