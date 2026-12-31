@@ -291,7 +291,7 @@ data class AvsPrefs(
      *  shown. On: every eligible live zap goes straight to the system MediaPlayer,
      *  whatever the codec, no Media3 identification first; failure hands over to
      *  Media3 silently. */
-    val globalNativeDecoding: Boolean = BuildConfig.AVS2_ROUTE == "private",
+    val globalNativeDecoding: Boolean = BuildConfig.GLOBAL_NATIVE_DEFAULT,
     /** Off by default: after the system player fails (format/no picture), try the named AVS2 MediaCodec component directly (Avs2CodecFallback.kt). Video only. */
     val tryNamedAvs2Decoder: Boolean = false,
     /** Neighbour resolver pre-warming (Settings -> Playback): while a channel plays steadily, the
@@ -790,7 +790,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
     suspend fun turnOnNewDefaults() {
         store.edit { p ->
             val version = p[DEFAULTS_VERSION] ?: 0
-            if (version >= 3) return@edit
+            if (version >= 4) return@edit
             if (version < 1) {
                 for (key in listOf(SEARCH_FAVORITES_FIRST, SHOW_CATCHUP, PLAIN_NAMES, LOOSE_GUIDE, SPORTS_BEST_QUALITY, HOME_WATCH_NEXT, FILM_SPEED, DOWNLOADS)) p[key] = true
             }
@@ -809,7 +809,14 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
                 p[SOURCE_UPDATE_ON_START] = true
                 p[EPG_UPDATE_ON_START] = true
             }
-            p[DEFAULTS_VERSION] = 3
+            // Owner (31 Dec): box builds keep global native decoding (DIYP mode) off by
+            // default (public-library Media3 first); only the TV build defaults it on.
+            // An earlier box install may have saved it on, so turn it off once here.
+            // Turning it on afterwards stays on.
+            if (version < 4 && !BuildConfig.GLOBAL_NATIVE_DEFAULT) {
+                p[GLOBAL_NATIVE_DECODING] = false
+            }
+            p[DEFAULTS_VERSION] = 4
         }
     }
 
@@ -1121,7 +1128,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
         tunnelingChannels = p[TUNNELING_CHANNELS] ?: emptySet(),
         avs = AvsPrefs(
             forceNativeAvs2 = p[FORCE_NATIVE_AVS2] ?: (BuildConfig.AVS2_ROUTE == "private"),
-            globalNativeDecoding = p[GLOBAL_NATIVE_DECODING] ?: (BuildConfig.AVS2_ROUTE == "private"),
+            globalNativeDecoding = p[GLOBAL_NATIVE_DECODING] ?: BuildConfig.GLOBAL_NATIVE_DEFAULT,
             tryNamedAvs2Decoder = p[TRY_NAMED_AVS2_DECODER] ?: false,
             neighborResolvePrewarm = p[NEIGHBOR_RESOLVE_PREWARM] ?: true,
             nativeAvs2Channels = p[NATIVE_AVS2_CHANNELS] ?: emptySet(),

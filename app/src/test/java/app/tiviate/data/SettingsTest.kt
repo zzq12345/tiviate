@@ -45,6 +45,22 @@ class SettingsTest {
         assertEquals(setOf("pl:1:ch:2"), store.settings.first().avs.nativeAvs2Channels)
     }
 
+    /** Owner (31 Dec): a box build that inherited the TV default has global native
+     *  decoding turned off once; turning it on afterwards stays on. */
+    @Test
+    fun boxGlobalNativeTurnedOffOnce() = runBlocking {
+        if (app.tiviate.BuildConfig.GLOBAL_NATIVE_DEFAULT) return@runBlocking
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = SettingsStore.forFile(File(context.filesDir, "settings-box-global-native-${System.nanoTime()}.preferences_pb"))
+        assertEquals(false, store.settings.first().avs.globalNativeDecoding)
+        store.importRaw(mapOf("global_native_decoding" to true, "defaults_version" to 3))
+        store.turnOnNewDefaults()
+        assertEquals(false, store.settings.first().avs.globalNativeDecoding)
+        store.update { it.copy(avs = it.avs.copy(globalNativeDecoding = true)) }
+        store.turnOnNewDefaults()
+        assertEquals("not set twice", true, store.settings.first().avs.globalNativeDecoding)
+    }
+
     /** Trakt and Simkl sign-ins and client IDs stay on the device that made them: out of backups, syncs and MCP snapshots. */
     @Test
     fun trackerSignInsStayOnTheirDevice() = runBlocking {

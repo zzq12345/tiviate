@@ -85,6 +85,7 @@ android {
             if (!play) applicationIdSuffix = ".phone"
             versionNameSuffix = "-phone"
             buildConfigField("String", "FORM_FACTOR", "\"phone\"")
+            buildConfigField("boolean", "GLOBAL_NATIVE_DEFAULT", "false")
             // Three builds (owner, 29 Dec): phone needs no AVS2 at all.
             buildConfigField("String", "AVS2_ROUTE", "\"none\"")
             if (!play) resValue("string", "app_name", "Xivimate手機")
@@ -94,6 +95,7 @@ android {
             if (!play) applicationIdSuffix = ".tv"
             versionNameSuffix = "-tv"
             buildConfigField("String", "FORM_FACTOR", "\"tv\"")
+            buildConfigField("boolean", "GLOBAL_NATIVE_DEFAULT", "true")
             // TV build: the firmware's private route first (system player,
             // e.g. TCL/MStar), Media3 (public library) as silent fallback.
             buildConfigField("String", "AVS2_ROUTE", "\"private\"")
@@ -110,6 +112,7 @@ android {
             if (!play) applicationIdSuffix = ".box"
             versionNameSuffix = "-box"
             buildConfigField("String", "FORM_FACTOR", "\"tv\"")
+            buildConfigField("boolean", "GLOBAL_NATIVE_DEFAULT", "false")
             buildConfigField("String", "AVS2_ROUTE", "\"public\"")
             if (!play) resValue("string", "app_name", "Xivimate機頂盒")
         }
