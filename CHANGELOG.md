@@ -4,6 +4,17 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-31 cn-box 本地 OPUS 冷啟動超時＋閃退修復
+
+用戶實機（N1）一鍵檢測本地離線翻譯失敗約 20 秒後 app 閃退。根因：舊版把引擎載入（238MiB SHA256＋vocab/SPM 解析＋兩個 ORT session 建立）與推理塞進同一個 6 秒 `withTimeout`，冷機必超時；且 `withTimeout` 取消協程停不了 native ORT 推理，只釋放 mutex 讓下一個呼叫並發進同一 session、catch 裡 `closeEngine()` 更可能在推理中釋放 session（use-after-free 閃退形狀）。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/LocalTranslation.kt`：載入與推理分開計時——載入獨立 60 秒協作預算（hash／vocab-SPM／encoder session 各步之間檢查），不吃推理 deadline；推理冷機首句放寬至 30 秒、暖機維持 4 秒，deadline 協作檢查（encoder run 前後＋逐 token）。移除包阻塞代碼的 `withTimeout`，改 `NonCancellable` 包阻塞段使 `translateMutex` 持到推理真結束、不再並發 session；`TimeoutCancellationException` 轉 `IOException` 顯示不重拋；catch 不再 `closeEngine()`（下載完成／刪除模型關引擎改先拿同一把 mutex 等推理結束）。新增 `lastLoadMs`／`lastInferMs`／`lastTimingDetail()` 供一鍵檢測顯示分段耗時。AppSettings 不加欄位。
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：一鍵檢測 detail 附本地後端「load X 秒 + inference Y 秒」分段耗時，失敗 detail 顯示完整 cause 鏈全文（不再只剩包裝層訊息）。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：一鍵檢測成功行在譯文後附 detail（分段耗時），失敗行本來就顯示 detail 全文。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+待建置與 N1 實機驗證：一鍵檢測本地離線應顯示分段耗時且不再閃退；冷機首句慢但應在 30 秒內出譯文，暖機後回 4 秒級。騰訊免費實機不行、豆包/谷歌可以（用戶同日回報），本條不動網絡後端。
+
 ### 2026-12-31 tvbus/sop P2P 格式支持
 
 - `app/src/main/java/com/tvbus/engine/Listener.java`（新增）：P2P 引擎回調接口（onInited/onStart/onPrepared/onInfo/onStop/onQuit）。

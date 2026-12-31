@@ -20,7 +20,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -93,6 +94,28 @@ object LocalTranslation {
     private const val HEAD_DIM = 64
     private const val MAX_NEW_TOKENS = 160
     private const val TRANSLATE_TIMEOUT_MS = 4_000L
+    /** Cold first sentence: ORT graph/session warm-up on a weak box is far slower
+     *  than steady-state per-token decode, so the first inference gets its own
+     *  generous deadline instead of the warm 4 s (owner N1 one-click failure,
+     *  31 Dec 2026: load+first inference blew the old single 6 s budget). */
+    private const val COLD_TRANSLATE_TIMEOUT_MS = 30_000L
+    /** Engine load (238 MiB SHA256 + vocab/SPM parse + two ORT sessions) is NOT
+     *  inference: it gets a long cooperative budget checked between steps and
+     *  never eats the inference deadline. */
+    private const val ENGINE_LOAD_TIMEOUT_MS = 60_000L
+
+    /** Last load/inference split for the one-click test detail line. */
+    @Volatile var lastLoadMs: Long = -1L
+        private set
+    @Volatile var lastInferMs: Long = -1L
+        private set
+
+    /** "load 12.3s + inference 1.2s" once a translation has run, else "". */
+    fun lastTimingDetail(): String {
+        if (lastLoadMs < 0 && lastInferMs < 0) return ""
+        fun sec(ms: Long) = if (ms < 0) "?" else String.format(Locale.ROOT, "%.1fs", ms / 1000.0)
+        return "load ${sec(lastLoadMs)} + inference ${sec(lastInferMs)}"
+    }
 
     @Volatile private var filesDir: File? = null
     @Volatile private var http: (() -> OkHttpClient)? = null
@@ -239,7 +262,8 @@ object LocalTranslation {
                     done += f.size
                     _state.value = ModelState.Downloading(done, MODEL_TOTAL_BYTES)
                 }
-                closeEngine()
+                // Wait out any in-flight inference before freeing sessions.
+                translateMutex.withLock { closeEngine() }
                 _state.value = ModelState.Ready(manual = false)
                 EventLog.note("Assistant", "OPUS local translation model ready (downloaded)")
             }
@@ -258,11 +282,14 @@ object LocalTranslation {
     /** Deletes the downloaded model from app storage. Manual files are the viewer's
      *  own and are never deleted; if they exist the state stays Ready(manual). */
     suspend fun deleteModels() {
+        // Wait out any in-flight inference before freeing sessions/deleting files.
+        translateMutex.withLock {
         withContext(Dispatchers.IO) {
             closeEngine()
             internalDir()?.deleteRecursively()
             val manual = manualDir()?.takeIf { sizesMatch(it) && hashesMatch(it) }
             _state.value = if (manual != null) ModelState.Ready(manual = true) else ModelState.NotDownloaded
+        }
         }
     }
 
@@ -335,21 +362,47 @@ object LocalTranslation {
             throw IOException("local OPUS translation in this branch is English-to-Chinese only (source $source)")
         }
         val out = try {
-            withTimeout(TRANSLATE_TIMEOUT_MS + 2_000) {
-                // One inference at a time: the one-click test and playback subtitles
-                // share the sessions, and concurrent ORT runs on one session from
-                // two threads are not a supported pattern here.
-                translateMutex.withLock {
-                    withContext(Dispatchers.Default) { engine().translate(text) }
+            // One inference at a time: the one-click test and playback subtitles
+            // share the sessions, and concurrent ORT runs on one session from
+            // two threads are not a supported pattern here. NO withTimeout around
+            // this blocking work: cancelling a coroutine does not stop a native
+            // ORT run, it only releases the mutex and lets the next caller enter
+            // the same session concurrently (and a later closeEngine() could free
+            // sessions mid-run) — that is the crash shape. Instead the blocking
+            // section runs NonCancellable so the mutex is held until inference
+            // truly ends, and deadlines are cooperative checks inside the engine
+            // (load steps, encoder run, per token). Load and inference are timed
+            // separately: cold load never eats the inference deadline.
+            translateMutex.withLock {
+                withContext(NonCancellable + Dispatchers.Default) {
+                    val loadStart = System.currentTimeMillis()
+                    val eng = engine()
+                    lastLoadMs = System.currentTimeMillis() - loadStart
+                    val inferStart = System.currentTimeMillis()
+                    try {
+                        eng.translate(text)
+                    } finally {
+                        lastInferMs = System.currentTimeMillis() - inferStart
+                    }
                 }
             }
+        } catch (e: TimeoutCancellationException) {
+            // A caller-side timeout must read as a failed translation with its
+            // reason (test screen / playback fallback), never propagate as a
+            // bare cancellation that kills the test coroutine.
+            val reason = "TimeoutCancellationException: ${e.message ?: "timed out"}"
+            EventLog.note("Assistant", "OPUS local translation failed: $reason")
+            throw IOException("local OPUS translation failed ($reason)", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             // ORT load/session/inference failures can be Errors (UnsatisfiedLinkError,
             // OutOfMemoryError, NoClassDefFoundError), not Exceptions: convert so the
             // test screen shows the reason and playback falls back instead of crashing.
-            closeEngine()
+            // Deliberately NO closeEngine() here: freeing sessions while any native
+            // run could still be in flight is a use-after-free crash; a broken
+            // engine simply keeps failing into the fallback chain, and a fresh
+            // download/delete still closes it explicitly.
             val reason = "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
             EventLog.note("Assistant", "OPUS local translation failed: $reason")
             throw IOException("local OPUS translation failed ($reason)", e)
@@ -379,15 +432,14 @@ object LocalTranslation {
             runCatching { decoder.close() }
         }
 
-        @Volatile private var firstRunLogged = false
+        @Volatile private var firstRunDone = false
 
         /** Greedy decode with the merged decoder's KV cache; deadline-checked per token. */
         fun translate(text: String): String {
-            if (!firstRunLogged) {
-                firstRunLogged = true
-                EventLog.note("Assistant", "OPUS first inference start")
-            }
-            val deadline = System.currentTimeMillis() + TRANSLATE_TIMEOUT_MS
+            val cold = !firstRunDone
+            if (cold) EventLog.note("Assistant", "OPUS first inference start")
+            val budgetMs = if (cold) COLD_TRANSLATE_TIMEOUT_MS else TRANSLATE_TIMEOUT_MS
+            val deadline = System.currentTimeMillis() + budgetMs
             val unkId = vocab[sourceSpm.unknownPieceText] ?: vocab["<unk>"] ?: 1
             val srcIds = sourceSpm.encodeIds(text, vocab, unkId) + EOS_ID
             val srcLen = srcIds.size
@@ -396,9 +448,17 @@ object LocalTranslation {
             val attention = OnnxTensor.createTensor(
                 env, LongBuffer.wrap(LongArray(srcLen) { 1L }), longArrayOf(1, srcLen.toLong()))
             try {
+                if (System.currentTimeMillis() > deadline) {
+                    throw IOException("local OPUS translation timed out after ${budgetMs}ms (before encoder)")
+                }
                 encoder.run(mapOf("input_ids" to inputIds, "attention_mask" to attention)).use { encOut ->
+                    if (System.currentTimeMillis() > deadline) {
+                        throw IOException("local OPUS translation timed out after ${budgetMs}ms (after encoder)")
+                    }
                     val hidden = encOut.get("last_hidden_state").get() as OnnxTensor
-                    return decode(hidden, attention, deadline)
+                    val result = decode(hidden, attention, deadline, budgetMs)
+                    firstRunDone = true
+                    return result
                 }
             } finally {
                 inputIds.close()
@@ -406,14 +466,14 @@ object LocalTranslation {
             }
         }
 
-        private fun decode(hidden: OnnxTensor, attention: OnnxTensor, deadline: Long): String {
+        private fun decode(hidden: OnnxTensor, attention: OnnxTensor, deadline: Long, budgetMs: Long): String {
             var past: Map<String, OnnxTensor> = emptyPast()
             var lastToken = DECODER_START_ID
             val generated = ArrayList<Int>()
             try {
                 for (step in 0 until MAX_NEW_TOKENS) {
                     if (System.currentTimeMillis() > deadline) {
-                        throw IOException("local OPUS translation timed out after ${TRANSLATE_TIMEOUT_MS}ms")
+                        throw IOException("local OPUS translation timed out after ${budgetMs}ms")
                     }
                     val ids = OnnxTensor.createTensor(
                         env, LongBuffer.wrap(longArrayOf(lastToken.toLong())), longArrayOf(1, 1))
@@ -513,6 +573,13 @@ object LocalTranslation {
         engineInstance?.let { return it }
         synchronized(engineLock) {
             engineInstance?.let { return it }
+            val loadDeadline = System.currentTimeMillis() + ENGINE_LOAD_TIMEOUT_MS
+            fun checkLoadDeadline(step: String) {
+                if (System.currentTimeMillis() > loadDeadline) {
+                    throw IOException(
+                        "local OPUS engine load timed out after ${ENGINE_LOAD_TIMEOUT_MS}ms at $step")
+                }
+            }
             val found = modelDirBlocking()
                 ?: throw IOException(
                     "local OPUS model is not downloaded or failed SHA256 verification " +
@@ -529,6 +596,7 @@ object LocalTranslation {
                     "ONNX Runtime native library cannot load on this device " +
                         "(${e.javaClass.simpleName}: ${e.message ?: "no message"})", e)
             }
+            checkLoadDeadline("model hash verification")
             // Parse the cheap pure-Kotlin inputs first: bad vocab/SPM fails here
             // with a catchable error, before any native session exists.
             val vocabJson = JSONObject(File(dir, "vocab.json").readText())
@@ -546,6 +614,7 @@ object LocalTranslation {
             }
             val sourceSpm = SentencePiece.fromModelProto(File(dir, "source.spm").readBytes())
             val targetSpm = SentencePiece.fromModelProto(File(dir, "target.spm").readBytes())
+            checkLoadDeadline("vocab/SPM parse")
             val env = OrtEnvironment.getEnvironment()
             fun sessionOptions() = OrtSession.SessionOptions().apply {
                 // Conservative: few threads, sequential execution, basic graph
@@ -564,6 +633,7 @@ object LocalTranslation {
                     encoderSession = env.createSession(
                         File(dir, "encoder_model_quantized.onnx").absolutePath, options)
                 }
+                checkLoadDeadline("encoder session")
                 EventLog.note("Assistant", "OPUS creating decoder session")
                 sessionOptions().use { options ->
                     decoderSession = env.createSession(

@@ -149,16 +149,32 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         val s = graph.settings.settings.first()
         val sample = "Hello, welcome to the evening news."
         val started = clock()
+        // Local backend: append the load/inference split so a slow cold start
+        // reads as "load 12.3s + inference 1.2s", not one unexplained number.
+        fun timing(): String =
+            if (s.aiTranslationBackend == TranslationBackend.LOCAL_OFFLINE) {
+                LocalTranslation.lastTimingDetail().let { if (it.isEmpty()) "" else " ($it)" }
+            } else ""
         return try {
             val out = translate(sample, s, allowFallback = false)
-            TranslationTest(out.isNotBlank(), clock() - started, out, "")
+            TranslationTest(out.isNotBlank(), clock() - started, out, timing().trim())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             // Errors included: a native-library or OOM failure must read as a failed
             // test with its reason, never crash the app (owner, 29 Dec 2026).
-            val detail = (e as? AiException)?.kind?.name
-                ?: "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
+            // Full cause chain, not just the wrapper: the OPUS IOException carries
+            // the real reason (timeout step / ORT error) in its message and cause.
+            val detail = buildString {
+                append((e as? AiException)?.kind?.name
+                    ?: "${e.javaClass.simpleName}: ${e.message ?: "no message"}")
+                var cause = e.cause
+                while (cause != null && cause !== e) {
+                    append(" <- ${cause.javaClass.simpleName}: ${cause.message ?: "no message"}")
+                    cause = cause.cause
+                }
+                append(timing())
+            }
             EventLog.note("Assistant", "translation one-click test failed: $detail")
             TranslationTest(false, clock() - started, "", detail)
         }

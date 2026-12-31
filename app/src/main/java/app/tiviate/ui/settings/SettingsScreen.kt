@@ -1593,7 +1593,8 @@ private fun LiveTranslationSection() {
                         try {
                             val r = withContext(Dispatchers.IO) { graph.subtitleTranslator.test() }
                             testOk = r.ok
-                            testResult = if (r.ok) tf("Works · %d ms · %s", r.millis.toInt(), r.sample)
+                            testResult = if (r.ok) tf("Works · %d ms · %s", r.millis.toInt(),
+                                    if (r.detail.isEmpty()) r.sample else "${r.sample} ${r.detail}")
                                 else tf("Failed · %d ms · %s", r.millis.toInt(), r.detail)
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
