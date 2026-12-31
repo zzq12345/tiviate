@@ -1603,14 +1603,35 @@ internal fun PlayerPicker(
         )
         PickerKind.SUBTITLE_FONT -> ChoiceDialog(
             title = t("Subtitle font"),
+            message = t("Press OK to change"),
+            // Same subtitle-style settings as Settings (live translation / playback), one row
+            // each showing the current value; OK cycles to the next, applied at once and
+            // kept in sync with Settings because both write the same stored fields.
             choices = listOf(
-                app.tiviate.data.SubtitleSize.SMALL, app.tiviate.data.SubtitleSize.MEDIUM,
-                app.tiviate.data.SubtitleSize.LARGE, app.tiviate.data.SubtitleSize.EXTRA_LARGE,
-            ).map { size ->
-                Choice(t("Font size") + " · " + size.label, settings.subtitleSize == size) {
-                    graph.appScope.launch { graph.settings.update { it.copy(subtitleSize = size) } }
-                }
-            } + listOf(
+                Choice(t("Subtitle size") + " · " + settings.subtitleSize.label, false) {
+                    graph.appScope.launch { graph.settings.update { s -> s.copy(subtitleSize = app.tiviate.data.SubtitleSize.entries.let { e -> e[(e.indexOf(s.subtitleSize).coerceAtLeast(0) + 1) % e.size] }) } }
+                },
+                Choice(t("Subtitle position") + " · " + settings.subtitlePosition.label, false) {
+                    graph.appScope.launch { graph.settings.update { s -> s.copy(subtitlePosition = app.tiviate.data.SubtitlePosition.entries.let { e -> e[(e.indexOf(s.subtitlePosition).coerceAtLeast(0) + 1) % e.size] }) } }
+                },
+                Choice(
+                    t("Picture subtitles") + " · " + when {
+                        settings.pictureSubtitleShift > 0 -> tf("%d %% lower", settings.pictureSubtitleShift)
+                        settings.pictureSubtitleShift < 0 -> tf("%d %% higher", -settings.pictureSubtitleShift)
+                        else -> t("Where the channel puts them")
+                    }, false,
+                ) {
+                    graph.appScope.launch { graph.settings.update { s -> s.copy(pictureSubtitleShift = listOf(0, 5, 10, 15, 20, 25, -5, -10).let { e -> e[(e.indexOf(s.pictureSubtitleShift).coerceAtLeast(0) + 1) % e.size] }) } }
+                },
+                Choice(t("Subtitle background") + " · " + settings.subtitleBackground.label, false) {
+                    graph.appScope.launch { graph.settings.update { s -> s.copy(subtitleBackground = app.tiviate.data.SubtitleBackground.entries.let { e -> e[(e.indexOf(s.subtitleBackground).coerceAtLeast(0) + 1) % e.size] }) } }
+                },
+                Choice(t("Translation colour") + " · " + t(settings.aiTranslationColor.english), false) {
+                    graph.appScope.launch { graph.settings.update { s -> s.copy(aiTranslationColor = app.tiviate.data.SubtitleColor.entries.let { e -> e[(e.indexOf(s.aiTranslationColor).coerceAtLeast(0) + 1) % e.size] }) } }
+                },
+                Choice(t("Subtitle display") + " · " + t(settings.aiSubtitleDisplayMode.english), false) {
+                    graph.appScope.launch { graph.settings.update { s -> val mode = app.tiviate.data.SubtitleDisplayMode.entries.let { e -> e[(e.indexOf(s.aiSubtitleDisplayMode).coerceAtLeast(0) + 1) % e.size] }; s.copy(aiSubtitleDisplayMode = mode, aiSubtitlesBilingual = mode == app.tiviate.data.SubtitleDisplayMode.BILINGUAL) } }
+                },
                 Choice("繁體中文", (settings.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current) == "zh-Hant") {
                     graph.appScope.launch { graph.settings.update { it.copy(aiSubtitleLanguage = "zh-Hant") } }
                     graph.subtitleTranslator.clear()
