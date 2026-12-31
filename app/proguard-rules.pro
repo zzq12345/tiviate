@@ -33,3 +33,6 @@
 
 # ML Kit Translation (local offline subtitles) ships its own consumer R8 rules in the AAR;
 # no app-side keep rules are needed for com.google.mlkit:translate.
+
+# tvbus/sop P2P engine JNI bridge (user-supplied .so): names must stay.
+-keep class com.tvbus.engine.** { *; }
