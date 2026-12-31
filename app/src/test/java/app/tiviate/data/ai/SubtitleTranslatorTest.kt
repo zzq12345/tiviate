@@ -66,4 +66,13 @@ class SubtitleTranslatorTest {
         assertNotEquals(base, SubtitleTranslator.cacheKey("Hello, world.", TranslationBackend.LOCAL_OFFLINE, "zh-Hant", "zh-en"))
         assertNotEquals(base, SubtitleTranslator.cacheKey("Hello, there.", TranslationBackend.LOCAL_OFFLINE, "zh-Hant", "en"))
     }
+
+    @Test fun sameLanguageShowsOriginal() {
+        // Chinese channel, Chinese target: original is the translation, no backend.
+        assertEquals("這是一件事", SubtitleTranslator.sameLanguageText("這是一件事", "zh-en", "zh"))
+        assertEquals("Hello there", SubtitleTranslator.sameLanguageText("Hello there", "en", "en"))
+        // Different languages still need a backend.
+        assertEquals(null, SubtitleTranslator.sameLanguageText("Hello there", "en", "zh-Hant"))
+        assertEquals(null, SubtitleTranslator.sameLanguageText("這是一件事", "zh-en", "en"))
+    }
 }
