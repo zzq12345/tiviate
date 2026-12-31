@@ -1752,5 +1752,6 @@
 "Download the local speech model in Settings → Live translation first": "请先在 设置 → 即时翻译 下载本地语音模型",
 "Downloading local translation model…": "正在下载本地翻译模型…",
 "Font": "字体",
-"Chinese script": "中文繁简"
+"Chinese script": "中文繁简",
+"Subtitle font": "字幕字体"
 }
