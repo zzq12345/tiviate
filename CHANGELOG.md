@@ -4,6 +4,21 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-31 翻譯後端加騰訊免費＋豆包免費（火山）（未推送）
+
+用戶要求修復/加回豆包免費與騰訊免費語音翻譯（影視與 Xivimate 都加，本條只 Xivimate 三翻譯分支）。豆包網頁翻譯要登入 Cookie、電視留不住，改走豆包內置火山通道免登入接口，菜單名「豆包免費翻譯（火山）」；騰訊翻譯君已關停，改用 TranSmart 免 key 接口，菜單名「騰訊免費翻譯」。後端共五個：本地離線（預設）／谷歌免費／騰訊免費／豆包免費（火山）／自定義大模型，存值沿用現有 aiTranslationBackend 欄位擴枚舉、AppSettings 主建構子不加欄位。播放時選騰訊/豆包失敗→谷歌免費→自定義大模型（已設定時），本地/谷歌/自定義原鏈不變；一鍵檢測只測所選後端本身。逐檔：
+
+- `app/src/main/java/app/tiviate/data/ai/FreeTranslationBackends.kt`（新增）：TencentFreeTranslation POST https://transmart.qq.com/api/imt（header fn=auto_translation＋client_key、source lang 由辨識語言包推導 zh-en→en／yue→zh、text_list、target lang 繁 zh-TW／簡 zh／其他去地區；回應 header.ret_code 與 auto_translation 拼接）與 VolcengineFreeTranslation POST https://translate.volcengine.com/crx/translate/v1/（source_language=auto、target_language 繁 zh-Hant／簡 zh、text；回應 translation＋base_resp.status_code 檢查）；共用 POST 不跟隨重定向、不重試、8 秒 callTimeout、429 拋 BUSY、其他失敗拋 AiException 交 fallback 鏈。接口格式依據公開實現（bilingual_book_maker TranSmart、pot-app volcengine 插件，只學格式未複製代碼）；火山接口本地實測英→簡/繁成功，騰訊接口本機出口空回應未實測通。
+- `app/src/main/java/app/tiviate/data/ai/TranslationBackend.kt`：枚舉加 TENCENT_FREE（"Tencent free translation"）／VOLCENGINE_FREE（"Doubao free translation (Volcengine)"），排在谷歌免費之後、自定義大模型之前；舊存值不變、預設仍本地離線。
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：選騰訊/豆包播放 fallback 鏈加「所選→谷歌免費→自定義大模型（已設定時）」，逐級 EventLog；一鍵檢測 allowFallback=false 只測所選本身；快取 key 已含後端名不串味。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：後端行下加 caption 明示騰訊/豆包免 key 免登入與 fallback 順序；後端選擇菜單本來就由枚舉 entries 生成、自動多兩項，無新設定行。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：各加騰訊免費翻譯、豆包免費翻譯（火山）與 caption 簡繁 3 條。
+- `app/src/test/java/app/tiviate/data/ai/FreeTranslationBackendsTest.kt`（新增）：離線 fixture 測兩接口回應解析、失敗拋錯、語言碼與請求體形狀。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+未編譯、未實機驗證；本地改、未推送、未 Run。
+
+
 ### 2026-12-30 語言包解壓卡住修復：進度百分比＋超時/停滯看門狗＋快速解壓＋取消生效（未推送）
 
 用戶實機（斐訊 N1）英文語言包 57MB「正在解壓語言包…」十分鐘不動、多次如此；昨天正常。舊版解壓不顯示百分比（看不出進度）、取消只取消網路 call（解壓階段按取消無效）、64KB 緩衝＋寫檔未緩衝、且把整個 tar.bz2 解完（含 test_wavs 等不需要的尾段）。逐檔：

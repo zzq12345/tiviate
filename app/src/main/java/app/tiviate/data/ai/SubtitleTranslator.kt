@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Subtitle translation (owner, 30 Dec 2026): three backends — local offline (the
+ * Subtitle translation (owner, 30 Dec 2026): five backends — local offline (the
  * default), Google free, and the viewer's custom large model (its own address/key/model
  * under Live translation; the AI assistant's service is no longer used here). During
  * playback a failure hands over to the next backend (local → Google free → custom large
@@ -175,6 +175,12 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
                 TranslationBackend.LOCAL_OFFLINE, TranslationBackend.GOOGLE_FREE, TranslationBackend.CUSTOM_LLM,
             )
             TranslationBackend.GOOGLE_FREE -> listOf(TranslationBackend.GOOGLE_FREE, TranslationBackend.CUSTOM_LLM)
+            TranslationBackend.TENCENT_FREE -> listOf(
+                TranslationBackend.TENCENT_FREE, TranslationBackend.GOOGLE_FREE, TranslationBackend.CUSTOM_LLM,
+            )
+            TranslationBackend.VOLCENGINE_FREE -> listOf(
+                TranslationBackend.VOLCENGINE_FREE, TranslationBackend.GOOGLE_FREE, TranslationBackend.CUSTOM_LLM,
+            )
             TranslationBackend.CUSTOM_LLM -> listOf(TranslationBackend.CUSTOM_LLM)
         }.filter { it != TranslationBackend.CUSTOM_LLM || customLlmConfigured(s) || s.aiTranslationBackend == TranslationBackend.CUSTOM_LLM }
         var failure: Exception? = null
@@ -205,6 +211,8 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
     ): String = when (backend) {
         TranslationBackend.LOCAL_OFFLINE -> LocalTranslation.translate(lines, s.aiLiveSubtitlePack, tag)
         TranslationBackend.GOOGLE_FREE -> GoogleFreeTranslation.translate(graph.http, lines, tag)
+        TranslationBackend.TENCENT_FREE -> TencentFreeTranslation.translate(graph.http, lines, s.aiLiveSubtitlePack, tag)
+        TranslationBackend.VOLCENGINE_FREE -> VolcengineFreeTranslation.translate(graph.http, lines, tag)
         TranslationBackend.CUSTOM_LLM -> customLlmTranslate(lines, s, tag)
     }
 
