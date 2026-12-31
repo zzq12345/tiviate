@@ -1775,6 +1775,21 @@ class Media3Engine(
         interlacedTriedKey = null
         // avs4kTriedKeys deliberately survives a channel change (A->B->A).
         _state.value = PlaybackState(channelKey = channelKey, isBuffering = true)
+        // Decoder rebuilds this channel needs are decided before anything
+        // starts: after the dispatch below they would land too late (the
+        // player already built) and only take effect on some later start.
+        if (channelKey in newDecoderChannels) rebuildBeforeStart = true
+        val avoid = avoidedByChannel[channelKey].orEmpty()
+        if (avoid != avoidedNow) { avoidedNow = avoid; rebuildBeforeStart = true }
+        // A channel the viewer gave the second player, or one it rescued
+        // earlier this run, starts on it -- and only on it. This check used
+        // to sit after the dispatch, so such a channel was started twice
+        // (once by the dispatch, once by mpv), and every other channel was
+        // started twice too (dispatch + an unconditional second
+        // startCurrent), restarting the tune from zero -- the FLV channel
+        // that took 6-7 s to picture on test while the current build was
+        // quick. If mpv cannot start, fall through to the one dispatch.
+        if (secondPlayerFits() && (SecondPlayerChannels.chosen(context, channelKey) || channelKey in mpvLearned) && startMpv("chosen for this channel")) return
         // Global native decoding (DIYP mode, on by default on TV): every
         // live zap is handed straight to the system player -- the firmware's
         // own decoder chain (TCL/MStar) -- before Media3 demux, whatever the
@@ -1799,13 +1814,8 @@ class Media3Engine(
             ) && startNative(null, "live zap; system player (native decode) before Media3", force = true) -> Unit
             else -> startCurrent()
         }
-        if (channelKey in newDecoderChannels) rebuildBeforeStart = true
-        val avoid = avoidedByChannel[channelKey].orEmpty()
-        if (avoid != avoidedNow) { avoidedNow = avoid; rebuildBeforeStart = true }
-        _state.value = PlaybackState(channelKey = channelKey, isBuffering = true)
-        // A channel the viewer gave the second player, or one it rescued earlier this run, starts on it.
-        if (secondPlayerFits() && (SecondPlayerChannels.chosen(context, channelKey) || channelKey in mpvLearned) && startMpv("chosen for this channel")) return
-        startCurrent()
+        // Nothing after the dispatch: play() starts the channel exactly
+        // once (mpv above, learned/DIYP native, or startCurrent).
     }
 
     /** Live channels only: films seek and resume, archives move through time, DRM needs the device's protection. */
@@ -2862,6 +2872,12 @@ class Media3Engine(
                     // Picture is up: no error card may sit over it, whatever
                     // a stale route scheduled before the zap landed.
                     _state.update { it.copy(isPlaying = true, isBuffering = false, issue = null, issueDetail = null, error = null, retrying = 0, notice = null) }
+                    // The held still of the last channel covers the surface
+                    // for up to HELD_MS; Media3 drops it on first frame and
+                    // mpv in onPlaying, but the native route never did, so a
+                    // native picture that was already up stayed hidden
+                    // behind the still and the zap read as seconds slower.
+                    dropHeldPicture()
                     if (k != null) nativeChannels[req.channelKey] = k else nativeLiveChannels.add(req.channelKey)
                     nativeLastUrl?.let { nativePictureUrls[req.channelKey] = it }
                     nativeUnavailable.remove(req.channelKey)

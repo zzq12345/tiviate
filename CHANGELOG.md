@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-31 test 分支：修 FLV 出圖慢（play 重複啟動＋held picture 蓋住原生畫面）
+
+用戶實機：test 版 FLV 台 6-7 秒才出圖，現行 0.9.28 同台很快。審計根因兩處，都在合併帶入的 play() 尾巴與原生路線。逐檔：
+
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：(1) play() 只啟動一次。原流程先 when 分派（learned native／DIYP 全局原生／startCurrent）啟動一次，尾巴又無條件第二次 startCurrent()，等於每次換台把剛開始的調諧打掉重來，FLV 要重新等關鍵幀；選了第二播放器（mpv）的台還會先被分派啟動一次再切 mpv。現把 newDecoderChannels／avoidedByChannel 檢查（決定 rebuildBeforeStart，原本在啟動後才設、太遲）與 second player 檢查移到分派之前：選了 mpv 且 startMpv 成功就 return 只走 mpv，mpv 起不來才落入分派；刪掉尾巴第二次 startCurrent() 與重複的 _state 設定。(2) 原生路線 rendering-start 回調加 dropHeldPicture()（比照 mpv onPlaying）：上一台的 held still 最多蓋住畫面 10 秒（HELD_MS），Media3 首幀與 mpv 都會清、原生路線從不清，原生畫面已出仍被 still 蓋住，看起來像慢好幾秒。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+只推 test 分支，現行四分支不動。待建置後實機驗證：同一 FLV 台出圖時間、選 mpv 的台只走 mpv、原生 AVS2 台換台不被上一台畫面蓋住。
+
 ### 2026-12-31 test 分支：同步上游 1.6.3 測試
 
 三方合併：base 上游 0.9.28（33062802）、ours Xivimate 自訂（main 37aa867 內容）、theirs 上游 1.6.3（df20696a，versionCode 86）。只在 test 分支，現行四分支不動。保留：Xivimate 名稱/包名/深藍圖標/固定簽名、電視寬屏界面、簡繁中文、解碼路線（電視全局原生預設開、MStar AVS2 攔截、MPD/DRM 閘門）、即時翻譯、tvbus/sop P2P、#222/#231 自修、盒子全局原生預設。不跟上游改名 TVphile。versionName 非 play 為 1.6.3-test、versionCode 86。
