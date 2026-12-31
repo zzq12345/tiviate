@@ -3,7 +3,7 @@ package app.tiviate.data.ai
 import app.tiviate.data.Labelled
 
 /**
- * Subtitle translation backend (owner, 30 Dec 2026): exactly three, none of them the AI
+ * Subtitle translation backend (owner, 30 Dec 2026): five, none of them the AI
  * assistant — local offline translation (the default), Google free translation (the key-less
  * gtx endpoint, ported from the FongMi custom build), or the viewer's own custom large model
  * (address/key/model filled in under Live translation itself). The old "AI" value (the AI
@@ -15,5 +15,7 @@ import app.tiviate.data.Labelled
 enum class TranslationBackend(override val english: String) : Labelled {
     LOCAL_OFFLINE("Local offline translation"),
     GOOGLE_FREE("Google free translation"),
+    TENCENT_FREE("Tencent free translation"),
+    VOLCENGINE_FREE("Doubao free translation (Volcengine)"),
     CUSTOM_LLM("Custom large model"),
 }

@@ -1497,6 +1497,7 @@ private fun LiveTranslationSection() {
             ) { pickingLanguage = true }
         }
         ValueRow(t("Translation backend"), t(settings.aiTranslationBackend.english), "setting_ai_translation_backend") { pickingBackend = true }
+        Caption(t("Tencent free and Doubao free (Volcengine) need no key or sign-in; if the chosen one fails during playback, Google free takes over, then your custom large model when set."))
         Caption(t("Local offline translation first (model downloads once, about 30 MB per language, then no network); if it fails, Google free translation takes over, then your custom large model (when set). Google free needs no key but may be rate-limited. Fragments are merged into full sentences before translating, and repeated sentences come from cache."))
         if (settings.aiTranslationBackend == app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE) {
             // The pair follows the recognition pack and the target language above; the model

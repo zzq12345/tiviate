@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Subtitle translation (owner, 28–30 Dec 2026): three backends, none of them the AI
+ * Subtitle translation (owner, 28–30 Dec 2026): five backends, none of them the AI
  * assistant — local offline translation (the default), Google free translation, and the
  * viewer's own custom large model (address/key/model under Live translation itself).
  * During playback a local failure (model not downloaded yet, weak box timing out,
@@ -168,6 +168,8 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         val tag = s.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current
         val local: suspend () -> String = { LocalTranslation.translate(lines, s.aiLiveSubtitlePack, tag) }
         val google: suspend () -> String = { GoogleFreeTranslation.translate(graph.http, lines, tag) }
+        val tencent: suspend () -> String = { TencentFreeTranslation.translate(graph.http, lines, s.aiLiveSubtitlePack, tag) }
+        val volcengine: suspend () -> String = { VolcengineFreeTranslation.translate(graph.http, lines, tag) }
         val custom: suspend () -> String = { customLlmTranslate(lines, s, tag) }
         val customSet = !s.llmAddress.isNullOrBlank() && !s.llmModel.isNullOrBlank()
         return when (s.aiTranslationBackend) {
@@ -183,6 +185,20 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
             TranslationBackend.GOOGLE_FREE ->
                 if (!allowFallback || !customSet) google()
                 else chain(listOf("Google free" to google, "custom large model" to custom))
+            // Chosen Tencent/Doubao free: playback failure falls to Google free, then the
+            // custom large model when set (the test never falls back).
+            TranslationBackend.TENCENT_FREE ->
+                if (!allowFallback) tencent()
+                else chain(
+                    listOf("Tencent free" to tencent, "Google free" to google) +
+                        if (customSet) listOf("custom large model" to custom) else emptyList(),
+                )
+            TranslationBackend.VOLCENGINE_FREE ->
+                if (!allowFallback) volcengine()
+                else chain(
+                    listOf("Doubao free" to volcengine, "Google free" to google) +
+                        if (customSet) listOf("custom large model" to custom) else emptyList(),
+                )
             TranslationBackend.CUSTOM_LLM -> custom()
         }
     }
