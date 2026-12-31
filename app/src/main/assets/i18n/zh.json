@@ -1767,5 +1767,6 @@
 "Your own large model, an OpenAI-compatible chat endpoint. Fill in its address and model here; the key can stay empty for a local model that needs none.": "你自己的大模型，OpenAI 兼容的对话接口。在这里填地址和模型；本地模型不需要密钥时可留空。",
 "Download the local speech model in Settings → Live translation first": "请先在 设置 → 实时翻译 下载本地语音模型",
 "Font": "字体",
-"Chinese script": "中文繁简"
+"Chinese script": "中文繁简",
+"Subtitle font": "字幕字体"
 }
