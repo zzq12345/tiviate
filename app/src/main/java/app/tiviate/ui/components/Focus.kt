@@ -1,8 +1,11 @@
 package app.tiviate.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -45,6 +48,8 @@ fun FocusSurface(
     scale: Float = Tokens.FocusScale,
     focusedBorderColor: Color = Tokens.Cyan,
     focusedBorderWidth: androidx.compose.ui.unit.Dp = Tokens.FocusBorder,
+    /** Upstream's name for the same thing (the guide's cable style); when given, it wins over [focusedBorderColor]. */
+    focusBorder: Color? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val touch = LocalInputModeManager.current.inputMode == InputMode.Touch
@@ -52,7 +57,8 @@ fun FocusSurface(
     // TV menus: a bright frame wherever the remote is, even on rows that only asked for a
     // filled background (settings rows). Items that draw their own focus mark pass a
     // transparent container as well (the bottom menu's yellow circle) and keep it.
-    val effectiveBorderColor = if (Tokens.IsTv && focusedBorderColor == Color.Transparent && focusedContainer != Color.Transparent) Tokens.Selector else focusedBorderColor
+    val chosenBorderColor = focusBorder ?: focusedBorderColor
+    val effectiveBorderColor = if (Tokens.IsTv && chosenBorderColor == Color.Transparent && focusedContainer != Color.Transparent) Tokens.Selector else chosenBorderColor
     val click by rememberUpdatedState(onClick)
     val longClick by rememberUpdatedState(onLongClick)
     val haptics = LocalHapticFeedback.current
@@ -64,6 +70,7 @@ fun FocusSurface(
     val tapFocus = remember { FocusRequester() }
     // TV Settings menus: join the level's row chain, so Up/Down walk row by row (see TvRowChain).
     val chainEntry = rememberTvRowChainEntry()
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         onClick = { if (ok.swallowClick) ok.swallowClick = false else click() },
         // The remote's long press is handled by [OkPress], which never lets the TV Surface see a held OK; passing it
@@ -104,7 +111,12 @@ fun FocusSurface(
         glow = if (Tokens.IsTv) ClickableSurfaceDefaults.glow(
             glow = Glow.None, focusedGlow = Glow.None, pressedGlow = Glow.None,
         ) else ClickableSurfaceDefaults.glow(glow = Glow.None, focusedGlow = Glow.None, pressedGlow = Glow.None),
-        content = content,
+        interactionSource = interaction,
+        // Read in here, so a focus that moves redraws only the names that scroll with it ([ScrollText]).
+        content = {
+            val focused by interaction.collectIsFocusedAsState()
+            CompositionLocalProvider(LocalRowFocused provides (focused && !touch)) { content() }
+        },
     )
 }
 

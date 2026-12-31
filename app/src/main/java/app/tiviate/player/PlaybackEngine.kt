@@ -37,6 +37,12 @@ data class PlaybackStats(
     val streamKind: String? = null,
     /** Tune request to first playing picture, ms; null until this channel has played. */
     val tuneMs: Long? = null,
+    /** Which player plays it ("Media3", or "mpv" when the second player took over). */
+    val engine: String? = null,
+    /** The video decoder in use: the device's (hardware) or a software one; a silent switch shows here. */
+    val decoder: String? = null,
+    /** The picture's HDR kind as the stream states it; null: SDR or not said. */
+    val hdr: String? = null,
 )
 
 data class PlaybackState(
@@ -51,6 +57,8 @@ data class PlaybackState(
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val frameRate: Float? = null,
+    /** Measured from what comes in ([BitrateMeter]), sound and all; null until known. */
+    val bitrateKbps: Int? = null,
     val audioLabel: String? = null,
     /** The selected sound track itself (e.g. "AAA · AAC Stereo"), for the bottom menu; null until a track is selected. */
     val audioTrackLabel: String? = null,
@@ -74,8 +82,13 @@ data class SeekInfo(val positionMs: Long, val durationMs: Long, val live: Boolea
  * The small surface the UI needs from a player. Media3 is the implementation today; another
  * engine (e.g. libVLC) can be added later without touching screens.
  */
+/** The last picture of the channel being left, and that channel's own picture size. */
+class HeldPicture(val bitmap: android.graphics.Bitmap, val width: Int, val height: Int)
+
 interface PlaybackEngine {
     val state: StateFlow<PlaybackState>
+    /** Shown over the video until the next channel's first picture; null when there is nothing to bridge. */
+    val heldPicture: StateFlow<HeldPicture?> get() = NothingHeld
     /** [startAtMs]: where a film starts (resume); 0 = the start, or the live edge. */
     fun play(
         url: String, headers: Map<String, String>, userAgent: String, channelKey: String, startAtMs: Long = 0,
@@ -113,3 +126,5 @@ interface PlaybackEngine {
     fun setSubtitleOffsetMs(offsetMs: Int)
     val subtitleOffsetMs: Int
 }
+
+private val NothingHeld: StateFlow<HeldPicture?> = kotlinx.coroutines.flow.MutableStateFlow(null)

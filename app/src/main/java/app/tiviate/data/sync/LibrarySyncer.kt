@@ -41,7 +41,7 @@ class LibrarySyncer(
      */
     suspend fun sync(playlistId: Long): Int = withContext(BackgroundSync.dispatcher) {
         val p = db.playlists().get(playlistId) ?: return@withContext 0
-        if (p.type == app.tiviate.data.db.PlaylistType.STALKER) return@withContext syncPortal(p).also { LibraryRepository.markAdult(db, p.id, emptySet(), emptySet(), clock()) }
+        if (p.type == app.tiviate.data.db.PlaylistType.STALKER) return@withContext behindTheScreen { syncPortal(p) }.also { LibraryRepository.markAdult(db, p.id, emptySet(), emptySet(), clock()) }
         val creds = LibraryRepository.libraryCreds(p) ?: run {
             // An M3U link edited away from a panel's: what the old one loaded can't be played any more.
             db.vod().deleteMovies(p.id)
@@ -61,8 +61,8 @@ class LibrarySyncer(
         } catch (e: Exception) {
             Result.failure(e)
         }
-        val movies = if (p.loadMovies) attempt { syncMovies(p, creds, stamp, adultMovies) } else attempt { db.vod().deleteMovies(p.id); 0 }
-        val series = if (p.loadSeries) attempt { syncSeries(p, creds, stamp, adultSeries) } else attempt { db.vod().deleteSeries(p.id); 0 }
+        val movies = if (p.loadMovies) attempt { behindTheScreen { syncMovies(p, creds, stamp, adultMovies) } } else attempt { db.vod().deleteMovies(p.id); 0 }
+        val series = if (p.loadSeries) attempt { behindTheScreen { syncSeries(p, creds, stamp, adultSeries) } } else attempt { db.vod().deleteSeries(p.id); 0 }
         // Deleted while its films loaded (GitHub #90): nothing of it stays.
         if (db.playlists().get(p.id) == null) {
             db.vod().deleteMovies(p.id)

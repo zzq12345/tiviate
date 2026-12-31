@@ -68,6 +68,12 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
         call(portal, mac, userAgent, box, "type=watchdog&action=get_events&event_active_id=0&init=0&cur_play_type=1") { true }
     }.getOrNull() == true
 
+    /** When the subscription ends, if the portal says so. Never with a new handshake when one is open: that could end the stream now playing. */
+    fun expires(portal: String, mac: String, userAgent: String?, box: String? = null): Long? = runCatching {
+        val s = session(portal, mac, userAgent, box, fresh = false)
+        get(s.endpoint, "type=account_info&action=get_main_info", portal, mac, userAgent, s.token) { StalkerJson.expires(it) }
+    }.getOrNull()
+
     /** Film or series groups (id → name) of [type] "vod" or "series"; empty when the portal has none. */
     /**
      * The portal's own TV guide for all its channels, [hours] ahead (GitHub #142), read whole before it is used (a second
@@ -126,6 +132,29 @@ class StalkerPortal(private val http: OkHttpClient, private val zone: () -> Stri
         }.getOrNull()
         app.tiviate.data.EventLog.note("Stalker", if (made != null) "film link on ${server(made)}: ${StalkerUrls.shape(made)}" else "no film link: create_link answered nothing")
         return made ?: StalkerUrls.streamUrl(cmd)?.takeUnless { "//localhost" in it }
+    }
+
+    /** The portal's day ("yyyy-MM-dd" in its time zone, as get_simple_data_table wants it) that [ms] falls on. */
+    fun dayOf(ms: Long): String =
+        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).apply { timeZone = java.util.TimeZone.getTimeZone(zone()) }.format(java.util.Date(ms))
+
+    /**
+     * The portal's own guide for the channel [channelId] on [day] (get_simple_data_table), every page of it (GitHub #142:
+     * the archive's earlier days); empty when the portal has none or doesn't answer.
+     */
+    fun dayGuide(portal: String, mac: String, channelId: String, day: String, userAgent: String?, box: String? = null): List<app.tiviate.core.stalker.StalkerProgramme> {
+        val out = ArrayList<app.tiviate.core.stalker.StalkerProgramme>()
+        var page = 1
+        while (page <= 12) {
+            val got = runCatching {
+                call(portal, mac, userAgent, box, "type=epg&action=get_simple_data_table&ch_id=${enc(channelId)}&date=$day&p=$page") { StalkerJson.programmes(it) }
+            }.getOrNull() ?: break
+            out += got.items
+            val total = got.total
+            if (got.items.isEmpty() || total == null || page * (got.perPage ?: got.items.size) >= total) break
+            page++
+        }
+        return out
     }
 
     /**

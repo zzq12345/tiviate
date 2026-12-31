@@ -44,9 +44,12 @@ internal class SubtitleClockPayloadReaderFactory(
     private val tvAvs: Boolean = false,
     /** The subtitle clock guard itself; off still observes, so AVS can ride this factory alone. */
     private val guardSubtitles: Boolean = true,
+    /** The video in whole pictures as well (WholePictures.kt); [joinFields] as there. */
+    wholePictures: Boolean = false,
+    joinFields: Boolean = false,
 ) : TsPayloadReader.Factory {
 
-    private val delegate = DefaultTsPayloadReaderFactory(flags, subtitleFormats)
+    private val delegate: TsPayloadReader.Factory = DefaultTsPayloadReaderFactory(flags, subtitleFormats).let { if (wholePictures) WholePictureReaders(it, joinFields) else it }
 
     /** One clock for every track of this extractor. */
     private val clock = SubtitleStreamClock()
@@ -232,6 +235,8 @@ internal class SubtitleClockExtractorsFactory(
     private val tsSubtitleFormats: List<Format>,
     private val tvAvs: Boolean = false,
     private val guardSubtitles: Boolean = true,
+    /** The readers of each TS extractor made: the subtitle clock guard, or another set (WholePictures.kt). */
+    private val readers: (() -> TsPayloadReader.Factory)? = null,
 ) : ExtractorsFactory {
 
     private var subtitleParserFactory: SubtitleParser.Factory = DefaultSubtitleParserFactory()
@@ -276,7 +281,7 @@ internal class SubtitleClockExtractorsFactory(
                 // single PMT and the default timestamp search, as EXTRACTORS in Media3Engine uses.
                 TsExtractor(
                     TsExtractor.MODE_SINGLE_PMT, extractorFlags, parserFactory, TimestampAdjuster(0),
-                    SubtitleClockPayloadReaderFactory(tsPayloadReaderFlags, tsSubtitleFormats, tvAvs, guardSubtitles),
+                    readers?.invoke() ?: SubtitleClockPayloadReaderFactory(tsPayloadReaderFlags, tsSubtitleFormats, tvAvs, guardSubtitles),
                     TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES,
                 )
             } else {
@@ -298,9 +303,14 @@ internal class SubtitleClockHlsExtractorFactory(
     private val ignorePlaylistCodecs: Boolean = false,
     private val tvAvs: Boolean = false,
     private val guardSubtitles: Boolean = true,
+    /** GitHub #221: streams without IDR frames; their I-frames count as keyframes (see Media3Engine's nonIdrHlsChannels). */
+    private val allowNonIdrKeyframes: Boolean = false,
 ) : HlsExtractorFactory {
 
-    private val fallback = DefaultHlsExtractorFactory()
+    private val fallback = if (allowNonIdrKeyframes) {
+        DefaultHlsExtractorFactory(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES, true)
+            .experimentalSetCodecsToParseWithinGopSampleDependencies(C.VIDEO_CODEC_FLAG_H264 or C.VIDEO_CODEC_FLAG_H265)
+    } else DefaultHlsExtractorFactory()
     private var subtitleParserFactory: SubtitleParser.Factory = DefaultSubtitleParserFactory()
     private var parseSubtitlesDuringExtraction = false
 
@@ -350,6 +360,7 @@ internal class SubtitleClockHlsExtractorFactory(
     /** [DefaultHlsExtractorFactory]'s MPEG-TS setup, with the subtitle clock guard in the payload readers. */
     private fun createTsExtractor(format: Format, declaredCaptionFormats: List<Format>?, timestampAdjuster: TimestampAdjuster): TsExtractor {
         var flags = DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM
+        if (allowNonIdrKeyframes) flags = flags or DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
         val captionFormats = if (declaredCaptionFormats != null) {
             // The playlist declares closed caption renditions: ignore the stream's descriptors.
             flags = flags or DefaultTsPayloadReaderFactory.FLAG_OVERRIDE_CAPTION_DESCRIPTORS

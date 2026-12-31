@@ -321,7 +321,8 @@ class EpgSyncer(
         if (ok > 0) db.epg().deleteEndedBefore(clock() - pastMs, clock() - archiveMs)
         // Discussion #50: a refresh writes the whole guide again; the database's write-ahead log stays that big unless cut back.
         // PASSIVE, not TRUNCATE: truncating waits for every reader and stalls the UI on a big guide.
-        runCatching { db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(PASSIVE)").close() }
+        // Read, not only asked: a query runs when its first row is read, and closed unread this one never ran.
+        runCatching { db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(PASSIVE)").use { it.moveToFirst() } }
         return EpgSyncResult(total, ok, failed)
     }
 
@@ -337,7 +338,8 @@ class EpgSyncer(
         // The viewer deleted this playlist's own guide: it stays deleted (choosing
         // Automatic again, or editing the playlist's EPG link, brings it back).
         if (playlist.autoEpgSourceId == -1L) return
-        val url = playlist.epgUrl?.takeIf { it.isNotBlank() } ?: playlist.detectedEpgUrl
+        // Report 448: a playlist naming its guide relative to itself (url-tvg="epg.php?…") or without http:// failed at every update.
+        val url = (playlist.epgUrl?.takeIf { it.isNotBlank() } ?: playlist.detectedEpgUrl)?.let { GuideLinks.resolve(it, playlist.url) }
             // Report 292: an M3U link with the panel's login in it, and no guide named: the panel's own guide.
             ?: playlist.url?.takeIf { playlist.type == app.tiviate.data.db.PlaylistType.M3U_URL }
                 ?.let { app.tiviate.core.xtream.xtreamCredentialsFromM3uUrl(it) }?.let(app.tiviate.core.xtream.XtreamUrls::xmltv)

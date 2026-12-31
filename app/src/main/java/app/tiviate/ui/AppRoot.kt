@@ -307,6 +307,13 @@ fun AppRoot() {
                     graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.tiviate.data.Reports.send(appContext, graph.http, "crash", "") } }
                 }
             }
+            // Problem reports go by themselves: said once, at a start, with a way to turn it off. Who turned them on before isn't asked.
+            var reportsNotice by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                if (!app.tiviate.data.Reports.noticeDue(appContext)) return@LaunchedEffect
+                if (graph.settings.settings.first().autoCrashReports) app.tiviate.data.Reports.noticed(appContext) else reportsNotice = true
+            }
+            val noticeShown = reportsNotice && nav.current !is Screen.Welcome && nav.current !is Screen.AddPlaylist
             // After an update (not a fresh install): what's new in this version, once.
             var whatsNew by remember { mutableStateOf<List<app.tiviate.data.update.WhatsNew.Item>>(emptyList()) }
             LaunchedEffect(Unit) {
@@ -324,7 +331,7 @@ fun AppRoot() {
                 graph.settings.update { it.copy(seenVersionCode = current) }
             }
             val dialogOpen = app.tiviate.ui.components.UpdatePrompt.release != null || pinRequest != null || settingsLocked || reminderDue != null || askProfile || crashOffer || restoreUri != null || restoreJson != null ||
-                whatsNew.isNotEmpty()
+                whatsNew.isNotEmpty() || noticeShown
             // The dialog kept the focus away from the screen; when it closes, hand the focus back
             // (otherwise nothing is focused and the first key press is lost).
             val screensFocus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -342,6 +349,19 @@ fun AppRoot() {
                 Modifier.fillMaxSize().then(if (opaque) Modifier.background(Tokens.Background) else Modifier).graphicsLayer { alpha = fade.value }
                     // While the update dialog is open the screen behind it gets no focus and no keys.
                     .onPreviewKeyEvent { dialogOpen }
+                    // Discussion #184: a remote button set to a Favorites channel plays it from every screen, not only fullscreen
+                    // (the player's own screen handles it there). Only the extra buttons: OK and the arrows keep moving around.
+                    .onPreviewKeyEvent { e ->
+                        val code = e.nativeKeyEvent.keyCode
+                        if (nav.current == Screen.Player || app.tiviate.ui.player.RemoteButtons.KEYS.none { it.first == code }) return@onPreviewKeyEvent false
+                        val place = app.tiviate.ui.player.RemoteButtons.favoritePlace(appSettings.buttonActions[code]) ?: return@onPreviewKeyEvent false
+                        if (e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN && e.nativeKeyEvent.repeatCount == 0) graph.appScope.launch {
+                            val pid = appSettings.activePlaylistId ?: return@launch
+                            // Played as from the TV home screen: fullscreen, a locked channel asks for the PIN.
+                            graph.channels.channelAt(pid, app.tiviate.data.Category.Favorites, place)?.let { graph.openChannel.value = it.playlistId to it.stableKey }
+                        }
+                        true
+                    }
                     .focusProperties { onEnter = { if (dialogOpen) cancelFocusChange() } }
                     .focusRequester(screensFocus)
                     .focusGroup()
@@ -378,7 +398,7 @@ fun AppRoot() {
             when (val screen = nav.current) {
                 Screen.Loading -> Unit
                 Screen.Welcome -> WelcomeScreen()
-                is Screen.AddPlaylist -> AddPlaylistScreen(screen.type, screen.editId)
+                is Screen.AddPlaylist -> AddPlaylistScreen(screen.type, screen.editId, screen.draft)
                 is Screen.Syncing -> SyncingScreen(screen.playlistId, screen.isEdit)
                 Screen.Player -> if (phoneLayout && portrait && !app.tiviate.ui.phone.Rotation.uprightFullscreen.value) app.tiviate.ui.phone.PhoneHome() else PlayerScreen()
                 Screen.Guide -> if (phoneLayout) app.tiviate.ui.phone.PhoneGuide() else GuideScreen()
@@ -497,6 +517,23 @@ fun AppRoot() {
                     },
                     tag = "crash_offer", onDismiss = { crashOffer = false; app.tiviate.data.Logs.forgetCrash(appContext.filesDir) },
                 )
+                }
+                noticeShown -> {
+                    fun done(on: Boolean) {
+                        reportsNotice = false
+                        app.tiviate.data.Reports.noticed(appContext)
+                        graph.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { graph.settings.update { it.copy(autoCrashReports = on) } }
+                    }
+                    BackHandler { done(on = true) }
+                    app.tiviate.ui.player.ChoiceDialog(
+                        t("TVphile sends problem reports by itself"),
+                        listOf(
+                            app.tiviate.ui.player.Choice(t("OK"), false) { done(on = true) },
+                            app.tiviate.ui.player.Choice(t("Turn off"), false) { done(on = false) },
+                        ),
+                        message = t("When a picture jerks or freezes, or the app closes, its log goes to the developer to find the cause. It names the device, the channels played and the provider's server. Logins are taken out. You can turn this off in Settings → About."),
+                        tag = "reports_notice", onDismiss = { done(on = true) },
+                    )
                 }
                 grownUpsOnly -> app.tiviate.ui.components.PinDialog(t("This is for grown-ups. Enter the PIN"), onPin = ::unlock, onCancel = { nav.back() })
                 settingsLocked -> app.tiviate.ui.components.PinDialog(t("Enter the PIN to open Settings"), onPin = ::unlock, onCancel = { nav.back() })
