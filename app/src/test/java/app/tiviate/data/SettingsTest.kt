@@ -39,8 +39,8 @@ class SettingsTest {
         assertTrue("native_avs2_channels", SettingsStore.syncLocal("native_avs2_channels"))
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = SettingsStore.forFile(File(context.filesDir, "settings-avs2-${System.nanoTime()}.preferences_pb"))
-        assertEquals("on by default on TV, off on phone",
-            app.tiviate.BuildConfig.FORM_FACTOR == "tv", store.settings.first().avs.globalNativeDecoding)
+        assertEquals("on by default only on the TV build, off on phone/box",
+            app.tiviate.BuildConfig.GLOBAL_NATIVE_DEFAULT, store.settings.first().avs.globalNativeDecoding)
         store.update { it.copy(avs = it.avs.copy(globalNativeDecoding = true, nativeAvs2Channels = setOf("pl:1:ch:2"))) }
         val raw = store.exportRaw()
         assertEquals(true, raw["global_native_decoding"])
@@ -193,7 +193,7 @@ class SettingsTest {
      *  Media3 fallback -- also on earlier installs, once; phone untouched. */
     @Test
     fun tvGlobalNativeAlsoForEarlierInstallsOnce() = runBlocking {
-        val tv = app.tiviate.BuildConfig.FORM_FACTOR == "tv"
+        val tv = app.tiviate.BuildConfig.GLOBAL_NATIVE_DEFAULT
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val fresh = SettingsStore.forFile(File(context.filesDir, "settings-avs2-default-${System.nanoTime()}.preferences_pb"))
         assertEquals(tv, fresh.settings.first().avs.globalNativeDecoding)
@@ -208,8 +208,23 @@ class SettingsTest {
             earlier.turnOnNewDefaults()
             assertEquals("not set twice", false, earlier.settings.first().avs.globalNativeDecoding)
         } else {
-            assertEquals("the phone is untouched", false, earlier.settings.first().avs.globalNativeDecoding)
+            assertEquals("phone/box default stays off", false, earlier.settings.first().avs.globalNativeDecoding)
         }
+    }
+
+    /** Owner (31 Dec): a box build that inherited the TV default has global native
+     *  decoding turned off once; turning it on afterwards stays on. */
+    @Test
+    fun boxGlobalNativeTurnedOffOnce() = runBlocking {
+        if (app.tiviate.BuildConfig.GLOBAL_NATIVE_DEFAULT) return@runBlocking
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = SettingsStore.forFile(File(context.filesDir, "settings-box-global-native-${System.nanoTime()}.preferences_pb"))
+        store.importRaw(mapOf("global_native_decoding" to true, "defaults_version" to 11))
+        store.turnOnNewDefaults()
+        assertEquals(false, store.settings.first().avs.globalNativeDecoding)
+        store.update { it.copy(avs = it.avs.copy(globalNativeDecoding = true)) }
+        store.turnOnNewDefaults()
+        assertEquals("not set twice", true, store.settings.first().avs.globalNativeDecoding)
     }
 
     /** The switch was renamed (force_native_avs2 -> global_native_decoding): a value stored

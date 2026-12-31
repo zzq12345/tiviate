@@ -292,7 +292,7 @@ data class AvsPrefs(
      *  firmware's own decoder chain), whatever the codec, with no Media3 identification first;
      *  if that fails, Media3 (the public library) takes over silently. Off: Media3 first, and
      *  only learned or MStar AVS2 channels use the system player (TvAvs2NativeRoute.kt). */
-    val globalNativeDecoding: Boolean = BuildConfig.FORM_FACTOR == "tv",
+    val globalNativeDecoding: Boolean = BuildConfig.GLOBAL_NATIVE_DEFAULT,
     /** Off by default: after the system player fails (format/no picture), try the named AVS2 MediaCodec component directly (Avs2CodecFallback.kt). Video only. */
     val tryNamedAvs2Decoder: Boolean = false,
     /** Channel keys whose picture only the system player could show; kept on this box across restarts. */
@@ -802,7 +802,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
     suspend fun turnOnNewDefaults() {
         store.edit { p ->
             val version = p[DEFAULTS_VERSION] ?: 0
-            if (version >= 10) return@edit
+            if (version >= 12) return@edit
             if (version < 1) {
                 for (key in listOf(SEARCH_FAVORITES_FIRST, SHOW_CATCHUP, PLAIN_NAMES, LOOSE_GUIDE, SPORTS_BEST_QUALITY, HOME_WATCH_NEXT, FILM_SPEED, DOWNLOADS)) p[key] = true
             }
@@ -843,7 +843,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             // it off afterwards stays off. Phone untouched. (The switch was
             // renamed from force_native_avs2; a value stored under the old
             // key is read as this switch, see read().)
-            if (version < 5 && BuildConfig.FORM_FACTOR == "tv") {
+            if (version < 5 && BuildConfig.GLOBAL_NATIVE_DEFAULT) {
                 p[GLOBAL_NATIVE_DECODING] = true
                 p.remove(FORCE_NATIVE_AVS2_LEGACY)
             }
@@ -908,7 +908,15 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
                 p.remove(AI_LIVE_SUBTITLE_SOURCE_LEGACY)
                 p.remove(AI_SPEECH_MODEL_LEGACY)
             }
-            p[DEFAULTS_VERSION] = 11
+            // Owner (31 Dec): box builds keep global native decoding (DIYP mode) off by
+            // default (public-library Media3 first); only the TV build defaults it on.
+            // Earlier box installs could inherit the TV migration above because the box
+            // flavor shares the TV interface, so turn it off once here. Turning it on
+            // afterwards stays on.
+            if (version < 12 && !BuildConfig.GLOBAL_NATIVE_DEFAULT) {
+                p[GLOBAL_NATIVE_DECODING] = false
+            }
+            p[DEFAULTS_VERSION] = 12
         }
     }
 
@@ -1230,7 +1238,7 @@ class SettingsStore private constructor(private val store: DataStore<Preferences
             // install, or a backup from one) is this switch's value, so the viewer's choice
             // survives the rename. No stored choice at all: TV defaults on, phone stays off.
             globalNativeDecoding = p[GLOBAL_NATIVE_DECODING] ?: p[FORCE_NATIVE_AVS2_LEGACY]
-                ?: (BuildConfig.FORM_FACTOR == "tv"),
+                ?: BuildConfig.GLOBAL_NATIVE_DEFAULT,
             tryNamedAvs2Decoder = p[TRY_NAMED_AVS2_DECODER] ?: false,
             neighborResolvePrewarm = p[NEIGHBOR_RESOLVE_PREWARM] ?: true,
             nativeAvs2Channels = p[NATIVE_AVS2_CHANNELS] ?: emptySet(),

@@ -4,6 +4,17 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-31 盒子版 DIYP 全局原生預設改關
+
+用戶實機發現盒子版「全局原生解碼（DIYP 模式）」預設沒關。根因是盒子產出共用電視介面（`FORM_FACTOR="tv"`），舊預設／舊遷移按電視介面判斷，把盒子一併打開；cn-box 分支的 tv 介面產出本身也是給盒子用。四分支同步修正：cn-box 是國內盒子分支，tv 介面產出改為預設關（公共庫 Media3 優先），手機版預設關；這是用戶實機發現「盒子版 DIYP 預設全局沒關」的直接修正。逐檔：
+
+- `app/build.gradle.kts`：每個 flavor 新增 `GLOBAL_NATIVE_DEFAULT`，只有真正的電視產出為 `true`，盒子／手機產出為 `false`，不再用電視介面冒充設備類型。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：`AvsPrefs.globalNativeDecoding` 預設與無存值讀取改看 `GLOBAL_NATIVE_DEFAULT`；舊 v5 遷移只在預設開的電視產出執行；新增一次性遷移（翻譯分支 defaults 12、無翻譯 defaults 4），預設關的產出若舊安裝存成開，升級後改關一次，之後用戶手動打開不再被關。同步仍不帶這個本機解碼開關。
+- `app/src/test/java/app/tiviate/data/SettingsTest.kt`：預設斷言改看 `GLOBAL_NATIVE_DEFAULT`，新增盒子舊存值一次性改關、之後手動打開保留的測試。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+待四分支建置與實機驗證：盒子新裝／升級後設定→播放→解碼「全局原生解碼（DIYP 模式）」應為關，電視版仍為開；盒子手動打開後重開 app 應保持開。
+
 ### 2026-12-31 修復上游 #222 同步重複裝置＋#231 電影／劇集 AFR
 
 用戶拍板修上游 Amitk2108/tiviate #222（新裝輸入同步碼兩次、同一電視在裝置清單重複）與 #231（AFR 直播有效、電影／劇集無效），四分支同步。#222 根因是每次 join 都產生新 UUID，且 CloudStore.read() 在還原成功前就註冊裝置，失敗／中斷／待選擇都會留下孤兒條目，重試再加一條。#231 根因是直播 PlayerScreen 有呼叫 MatchRefreshRate，VodPlayerScreen 完全沒呼叫。逐檔：
