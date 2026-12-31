@@ -4,6 +4,18 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2027-01-01 設定新增「字體」菜單（大小小/中/大＋繁簡切換）
+
+用戶澄清：不是字體太小，是沒有字體菜單選項（原字體大小埋在外觀組、繁簡藏在語言清單）。外觀最上方新增明確「字體」組，四分支同步：
+
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：外觀最上方新增「字體」組（`setting_font_group`），含字體大小（小→中→大循環，原外觀組同行移入）、中文繁簡（繁體中文/簡體中文一鍵切換，直接寫 `language=zh-Hant/zh`）、電視指南字體大小（移入）；原語言清單保留。
+- `app/src/main/java/app/tiviate/ui/theme/Tokens.kt`：`ThemeState.fontSizeScale` 跟隨字體大小設定，供 dp 排版處使用。
+- `app/src/main/java/app/tiviate/ui/player/OptionsPanel.kt`：底部菜單 `contentScale` 乘字體大小倍率，按鈕寬度與標籤字體隨小/中/大一起縮放（全界面字體本已由密度 fontScale 生效，底部菜單此前被 fit 公式抵消）。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：新增「Font」=字体/字體、「Chinese script」=中文繁简/中文繁簡。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+入口：設定→外觀→字體→字體大小／中文繁簡。待建置實機驗證；AppSettings 未加欄位（沿用 fontSize/language）。
+
 ### 2027-01-01 底部菜單字體放大（按標籤寬度，不再擠縮）
 
 用戶截圖回報最底下菜單字體看不到：九個按鈕等寬硬擠一排、長標籤（如語言日文）字體被縮到約 8sp。改為按標籤寬度排、字體跟隨底部菜單大小設定（100% 約 16sp），放不下時整行左右滾動、標籤不截斷。四分支同步：
