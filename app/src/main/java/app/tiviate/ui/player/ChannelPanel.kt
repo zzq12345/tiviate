@@ -93,6 +93,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
 import app.tiviate.ui.t
 import app.tiviate.ui.tf
 
@@ -320,7 +321,6 @@ fun ChannelPanel(
     // TV: a handle per row index as well, so wrap/page jumps can land on a row that is
     // still a paging placeholder (no channel id yet) instead of giving up on it.
     val rowIndexHandles = remember(category) { HashMap<Int, FocusRequester>() }
-    LaunchedEffect(refocus) { if (refocus > 0) focusSoon(focused?.let { rowHandles[it.id] } ?: rowFocus) }
     val now = rememberNow()
     val focusManager = LocalFocusManager.current
     // TV accordion: group submenus (channels) start hidden; picking a group expands its channels below it.
@@ -375,15 +375,46 @@ fun ChannelPanel(
     // Loop lists (Reddit, a viewer's email): only the press itself wraps; a hold stops at the end as before.
     var focusedIndex by remember { mutableStateOf(-1) }
     val firstStep = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
-    fun wrapTo(index: Int) = holdScope.launch {
-        listState.scrollToItem(index)
-        repeat(30) {
-            // TV: by index, so a placeholder row at either end can still take the focus.
-            if (tvAccordion && rowIndexHandles.getOrPut(index) { FocusRequester() }.tryFocus()) return@launch
-            val id = channels.peek(index)?.id
-            if (id != null && runCatching { rowHandles.getOrPut(id) { FocusRequester() }.requestFocus() }.isSuccess) return@launch
-            delay(16)
+    /** The row that has the focus this moment; -1 while none has. */
+    var rowInFocus by remember { mutableStateOf(-1) }
+    val wrapping = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    // Reddit (Djjubee), Up on the first channel: the last rows load late, and once they are in, the list builds the row again
+    // and its focus falls to the video behind (requestFocus() says neither, Compose 1.11). Asked until the row keeps it, or
+    // the viewer presses the next key.
+    fun wrapTo(index: Int) {
+        wrapping[0]?.cancel()
+        wrapping[0] = holdScope.launch {
+            listState.scrollToItem(index)
+            var kept = 0
+            repeat(180) {
+                // The list can reload meanwhile (report 452: 40 rows left of 9 671); peek past its end throws.
+                if (index >= channels.itemCount) return@launch
+                if (rowInFocus == index) {
+                    if (++kept >= 40) return@launch
+                } else {
+                    kept = 0
+                    // TV: by index, so a placeholder row at either end can still take the focus.
+                    if (!(tvAccordion && rowIndexHandles.getOrPut(index) { FocusRequester() }.tryFocus())) {
+                        channels.peek(index)?.id?.let { id -> runCatching { rowHandles.getOrPut(id) { FocusRequester() }.requestFocus() } }
+                    }
+                }
+                delay(16)
+            }
         }
+    }
+    LaunchedEffect(refocus) {
+        if (refocus <= 0) return@LaunchedEffect
+        val held = focused
+        val at = focusedIndex
+        focusSoon(held?.let { rowHandles[it.id] } ?: rowFocus)
+        // The held row may have just left the list (Hide channel; Reddit, Tokyotree: Up/Down then started at the top): the
+        // channel now in its place takes the focus.
+        if (held == null || at < 0) return@LaunchedEffect
+        val gone = kotlinx.coroutines.withTimeoutOrNull(2_000) {
+            androidx.compose.runtime.snapshotFlow { channels.itemCount > 0 && channels.peek(at.coerceAtMost(channels.itemCount - 1))?.id.let { it != null && it != held.id } }
+                .first { it }
+        }
+        if (gone == true) wrapTo(at.coerceAtMost(channels.itemCount - 1))
     }
     val hold = remember(wrap, channels, rowHandles) { HoldStepper { delta ->
         val first = firstStep.getAndSet(false)
@@ -642,6 +673,7 @@ fun ChannelPanel(
                 modifier = Modifier
                     .fillMaxSize()
                     .onPreviewKeyEvent { e ->
+                        if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) wrapping[0]?.cancel()
                         val archived = focused?.takeIf { e.key == Key.DirectionLeft && hasArchive(it) }
                         if (archived != null) {
                             when (leftPress.onKey(e.nativeKeyEvent)) {
@@ -724,6 +756,7 @@ fun ChannelPanel(
                             .focusProperties { canFocus = !tvAccordion || (!categoriesFocused && !menuFocused && !mainMenuFocused) }
                             .onFocusChanged {
                                 rowFocused = it.isFocused
+                                if (it.isFocused) rowInFocus = index else if (rowInFocus == index) rowInFocus = -1
                                 // TV: a placeholder row counts too: leaving focusedIndex on the
                                 // previous channel made Down on the last placeholder escape
                                 // sideways and Up on the first wrap from the wrong row.
@@ -1241,11 +1274,10 @@ internal fun ChannelRow(
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
+                    app.tiviate.ui.components.ScrollText(
                         (if (isFavorite) "★ " else "") + channel.name,
                         modifier = Modifier.weight(1f, fill = false),
                         maxLines = if (app.tiviate.ui.theme.ThemeState.twoLineNames) 2 else 1,
-                        overflow = TextOverflow.Ellipsis,
                         style = TextStyle(color = if (isPlaying) Tokens.Cyan else Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold),
                     )
                     ArchiveMark(channel)
@@ -1253,7 +1285,7 @@ internal fun ChannelRow(
                 }
                 val p = info?.now
                 if (p != null) {
-                    Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                    app.tiviate.ui.components.ScrollText(p.title, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
                     ProgressLine(progressOf(p.startMs, p.stopMs, now), height = 2.dp, color = if (touch && !isPlaying) Tokens.TextSecondary.copy(alpha = 0.55f) else Tokens.Cyan)
                 }
             }
@@ -1473,6 +1505,13 @@ private fun CategoriesRail(
             repeat(30) { if (rowKeys.getOrNull(index)?.let { railHandles[it] }?.tryFocus() == true) return@launch; delay(16) }
         }
     }
+    // Reddit (Djjubee): the groups loop as the channel list does ("Loop lists"): Up on the first goes to the last, Down on
+    // the last to the first (the non-TV rail; the TV groups wrap below whatever the setting says). The press itself only.
+    val graph = app.tiviate.ui.LocalGraph.current
+    val topIndex = shown.indexOfFirst { !(it is RailEntry.Header && it.playlist == null) }
+    val bottomIndex = shown.lastIndex
+    val topFocus = remember { FocusRequester() }
+    val bottomFocus = remember { FocusRequester() }
     LaunchedEffect(active, refocus) {
         if (!active) return@LaunchedEffect
         if (leftSide) {
@@ -1518,6 +1557,14 @@ private fun CategoriesRail(
                     // Phone/upstream: Right closes the left rail; Left jumps to the other playlists.
                     !leftSide && e.key == Key.DirectionRight -> { browse.flush(); onClose(); true }
                     e.key == Key.DirectionLeft && leftSide -> { browse.flush(); onLeftMenu(); true }
+                    !leftSide && e.key == Key.DirectionUp && focusedAt == topIndex && bottomIndex > topIndex && topIndex >= 0 && e.nativeKeyEvent.repeatCount == 0 && graph.settings.latest.wrapLists -> {
+                        scope.launch { state.scrollToItem(bottomIndex); focusSoon(bottomFocus) }
+                        true
+                    }
+                    !leftSide && e.key == Key.DirectionDown && focusedAt == bottomIndex && bottomIndex > topIndex && topIndex >= 0 && e.nativeKeyEvent.repeatCount == 0 && graph.settings.latest.wrapLists -> {
+                        scope.launch { state.scrollToItem(topIndex); focusSoon(topFocus) }
+                        true
+                    }
                     // A fresh press only: the held Left that opened the rail mustn't run on into the playlists.
                     e.key == (if (leftSide) Key.DirectionRight else Key.DirectionLeft) && playlistsAt >= 0 && e.nativeKeyEvent.repeatCount == 0 -> {
                         scope.launch { state.scrollToItem(playlistsAt); focusSoon(playlistFocus) }
@@ -1607,6 +1654,8 @@ private fun CategoriesRail(
                 modifier = (if (i == selectedIndex) Modifier.focusRequester(first) else Modifier)
                     .then(if (i == playlistsAt) Modifier.focusRequester(playlistFocus) else Modifier)
                     .focusRequester(railHandles.getOrPut(rowKeys[i]) { FocusRequester() })
+                    .then(if (i == topIndex) Modifier.focusRequester(topFocus) else Modifier)
+                    .then(if (i == bottomIndex) Modifier.focusRequester(bottomFocus) else Modifier)
                     .then(if (entry is RailEntry.SwitchPlaylist) Modifier.testTag("rail_playlist_${entry.playlist.id}") else Modifier)
                     .then(if (entry is RailEntry.Header) Modifier.testTag("rail_header_${entry.playlist?.id}") else Modifier)
                     // TV: only while the groups are the active level, so the menu's

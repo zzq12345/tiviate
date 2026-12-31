@@ -86,19 +86,22 @@ fun UpdateDialog(release: Release, onClose: () -> Unit) {
                         try {
                             progress = 0
                             val apk = UpdateChecker.download(context, graph.http, release) { progress = it }
+                            app.tiviate.data.EventLog.note("Update", "${release.version} downloaded (${apk.length() / 1_048_576} MB)")
                             if (UpdateChecker.install(context, apk)) {
                                 message = t("The installer is open. Follow its steps to finish.")
                             } else {
                                 // Retry is possible once permission is granted, as the message says.
                                 progress = null
                                 message = t("Allow Tiviate to install apps, then press Install again.") +
-                                    "\n" + t("Fire TV: Settings → My Fire TV → Developer options → Install unknown apps → Tiviate.")
+                                    "\n" + t("Fire TV: Settings \u2192 My Fire TV \u2192 Developer options \u2192 Install unknown apps \u2192 Tiviate.")
                             }
                         } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
+                            throw e // left with Back (reports 576, 577): no fault
                         } catch (e: Exception) {
+                            // Report 477: the update "won't install", and the log said nothing; and this said "check", not download.
+                            app.tiviate.data.EventLog.problem("Update", "download or install failed: ${e.javaClass.simpleName} ${e.message.orEmpty().take(120)}")
                             progress = null
-                            message = t("Couldn't download the update. Try again.")
+                            message = t("Couldn't download the update. Check the connection and try again.")
                         }
                     }
                 }, modifier = Modifier.focusRequester(install).then(toLater), primary = true, tag = "update_install")

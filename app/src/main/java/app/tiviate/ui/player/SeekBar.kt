@@ -63,6 +63,16 @@ import android.os.SystemClock
 
 private const val STEP_MS = 10_000L
 
+/** Whether [SeekBar] shows for what [engine] plays now (it asks twice a second, as the bar does). */
+@Composable
+fun rememberSeekShown(engine: PlaybackEngine): Boolean {
+    var shown by remember { mutableStateOf(engine.seekInfo() != null) }
+    LaunchedEffect(engine) {
+        while (true) { shown = engine.seekInfo() != null; delay(500) }
+    }
+    return shown
+}
+
 /**
  * Seek bar for streams that can be moved through (films, live channels with a rewind window). Shows
  * nothing for ordinary live channels. Touch: tap or drag the line, or the 10-second buttons. TV: with the
@@ -119,13 +129,6 @@ fun SeekBar(
     val scope = rememberCoroutineScope()
     var holding by remember { mutableStateOf<Job?>(null) }
     var heldSince by remember { mutableLongStateOf(0L) }
-    fun holdStep(): Long = when (SystemClock.elapsedRealtime() - heldSince) {
-        in Long.MIN_VALUE..1_500 -> STEP_MS
-        in 1_500..4_000 -> 30_000L
-        in 4_000..9_000 -> 60_000L
-        in 9_000..16_000 -> 3 * 60_000L
-        else -> 10 * 60_000L
-    }
     fun startHold(direction: Int) {
         jump(direction * STEP_MS)
         heldSince = SystemClock.elapsedRealtime()
@@ -133,7 +136,7 @@ fun SeekBar(
         holding = scope.launch {
             while (true) {
                 delay(300)
-                jump(direction * holdStep())
+                jump(direction * seekHoldStepMs(SystemClock.elapsedRealtime() - heldSince))
             }
         }
     }
@@ -151,7 +154,7 @@ fun SeekBar(
         // An archived programme: wall-clock times at both ends, so 20:00–21:00 is what the bar says.
         clockOfDay(span.first + (draggedMs ?: i.positionMs)) to clockOfDay(span.second)
     } else {
-        seekLabels(i, draggedMs)
+        seekLabels(i, draggedMs, nowMs = System.currentTimeMillis())
     }
     val label = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium)
 
@@ -270,12 +273,14 @@ private fun SeekButton(icon: ImageVector, label: String, tag: String, onClick: (
 /**
  * The times beside the bar. Films: played and total. Live with a rewind window: how far behind live
  * (empty at the live edge) and "Live". [draggedMs] shows the drag target instead of the playing place.
+ * With [nowMs], the time of day of that place follows how far behind it is.
  */
-internal fun seekLabels(info: SeekInfo, draggedMs: Long? = null): Pair<String, String> {
+internal fun seekLabels(info: SeekInfo, draggedMs: Long? = null, nowMs: Long? = null): Pair<String, String> {
     val at = draggedMs ?: info.positionMs
     if (!info.live) return clock(at) to clock(info.durationMs)
     val behind = info.durationMs - at
-    return (if (behind < 10_000) "" else "−" + clock(behind)) to t("Live")
+    val time = nowMs?.let { " · " + clockOfDay(it - behind) }.orEmpty()
+    return (if (behind < 10_000) "" else "−" + clock(behind) + time) to t("Live")
 }
 
 internal fun clock(ms: Long): String {

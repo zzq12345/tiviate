@@ -257,6 +257,8 @@ fun PlayerScreen() {
     val hasRecordings by remember { graph.db.recordings().observeAll() }.collectAsStateWithLifecycle(emptyList())
     val kidsOn by graph.profiles.kidsOn.collectAsStateWithLifecycle(false)
 
+    // Report 478: Android 7 boxes (and builds without libmpv for the device) get no Player card that would do nothing.
+    val secondPlayerSupported = remember { app.tiviate.player.MpvPlayer.supported(context) }
     fun optionItems(subtitle: String): List<OptionItem> {
         fun pick(tag: String, kind: PickerKind) { vm.lastOptionTag = tag; vm.open(Overlay.Picker(kind)) }
         val ch = current
@@ -343,7 +345,17 @@ fun PlayerScreen() {
             } else null,
             // GitHub #87: a stream that froze starts again from here, without zapping away and back.
             if (ch != null) OptionItem("option_reload", t("Reload"), null) { vm.lastOptionTag = "option_reload"; vm.close(); graph.player.retry() } else null,
-            OptionItem("option_audio", t(if (Tokens.IsTv) "Audio track" else "Audio"), playback.audioTrackLabel ?: playback.audioLabel ?: t("Default")) { pick("option_audio", PickerKind.AUDIO) },
+            // The second player by hand (Settings → Playback): this channel plays with mpv from now on, or back with the usual one.
+            if (ch != null && catchup == null && secondPlayerSupported) OptionItem("option_player", t("Player"), if (graph.player.engine.onSecondPlayer) "mpv" else t("Usual")) {
+                vm.lastOptionTag = "option_player"
+                vm.close()
+                vm.showToast(when (graph.player.engine.switchPlayer()) {
+                    true -> t("This channel now plays with mpv")
+                    false -> t("This channel now plays with the usual player")
+                    null -> t("The second player can't play this here")
+                })
+            } else null,
+OptionItem("option_audio", t(if (Tokens.IsTv) "Audio track" else "Audio"), playback.audioTrackLabel ?: playback.audioLabel ?: t("Default")) { pick("option_audio", PickerKind.AUDIO) },
             if (catchup != null) OptionItem("option_speed", t("Speed"), app.tiviate.ui.library.speedLabel(engine.speed)) { pick("option_speed", PickerKind.SPEED) } else null,
             graph.player.previous.value?.let { prev ->
                 OptionItem("option_previous", t("Last channel"), prev.name) { vm.lastOptionTag = "option_previous"; vm.close(); vm.previousChannel() }
@@ -485,6 +497,15 @@ fun PlayerScreen() {
             RemoteButtons.LIBRARY -> if (!kidsProfile) { vm.close(); nav.push(Screen.Library) } // a viewer's email: no key went there
             RemoteButtons.SPORTS -> if (!kidsProfile) { vm.close(); nav.push(Screen.Sports) }
             RemoteButtons.CHANNEL_UP -> vm.zap(forward = true)
+            RemoteButtons.HIDE_CHANNEL -> if (!kidsProfile) vm.hideCurrent()
+            // Refused while "Do not disturb" is on (SecurityException): the volume just stays.
+            RemoteButtons.VOLUME_UP, RemoteButtons.VOLUME_DOWN -> runCatching {
+                context.getSystemService(android.media.AudioManager::class.java)?.adjustStreamVolume(
+                    android.media.AudioManager.STREAM_MUSIC,
+                    if (action == RemoteButtons.VOLUME_UP) android.media.AudioManager.ADJUST_RAISE else android.media.AudioManager.ADJUST_LOWER,
+                    android.media.AudioManager.FLAG_SHOW_UI,
+                )
+            }
             RemoteButtons.CHANNEL_DOWN -> vm.zap(forward = false)
             RemoteButtons.NEXT_PLAYLIST, RemoteButtons.PREVIOUS_PLAYLIST -> {
                 val enabled = vm.playlists.value.filter { it.enabled }
@@ -506,6 +527,9 @@ fun PlayerScreen() {
             } ?: optionItems(subtitle = "").firstOrNull { it.tag == action }?.onClick?.invoke()
         }
     }
+
+    // Discussion #184: tiviate://live leads back to the picture from the channel list and the options too, not only from other screens.
+    LaunchedEffect(Unit) { graph.openScreen.collect { if (it == Screen.Player) vm.close() } }
 
     var archiveSkipAt by remember { mutableLongStateOf(0L) }
     // A held Left/Right in the archive: a few steps a second whatever the remote's repeat rate, growing while held (GitHub #81).
@@ -690,7 +714,8 @@ fun PlayerScreen() {
                 return true
             }
             if (single != null) {
-                if (down && native.repeatCount == 0) runAction(single)
+                val volume = single == RemoteButtons.VOLUME_UP || single == RemoteButtons.VOLUME_DOWN
+                if (down && (native.repeatCount == 0 || volume)) runAction(single)
                 return true
             }
         }
@@ -746,6 +771,11 @@ fun PlayerScreen() {
                             AndroidKeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> vm.open(Overlay.Picker(PickerKind.AUDIO))
                             else -> if (overlay == Overlay.Options && !optionsInfoMenu) vm.close() else openOptions(infoMenu = false)
                         }
+                        true
+                    }
+                    // Discussion #184: a button set to a Favorites channel also plays it with the channel list or the options open.
+                    !inFullscreen && RemoteButtons.KEYS.any { k -> k.first == native.keyCode } && RemoteButtons.favoritePlace(settings.buttonActions[native.keyCode]) != null -> {
+                        if (native.action == AndroidKeyEvent.ACTION_DOWN && native.repeatCount == 0) { vm.close(); runAction(settings.buttonActions.getValue(native.keyCode)) }
                         true
                     }
                     else -> false
@@ -813,8 +843,13 @@ fun PlayerScreen() {
         if (showStats) StatsOverlay(engine)
         sideLevel?.let { (zone, level) -> SideLevelIndicator(zone, level, Modifier.align(if (zone < 0) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 48.dp)) }
 
-        // Switching: the previous channel's picture is still on screen (TextureView), so the spinner waits.
-        val holdingLastFrame = settings.videoTextureView && !Tokens.IsTv && !settings.blackOnSwitch &&
+        // Switching: the previous channel's picture is still on screen (TextureView, or the still of it), so the spinner waits.
+        // TV keeps its TextureView spinner as before; the held still (upstream) waits on every screen.
+        val held by engine.heldPicture.collectAsStateWithLifecycle()
+        // Once the wait is over the spinner shows by itself, also when nothing else on the screen changes.
+        var waited by remember(held) { mutableStateOf(false) }
+        LaunchedEffect(held) { if (held != null) { delay(1_500); waited = true } }
+        val holdingLastFrame = ((settings.videoTextureView && !Tokens.IsTv) || (held != null && !waited)) && !settings.blackOnSwitch &&
             playback.retrying == 0 && playback.notice == null && ChannelSwitch.holdingRecent()
         if (playback.isBuffering && !playback.isPaused && playback.error == null && !holdingLastFrame) BufferingIndicator(playback.retrying, playback.notice)
         if (playback.isPaused) PausedBadge()
@@ -862,6 +897,8 @@ fun PlayerScreen() {
             kotlinx.coroutines.delay(2_000)
         }
     }
+        // GitHub #150: on a channel that can be rewound, the seek bar is the one bar (no programme progress line too).
+        val seekShown = rememberSeekShown(engine)
         when (val o = overlay) {
             Overlay.None -> Unit
             Overlay.Banner -> bannerChannel?.let {
@@ -878,6 +915,7 @@ fun PlayerScreen() {
                         catchup = catchup,
                         number = bannerPlace,
                         signal = tvheadendSignal.takeIf { pending == null },
+                        seekable = seekShown,
                     )
                 }
             }
@@ -912,7 +950,7 @@ fun PlayerScreen() {
                         when {
                             ch.stableKey == current?.stableKey -> vm.close()
                             settings.alwaysExternalPlayer -> { if (!ExternalPlayer.open(context, ch.streamUrl, ch.name, useRemembered = true)) vm.showToast(t("No other video player is installed")) }
-                            else -> { vm.tune(ch); if (!settings.stayOnList) vm.close() }
+                            else -> { vm.tune(ch); if (!settings.stayOnList) { vm.close(); vm.showBanner() } }
                         }
                     },
                     autoplayDelaySec = settings.autoplayDelaySec,
@@ -1047,6 +1085,7 @@ fun PlayerScreen() {
                     bottomMenuScalePercent = settings.bottomMenuScalePercent,
                     initialInfoMenu = optionsInfoMenu,
                     source = if (settings.showPlaylistAndGroup) listOfNotNull(playlist?.name, ch?.groupName).joinToString("  ·  ").ifEmpty { null } else null,
+                    seekable = seekShown,
                 )
             }
             is Overlay.Picker -> {
@@ -1117,9 +1156,13 @@ fun PlayerScreen() {
                 app.tiviate.data.ClockCorner.BOTTOM_LEFT -> Alignment.BottomStart
                 else -> Alignment.BottomEnd
             }
-            Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = align) {
+            // Discussion #229 (Fareeworld): nearer the corner, and no box: white with a dark edge, as the subtitles.
+            Box(Modifier.fillMaxSize().padding(Tokens.SafeMargin), contentAlignment = align) {
                 app.tiviate.ui.components.Clock(
-                    androidx.compose.ui.text.TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+                    androidx.compose.ui.text.TextStyle(
+                        color = Color.White, fontSize = Tokens.HeadingSize, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 6f),
+                    ),
                     // TV clock background (transparent/opaque) is handled inside Clock; phone keeps the scrim box.
                     if (Tokens.IsTv) Modifier else Modifier.background(Tokens.Scrim, Tokens.SmallShape).padding(horizontal = 12.dp, vertical = 6.dp),
                 )

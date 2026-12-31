@@ -177,7 +177,7 @@ private fun ChannelVisibility(playlistId: Long, category: Category) {
                 ) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("${ch?.number ?: ""}", modifier = Modifier.padding(end = 16.dp), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
-                        Text(ch?.name.orEmpty(), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = if (ch?.hidden == true) Tokens.TextSecondary else Tokens.Text, fontSize = Tokens.BodySize))
+                        app.tiviate.ui.components.ScrollText(ch?.name.orEmpty(), modifier = Modifier.weight(1f), style = TextStyle(color = if (ch?.hidden == true) Tokens.TextSecondary else Tokens.Text, fontSize = Tokens.BodySize))
                         Text(if (ch?.hidden == true) t("Hidden") else t("Shown"), style = TextStyle(color = if (ch?.hidden == true) Tokens.TextSecondary else Tokens.Cyan, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
                     }
                 }
@@ -258,7 +258,7 @@ private fun FavoriteRemoval(playlistId: Long, rows: List<Pair<String, String>>) 
                 scale = 1.01f,
             ) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = if (gone) Tokens.TextSecondary else Tokens.Text, fontSize = Tokens.BodySize))
+                    app.tiviate.ui.components.ScrollText(label, modifier = Modifier.weight(1f), style = TextStyle(color = if (gone) Tokens.TextSecondary else Tokens.Text, fontSize = Tokens.BodySize))
                     Text(if (gone) t("Removed") else t("Favorite"), style = TextStyle(color = if (gone) Tokens.TextSecondary else Tokens.Cyan, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
                 }
             }
@@ -351,7 +351,7 @@ fun ManageGroupsScreen(playlistId: Long) {
                         scale = 1.01f,
                     ) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text((g.label ?: g.name) + "  ·  ${g.count}", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = if (g.hidden) Tokens.TextSecondary else Tokens.Text, fontSize = Tokens.BodySize))
+                            app.tiviate.ui.components.ScrollText((g.label ?: g.name) + "  ·  ${g.count}", modifier = Modifier.weight(1f), style = TextStyle(color = if (g.hidden) Tokens.TextSecondary else Tokens.Text, fontSize = Tokens.BodySize))
                             Text(if (g.hidden) t("Hidden") else t("Shown"), style = TextStyle(color = if (g.hidden) Tokens.TextSecondary else Tokens.Cyan, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
                         }
                     }
@@ -445,7 +445,7 @@ fun ManageLibraryGroupsScreen(playlistId: Long, series: Boolean) {
                     scale = 1.01f,
                 ) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text((g.name ?: t("Other")) + "  ·  ${g.count}", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = if (g.hidden) Tokens.TextSecondary else Tokens.Text, fontSize = Tokens.BodySize))
+                        app.tiviate.ui.components.ScrollText((g.name ?: t("Other")) + "  ·  ${g.count}", modifier = Modifier.weight(1f), style = TextStyle(color = if (g.hidden) Tokens.TextSecondary else Tokens.Text, fontSize = Tokens.BodySize))
                         if (locking) Text(if (locked) t("Locked") else t("Not locked"), modifier = Modifier.testTag("library_group_lock_$i"), style = TextStyle(color = if (locked) Tokens.Cyan else Tokens.TextSecondary, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
                         else Text(if (g.hidden) t("Hidden") else t("Shown"), style = TextStyle(color = if (g.hidden) Tokens.TextSecondary else Tokens.Cyan, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
                     }
@@ -545,7 +545,7 @@ val OPTION_CARD_TITLES = mapOf(
     "option_audio" to if (Tokens.IsTv) "Audio track" else "Audio", "option_speed" to "Speed", "option_subtitles" to "Subtitles", "option_display" to if (Tokens.IsTv) "Display mode" else "Display", "option_zoom" to "Zoom",
     "option_quality" to if (Tokens.IsTv) "Video track" else "Quality", "option_audio_sync" to if (Tokens.IsTv) "Audio offset" else "Audio sync", "option_stats" to "Stats", "option_sleep" to "Sleep timer", "option_screen_off" to "Screen off",
     "option_record" to "Record", "option_multiview" to if (Tokens.IsTv) "Multi-screen" else "Multi-view", "option_favorite" to "Favorite", "option_channel" to "Channel options", "option_pip" to "Picture-in-picture",
-    "option_external" to "Other player", "option_live" to "Back to live", "option_sources" to "Sources", "option_search" to "Search", "option_settings" to "Settings", "option_reload" to "Reload",
+    "option_external" to "Other player", "option_player" to "Player", "option_live" to "Back to live", "option_sources" to "Sources", "option_search" to "Search", "option_settings" to "Settings", "option_reload" to "Reload",
     "option_assistant" to "Ask Tiviate", "option_subtitle_sync" to "Subtitle sync", "option_this_game" to "This game", "option_live_translation" to "Live translation", "option_live_language" to "Language",
 )
 

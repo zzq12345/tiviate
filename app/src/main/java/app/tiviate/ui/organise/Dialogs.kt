@@ -2,6 +2,7 @@ package app.tiviate.ui.organise
 
 import app.tiviate.ui.components.ListFocusRoom
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
@@ -53,7 +55,12 @@ import app.tiviate.ui.t
 import app.tiviate.ui.tf
 
 @Composable
-fun DialogFrame(title: String, tag: String, width: Int = 620, onDismiss: (() -> Unit)? = null, content: @Composable () -> Unit) {
+fun DialogFrame(
+    title: String, tag: String, width: Int = 620, onDismiss: (() -> Unit)? = null,
+    /** The list behind can't take the focus, as with the PIN dialog; nor can another dialog on top of this one. */
+    holdFocus: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     if (app.tiviate.ui.components.usesBottomSheets()) {
         app.tiviate.ui.components.BottomSheet(onDismiss, tag) {
             Column(Modifier.fillMaxWidth().weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -71,8 +78,9 @@ fun DialogFrame(title: String, tag: String, width: Int = 620, onDismiss: (() -> 
     // the panel's first focusable. Callers that name their own first row ask for the same place.
     val panel = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (Tokens.IsTv) focusSoon(panel) }
+    val hold = if (holdFocus) Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup() else Modifier
     Box(
-        Modifier.fillMaxSize().background(Tokens.ScrimSoft).testTag(tag)
+        Modifier.fillMaxSize().background(Tokens.ScrimSoft).testTag(tag).then(hold)
             // The scrim takes the tap itself (closing where the owner allows it), instead
             // of letting it fall through to the screen behind the dialog.
             .pointerInput(onDismiss) { detectTapGestures { onDismiss?.invoke() } },
@@ -158,7 +166,16 @@ fun AssignGuideDialog(channel: ChannelEntity, onDismiss: (() -> Unit)? = null, o
         catch (e: Exception) { problem = tf("Failed: %s", e.message ?: e.javaClass.simpleName) }
         searching = false
     }
-    LaunchedEffect(Unit) { focusSoon(first) }
+    // Reddit (Djjubee): the focus fell to the channel list behind. Asked until the field has it (requestFocus() doesn't
+    // say when the field isn't there yet, Compose 1.11).
+    var arrived by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        repeat(60) {
+            if (arrived) return@LaunchedEffect
+            runCatching { first.requestFocus() }
+            delay(16)
+        }
+    }
     // A new search replaces the rows: if the focused choice is filtered out, its node goes and
     // the focus with it, leaving the arrows dead inside the trap. Land back on the search field.
     var fieldHasFocus by remember { mutableStateOf(false) }
@@ -168,8 +185,8 @@ fun AssignGuideDialog(channel: ChannelEntity, onDismiss: (() -> Unit)? = null, o
         delay(300)
         if (!fieldHasFocus && !listHasFocus) focusSoon(first)
     }
-    DialogFrame(tf("Guide for %s", channel.name), "assign_guide_dialog", width = 760, onDismiss = onDismiss) {
-        TvTextField(t("Search the guide"), query, { query = it }, Modifier.focusRequester(first).onFocusChanged { fieldHasFocus = it.hasFocus }, tag = "assign_guide_search")
+    DialogFrame(tf("Guide for %s", channel.name), "assign_guide_dialog", width = 760, onDismiss = onDismiss, holdFocus = true) {
+        TvTextField(t("Search the guide"), query, { query = it }, Modifier.focusRequester(first).onFocusChanged { fieldHasFocus = it.hasFocus; if (it.hasFocus) arrived = true }, tag = "assign_guide_search")
         LazyColumn(Modifier.heightIn(max = 420.dp).onFocusChanged { listHasFocus = it.hasFocus }, verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = ListFocusRoom) {
             item(key = "auto") {
                 Row(t("Automatic (match by name)"), channel.epgOverride == null) {

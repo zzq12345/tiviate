@@ -54,6 +54,8 @@ fun ZapBanner(
     /** The seek bar, drawn right above the channel info inside the fade: above the whole banner it floated over the
      *  fade's empty top, mid-screen on a phone held sideways (owner, 3 Dec). */
     above: @Composable () -> Unit = {},
+    /** The seek bar shows (a channel that can be rewound): the programme's own progress line is left out (#150). */
+    seekable: Boolean = false,
 ) {
     LaunchedEffect(channel.epgRef) { channel.epgRef?.let(requestInfo) }
     val now = rememberNow()
@@ -67,14 +69,14 @@ fun ZapBanner(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             above()
-            ChannelInfo(channel, info, playback, showNumber, now, source, catchup, number, signal)
+            ChannelInfo(channel, info, playback, showNumber, now, source, catchup, number, signal, seekable)
         }
     }
 }
 
 /** Logo, number and name, stream badges, programme on now with progress, next programme and the clock. */
 @Composable
-fun ChannelInfo(channel: ChannelEntity, info: NowNext?, playback: PlaybackState, showNumber: Boolean, now: Long, source: String? = null, catchup: app.tiviate.player.PlayerController.CatchupPlay? = null, number: Int? = null, signal: TvheadendSignal? = null) {
+fun ChannelInfo(channel: ChannelEntity, info: NowNext?, playback: PlaybackState, showNumber: Boolean, now: Long, source: String? = null, catchup: app.tiviate.player.PlayerController.CatchupPlay? = null, number: Int? = null, signal: TvheadendSignal? = null, seekable: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         ChannelLogo(channel, 88.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -82,7 +84,7 @@ fun ChannelInfo(channel: ChannelEntity, info: NowNext?, playback: PlaybackState,
             source?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize)) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (showNumber) Text("${number ?: channel.number}", style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Bold))
-                Text(channel.name, style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                app.tiviate.ui.components.ScrollText(channel.name, modifier = Modifier.weight(1f, fill = false), style = TextStyle(color = Tokens.Text, fontSize = Tokens.TitleSize, fontWeight = FontWeight.SemiBold), scroll = true)
                 if (app.tiviate.ui.theme.ThemeState.showStreamBadges) Badges(playback)
             }
             signal?.let { sig ->
@@ -105,15 +107,19 @@ fun ChannelInfo(channel: ChannelEntity, info: NowNext?, playback: PlaybackState,
             } else if (current != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${formatTime(current.startMs)} – ${formatTime(current.stopMs)}", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
-                    Text(current.title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    app.tiviate.ui.components.ScrollText(current.title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f, fill = false), scroll = true)
+                    // GitHub #150: with the seek bar shown, one bar is enough: the time left goes beside the title.
+                    if (seekable) Text(tf("%d min left", minutesLeft(current.stopMs, now)), maxLines = 1, softWrap = false, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize), modifier = Modifier.testTag("info_min_left"))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!seekable) Row(Modifier.testTag("info_progress"), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     // GitHub #150: a fixed 520 dp left the text no room on a phone held sideways; squeezed to one letter a line, it
                     // stretched the bar over the whole screen. The line takes up to 520 dp of what the text leaves.
                     ProgressLine(progressOf(current.startMs, current.stopMs, now), Modifier.widthIn(max = 520.dp).weight(1f, fill = false))
                     Text(tf("%d min left", minutesLeft(current.stopMs, now)), maxLines = 1, softWrap = false, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
                 }
-            } else {
+            } else if (channel.epgRef != null) {
+                // Discussion #212: a channel with no guide linked at all never gets one: the line is left out there.
+                // (The "Next: \u2026" preview is the reserved line below, as before, not repeated here.)
                 Text(t("No programme information"), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
             }
             // The programme preview ("Next: …") is the info bar's bottom line: show it
@@ -140,6 +146,7 @@ fun ChannelInfo(channel: ChannelEntity, info: NowNext?, playback: PlaybackState,
 internal fun streamBadges(p: PlaybackState): List<String> = buildList {
     if (p.videoHeight > 0) add(resolutionLabel(p.videoHeight, p.videoWidth))
     p.frameRate?.let { add("${"%.0f".format(it)} fps") }
+    p.bitrateKbps?.let { add("%.1f Mbps".format(it / 1000f)) }
     p.audioLabel?.let { add(it) }
     // Discussion #173: which sound tracks and subtitles the channel has.
     if (p.audioLanguages.size >= 2) add("${t("Audio")}: ${languagesBadge(p.audioLanguages)}")

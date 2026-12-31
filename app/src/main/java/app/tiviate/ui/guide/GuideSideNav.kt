@@ -232,6 +232,7 @@ fun GroupsColumn(
     /** Bumped when a sheet/dialog over the column closes: the focus comes back to the current group. */
     refocusKey: Int = 0,
 ) {
+    val cable = LocalCableGuide.current
     val counts = app.tiviate.ui.player.groupCountsShown()
     // Playlists as sections ([groupTree]): OK on the open one closes it, and opens it again.
     val tree = entries.any { it is GroupEntry.Header }
@@ -284,11 +285,24 @@ fun GroupsColumn(
     val rowHandles = remember { HashMap<String, FocusRequester>() }
     var focusedKey by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     val focusableIdx = shown.indices.filter { !(shown[it] is GroupEntry.Header && (shown[it] as GroupEntry.Header).playlist == null) }
+    // Reddit (Djjubee): off the TV cascade the groups loop as the channel list does
+    // ("Loop lists"): Up on the first goes to the last, Down on the last to the first.
+    // The press itself only; a hold stops at the end. (TV keeps the wrap above.)
+    val graph = app.tiviate.ui.LocalGraph.current
+    val topIndex = shown.indexOfFirst { !(it is GroupEntry.Header && it.playlist == null) }
+    val bottomIndex = shown.lastIndex
+    val topFocus = remember { FocusRequester() }
+    val bottomFocus = remember { FocusRequester() }
+    var focusedAt by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
     Column(
         Modifier
             .then(if (embedded) Modifier.fillMaxWidth().then(if (fillHeight) Modifier.fillMaxHeight() else Modifier.height(430.dp)) else Modifier.width(columnWidth).fillMaxHeight())
-            // Full height at the right, with the left-hand corners rounded; a shade lighter than the side menu beside it.
-            .background(if (leftSide) Tokens.PanelSlate else Tokens.Raised, if (leftSide) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp))
+            // Full height, with the rounded corners on the side away from the guide; a shade
+            // lighter than the side menu beside it. The cable style is flat and square.
+            .background(
+                if (cable) CableStyle.Column else if (leftSide) Tokens.PanelSlate else Tokens.Raised,
+                if (cable || leftSide) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp),
+            )
             .padding(top = 20.dp, start = 12.dp, end = 12.dp)
             .onPreviewKeyEvent { e ->
                 if (e.key != Key.DirectionRight || playlistsAt < 0) return@onPreviewKeyEvent false
@@ -320,6 +334,15 @@ fun GroupsColumn(
                 true
             }
             .then(if (leftSide) Modifier.leftRight({ onRight() }) { browse.flush(); onLeft() } else Modifier.leftRight(onLeft) { browse.flush(); onRight() })
+            .onPreviewKeyEvent { e ->
+                // Off the TV cascade: the "Loop lists" wrap above (TV already wrapped).
+                if (leftSide || e.type != KeyEventType.KeyDown || e.nativeKeyEvent.repeatCount != 0 || topIndex < 0 || bottomIndex <= topIndex || !graph.settings.latest.wrapLists) return@onPreviewKeyEvent false
+                when {
+                    e.key == Key.DirectionUp && focusedAt == topIndex -> { scope.launch { listState.scrollToItem(bottomIndex); focusSoon(bottomFocus) }; true }
+                    e.key == Key.DirectionDown && focusedAt == bottomIndex -> { scope.launch { listState.scrollToItem(topIndex); focusSoon(topFocus) }; true }
+                    else -> false
+                }
+            }
             .testTag("guide_groups"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -331,7 +354,7 @@ fun GroupsColumn(
                     Icon(Icons.Rounded.PlaylistPlay, contentDescription = null, tint = Tokens.Text, modifier = Modifier.size(20.dp))
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold))
+                    Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, fontFamily = if (cable) CableStyle.Family else null))
                     playlistKind?.let { kind -> Text(kind, maxLines = 1, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize)) }
                 }
             }
@@ -348,9 +371,11 @@ fun GroupsColumn(
                         .focusProperties { canFocus = active }
                         .fillMaxWidth()
                         .testTag("group_empty"),
-                    container = groupRowColor(true),
-                    shape = Tokens.PillShape,
-                    scale = 1.02f,
+                    container = if (cable) CableStyle.Cell else groupRowColor(true),
+                    focusedContainer = if (cable) CableStyle.Highlight else Tokens.Focused,
+                    focusedBorderColor = if (cable) CableStyle.Highlight else Tokens.Cyan,
+                    shape = if (cable) androidx.compose.ui.graphics.RectangleShape else Tokens.PillShape,
+                    scale = if (cable) 1f else 1.02f,
                 ) {
                     GroupRowContent(Icons.Rounded.LiveTv, t("TV guide"), true, null, showIcon = false)
                 }
@@ -392,12 +417,15 @@ fun GroupsColumn(
                         .focusRequester(rowHandles.getOrPut(rowKeys[i]) { FocusRequester() })
                         .focusProperties { canFocus = !leftSide || active }
                         .then(if (i == playlistsAt) Modifier.focusRequester(playlistFocus) else Modifier)
+                        .then(if (i == topIndex) Modifier.focusRequester(topFocus) else Modifier)
+                        .then(if (i == bottomIndex) Modifier.focusRequester(bottomFocus) else Modifier)
                         // A section's lists sit a little in from its title.
                         .padding(start = if (tree && e is GroupEntry.Pick) 12.dp else 0.dp)
                         .fillMaxWidth()
                         .onFocusChanged {
                             if (it.isFocused) {
                                 focusedKey = rowKeys[i]
+                                focusedAt = i
                                 if (e is GroupEntry.Pick) browse.focus(e.category)
                             }
                         }
@@ -408,9 +436,11 @@ fun GroupsColumn(
                                 is GroupEntry.Header -> "header_${e.playlist?.id}"
                             },
                         ),
-                    container = groupRowColor(isSelected),
-                    shape = Tokens.PillShape,
-                    scale = 1.02f,
+                    container = if (!cable) groupRowColor(isSelected) else if (isSelected) CableStyle.Cell else Color.Transparent,
+                    focusedContainer = if (cable) CableStyle.Highlight else Tokens.Focused,
+                    focusedBorderColor = if (cable) CableStyle.Highlight else Tokens.Cyan,
+                    shape = if (cable) androidx.compose.ui.graphics.RectangleShape else Tokens.PillShape,
+                    scale = if (cable) 1f else 1.02f,
                 ) {
                     GroupRowContent(icon, label, isSelected, count, if (tree && e !is GroupEntry.Pick) e is GroupEntry.Header && open else null, showIcon = !leftSide)
                 }
@@ -438,28 +468,31 @@ internal fun groupRowColor(selected: Boolean): Color = if (selected) Tokens.Cyan
  */
 @Composable
 internal fun GroupRowContent(icon: ImageVector, label: String, selected: Boolean, count: Int?, expand: Boolean? = null, showIcon: Boolean = true) {
+    val cable = LocalCableGuide.current
+    // The colours of the badge, its icon, the name and the count.
+    val badge = if (cable) CableStyle.Cell else if (selected) Tokens.Cyan else Tokens.Cyan.copy(alpha = 0.16f).compositeOver(Tokens.Raised)
+    val iconTint = if (cable) CableStyle.Text else if (selected) Tokens.Background else Tokens.Cyan
+    val nameColor = if (cable) CableStyle.Text else if (selected) Tokens.Cyan else Tokens.Text
+    val countColor = if (cable) CableStyle.Text else if (selected) Tokens.Cyan else Tokens.TextSecondary
     Row(
         Modifier.fillMaxWidth().padding(start = if (showIcon) 6.dp else 12.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (showIcon) Box(
-            Modifier.size(30.dp).background(
-                if (selected) Tokens.Cyan else Tokens.Cyan.copy(alpha = 0.16f).compositeOver(Tokens.Raised),
-                if (selected) CircleShape else RoundedCornerShape(10.dp),
-            ),
+            Modifier.size(30.dp).background(badge, if (cable) androidx.compose.ui.graphics.RectangleShape else if (selected) CircleShape else RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center,
-        ) { Icon(icon, contentDescription = null, tint = if (selected) Tokens.Background else Tokens.Cyan, modifier = Modifier.size(16.dp)) }
-        Text(
-            label, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = TextStyle(color = if (selected) Tokens.Cyan else Tokens.Text, fontSize = Tokens.BodySize, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+        ) { Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp)) }
+        app.tiviate.ui.components.ScrollText(
+            label, modifier = Modifier.weight(1f),
+            style = TextStyle(color = nameColor, fontSize = Tokens.BodySize, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, fontFamily = if (cable) CableStyle.Family else null),
         )
         if (expand != null) Icon(if (expand) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = Tokens.TextSecondary, modifier = Modifier.size(20.dp))
         // Channel count as a quiet badge on the right.
         count?.let {
             Text(
                 "$it",
-                style = TextStyle(color = if (selected) Tokens.Cyan else Tokens.TextSecondary, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold),
+                style = TextStyle(color = countColor, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Bold),
                 modifier = Modifier.background(Tokens.Background.copy(alpha = 0.45f), Tokens.PillShape).padding(horizontal = 9.dp, vertical = 2.dp).testTag("group_count"),
             )
         }
@@ -594,8 +627,8 @@ private fun RailRow(icon: ImageVector, label: String, tag: String, onClick: () -
                     contentAlignment = Alignment.Center,
                 ) { Icon(icon, contentDescription = null, tint = if (selected) Tokens.Background else Tokens.Cyan, modifier = Modifier.size(17.dp)) }
             }
-            Text(
-                label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            app.tiviate.ui.components.ScrollText(
+                label,
                 style = TextStyle(color = if (selected) Tokens.Cyan else Tokens.Text, fontSize = Tokens.BodySize, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
             )
         }

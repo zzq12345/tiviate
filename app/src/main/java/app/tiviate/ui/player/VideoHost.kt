@@ -1,5 +1,13 @@
 package app.tiviate.ui.player
 
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import kotlin.math.abs
 import app.tiviate.ui.theme.ThemeState
 import androidx.compose.runtime.LaunchedEffect
@@ -20,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
@@ -29,6 +38,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -122,17 +132,41 @@ fun VideoHost(engine: PlaybackEngine) {
                 settings.decoderMode == app.tiviate.data.DecoderMode.SYSTEM_VIEW
             } else settings.videoTextureView,
         )
+        val held by engine.heldPicture.collectAsStateWithLifecycle()
+        held?.let { still ->
+            // Where that channel's picture was, on black: the next one's size may already be known.
+            androidx.compose.foundation.layout.BoxWithConstraints(
+                Modifier
+                    .offset { IntOffset(b.left.roundToInt(), b.top.roundToInt()) }
+                    .size(with(density) { b.width.toDp() }, with(density) { b.height.toDp() })
+                    .clipToBounds().background(Color.Black).testTag("held_picture"),
+                contentAlignment = Alignment.Center,
+            ) {
+                val frame = videoFrame(spec.mode, spec.zoomPercent, constraints.maxWidth, constraints.maxHeight, still.width, still.height)
+                Image(
+                    remember(still) { still.bitmap.asImageBitmap() }, contentDescription = null, contentScale = ContentScale.FillBounds,
+                    modifier = Modifier.requiredSize(with(density) { frame.width.toDp() }, with(density) { frame.height.toDp() }),
+                )
+            }
+        }
     }
 }
 
-/** A screen background with a (rounded) hole where the video shows through. [hole] is in this layout's coordinates. */
-fun Modifier.backgroundWithHole(color: Color, hole: () -> Rect?, cornerRadius: androidx.compose.ui.unit.Dp = 0.dp): Modifier = drawBehind {
-    val h = hole()
-    if (h == null) {
-        drawRect(color)
-    } else {
-        val r = cornerRadius.toPx()
-        val path = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(h, CornerRadius(r, r))) }
-        clipPath(path, ClipOp.Difference) { drawRect(color) }
+/**
+ * A screen background with a (rounded) hole where the video shows through. [hole] is in the window's (root) coordinates, as
+ * [VideoSlot]'s onBounds gives them: a screen that starts below the status bar had the hole that much too low, and its
+ * background covered the top of the video (GitHub #210, phone Search).
+ */
+fun Modifier.backgroundWithHole(color: Color, hole: () -> Rect?, cornerRadius: androidx.compose.ui.unit.Dp = 0.dp): Modifier = composed {
+    var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
+        val h = hole()?.translate(-origin)
+        if (h == null) {
+            drawRect(color)
+        } else {
+            val r = cornerRadius.toPx()
+            val path = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(h, CornerRadius(r, r))) }
+            clipPath(path, ClipOp.Difference) { drawRect(color) }
+        }
     }
 }

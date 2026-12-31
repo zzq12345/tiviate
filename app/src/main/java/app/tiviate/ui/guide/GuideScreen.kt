@@ -3,8 +3,6 @@ package app.tiviate.ui.guide
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.rounded.PlayCircle
 import app.tiviate.ui.player.backgroundWithHole
@@ -94,7 +92,11 @@ import app.tiviate.ui.tf
 @Composable
 fun GuideScreen() {
     val settings by LocalGraph.current.settings.screenSettings.collectAsStateWithLifecycle(AppSettings())
-    GuideTextSize(settings) { GuideScreenBody() }
+    GuideTextSize(settings) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalCableGuide provides (app.tiviate.ui.LocalFormFactor.current == app.tiviate.ui.FormFactor.TV && settings.guideStyle == app.tiviate.data.GuideStyle.CABLE)) {
+            GuideScreenBody()
+        }
+    }
 }
 
 @Composable
@@ -145,6 +147,10 @@ private fun GuideScreenBody() {
     LaunchedEffect(side) { if (side == SideNav.GRID) railStart = RailItem.TV }
     val playlists by vm.playlists.collectAsStateWithLifecycle()
     val playlist by vm.playlist.collectAsStateWithLifecycle()
+    val cable = LocalCableGuide.current
+    val channelWidth = if (cable) CableStyle.ChannelWidth else if (Tokens.IsTv) (if (side == SideNav.RAIL) 150.dp else 190.dp) else GUIDE_CHANNEL_WIDTH
+    val favorites by remember(playlist?.id) { playlist?.id?.let { graph.channels.favoriteKeys(it) } ?: kotlinx.coroutines.flow.flowOf(emptySet()) }
+        .collectAsStateWithLifecycle(emptySet())
     val showCatchup = rememberShowCatchup(playlist?.id, settings.showCatchupGroup)
     val archiveDays by remember(playlist?.id) { playlist?.id?.let { graph.db.channels().archiveDays(it) } ?: kotlinx.coroutines.flow.flowOf(0) }
         .collectAsStateWithLifecycle(0)
@@ -632,6 +638,8 @@ private fun GuideScreenBody() {
             AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD, AndroidKeyEvent.KEYCODE_MEDIA_NEXT -> state.jumpHours(2, rowProgrammes(state.row))
             AndroidKeyEvent.KEYCODE_MEDIA_REWIND, AndroidKeyEvent.KEYCODE_MEDIA_PREVIOUS -> state.jumpHours(-2, rowProgrammes(state.row))
             AndroidKeyEvent.KEYCODE_MENU -> { openSheet(); return true }
+            // Info: the highlighted show's whole description.
+            AndroidKeyEvent.KEYCODE_INFO -> { state.focused?.takeIf { it.programme != null }?.let { details = it }; return true }
             // The Guide key: this channel's programmes; again: back to the video.
             AndroidKeyEvent.KEYCODE_GUIDE -> { openList(); tick++; return true }
             else -> return false
@@ -690,7 +698,6 @@ private fun GuideScreenBody() {
     }
     var previewRect by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     // The preview's bounds are on-screen; the guide column starts further right while the groups are open.
-    var guideOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     // Moving through the groups shows that group's channels after a short pause (no OK needed).
     LaunchedEffect(browsing) {
         val c = browsing ?: return@LaunchedEffect
@@ -714,15 +721,23 @@ private fun GuideScreenBody() {
     // focus on the channels/EPG hides the groups too.
     // Left walks back up a level at a time (grid -> groups -> menu), Right/OK walks down
     // (menu -> groups -> grid), and Back closes one level at a time (menu -> groups -> grid).
+    // The classic cable style keeps this cascade and only recolours it (its top strip
+    // carries the preview in the grid; "This channel" keeps the preview column on the right).
     val tvLayout = Tokens.IsTv
+    val guideBackground = if (cable) CableStyle.Background else Tokens.Background
     Row(
         Modifier.fillMaxSize().then(
-            if (settings.guideOverlay && !thisChannelPreview) Modifier.background(Tokens.Background.copy(alpha = 0.82f * (1f - app.tiviate.ui.theme.ThemeState.transparency / 100f)))
-            else Modifier.backgroundWithHole(Tokens.Background, { if (tvLayout && (!listView || side == SideNav.RAIL)) null else previewRect }, cornerRadius = 10.dp),
+            if (settings.guideOverlay && !thisChannelPreview) Modifier.background(guideBackground.copy(alpha = 0.82f * (1f - app.tiviate.ui.theme.ThemeState.transparency / 100f)))
+            else Modifier.backgroundWithHole(
+                guideBackground,
+                // No preview on screen (TV grid without cable, or the left menu level): no hole.
+                { if (tvLayout && (side == SideNav.RAIL || (!listView && !cable))) null else previewRect },
+                cornerRadius = if (cable) 0.dp else 10.dp,
+            ),
         ),
     ) {
     if (tvLayout && side == SideNav.RAIL) {
-      Column(Modifier.width(200.dp).fillMaxHeight().background(Tokens.PanelSlate)) {
+      Column(Modifier.width(200.dp).fillMaxHeight().background(if (cable) CableStyle.Column else Tokens.PanelSlate)) {
         TvGuideLeftMenu(
             active = true,
             // Pushing a screen keeps this level as the last operation: Back from there
@@ -746,7 +761,7 @@ private fun GuideScreenBody() {
     }
     // Groups show only while they or the left menu have the focus; on the channels/EPG they hide.
     if (tvLayout && side != SideNav.GRID) {
-      Column(Modifier.width(if (side == SideNav.RAIL) 208.dp else 248.dp).fillMaxHeight().background(Tokens.PanelSlate)) {
+      Column(Modifier.width(if (side == SideNav.RAIL) 208.dp else 248.dp).fillMaxHeight().background(if (cable) CableStyle.Column else Tokens.PanelSlate)) {
         GroupsColumn(
             playlistName = playlist?.name,
             playlistKind = when (playlist?.type) {
@@ -790,14 +805,13 @@ private fun GuideScreenBody() {
     }
     if (!tvLayout || side != SideNav.RAIL) Column(
         Modifier.weight(1f).fillMaxHeight()
-            .onGloballyPositioned { guideOrigin = it.positionInRoot() }
             .testTag("guide_screen"),
     ) {
         // Top: live preview of the playing channel and details of the focused programme.
         // "Smaller video preview in the TV guide" leaves more rows of the guide in view (Reddit, 5 Dec 2026).
         val top = if (settings.guideSmallPreview) 0.25f else 0.4f
-        if (!tvLayout) Row(Modifier.fillMaxWidth().weight(top).padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, top = 24.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-            if (!settings.guideOverlay) Box(Modifier.fillMaxHeight().aspectRatio(16f / 9f).testTag("guide_preview"), contentAlignment = Alignment.Center) {
+        val preview: @Composable (Modifier) -> Unit = { size ->
+            Box(size.testTag("guide_preview"), contentAlignment = Alignment.Center) {
                 val playback by graph.player.engine.state.collectAsStateWithLifecycle()
                 VideoSlot(DisplayMode.FIT, 100, Modifier.fillMaxSize(), onBounds = { previewRect = it })
                 when {
@@ -819,27 +833,38 @@ private fun GuideScreenBody() {
                     )
                 }
             }
-            val focusedChannel = withTick(tick) { if (listView) listChannel else channelAt(state.row) }
-            withTick(tick) {
-                val listed = listProgrammes.getOrNull(listIndex)?.takeIf { listView }
-                FocusDetails(listed?.let { FocusBlock(it.startMs, it.stopMs, it) } ?: state.focused.takeIf { !listView }, focusedChannel, now, Modifier.weight(1f))
-            }
-            if (!Tokens.IsTv || app.tiviate.ui.theme.ThemeState.showClock) Clock(TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Medium))
         }
-
+        val focusedChannel = withTick(tick) { if (listView) listChannel else channelAt(state.row) }
+        val listed = withTick(tick) { listProgrammes.getOrNull(listIndex)?.takeIf { listView } }
+        val focusedShow = withTick(tick) { listed?.let { FocusBlock(it.startMs, it.stopMs, it) } ?: state.focused.takeIf { !listView } }
+        if (cable && !listView) {
+            // Classic cable box: picture, details and the live preview above the grid.
+            // "This channel" keeps our preview column on the right instead (no second preview).
+            CableGuideTop(focusedShow, focusedChannel, if (settings.guideSmallPreview) 150.dp else 210.dp, preview.takeIf { !settings.guideOverlay })
+        } else if (!tvLayout) {
+            Row(Modifier.fillMaxWidth().weight(top).padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, top = 24.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                if (!settings.guideOverlay) preview(Modifier.fillMaxHeight().aspectRatio(16f / 9f))
+                FocusDetails(focusedShow, focusedChannel, now, Modifier.weight(1f))
+                if (!Tokens.IsTv || app.tiviate.ui.theme.ThemeState.showClock) Clock(TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Medium))
+            }
+        }
+        // TV without cable (and cable "This channel"): no top strip in this column;
+        // the multi-column grid / programme list takes the height, preview on the right.
         BoxWithConstraints(
-            Modifier.fillMaxWidth().weight(if (tvLayout) 1f else 1f - top).padding(horizontal = 12.dp, vertical = if (tvLayout) 12.dp else 0.dp)
+            Modifier.fillMaxWidth().weight(if (tvLayout) 1f else 1f - top)
+                .padding(start = if (cable) CableStyle.EdgeMargin else 12.dp, end = if (cable) 0.dp else 12.dp, vertical = if (tvLayout && !cable) 12.dp else 0.dp)
                 // One holder takes the keys for the grid and "This channel" alike (the guide's own key handling).
                 .focusRequester(gridFocus).focusProperties { canFocus = !tvLayout || side == SideNav.GRID }.focusable().onKeyEvent { handleKey(it.nativeKeyEvent) },
         ) {
-            val channelWidth = if (tvLayout) (if (side == SideNav.RAIL) 150.dp else 190.dp) else GUIDE_CHANNEL_WIDTH
             val stripWidth = (maxWidth - channelWidth).coerceAtLeast(80.dp)
             val viewStart = withTick(tick) { state.viewStartMs }
             Column(Modifier.fillMaxSize()) {
                 // Clicks (an air mouse, a tablet): a tab does what Left and Right do on the tabs; a programme is picked, a second click is OK.
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (tvLayout) {
+                    if (tvLayout && !(cable && listView)) {
                         // No This channel tab on TV: just the guide's name (OK on a channel opens it).
+                        // The cable grid keeps this label too (upstream hides its tabs there);
+                        // cable "This channel" shows the tabs, as upstream does.
                         Text(
                             t("TV guide"),
                             // Touch (the TV build on a phone, an air mouse) has no Left key:
@@ -858,9 +883,9 @@ private fun GuideScreenBody() {
                                         tick++
                                     }
                                 }
-                                .background(Tokens.Raised, Tokens.PillShape).padding(horizontal = 14.dp, vertical = 4.dp)
+                                .background(if (cable) CableStyle.Cell else Tokens.Raised, Tokens.PillShape).padding(horizontal = 14.dp, vertical = 4.dp)
                                 .testTag("guide_groups_touch"),
-                            style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold),
+                            style = TextStyle(color = if (cable) CableStyle.Text else Tokens.Text, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold),
                         )
                     } else GuideTabs(listView, tabsFocused) { list ->
                         if (!list) listView = false else if (!listView) openList(current ?: channelAt(state.row))
@@ -868,7 +893,8 @@ private fun GuideScreenBody() {
                         tick++
                     }
                     // Multi-column guide has no preview column to carry the clock; keep it top-right.
-                    if (tvLayout && !listView && app.tiviate.ui.theme.ThemeState.showClock) {
+                    // The cable header carries the time now instead.
+                    if (tvLayout && !cable && !listView && app.tiviate.ui.theme.ThemeState.showClock) {
                         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                             Clock(TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Medium))
                         }
@@ -886,13 +912,17 @@ private fun GuideScreenBody() {
                     }
                     return@Column
                 }
-                // TV: the groups column on the left already names the group, so the grid
-                // header keeps only the day (no repeated first-level name on top).
-                val headerLabel = remember(viewStart, category, tvLayout, app.tiviate.ui.I18n.current) {
-                    if (tvLayout) dayLabel(viewStart, System.currentTimeMillis())
-                    else dayLabel(viewStart, System.currentTimeMillis()) + "  ·  " + categoryLabel(category)
+                if (cable) {
+                    CableGuideHeader(viewStart, state.windowMs, state.slotMs, stripWidth, dayLabel(viewStart, now) + "  ·  " + categoryLabel(category), channelWidth, now, slide = null)
+                } else {
+                    // TV: the groups column on the left already names the group, so the grid
+                    // header keeps only the day (no repeated first-level name on top).
+                    val headerLabel = remember(viewStart, category, tvLayout, app.tiviate.ui.I18n.current) {
+                        if (tvLayout) dayLabel(viewStart, System.currentTimeMillis())
+                        else dayLabel(viewStart, System.currentTimeMillis()) + "  ·  " + categoryLabel(category)
+                    }
+                    GuideHeader(viewStart, state.windowMs, state.slotMs, stripWidth, headerLabel, channelWidth = channelWidth, nowMs = now, multiColumn = tvLayout && !listView)
                 }
-                GuideHeader(viewStart, state.windowMs, state.slotMs, stripWidth, headerLabel, channelWidth = channelWidth, nowMs = now, multiColumn = tvLayout && !listView)
                 // Touch screens (a tablet held sideways) and pointers (an air mouse on a TV box, TOX3 report #70; TVs once
                 // ignored them): drag sideways through time, up and down through channels; a click picks, a second plays.
                 val stripPx = with(androidx.compose.ui.platform.LocalDensity.current) { stripWidth.toPx() }
@@ -918,9 +948,10 @@ private fun GuideScreenBody() {
                     val focusedRow = withTick(tick) { state.row }
                     val focusedBlock = withTick(tick) { state.focused }
                     val windowMs = state.windowMs
-                    NowLine(viewStart, state.windowMs, now, stripWidth, channelWidth = channelWidth, multiColumn = tvLayout && !listView) // under the rows: shows between tiles, behind no words
+                    if (!cable) NowLine(viewStart, state.windowMs, now, stripWidth, channelWidth = channelWidth, multiColumn = tvLayout && !listView) // under the rows: shows between tiles, behind no words
                     BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val rowHeight = wholeRowHeight(maxHeight, usual = guideRowHeight(guideScale(settings)), smallest = 42.dp * guideScale(settings).coerceAtLeast(1f))
+                    val usualRow = if (cable) CableStyle.RowHeight * guideScale(settings).coerceAtLeast(1f) else guideRowHeight(guideScale(settings))
+                    val rowHeight = wholeRowHeight(maxHeight, usual = usualRow, smallest = (if (cable) 48.dp else 42.dp) * guideScale(settings).coerceAtLeast(1f))
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
@@ -963,6 +994,7 @@ private fun GuideScreenBody() {
                                 genreColours = settings.genreColours,
                                 guideLoaded = guideLoaded,
                                 multiColumn = tvLayout && !listView,
+                                favorite = channel != null && channel.playlistId == playlist?.id && channel.stableKey in favorites,
                             )
                             }
                         }
@@ -1182,7 +1214,8 @@ private fun FocusDetails(block: FocusBlock?, channel: app.tiviate.data.db.Channe
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             channel?.name?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold)) }
-            Text(p?.title ?: t("No programme information"), maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
+            // Discussion #212: no title line for a channel with no guide linked at all (it never gets one).
+            if (p != null || channel?.epgRef != null) Text(p?.title ?: t("No programme information"), maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.SemiBold))
             if (block != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${formatTime(block.startMs)} – ${formatTime(block.stopMs)}" + (p?.episode?.let { "  ·  $it" } ?: ""), style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.BodySize))
