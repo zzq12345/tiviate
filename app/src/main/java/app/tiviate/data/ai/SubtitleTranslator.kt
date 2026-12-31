@@ -94,8 +94,17 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         // the buffer still merges fragments for display, then lets go of the finished sentence.
         val originalOnly =
             graph.settings.latest.aiSubtitleDisplayMode == app.tiviate.data.SubtitleDisplayMode.ORIGINAL_ONLY
-        val waitMs = if (isCompleteSentence(merged) || merged.length >= MAX_MERGE_CHARS) 0L
-            else minOf(FRAGMENT_WAIT_MS, (bufferSinceMs + MAX_MERGE_WAIT_MS - clock()).coerceAtLeast(0L))
+        val cjk = isCjkText(merged)
+        val waitMs = when {
+            isCompleteSentence(merged) || merged.length >= MAX_MERGE_CHARS -> 0L
+            // CJK finals arrive a few characters at a time; 700 ms flushed each piece
+            // alone (one or two translated characters). Wait longer and collect up
+            // to a full clause; 16+ characters translate at once.
+            cjk && merged.length >= CJK_MIN_CHARS -> 0L
+            !cjk && merged.length >= SPACED_MIN_CHARS -> 0L
+            cjk -> minOf(CJK_FRAGMENT_WAIT_MS, (bufferSinceMs + CJK_MAX_MERGE_WAIT_MS - clock()).coerceAtLeast(0L))
+            else -> minOf(FRAGMENT_WAIT_MS, (bufferSinceMs + MAX_MERGE_WAIT_MS - clock()).coerceAtLeast(0L))
+        }
         val mine = generation
         job = graph.appScope.launch(Dispatchers.IO) {
             if (waitMs > 0) delay(waitMs)
@@ -302,11 +311,15 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
 
     companion object {
         /** How long an incomplete fragment waits for its continuation before translating as-is. */
-        internal const val FRAGMENT_WAIT_MS = 700L
+        internal const val FRAGMENT_WAIT_MS = 1_200L
+        internal const val CJK_FRAGMENT_WAIT_MS = 1_200L
+        internal const val CJK_MAX_MERGE_WAIT_MS = 4_000L
+        internal const val CJK_MIN_CHARS = 16
+        internal const val SPACED_MIN_CHARS = 40
         /** A merged sentence this long translates at once, complete or not. */
         internal const val MAX_MERGE_CHARS = 220
         /** Total time fragments may keep collecting before the sentence translates as-is. */
-        internal const val MAX_MERGE_WAIT_MS = 2_500L
+        internal const val MAX_MERGE_WAIT_MS = 4_000L
 
         /**
          * One line, tidy spacing: line breaks and runs of whitespace collapse to single spaces,
@@ -370,6 +383,9 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         private fun isCjk(ch: Char): Boolean =
             ch.code in 0x4E00..0x9FFF || ch.code in 0x3400..0x4DBF ||
                 ch.code in 0x3040..0x30FF || ch.code in 0xAC00..0xD7AF
+
+        internal fun isCjkText(text: String): Boolean =
+            text.any { isCjk(it) } && text.none { it.isWhitespace() }
 
         /**
          * The text itself when it is already in the target language (source and target
