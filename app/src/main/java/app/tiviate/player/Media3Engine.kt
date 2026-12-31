@@ -1344,6 +1344,7 @@ class Media3Engine(
         main.removeCallbacks(retryRunnable)
         stopNative()
         if (parseMulticast(url) == null) multicastProxy.stop()
+        if (!P2pResolver.isP2p(url)) P2pResolver.stop()
         // A new channel: forget the last one's SEI-detected HDR kind (HDR10+/Vivid).
         TvHdr.clearDetected()
         // Reports 327, 336: viewers left channels that never started before the 20 s check, so the log never said which
@@ -1913,6 +1914,7 @@ class Media3Engine(
      */
     /** Configured udpxy wins; otherwise rtp/udp go through the built-in local multicast proxy. */
     private fun playableUrl(url: String): String {
+        if (P2pResolver.isP2p(url)) return P2pResolver.resolve(context, url) ?: url
         val external = UdpProxy.rewrite(url, settings.udpProxy)
         if (external != url) return external
         return multicastProxy.start(url) ?: url

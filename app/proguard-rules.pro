@@ -24,3 +24,6 @@
 -dontwarn javax.el.**
 -dontwarn org.ietf.jgss.**
 -dontwarn org.slf4j.impl.**
+
+# tvbus/sop P2P engine JNI bridge (user-supplied .so): names must stay.
+-keep class com.tvbus.engine.** { *; }
