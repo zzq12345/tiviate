@@ -1,0 +1,278 @@
+name: Build Xivimate TEST APK (1.6.3 sync test)
+
+on:
+  workflow_dispatch:
+
+env:
+  # sherpa-onnx (local live subtitles): pinned to v1.13.4, the version the
+  # FongMi custom build compiles/installs (official k2-fsa/sherpa-onnx tag).
+  SHERPA_ONNX_VERSION: v1.13.4
+  SHERPA_NDK_VERSION: 28.2.13676358
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+
+      # APK icon (Xivimate TV/play art, text and watermark cropped out).
+      # push-files only carries UTF-8, so the PNGs live base64-encoded
+      # under icons/ mirroring their res paths; decode over the checkout
+      # so the built APK (phone and tv) carries this icon and banner.
+      - name: Decode APK icon
+        run: |
+          find icons -name '*.png.b64' | while read -r f; do
+            out="${f#icons/}"; out="${out%.b64}"
+            mkdir -p "$(dirname "$out")"
+            base64 -d "$f" > "$out"
+            test -s "$out" || { echo "MISSING $out"; exit 1; }
+          done
+          ls -lh app/src/main/res/mipmap-xxxhdpi/ic_launcher*.png app/src/main/res/drawable-xhdpi/banner.png
+
+      # Montserrat fonts for the cable guide (upstream 1.6.0); binary files
+      # cannot ride push-files, so fetch them from upstream at build time.
+      - name: Fetch cable guide fonts
+        run: |
+          mkdir -p app/src/main/res/font
+          for f in montserrat_light montserrat_medium montserrat_regular montserrat_semibold; do
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res/font/$f.ttf" -o "app/src/main/res/font/$f.ttf"
+            # A truncated/HTML download passes test -s but crashes the cable guide
+            # when Compose loads the font: require a real, full-size TrueType file.
+            test "$(stat -c%s "app/src/main/res/font/$f.ttf")" -gt 100000 || { echo "FONT TOO SMALL $f"; exit 1; }
+            magic="$(head -c4 "app/src/main/res/font/$f.ttf" | od -An -tx1 | tr -d ' \n')"
+            case "$magic" in 00010000|4f54544f|74727565) ;; *) echo "FONT NOT TTF $f magic=$magic"; exit 1;; esac
+          done
+
+
+      # The old Tiviate icon alias (upstream 1.6.0 manifest) needs its PNGs;
+      # binary files cannot ride push-files either, so fetch them too.
+      # The default Xivimate icon above is untouched. Without this step
+      # resource linking fails on @mipmap/ic_launcher_tiviate.
+      - name: Fetch Tiviate icon alias art
+        run: |
+          base="https://raw.githubusercontent.com/Amitk2108/tiviate/main/app/src/main/res"
+          curl -fsSL --retry 3 "$base/drawable-xhdpi/banner_tiviate.png" -o app/src/main/res/drawable-xhdpi/banner_tiviate.png
+          for d in hdpi mdpi xhdpi xxhdpi xxxhdpi; do
+            for f in ic_launcher_background ic_launcher_tiviate ic_launcher_tiviate_foreground; do
+              curl -fsSL --retry 3 "$base/mipmap-$d/$f.png" -o "app/src/main/res/mipmap-$d/$f.png"
+              test -s "app/src/main/res/mipmap-$d/$f.png"
+            done
+          done
+          test -s app/src/main/res/drawable-xhdpi/banner_tiviate.png
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Install SDK 36
+        run: |
+          SDKMANAGER="$(ls $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | head -1)"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;26.1.10909125" "ndk;${SHERPA_NDK_VERSION}" "cmake;3.22.1"
+
+      # Fail fast on Kotlin type errors (e.g. nullable Kind passed where
+      # non-null was expected) before the long native builds below.
+      - name: Compile Kotlin first (fail fast)
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:compilePhoneReleaseKotlin :app:compileTvReleaseKotlin --stacktrace
+
+      # Minimal static FFmpeg with AVS+ (cavs) + DRA software decoders only
+      # (AVS2/AVS3 software cancelled 2026-12-24, hardware-only), cached
+      # by the build script's hash (first run ~15-30 min, then reused).
+      - uses: actions/cache@v5
+        id: avs-ffmpeg-cache
+        with:
+          path: avs-ffmpeg
+          key: avs-ffmpeg-ndk26.1.10909125-${{ hashFiles('tools/build-avs-ffmpeg.sh') }}
+      - name: Build AVS FFmpeg (both ABIs)
+        if: steps.avs-ffmpeg-cache.outputs.cache-hit != 'true'
+        run: |
+          set -o pipefail
+          # No apt/ninja/pkg-config: the script needs only curl/patch/make
+          # (preinstalled) and no external libraries. Pin the NDK installed
+          # above instead of "latest in the image" (that silently picked
+          # NDK 30 over the installed 26 in the 2026-12-24 log).
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.1.10909125"
+          test -x "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" 
+          for abi in armeabi-v7a arm64-v8a; do
+            bash tools/build-avs-ffmpeg.sh "$abi" "$PWD/avs-ffmpeg/$abi" 2>&1 | tee -a avs-ffmpeg.log
+          done
+      # Fail here, not in CMake, if the prefix is incomplete (e.g. a cache
+      # saved from a failed FFmpeg build). Runs on cache hits too.
+      - name: Verify AVS FFmpeg prefix
+        run: |
+          for abi in armeabi-v7a arm64-v8a; do
+            for lib in libavcodec.a libavutil.a libswscale.a libswresample.a; do
+              test -s "avs-ffmpeg/$abi/lib/$lib" || { echo "MISSING avs-ffmpeg/$abi/lib/$lib"; exit 1; }
+            done
+          done
+          ls -lh avs-ffmpeg/*/lib
+
+
+      # sherpa-onnx runtime for on-device live subtitles (Settings -> AI
+      # assistant -> Live subtitle source -> On this device), compiled from
+      # the official upstream like the FongMi build: static onnxruntime
+      # linked into libsherpa-onnx-jni.so, so only that one .so per ABI
+      # ships, plus the Java API jar. The app reaches it by reflection, so
+      # a build without this section still compiles and honestly reports
+      # the runtime missing; with it, local recognition works. ASR models
+      # are NOT packaged: the app downloads the chosen language pack at
+      # runtime (filesDir/asr/<modelId>). Cached; first run is long.
+      - name: Restore source-built sherpa runtime
+        id: sherpa-cache
+        uses: actions/cache@v5
+        with:
+          path: runtime-cache/sherpa
+          key: sherpa-android-static-${{ env.SHERPA_ONNX_VERSION }}-ndk-${{ env.SHERPA_NDK_VERSION }}-cmake-3.22.1-notts-nodiarization
+      - name: Checkout sherpa-onnx (official upstream)
+        if: steps.sherpa-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v6
+        with:
+          repository: k2-fsa/sherpa-onnx
+          ref: ${{ env.SHERPA_ONNX_VERSION }}
+          path: sherpa-onnx-src
+          persist-credentials: false
+      - name: Build sherpa-onnx Java and JNI runtime (both ABIs)
+        if: steps.sherpa-cache.outputs.cache-hit != 'true'
+        working-directory: sherpa-onnx-src
+        env:
+          BUILD_SHARED_LIBS: "OFF"
+          SHERPA_ONNX_ENABLE_TTS: "OFF"
+          SHERPA_ONNX_ENABLE_SPEAKER_DIARIZATION: "OFF"
+          SHERPA_ONNX_ENABLE_BINARY: "OFF"
+          SHERPA_ONNX_ENABLE_C_API: "OFF"
+          SHERPA_ONNX_ENABLE_RKNN: "OFF"
+          SHERPA_ONNX_ENABLE_QNN: "OFF"
+        run: |
+          export ANDROID_NDK="$ANDROID_HOME/ndk/${SHERPA_NDK_VERSION}"
+          export PATH="$ANDROID_HOME/cmake/3.22.1/bin:$PATH"
+          test -d "$ANDROID_NDK"
+          ./build-android-arm64-v8a.sh
+          ./build-android-armv7-eabi.sh
+          make -C sherpa-onnx/java-api clean all
+          mkdir -p "$GITHUB_WORKSPACE/runtime-cache/sherpa/arm64-v8a"
+          mkdir -p "$GITHUB_WORKSPACE/runtime-cache/sherpa/armeabi-v7a"
+          cp sherpa-onnx/java-api/build/sherpa-onnx.jar "$GITHUB_WORKSPACE/runtime-cache/sherpa/sherpa-onnx.jar"
+          cp build-android-arm64-v8a-static/install/lib/libsherpa-onnx-jni.so "$GITHUB_WORKSPACE/runtime-cache/sherpa/arm64-v8a/"
+          cp build-android-armv7-eabi-static/install/lib/libsherpa-onnx-jni.so "$GITHUB_WORKSPACE/runtime-cache/sherpa/armeabi-v7a/"
+      - name: Install sherpa runtime into app (jar + both ABI .so)
+        run: |
+          test -s runtime-cache/sherpa/sherpa-onnx.jar
+          test -s runtime-cache/sherpa/arm64-v8a/libsherpa-onnx-jni.so
+          test -s runtime-cache/sherpa/armeabi-v7a/libsherpa-onnx-jni.so
+          mkdir -p app/libs app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a
+          install -m 644 runtime-cache/sherpa/sherpa-onnx.jar "app/libs/sherpa-onnx-${SHERPA_ONNX_VERSION}.jar"
+          install -m 755 runtime-cache/sherpa/arm64-v8a/libsherpa-onnx-jni.so app/src/main/jniLibs/arm64-v8a/libsherpa-onnx-jni.so
+          install -m 755 runtime-cache/sherpa/armeabi-v7a/libsherpa-onnx-jni.so app/src/main/jniLibs/armeabi-v7a/libsherpa-onnx-jni.so
+          ls -lh "app/libs/sherpa-onnx-${SHERPA_ONNX_VERSION}.jar" app/src/main/jniLibs/*/libsherpa-onnx-jni.so
+
+      # Fixed signing so new builds overwrite-install over old ones.
+      # Priority: repo secrets (private) > signing/release.keystore.b64 in
+      # this repo (personal use; anyone with repo access can sign with the
+      # same key, so only install APKs from your own Actions runs) > random.
+      - name: Prepare signing keystore (fixed)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+        run: |
+          STORE_TYPE=""
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            PASS="${STORE_PASSWORD:-$(openssl rand -hex 16)}"
+            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+          elif [ -f signing/release.keystore.b64 ]; then
+            PASS="xivimate-custom-fixed"
+            STORE_TYPE="PKCS12"
+            base64 -d signing/release.keystore.b64 > release.keystore
+          else
+            PASS="$(openssl rand -hex 16)"
+            keytool -genkeypair -v -keystore release.keystore -alias release \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" \
+              -dname "CN=Xivimate Custom, OU=Custom, O=Custom, L=Custom, S=Custom, C=TW"
+          fi
+          {
+            echo "storeFile=release.keystore"
+            echo "storePassword=$PASS"
+            if [ -n "$STORE_TYPE" ]; then echo "storeType=$STORE_TYPE"; fi
+            echo "keyAlias=release"
+            echo "keyPassword=$PASS"
+          } > keystore.properties
+          keytool -list -keystore release.keystore -storepass "$PASS" ${STORE_TYPE:+-storetype "$STORE_TYPE"} | grep -iE "release|SHA256" || true
+
+      - name: Build release APKs
+        run: |
+          chmod +x gradlew
+          for i in 1 2 3; do
+            ./gradlew :app:assemblePhoneRelease :app:assembleTvRelease -PavsFfmpegDir=$PWD/avs-ffmpeg --stacktrace 2>&1 | tee build.log
+            if [ ${PIPESTATUS[0]} -eq 0 ]; then break; fi
+            if grep -qiE "429|Too Many Requests|Could not GET|Could not resolve" build.log && [ $i -lt 3 ]; then
+              sleep $((i * 60)); continue
+            fi
+            exit 1
+          done
+          find app/build/outputs/apk -name "*.apk" -exec ls -lh {} \;
+
+      - name: Rename APKs
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/phone/release/*armeabi-v7a*.apk out/xivimate-test-phone-armeabi-v7a.apk
+          cp app/build/outputs/apk/phone/release/*arm64-v8a*.apk out/xivimate-test-phone-arm64-v8a.apk
+          cp app/build/outputs/apk/tv/release/*armeabi-v7a*.apk out/xivimate-test-tv-armeabi-v7a.apk
+          cp app/build/outputs/apk/tv/release/*arm64-v8a*.apk out/xivimate-test-tv-arm64-v8a.apk
+          ls -lh out/
+
+      - name: Verify sherpa runtime is inside every APK
+        run: |
+          for apk in out/*.apk; do
+            unzip -l "$apk" | grep -q "libsherpa-onnx-jni.so" || { echo "MISSING libsherpa-onnx-jni.so in $apk"; exit 1; }
+            echo "OK $apk"
+          done
+
+      # TV APKs report leanback-launchable-activity in aapt badging,
+      # phone reports launchable-activity; accept either (an activity-alias
+      # launcher may report neither, then LEANBACK_LAUNCHER in the manifest
+      # counts), and check each APK really is the package its filename claims.
+      - name: Verify APK packages
+        run: |
+          AAPT="$(ls $ANDROID_HOME/build-tools/*/aapt | sort -V | tail -1)"
+          for apk in out/*.apk; do
+            badging="$("$AAPT" dump badging "$apk")"
+            echo "$badging" | grep -E "^package:|launchable-activity" || true
+            echo "$badging" | grep -qE "^(leanback-)?launchable-activity:" || "$AAPT" dump xmltree "$apk" AndroidManifest.xml | grep -q "LEANBACK_LAUNCHER" || { echo "NO LAUNCHABLE ACTIVITY $apk"; exit 1; }
+          done
+          "$AAPT" dump badging out/xivimate-test-phone-arm64-v8a.apk | grep -q "name='app.xivimate.custom.phone'"
+          "$AAPT" dump badging out/xivimate-test-tv-arm64-v8a.apk | grep -q "name='app.xivimate.custom.tv'"
+          echo "APK packages verified"
+          # The second player must really be inside the ARM APKs (a missing
+          # libmpv.so leaves Options -> Player dead and, on some boxes, the
+          # first tune crashing instead of falling back to Media3).
+          for apk in out/*arm64-v8a.apk out/*armeabi-v7a.apk; do
+            unzip -l "$apk" | grep -q "libmpv.so" || { echo "MISSING libmpv.so in $apk"; exit 1; }
+            unzip -l "$apk" | grep -q "libplayer.so" || { echo "MISSING libplayer.so in $apk"; exit 1; }
+            echo "mpv OK $apk"
+          done
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: xivimate-test-apks
+          path: out/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: build-log
+          path: |
+            build.log
+            avs-ffmpeg.log
