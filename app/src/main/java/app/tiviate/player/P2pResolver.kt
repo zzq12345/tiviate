@@ -100,7 +100,7 @@ internal object P2pResolver {
     }
 
     private fun engineDir(): File =
-        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOAD), "Xivimate/engine")
+        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Xivimate/engine")
 
     private fun engineFile(): File? {
         val dir = engineDir()
