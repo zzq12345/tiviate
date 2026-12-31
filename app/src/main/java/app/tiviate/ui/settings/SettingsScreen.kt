@@ -4590,14 +4590,27 @@ private fun AppearanceSection() {
         return
     }
     SectionColumn {
-        SettingsGroup(t("Appearance"), "setting_appearance_group", phoneHeading = false) {
-        ValueRow(t("Accent colour"), settings.accent.label, "setting_accent", swatch = androidx.compose.ui.graphics.Color(settings.accent.argb)) { update { it.copy(accent = app.tiviate.data.AccentColor.entries.after(it.accent)) } }
-        ValueRow(t("Background"), settings.backgroundTheme.label, "setting_background") { update { it.copy(backgroundTheme = app.tiviate.data.BackgroundTheme.entries.after(it.backgroundTheme)) } }
-        ValueRow(t("Font size"), settings.fontSize.label, "setting_font_size") { update { it.copy(fontSize = app.tiviate.data.FontSize.entries.after(it.fontSize)) } }
+        SettingsGroup(t("Font"), "setting_font_group", phoneHeading = false) {
+        // Explicit Font menu: size (small/medium/large, whole UI + bottom menu) and
+        // Traditional/Simplified Chinese, without hunting through Language.
+        ValueRow(t("Font size"), settings.fontSize.label, "setting_font_size") {
+            update { it.copy(fontSize = when (it.fontSize) {
+                app.tiviate.data.FontSize.SMALL -> app.tiviate.data.FontSize.MEDIUM
+                app.tiviate.data.FontSize.MEDIUM -> app.tiviate.data.FontSize.LARGE
+                else -> app.tiviate.data.FontSize.SMALL
+            }) }
+        }
+        ValueRow(t("Chinese script"), if (settings.language == "zh") "简体中文" else "繁體中文", "setting_chinese_script") {
+            update { it.copy(language = if (it.language == "zh") "zh-Hant" else "zh") }
+        }
         // Reddit (dberthia): the guide's text apart from the rest of the app.
         ValueRow(t("TV guide font size"), settings.guideFontSize?.label ?: t("Same as the app"), "setting_guide_font_size") {
             update { it.copy(guideFontSize = app.tiviate.ui.guide.nextGuideFontSize(it.guideFontSize)) }
         }
+        }
+        SettingsGroup(t("Appearance"), "setting_appearance_group", phoneHeading = false) {
+        ValueRow(t("Accent colour"), settings.accent.label, "setting_accent", swatch = androidx.compose.ui.graphics.Color(settings.accent.argb)) { update { it.copy(accent = app.tiviate.data.AccentColor.entries.after(it.accent)) } }
+        ValueRow(t("Background"), settings.backgroundTheme.label, "setting_background") { update { it.copy(backgroundTheme = app.tiviate.data.BackgroundTheme.entries.after(it.backgroundTheme)) } }
         ValueRow(t("Panel transparency"), "${settings.panelTransparency} %", "setting_transparency") { update { it.copy(panelTransparency = listOf(0, 20, 40, 60).after(it.panelTransparency)) } }
         ToggleRow(t("Solid black info bar"), settings.solidInfoBar, { update { it.copy(solidInfoBar = !it.solidInfoBar) } }, tag = "setting_solid_info_bar")
         // Discussion #183: the info bar's words stay readable when the panels are made see-through for the guide.

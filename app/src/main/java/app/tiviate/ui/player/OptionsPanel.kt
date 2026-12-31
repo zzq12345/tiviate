@@ -420,7 +420,7 @@ fun OptionsPanel(
                 // chosen size and the row scrolls sideways. The old fit-to-width shrink
                 // squeezed nine equal buttons into the screen and shrank long labels
                 // (e.g. the live-translation language) to ~8 sp, unreadable from the sofa.
-                val contentScale = menuScale
+                val contentScale = menuScale * app.tiviate.ui.theme.ThemeState.fontSizeScale
                 val menuRowHeight = (panelMaxHeight * 0.10f).coerceIn(38.dp, 50.dp) * (contentScale / 1.5f).coerceAtLeast(0.8f)
                 channel?.let {
                     // The info area is a stop of its own: Up from the row (or the seek line)
