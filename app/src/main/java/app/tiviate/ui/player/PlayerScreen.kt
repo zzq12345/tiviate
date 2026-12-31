@@ -1165,9 +1165,12 @@ internal fun SideLevelIndicator(zone: Int, level: Float, modifier: Modifier) {
     }
 }
 
-/** Optional: switch the TV's refresh rate to match the video (e.g. 50 Hz for 25 fps) to remove judder. */
+/**
+ * Optional: switch the TV's refresh rate to match the video (e.g. 50 Hz for 25 fps) to remove judder.
+ * Shared by live channels and films / episodes (GitHub #231: VOD never called this, so AFR only worked live).
+ */
 @Composable
-private fun MatchRefreshRate(enabled: Boolean, frameRate: Float?) {
+internal fun MatchRefreshRate(enabled: Boolean, frameRate: Float?) {
     val activity = LocalContext.current as? Activity ?: return
     LaunchedEffect(enabled, frameRate) {
         if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
