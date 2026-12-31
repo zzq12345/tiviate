@@ -47,6 +47,10 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
     /** The merged original sentence, for bilingual display above its translation (discussion #175). */
     val original: StateFlow<String?> = _original
 
+    private val _diagnostic = MutableStateFlow<String?>(null)
+    /** Last playback translation failure (backend + reason), for the on-screen diagnostic; null after a success. */
+    val diagnostic: StateFlow<String?> = _diagnostic
+
     private val cache = LruCache<String, String>(1000)
     private var job: Job? = null
     /** Last normalised cue seen, so the player's repeats of one line don't restart anything (#175). */
@@ -106,13 +110,21 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
             if (mine == generation) _text.value = it
             return
         }
+        // Already in the target language: the original IS the translation. No backend
+        // call, and no failure pause may blank it (Chinese channel, Chinese target).
+        sameLanguageText(sentence, s.aiLiveSubtitlePack, s.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current)?.let {
+            cache.put(key, it)
+            _diagnostic.value = null
+            if (mine == generation) _text.value = it
+            return
+        }
         if (clock() < pausedUntil) return
         val translated = try {
             translate(sentence)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            pausedUntil = clock() + 60_000
+            pausedUntil = clock() + 15_000
             EventLog.note("Assistant", "subtitle translation failed: ${(e as? AiException)?.kind ?: e.javaClass.simpleName}")
             return
         }
@@ -128,6 +140,7 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         bufferSinceMs = 0L
         _original.value = null
         _text.value = null
+        _diagnostic.value = null
     }
 
     /** Save and apply: forget cached lines, any buffered fragment and any failure pause, so the new backend/language take effect at once. */
@@ -186,11 +199,15 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         var failure: Exception? = null
         for ((index, step) in chain.withIndex()) {
             try {
-                return backend(lines, s, tag, step)
+                val out = backend(lines, s, tag, step)
+                if (out.isBlank()) throw AiException(AiException.Kind.OTHER, "empty translation")
+                _diagnostic.value = null
+                return out
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 failure = e
+                _diagnostic.value = "${step.english}: ${reason(e)}"
                 val next = chain.getOrNull(index + 1)
                 if (next != null) {
                     EventLog.note("Assistant", "${step.english} failed (${reason(e)}), trying ${next.english}")
@@ -302,6 +319,29 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         private fun isCjk(ch: Char): Boolean =
             ch.code in 0x4E00..0x9FFF || ch.code in 0x3400..0x4DBF ||
                 ch.code in 0x3040..0x30FF || ch.code in 0xAC00..0xD7AF
+
+        /**
+         * The text itself when it is already in the target language (source and target
+         * share a primary language, e.g. recognised Chinese with a Chinese target), so
+         * translation-only display shows it instead of blanking on a backend that has
+         * no same-language model. Simplified Chinese into a Traditional target still
+         * gets the character conversion. Null when a real translation is needed.
+         */
+        internal fun sameLanguageText(text: String, packCode: String?, targetTag: String?): String? {
+            val target = targetTag?.trim()?.replace('_', '-')?.lowercase(Locale.ROOT)
+                ?.substringBefore('-')?.let { when (it) { "nb", "nn" -> "no"; "iw" -> "he"; "in" -> "id"; "fil" -> "tl"; else -> it } }
+                ?: return null
+            val source = LocalTranslation.detectSourceTag(text, packCode) ?: return null
+            if (source != target) return null
+            val traditional = targetTag.trim().replace('_', '-').lowercase(Locale.ROOT) in
+                setOf("zh-hant", "zh-tw", "zh-hk", "zh-mo")
+            if (source == "zh" && traditional) {
+                return runCatching {
+                    android.icu.text.Transliterator.getInstance("Simplified-Traditional").transliterate(text)
+                }.getOrDefault(text)
+            }
+            return text
+        }
 
         /** Repeated-sentence cache key: normalised text, scoped to backend, target language and recognition pack. */
         internal fun cacheKey(text: String, backend: TranslationBackend, targetTag: String, packCode: String): String =
