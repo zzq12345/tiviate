@@ -20,6 +20,19 @@ class StalkerTest {
 
     private fun src(json: String) = Buffer().writeUtf8(json)
 
+    /** GitHub #142: a channel's day of the portal's guide keeps the programmes' names, for the archive's earlier days. */
+    @Test
+    fun aChannelsDayOfTheGuideKeepsItsNames() {
+        val page = StalkerJson.programmes(src("""{"js":{"total_items":2,"max_page_items":14,"data":[
+            {"id":"7","name":" Evening News ","descr":"Headlines.","start_timestamp":"1000","stop_timestamp":"2000","mark_archive":"1"},
+            {"id":"8","name":"","start_timestamp":2000,"stop_timestamp":3000,"mark_archive":0}]}}"""))
+        assertEquals(
+            listOf(StalkerProgramme("7", 1000, 2000, true, "Evening News", "Headlines."), StalkerProgramme("8", 2000, 3000, false, null, null)),
+            page.items,
+        )
+        assertEquals(2, page.total)
+    }
+
     /** Report #150: what a stream link looks like, for reports, with no login, MAC, id or token in it. */
     @Test
     fun aLinksShapeHidesEverythingPersonal() {
@@ -66,6 +79,18 @@ class StalkerTest {
         assertEquals("ABC123", StalkerJson.token(src("""{"js":{"token":"ABC123","random":"x"}}""")))
         assertNull(StalkerJson.token(src("""{"js":[]}""")))
         assertNull("a web page, not the portal", StalkerJson.token(src("<html>Not found</html>")))
+    }
+
+    /** Reddit (kaczi99): the portal's own account page says when the subscription ends, often in "phone". */
+    @Test
+    fun theAccountPageGivesTheLastDay() {
+        fun ms(date: String) = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").parse(date)!!.time
+        assertEquals(ms("2027-03-05 18:30"), StalkerJson.expires(src("""{"js":{"mac":"00:1A","phone":"March 5, 2027, 6:30 pm"}}""")))
+        assertEquals(ms("2027-01-02 00:00"), StalkerJson.expires(src("""{"js":{"phone":"555-01-02","end_date":"2027-01-02 00:00:00"}}""")))
+        for (none in listOf("Unlimited", "", "0000-00-00 00:00:00", "+48 555 010 203")) {
+            assertNull(none, StalkerJson.expires(src("""{"js":{"phone":"$none"}}""")))
+        }
+        assertNull(StalkerJson.expires(src("""{"js":false}""")))
     }
 
     @Test
