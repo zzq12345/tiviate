@@ -3,6 +3,7 @@
 All notable changes to Tiviate. Versions follow `versionName` in `app/build.gradle.kts`.
 
 ## Xivimate 自訂版更新說明
+- 2026-12-31 cn-box 編譯修復：`app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt` 診斷行變量 `step` 改 `backend`（迴圈變量名為 backend，export 版迴圈變量為 step 故無此錯），修 build #26 Unresolved reference 'step'。`CHANGELOG.md` 本條。
 
 ### 2026-12-31 日語直播翻譯不利點修復（CJK 碎片/拼接/重疊）
 

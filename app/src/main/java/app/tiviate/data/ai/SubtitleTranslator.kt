@@ -265,7 +265,7 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
                 throw e
             } catch (e: Throwable) {
                 failure = e
-                _diagnostic.value = "${step.english}: ${reason(e)}"
+                _diagnostic.value = "${backend.english}: ${reason(e)}"
                 val next = chain.getOrNull(index + 1)
                 EventLog.note(
                     "Assistant",
