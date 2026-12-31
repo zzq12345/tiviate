@@ -1496,6 +1496,7 @@ private fun LiveTranslationSection() {
             ) { pickingLanguage = true }
         }
         ValueRow(t("Translation backend"), t(settings.aiTranslationBackend.english), "setting_ai_translation_backend") { pickingBackend = true }
+        Caption(t("Tencent free and Doubao free (Volcengine) need no key or sign-in; if the chosen one fails during playback, Google free takes over, then your custom large model when set."))
         Caption(t("Local offline first: OPUS-MT English-to-Chinese on this device, no Google services needed. If it fails or the language is not English-to-Chinese, Google free translation takes over, then your custom large model when set. Fragments are merged into full sentences before translating, and repeated sentences come from cache."))
         if (settings.aiTranslationBackend == app.tiviate.data.ai.TranslationBackend.LOCAL_OFFLINE) {
             // Domestic-box branch: the OPUS model downloads from HuggingFace into app
