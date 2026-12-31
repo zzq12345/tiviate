@@ -10,4 +10,5 @@ val APP_NAME: String = if (BuildConfig.PLAY) "TVphile" else "Xivimate"
 /** Every name the app has had: a backup from any of them restores (Couchwave TV was the Play build's first name). */
 val APP_NAMES = listOf("Xivimate", "Tiviate", "TVphile", "Couchwave")
 
-fun branded(text: String): String = text.replace("Tiviate", APP_NAME)
+/** A text that names TVphile itself (the rename's own notes: "Tiviate is now TVphile") keeps the old name as written. */
+fun branded(text: String): String = if (APP_NAME in text) text else text.replace("Tiviate", APP_NAME)

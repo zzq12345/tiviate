@@ -1,4 +1,45 @@
 {
+  "1.6.3": [
+    {"title": "Smoother interlaced channels", "text": "On some boxes, pictures of interlaced channels were left out and the channel jerked. Each picture now gets its own moment on the screen."},
+    {"title": "Channels without a picture", "text": "A channel that loads but shows no picture gets a new video decoder, and a player that hangs no longer blocks the next channels."},
+    {"title": "Info bar and volume", "text": "The info bar shows the bitrate, and it appears when you pick a channel from the list. Volume up and down can be put on the remote's buttons."},
+    {"title": "Fixes from your reports", "text": "Recording Stalker channels, the update check, Assign guide, long channel lists, and refresh rate matching for films."}
+  ],
+  "1.6.2": [
+    {"title": "Long names scroll", "text": "A name too long for its place now scrolls by while it is selected."},
+    {"title": "The last picture stays", "text": "When you change channel, the last picture stays until the next channel's picture is there, instead of a black screen."},
+    {"title": "Second player fixes", "text": "If the second player stops answering, the usual player takes over and channels play again."}
+  ],
+  "1.6.1": [
+    {"title": "Whole pictures for the video decoder", "text": "Each picture now reaches the video decoder in one piece."},
+    {"title": "Search on big playlists", "text": "A search no longer keeps the whole app waiting, and the film and series lists stay in place while it runs."},
+    {"title": "Playlists survive a damaged database", "text": "If the device damages the database, the playlists, favourites and groups come back by themselves at the next start."},
+    {"title": "Fixes from your reports", "text": "The second player's first start, groups that loop from the last to the first, HLS channels without a picture, and joining a sync with a code."}
+  ],
+  "1.6.0": [
+    {"title": "Tiviate is now TVphile", "text": "Same app and features, with a new name and icon. It is on Google Play as TVphile too, where it updates by itself."},
+    {"title": "Move to Google Play in one step", "text": "In the GitHub version: Settings → Move to TVphile on Google Play. Install it, then move everything with one button."},
+    {"title": "Classic cable box guide", "text": "Settings → Appearance → Guide style: a flat blue TV guide with a big clock, like a cable box. TVs only."},
+    {"title": "Fixes from your reports", "text": "Typed channel numbers on big playlists, reminders in picture-in-picture, update download errors and starting with the TV."}
+  ],
+  "0.9.31": [
+    {"title": "Second player fixes", "text": "Leaving the app while the second player played no longer freezes it, and a channel given to it stays on it."},
+    {"title": "Search and guides", "text": "Names are found with or without their spaces, and guides with relative links or +01:00 times now load."},
+    {"title": "On phones", "text": "The Search tab shows the whole video, and the sheets dim the screen right up to it."},
+    {"title": "Fixes from your reports", "text": "Typed channel numbers on big playlists, reminders in picture-in-picture, update download errors and starting with the TV."}
+  ],
+  "0.9.30": [
+    {"title": "Classic cable box guide", "text": "Settings → Appearance → Guide style: a flat blue TV guide with a big clock, like a cable box. TVs only."},
+    {"title": "One bar on channels you can rewind", "text": "The seek bar is the only bar there, and the time left moves next to the programme's title."},
+    {"title": "Recordings on more channels", "text": "Channels whose server sends each viewer to a session address now record."},
+    {"title": "Stalker archive and Sports", "text": "A portal channel's archive shows its whole week, and Sports finds Deportes channels and ACB and EuroCup games."}
+  ],
+  "0.9.29": [
+    {"title": "A second player", "text": "When a channel won't play (its picture or format), Tiviate tries it with a second player (mpv). Options → Player switches a channel by hand."},
+    {"title": "More channels start", "text": "Channels without keyframes, streams that break for a moment and quality copies named in new ways now play or join their channel."},
+    {"title": "Stats tell more", "text": "Stats show the player, the decoder in use and the picture's HDR kind."},
+    {"title": "Fixes from your reports", "text": "Crashes on big playlists, deleted playlists coming back, sync listing a TV twice, search and the phone's sheets."}
+  ],
   "0.9.28": [
     {"title": "Sports: standings and My teams", "text": "League tables, your teams' next games, logos, live stats and Record this game, with scores on in Settings → Sports."},
     {"title": "Trakt and Simkl", "text": "Settings → API keys: connect with a code, and what you watch is marked watched there."},

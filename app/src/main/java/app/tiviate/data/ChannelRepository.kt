@@ -136,7 +136,10 @@ class ChannelRepository(
     suspend fun favoriteAt(playlistId: Long, position: Int): ChannelEntity? = list(playlistId, Category.Favorites).getOrNull(position - 1)
 
     /** The channel at [place] (from 1) in [category], as listed: what a number picks where groups count from 1. */
-    suspend fun channelAt(playlistId: Long, category: Category, place: Int): ChannelEntity? = list(playlistId, category).getOrNull(place - 1)
+    // Report 445: the whole group was read for one number (tens of thousands of rows on a big list: the box froze); one row now,
+    // counted in the list as shown (repeats and quality copies folded, as zapping and placeOf count).
+    suspend fun channelAt(playlistId: Long, category: Category, place: Int): ChannelEntity? =
+        if (place < 1) null else orderedIds(playlistId, category, limit = 1, offset = place - 1).firstOrNull()?.let { db.channels().byId(it) }
 
     /** [channel]'s place (from 1) in [category]; null when it isn't listed there (opened from search, say). */
     suspend fun placeOf(playlistId: Long, category: Category, channel: ChannelEntity): Int? =
@@ -186,7 +189,7 @@ class ChannelRepository(
 
     /** Channels of [category] in list order (ids only), for zapping and positions. */
     // With the setting on, the browsing lists show one row per channel (repeats play as extra sources): zapping skips the repeats too.
-    private suspend fun orderedIds(playlistId: Long, category: Category): List<Long> {
+    private suspend fun orderedIds(playlistId: Long, category: Category, limit: Int = 0, offset: Int = 0): List<Long> {
         val browsable = category == Category.All || category is Category.Group
         val quality = if (foldsQuality(category)) qualityFirst.first() else 0
         if (quality > 0) rankUnranked()
@@ -194,24 +197,37 @@ class ChannelRepository(
             ChannelQuery.select(
                 playlistId, category, sortFor(category), columns = "c.id",
                 foldRepeats = browsable && repeatsAsSources.first(), foldQuality = browsable && groupQualityVariants.first(),
-                qualityFirst = quality,
+                qualityFirst = quality, limit = limit, offset = offset,
             ),
         )
     }
 
     @Volatile private var ranked = false
+    @Volatile private var indexRebuilt = false
 
     /** Rows synced before GitHub #202 get their quality family now, once, instead of at the next playlist update. */
     private suspend fun rankUnranked() {
         if (ranked) return
         ranked = true
-        val rows = db.channels().unranked().map { r -> (r.originalName ?: r.name).let { Triple(r.id, QualityFamily.of(it), QualityFamily.rank(it)) } }
-        if (rows.isNotEmpty()) db.withTransaction { rows.forEach { (id, family, rank) -> db.channels().setQuality(id, family, rank) } }
+        // A few thousand at a time: a whole 100 000-channel list of names doesn't fit a TV's memory.
+        while (true) {
+            val rows = db.channels().unranked(app.tiviate.data.db.DELETE_BATCH).map { r -> (r.originalName ?: r.name).let { Triple(r.id, QualityFamily.of(it), QualityFamily.rank(it)) } }
+            if (rows.isEmpty()) break
+            db.withTransaction { rows.forEach { (id, family, rank) -> db.channels().setQuality(id, family, rank) } }
+        }
     }
 
-    /** All channels of [category] in list order (managers and pickers). */
-    suspend fun list(playlistId: Long, category: Category, includeHidden: Boolean = false): List<ChannelEntity> =
-        db.channels().listRaw(ChannelQuery.select(playlistId, category, sortFor(category), includeHidden = includeHidden))
+    /** [QualityFamily]'s rules changed: every stored family is worked out again, in small writes ([rankUnranked] does it). */
+    suspend fun forgetQuality() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val sql = db.openHelper.writableDatabase
+        val batch = app.tiviate.data.db.DELETE_BATCH
+        while (sql.compileStatement("UPDATE channel SET qualityRank = 0 WHERE rowid IN (SELECT rowid FROM channel WHERE qualityRank != 0 LIMIT $batch)").use { it.executeUpdateDelete() } >= batch) Unit
+        ranked = false
+    }
+
+    /** All channels of [category] in list order (managers and pickers). [limit] > 0: only the first rows, read as such (a whole 100 000-channel list doesn't fit a TV's memory; reports 463, 471). */
+    suspend fun list(playlistId: Long, category: Category, includeHidden: Boolean = false, limit: Int = 0): List<ChannelEntity> =
+        db.channels().listRaw(ChannelQuery.select(playlistId, category, sortFor(category), includeHidden = includeHidden, limit = limit))
 
     /**
      * Every guide link in [category], in list order, each once. The TV lists preload the whole
@@ -478,6 +494,23 @@ class ChannelRepository(
             }
         }
 
+        /**
+         * Report 480: [compact] (letters and digits, lower case) read along [name] with its spaces and marks taken out,
+         * from the start of one of its words: "sportklub" in "Sport Klub 1", not "sport1" in "Eurosport 1".
+         */
+        internal fun compactFromWordStart(name: String, compact: String): Boolean {
+            val letters = StringBuilder()
+            val starts = ArrayList<Int>()
+            var inWord = false
+            for (ch in name.lowercase()) {
+                val word = ch.isLetterOrDigit()
+                if (word && !inWord) starts += letters.length
+                if (word) letters.append(ch)
+                inWord = word
+            }
+            return starts.any { letters.startsWith(compact, it) }
+        }
+
         /** As the search index matches: every word typed starts a word of [name], whatever its case or accents. */
         internal fun nameMatches(name: String, text: String): Boolean {
             fun fold(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(MARKS, "")
@@ -489,9 +522,10 @@ class ChannelRepository(
 
     /** The same channel in the viewer's other playlists: the best copy per provider account, best first; never the channel's own account. */
     suspend fun elsewhere(channel: ChannelEntity): List<PlaylistChannel> {
-        val playlists = db.playlists().all()
-        val account = playlists.firstOrNull { it.id == channel.playlistId }?.accountKey
-        val others = playlists.filter { it.enabled && it.accountKey != account }.associateBy { it.id }
+        // Every other playlist, the same provider account's too: a viewer's three lists of one login hold the channel at other
+        // links, and leaving them out left Sources and the switch on a failure with nothing (email, 27 Dec). The same link
+        // twice is what isn't worth showing.
+        val others = db.playlists().all().filter { it.enabled && it.id != channel.playlistId }.associateBy { it.id }
         val own = matchIds(channel)
         val ids = listOfNotNull(ChannelMatch.usable(own.tvgId), ChannelMatch.usable(own.guideId)).distinct()
         val pattern = NameNormalizer.words(own.name).takeIf { it.isNotEmpty() }?.joinToString("%", prefix = "%", postfix = "%")
@@ -505,7 +539,10 @@ class ChannelRepository(
                 ),
             )
             .map { it.second }
-            .distinctBy { it.playlist.accountKey }
+            // A "+1" channel shows the programmes an hour later: not the same channel to switch to (it shares the guide id).
+            .filter { it.channel.streamUrl != channel.streamUrl && timeShift(it.channel.originalName ?: it.channel.name) == timeShift(own.name) }
+            .distinctBy { it.channel.streamUrl }
+            .take(12) // shortcut: Sources lists at most 12 links from the other playlists; a count nobody's list came near
     }
 
     /**
@@ -535,6 +572,9 @@ class ChannelRepository(
         if (ids.isEmpty() && pattern == null) return emptyList()
         return db.channels().siblingCandidates(channel.playlistId, channel.id, ids, pattern).filter { ChannelMatch.rank(own, matchIds(it)) != null }
     }
+
+    private val TIME_SHIFT = Regex("""(?<![\p{L}\p{N}])\+\s?(\d{1,2})(?!\p{N})""")
+    private fun timeShift(name: String): String? = TIME_SHIFT.find(name)?.groupValues?.get(1)
 
     /** The provider's own ids and name ([ChannelEntity.name] may be the viewer's). */
     private fun matchIds(c: ChannelEntity) = ChannelMatch.Ids(c.tvgId, c.epgRef?.substringAfter(':'), c.originalName ?: c.name)
@@ -668,8 +708,25 @@ class ChannelRepository(
         val fts = ftsQuery(text) ?: return emptyList()
         val containing = containsPattern(text)
         var found = if (containing != null) db.channels().searchContaining(playlistId, containing) else db.channels().search(playlistId, fts)
-        // shortcut: only an index that finds nothing is checked; one missing some channels isn't noticed.
-        if (found.isEmpty() && containing == null && db.channels().visibleNames(playlistId).any { nameMatches(it, text) }) {
+        // "Play a channel's repeats as its sources": search folds the repeats like the browsing lists do —
+        // one row per channel, the repeats staying out (they remain extra sources of the row kept here).
+        if (repeatsAsSources.first()) found = found.distinctBy { it.stableKey }
+        // Report 441: "Sport Klub" for a channel written "SportKlub" (and "USA Network" for "USANetwork"): the words joined,
+        // added to what the words found (report 480: a list with both spellings showed only one).
+        val words = text.lowercase().split(NON_WORD).filter { it.isNotEmpty() }
+        if (containing == null && words.size in 2..4) found = (found + db.channels().search(playlistId, words.joinToString("") + "*")).distinctBy { it.id }
+        // Report 480: "Sportklub" for a channel written "Sport Klub": names with their spaces taken out. A scan, so only
+        // when the index found little.
+        val compact = words.joinToString("")
+        if (containing == null && found.size < 5 && compact.length >= 4) {
+            // From the start of a word, as the index matches: "Sport1" doesn't find "Eurosport 1".
+            val more = db.channels().searchCompact(playlistId, compact, limit = 200).filter { compactFromWordStart(it.name, compact) }.take(50)
+            found = (found + more).distinctBy { it.id }
+        }
+        // shortcut: only an index that finds nothing is checked; one missing some channels isn't noticed. Rebuilt once a run at
+        // most: on a big list each rebuild held the database, and the screens waited on it (report 440).
+        if (found.isEmpty() && containing == null && !indexRebuilt && db.channels().visibleNames(playlistId).any { nameMatches(it, text) }) {
+            indexRebuilt = true
             // The index missed channels that are there (GitHub #52: a TV found nothing for "ТНТ"): it is built again.
             EventLog.problem("Search", "the index missed channels, rebuilding it")
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { db.openHelper.writableDatabase.execSQL("INSERT INTO channel_fts(channel_fts) VALUES('rebuild')") }
