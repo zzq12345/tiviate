@@ -53,6 +53,17 @@ class SubtitleTranslatorTest {
         assertEquals("hello, world", SubtitleTranslator.mergeFragments("hello", ", world"))
         // Hyphenated word split.
         assertEquals("well-known fact", SubtitleTranslator.mergeFragments("well-", "known fact"))
+        // CJK rolling captions: the repeated tail has no space boundary, but the
+        // overlap is still recognised instead of appended a second time.
+        assertEquals(
+            "今日は良い天気ですね",
+            SubtitleTranslator.mergeFragments("今日は良い天気", "良い天気ですね"),
+        )
+        assertEquals(
+            "明日は雨ですから傘を持って",
+            SubtitleTranslator.mergeFragments("明日は雨です", "ですから傘を持って"),
+        )
+        assertEquals("我們去商店買東西", SubtitleTranslator.mergeFragments("我們去商店買", "商店買東西"))
     }
 
     @Test fun cacheKeyScopes() {
