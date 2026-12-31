@@ -60,6 +60,11 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
     private var bufferSinceMs = 0L
     private var generation = 0L
     private var pausedUntil = 0L
+    /** Newest sentence waiting for the translation worker; older pending ones are dropped, never queued stale. */
+    private var pendingFlush: Pair<String, Long>? = null
+    private var flushActive = false
+    /** Newest generation whose translation is on screen; a completed older sentence never overwrites a newer one. */
+    private var shownGeneration = 0L
 
     /** From the player, on its thread, each time the subtitle lines change ([lines] null: none shown). */
     fun onCues(lines: String?) {
@@ -98,7 +103,7 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
             buffer = null
             bufferSinceMs = 0L
             if (originalOnly) return@launch
-            flush(sentence, mine)
+            requestFlush(sentence, mine)
         }
     }
 
@@ -107,7 +112,7 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         val s = graph.settings.latest
         val key = cacheKey(sentence, s.aiTranslationBackend, s.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current, s.aiLiveSubtitlePack)
         cache.get(key)?.let {
-            if (mine == generation) _text.value = it
+            if (mine > shownGeneration) { shownGeneration = mine; _text.value = it }
             return
         }
         // Already in the target language: the original IS the translation. No backend
@@ -115,7 +120,7 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         sameLanguageText(sentence, s.aiLiveSubtitlePack, s.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current)?.let {
             cache.put(key, it)
             _diagnostic.value = null
-            if (mine == generation) _text.value = it
+            if (mine > shownGeneration) { shownGeneration = mine; _text.value = it }
             return
         }
         if (clock() < pausedUntil) return
@@ -129,12 +134,44 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
             return
         }
         cache.put(key, translated)
-        if (mine == generation) _text.value = translated
+        if (mine > shownGeneration) { shownGeneration = mine; _text.value = translated }
+    }
+
+    /**
+     * Single translation worker: a new recognised sentence must not cancel the backend
+     * call already in flight (live speech finals arrive every few seconds; cancelling
+     * each time meant no translation ever landed). Only the newest pending sentence
+     * waits; the in-flight one finishes and shows, then the newest is translated.
+     */
+    private fun requestFlush(sentence: String, mine: Long) {
+        synchronized(this) {
+            pendingFlush = sentence to mine
+            if (flushActive) return
+            flushActive = true
+        }
+        graph.appScope.launch(Dispatchers.IO) {
+            while (true) {
+                val next = synchronized(this@SubtitleTranslator) {
+                    val n = pendingFlush
+                    pendingFlush = null
+                    if (n == null) flushActive = false
+                    n
+                } ?: break
+                try {
+                    flush(next.first, next.second)
+                } catch (e: CancellationException) {
+                    synchronized(this@SubtitleTranslator) { flushActive = false }
+                    throw e
+                }
+            }
+        }
     }
 
     fun clear() {
         job?.cancel()
         generation++
+        synchronized(this) { pendingFlush = null }
+        shownGeneration = generation
         lastCue = null
         buffer = null
         bufferSinceMs = 0L

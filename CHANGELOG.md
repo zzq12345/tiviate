@@ -8,6 +8,7 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 - `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：同語言（辨識中文＋中文目標等）直接把原文當譯文顯示、不打後端、不被失敗 pause 擋住；後端回空白視為失敗繼續 fallback 鏈；全鏈失敗 pause 由 60 秒縮短為 15 秒；新增 diagnostic 狀態記錄失敗後端名＋錯誤原因，成功即清除。
 - `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：翻譯全鏈失敗且無譯文時，畫面顯示診斷行（後端名＋錯誤），不再靜默空白。
+- `SubtitleTranslator.kt`（同條目追加）：直播翻譯 worker 改單線佇列——新辨識句不再取消在途後端請求（日語台＋谷歌免費連續說話時翻譯永遠跑不完的根因），只保留最新待翻句，完成的譯文即使已有新原文也顯示（不被 generation 門擋掉）。
 - `app/src/test/java/app/tiviate/data/ai/SubtitleTranslatorTest.kt`：新增 sameLanguageText 測試（同語言回原文、異語言回 null）。
 
 
