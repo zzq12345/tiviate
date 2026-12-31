@@ -4,6 +4,16 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-31 test 分支：同步上游 1.6.3 測試
+
+三方合併：base 上游 0.9.28（33062802）、ours Xivimate 自訂（main 37aa867 內容）、theirs 上游 1.6.3（df20696a，versionCode 86）。只在 test 分支，現行四分支不動。保留：Xivimate 名稱/包名/深藍圖標/固定簽名、電視寬屏界面、簡繁中文、解碼路線（電視全局原生預設開、MStar AVS2 攔截、MPD/DRM 閘門）、即時翻譯、tvbus/sop P2P、#222/#231 自修、盒子全局原生預設。不跟上游改名 TVphile。versionName 非 play 為 1.6.3-test、versionCode 86。
+AppSettings 主建構子維持 250 參數（未增加）：上游新欄位 secondPlayer/ts/guideStyle 進巢狀 PlaybackGuidePrefs，計算屬性相容 settings.secondPlayer/.ts/.guideStyle。
+衝突 103 檔（換行正規化後 56 檔）：i18n 非中文取上游、zh.json 合併鍵（自訂值優先）、圖標/banner 取自訂、指南 UI 以自訂級聯版面為主併入 CableGuide 條件分支、Media3Engine 保留原生路線併入 mpv 第二播放器/WholePictures/non-IDR/bitrate、Settings 巢狀化、DeviceSyncManager 保留 #222 自修。
+未建置、未實機驗證，不要裝到主力裝置；降版回 0.9.28 可能需卸載。
+逐檔變更清單（合併帶入 228 檔）：見 git diff 33062802..HEAD。
+
+
+
 ### 2026-12-31 tvbus/sop P2P 格式支持
 
 - `app/src/main/java/com/tvbus/engine/Listener.java`（新增）：P2P 引擎回調接口（onInited/onStart/onPrepared/onInfo/onStop/onQuit）。
