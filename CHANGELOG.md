@@ -4,6 +4,16 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2027-01-01 底部「字幕字體」彈窗擴充為即時翻譯字幕樣式全項
+
+用戶指出字幕字體彈窗沒有調用即時翻譯菜單裡的翻譯字體顏色、位置等信息。彈窗改為與設定同一組字幕樣式項，每項一行顯示當前值、按 OK 循環切換下一值，即時生效、與設定同步（同寫同一存儲欄位），選完不關彈窗、返回關閉。四分支同步：
+
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：`SUBTITLE_FONT` 彈窗含字幕大小（含電視設定）、字幕位置、圖片字幕位置、字幕背景、繁體/簡體（無翻譯分支無譯文顏色/顯示模式）；分別寫 `subtitleSize`/`subtitlePosition`/`pictureSubtitleShift`/`subtitleBackground`/`aiSubtitleLanguage`，與設定→即時翻譯/播放的字幕樣式行完全同一組設定；繁簡切換清翻譯快取。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：新增「Press OK to change」=按OK切换/按 OK 切換（其餘標籤沿用設定既有譯名）。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+待建置實機驗證；AppSettings 未加欄位。
+
 ### 2027-01-01 底部菜單新增「字幕字體」項（大小＋譯文繁簡）
 
 用戶明確要求：底部菜單「即時翻譯」旁邊加「字幕字體」項，點開選字幕字體大小與繁體/簡體（譯文字體），即時生效、與設定同步。四分支同步（無翻譯分支有字幕功能，同加）：
