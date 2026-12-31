@@ -85,12 +85,14 @@ android {
             if (!play) applicationIdSuffix = ".phone"
             versionNameSuffix = "-phone"
             buildConfigField("String", "FORM_FACTOR", "\"phone\"")
+            buildConfigField("boolean", "GLOBAL_NATIVE_DEFAULT", "false")
         }
         create("tv") {
             dimension = "form"
             if (!play) applicationIdSuffix = ".tv"
             versionNameSuffix = "-tv"
             buildConfigField("String", "FORM_FACTOR", "\"tv\"")
+            buildConfigField("boolean", "GLOBAL_NATIVE_DEFAULT", "true")
         }
     }
     splits {
