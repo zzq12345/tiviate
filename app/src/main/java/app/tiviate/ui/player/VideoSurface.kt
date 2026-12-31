@@ -82,6 +82,7 @@ private fun PlayerSurface(engine: PlaybackEngine, modifier: Modifier, blackOnSwi
     val translated by graph.subtitleTranslator.text.collectAsStateWithLifecycle()
     val original by graph.subtitleTranslator.original.collectAsStateWithLifecycle()
     val heard by app.tiviate.data.ai.LiveCaptions.text.collectAsStateWithLifecycle()
+    val translationDiagnostic by graph.subtitleTranslator.diagnostic.collectAsStateWithLifecycle()
     androidx.compose.foundation.layout.Box(modifier) {
     // The view type is part of the factory: toggling the setting rebuilds the one surface (a rare, deliberate change).
     androidx.compose.runtime.key(textureView) {
@@ -149,6 +150,10 @@ private fun PlayerSurface(engine: PlaybackEngine, modifier: Modifier, blackOnSwi
         settings.aiSubtitleDisplayMode, translating, live, heard, original, translated,
     )
     if (main != null || source != null) TranslatedSubtitle(main, source, settings.subtitleSize, settings.subtitlePosition, settings.subtitleBackground, settings.aiTranslationColor)
+    // Translation failed on every backend: say which backend and why, instead of a silent blank.
+    if (translating && main == null && translationDiagnostic != null) {
+        TranslatedSubtitle(translationDiagnostic, null, settings.subtitleSize, settings.subtitlePosition, settings.subtitleBackground, settings.aiTranslationColor)
+    }
     }
 }
 

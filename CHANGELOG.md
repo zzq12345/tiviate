@@ -4,6 +4,14 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-31 直播即時翻譯同語言不顯示修復
+
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：同語言（辨識中文＋中文目標等）直接把原文當譯文顯示、不打後端、不被失敗 pause 擋住；後端回空白視為失敗繼續 fallback 鏈；全鏈失敗 pause 由 60 秒縮短為 15 秒；新增 diagnostic 狀態記錄失敗後端名＋錯誤原因，成功即清除。
+- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：翻譯全鏈失敗且無譯文時，畫面顯示診斷行（後端名＋錯誤），不再靜默空白。
+- `SubtitleTranslator.kt`（同條目追加）：直播翻譯 worker 改單線佇列——新辨識句不再取消在途後端請求（日語台＋谷歌免費連續說話時翻譯永遠跑不完的根因），只保留最新待翻句，完成的譯文即使已有新原文也顯示（不被 generation 門擋掉）。
+- `app/src/test/java/app/tiviate/data/ai/SubtitleTranslatorTest.kt`：新增 sameLanguageText 測試（同語言回原文、異語言回 null）。
+
+
 ### 2026-12-31 cn-box 本地 OPUS 冷啟動超時＋閃退修復
 
 用戶實機（N1）一鍵檢測本地離線翻譯失敗約 20 秒後 app 閃退。根因：舊版把引擎載入（238MiB SHA256＋vocab/SPM 解析＋兩個 ORT session 建立）與推理塞進同一個 6 秒 `withTimeout`，冷機必超時；且 `withTimeout` 取消協程停不了 native ORT 推理，只釋放 mutex 讓下一個呼叫並發進同一 session、catch 裡 `closeEngine()` 更可能在推理中釋放 session（use-after-free 閃退形狀）。逐檔：
