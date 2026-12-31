@@ -4,6 +4,15 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2027-01-01 底部菜單字體放大（按標籤寬度，不再擠縮）
+
+用戶截圖回報最底下菜單字體看不到：九個按鈕等寬硬擠一排、長標籤（如語言日文）字體被縮到約 8sp。改為按標籤寬度排、字體跟隨底部菜單大小設定（100% 約 16sp），放不下時整行左右滾動、標籤不截斷。四分支同步：
+
+- `app/src/main/java/app/tiviate/ui/player/OptionsPanel.kt`：移除 fit-to-width 等寬縮小（`desiredButtonWidth`/`fitScale`），按鈕寬度改 `bottomButtonWidth(label, scale)` 按標籤全寬計算（新增 `bottomLabelWeight` 共用 CJK 全寬加權）；圖標圓 34→22dp 讓寬度給文字，標籤基準字體 13×scale 改 10.7×scale（100% 約 16sp，50% 約 8sp）；菜單行高維持約原高；即時翻譯語言標籤去掉括號後綴（如「語言 日文」不再帶「（多語言）」）。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+繁簡切換入口：設定→外觀→語言→語言→繁體中文（zh-Hant）；底部菜單大小在設定→外觀→信息欄→底部菜單大小。待建置實機驗證；AppSettings 未加欄位。
+
 ### 2027-01-01 日語即時翻譯只出一兩個字修復（CJK 累積整句）
 
 用戶裝最新版實測日語台每次只翻一兩個字：辨識 endpoint 把日文切成幾字一段，CJK 碎片門檻 <8 字＋翻譯等待 700ms 讓每小段單獨送翻。攢句邏輯套用到所有辨識語種（英/日/韓/中/粵/西/法/德/俄），三翻譯分支同步：
