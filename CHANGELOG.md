@@ -4,6 +4,41 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-31 修復上游 #222 同步重複裝置＋#231 電影／劇集 AFR
+
+用戶拍板修上游 Amitk2108/tiviate #222（新裝輸入同步碼兩次、同一電視在裝置清單重複）與 #231（AFR 直播有效、電影／劇集無效），四分支同步。#222 根因是每次 join 都產生新 UUID，且 CloudStore.read() 在還原成功前就註冊裝置，失敗／中斷／待選擇都會留下孤兒條目，重試再加一條。#231 根因是直播 PlayerScreen 有呼叫 MatchRefreshRate，VodPlayerScreen 完全沒呼叫。逐檔：
+
+- `app/src/main/java/app/tiviate/data/backup/DeviceSyncManager.kt`：新增 `cloudDeviceId()` 穩定裝置身份（有存值必重用、空白才產生）；join／start／change／leave／delete／remove 以 `cloudLock` 串行化，避免並行嘗試產生兩個身份；join 失敗只回退同步模式／同步碼、保留穩定 UUID 供同碼重試，被移除時才輪換身份避免 removed 清單永久擋住主動重加入；leave／delete／code gone 保留身份供重加入重用；舊存值有同步碼但無裝置身份時只補產生一次；`syncNow()` 只在同步真正成功（非 FAILED／CHOOSE）後呼叫 `confirmDevice()` 註冊／刷新裝置，註冊暫時失敗不推翻已成功還原、同身份下次同步重試，gone／removed 仍正確停用同步並寫 EventLog。
+- `app/src/main/java/app/tiviate/data/backup/CloudSync.kt`：`read()` 改為純讀取、不再提前註冊裝置；新增 `confirmDevice()` 在成功後冪等註冊／刷新 seen（同 ID 替換自己、衝突時重讀最新 envelope 再註冊一次且保留對方新設定、removed 清單重查）；裝置清單與寫入清理空白 ID 與完全相同 ID 的重複條目，removed 清單去重；不同 UUID 的舊重複條目不按名稱自動刪（多台實體裝置可同名，仍需用戶手動移除舊條目）。
+- `app/src/main/java/app/tiviate/ui/settings/SyncSection.kt`：`CloudJoin` 新增 direction 參數並傳給 `joinCloud()`；設定頁維持 AUTO（兩邊都有設定時仍讓用戶選），歡迎頁「Restore with a sync code」改傳 TAKE，輸入一次即取對方設定完成，不再因 demo／起始清單落入 CHOOSE 後回到同步畫面；CHOOSE 結果不再被當成功 recreate。
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：`MatchRefreshRate` 由 private 改 internal 供 VOD 共用，直播行為不變。
+- `app/src/main/java/app/tiviate/ui/library/VodPlayerScreen.kt`：匯入並呼叫 `MatchRefreshRate(settings.matchRefreshRate, playback.frameRate)`，電影／劇集／錄影與直播共用同一 AFR 開關與顯示模式選擇；離開 VOD 時既有 DisposableEffect 交回顯示模式，下一集按自身幀率重新匹配。
+- `app/src/test/java/app/tiviate/data/backup/CloudSyncTest.kt`：更新裝置清單測試為 read 不註冊、confirm 後才出現；新增穩定身份、失敗還原不留條目、同 ID 重試不重複、註冊衝突重讀不覆蓋新設定、歡迎頁 TAKE 接線測試。
+- `app/src/test/java/app/tiviate/ui/player/PlayerLogicTest.kt`：新增 VOD AFR 接線測試，核對 VodPlayerScreen 匯入／呼叫 MatchRefreshRate 且直播函數可共用。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+待四分支建置與實機驗證：新裝／清除資料後歡迎頁輸入同步碼一次完成、Settings → Sync 同一電視只出現一次；開啟「Match TV refresh rate to video」後播 23.976／24／25 fps 電影或劇集，電視應切到相符刷新率，離開後交回。
+
+
+### 2026-12-30 語言包解壓卡住修復（本分支不適用，未推送）
+
+無翻譯分支沒有 sherpa 語言包（無 `SherpaModels.kt`、無解壓路徑），本次 main／cn-box／export-box 的解壓進度/超時/快速解壓修復在本分支無對應代碼、無檔案改動。逐檔：
+
+- `CHANGELOG.md`：補本條說明（僅此檔）。
+
+未編譯、未實機驗證；本地改、未推送。
+
+### 2026-12-30 編譯錯誤修復：刪 1.6.0 殘留 MpvPlayer／StalkerPastDays（未推送）
+
+回退今早成功版（0.9.28）後，1.6.0 新增檔在遠端殘留、引用已回退的 API 致編譯錯誤。本地樹核對兩檔已不存在且全樹無引用，遠端需刪同路徑兩檔（push-files 不能刪檔）。逐檔：
+
+- `app/src/main/java/app/tiviate/player/MpvPlayer.kt`：刪除（本地已無此檔）。
+- `app/src/main/java/app/tiviate/data/stalker/StalkerPastDays.kt`：刪除（本地已無此檔）。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+no-translation 有 box flavor，workflow 的 compileBox/assembleBox 保留不動。未編譯、未實機驗證；本地改、未推送。
+
+
 ### 2026-12-29 鄰台 PHP 解析預熱（同步 main）
 
 用戶 m3u 裡上千個頻道地址是 PHP 解析器（KSWEB/路由器腳本，302 跳轉到真實串流），換台等解析慢。把 main 的鄰台解析預熱同步到無翻譯版：播放穩定後提前解析當前頻道前後各兩台，換台直接用最終地址起播。逐檔：

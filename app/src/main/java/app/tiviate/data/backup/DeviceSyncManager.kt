@@ -25,6 +25,13 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
+/**
+ * This install's stable cloud-sync identity (GitHub #222): reuse the stored UUID on every join / retry, and only
+ * mint one when there is none. A fresh UUID per attempt is what turned one TV into several device entries.
+ */
+internal fun cloudDeviceId(existing: String?, generate: () -> String = { java.util.UUID.randomUUID().toString() }): String =
+    existing?.takeIf { it.isNotBlank() } ?: generate()
+
 /** Sync between devices (Settings → Sync): the store the settings name, this device's side, and automatic syncs. */
 class DeviceSyncManager(private val graph: AppGraph, private val context: Context) {
     private val _running = MutableStateFlow(false)
@@ -33,6 +40,8 @@ class DeviceSyncManager(private val graph: AppGraph, private val context: Contex
     /** Why the last sync failed (and the error's text), or null after one that worked (GitHub #92). */
     val lastProblem: StateFlow<Pair<SyncProblem, String>?> = _lastProblem
     private val lock = Mutex()
+    /** Serializes join/start/change/leave/delete/remove so two attempts can't mint two device identities. */
+    private val cloudLock = Mutex()
     @Volatile private var lastAutoAt = 0L
 
     val side = object : SyncSide {
@@ -82,27 +91,37 @@ class DeviceSyncManager(private val graph: AppGraph, private val context: Contex
     })
 
     /** A new sync code with this device's setup; the code is returned (and kept, with sync on). */
-    suspend fun startCloud(): String {
+    suspend fun startCloud(): String = cloudLock.withLock {
+        val before = graph.settings.settings.first()
         val code = SyncCode.new()
-        val device = java.util.UUID.randomUUID().toString()
+        val device = cloudDeviceId(before.syncCloudDevice)
+        // Persist the identity before the network write: if creating is interrupted, a retry reuses the same
+        // device entry instead of registering this install again under a second UUID (GitHub #222).
+        if (device != before.syncCloudDevice) graph.settings.update { it.copy(syncCloudDevice = device) }
         cloudStore(code, device).create(side.snapshot())
         graph.settings.update { it.copy(syncMode = "cloud", syncCloudCode = code, syncCloudDevice = device) }
         syncNow()
-        return code
+        code
     }
 
     /**
-     * Joins the setup of [code]: a device without playlists takes it, one with its own setup gets [SyncResult.CHOOSE].
-     * A code that opens nothing isn't kept.
+     * Joins the setup of [code]: a device without playlists takes it, one with its own setup gets [SyncResult.CHOOSE]
+     * (the welcome screen's restore passes [SyncDirection.TAKE], so entering the code once finishes the setup).
+     * A code that opens nothing isn't kept, but the stable device identity is: retrying the same code reuses it,
+     * so a failed/interrupted first attempt never becomes a duplicate device entry (GitHub #222).
      */
-    suspend fun joinCloud(code: String, direction: SyncDirection = SyncDirection.AUTO): SyncResult {
+    suspend fun joinCloud(code: String, direction: SyncDirection = SyncDirection.AUTO): SyncResult = cloudLock.withLock {
         val before = graph.settings.settings.first()
-        graph.settings.update { it.copy(syncMode = "cloud", syncCloudCode = code, syncCloudDevice = java.util.UUID.randomUUID().toString()) }
+        val device = cloudDeviceId(before.syncCloudDevice)
+        graph.settings.update { it.copy(syncMode = "cloud", syncCloudCode = code, syncCloudDevice = device) }
         val result = syncNow(direction)
         if (result == SyncResult.FAILED && graph.settings.latest.syncCloudCode == code) {
-            graph.settings.update { it.copy(syncMode = before.syncMode, syncCloudCode = before.syncCloudCode, syncCloudDevice = before.syncCloudDevice) }
+            // Removed from this code: that UUID is on its removed list, so keeping it would block an intentional
+            // rejoin with the code forever. Rotate it only when there is no earlier code still using it.
+            val keepDevice = if (_lastProblem.value?.first == SyncProblem.REMOVED && before.syncCloudCode.isNullOrBlank()) null else device
+            graph.settings.update { it.copy(syncMode = before.syncMode, syncCloudCode = before.syncCloudCode, syncCloudDevice = keepDevice) }
         }
-        return result
+        result
     }
 
     /** A one-time link code that brings this device's sync code to a new one (null without a sync code). */
@@ -118,43 +137,53 @@ class DeviceSyncManager(private val graph: AppGraph, private val context: Contex
      * For a code that got out: the setup moves to a new code and the old one stops working on every device. Only once
      * the old one is deleted on the relay is the new one used; null (and the old code kept) when that failed.
      */
-    suspend fun changeCloudCode(): String? {
+    suspend fun changeCloudCode(): String? = cloudLock.withLock {
         val s = graph.settings.settings.first()
-        val old = store(s) as? CloudStore ?: return null
-        if (syncNow() == SyncResult.FAILED) return null
+        val old = store(s) as? CloudStore ?: return@withLock null
+        if (syncNow() == SyncResult.FAILED) return@withLock null
         val code = SyncCode.new()
-        val device = s.syncCloudDevice.orEmpty()
-        runCatching { cloudStore(code, device).create(side.snapshot()); old.delete() }.onFailure { return null }
-        graph.settings.update { it.copy(syncCloudCode = code) }
+        val device = cloudDeviceId(graph.settings.settings.first().syncCloudDevice)
+        runCatching { cloudStore(code, device).create(side.snapshot()); old.delete() }.onFailure { return@withLock null }
+        graph.settings.update { it.copy(syncCloudCode = code, syncCloudDevice = device) }
         syncNow()
-        return code
+        code
     }
 
     /** This device stops syncing with its code; the others go on. */
-    suspend fun leaveCloud() {
+    suspend fun leaveCloud() = cloudLock.withLock {
         (store(graph.settings.settings.first()) as? CloudStore)?.let { runCatching { it.leave() } }
         forgetCloud()
     }
 
     /** Deletes the code's setup from the relay for every device. False when the relay couldn't be reached. */
-    suspend fun deleteCloud(): Boolean {
-        val store = store(graph.settings.settings.first()) as? CloudStore ?: return false
-        if (runCatching { store.delete() }.isFailure) return false
+    suspend fun deleteCloud(): Boolean = cloudLock.withLock {
+        val store = store(graph.settings.settings.first()) as? CloudStore ?: return@withLock false
+        if (runCatching { store.delete() }.isFailure) return@withLock false
         forgetCloud()
-        return true
+        true
     }
 
-    suspend fun removeCloudDevice(id: String): Boolean {
-        val store = store(graph.settings.settings.first()) as? CloudStore ?: return false
-        return runCatching { store.removeDevice(id) }.onSuccess { _cloudDevices.value = store.devices }.isSuccess
+    suspend fun removeCloudDevice(id: String): Boolean = cloudLock.withLock {
+        val store = store(graph.settings.settings.first()) as? CloudStore ?: return@withLock false
+        runCatching { store.removeDevice(id) }.onSuccess { _cloudDevices.value = store.devices }.isSuccess
     }
 
     private suspend fun forgetCloud() {
-        graph.settings.update { it.copy(syncMode = "off", syncCloudCode = null, syncCloudDevice = null) }
+        // Keep syncCloudDevice: it is this install's stable identity, so leaving and rejoining (or a leave that
+        // couldn't reach the relay) reuses the same entry instead of adding a duplicate (GitHub #222).
+        graph.settings.update { it.copy(syncMode = "off", syncCloudCode = null) }
         _cloudDevices.value = emptyList()
     }
 
     suspend fun syncNow(direction: SyncDirection = SyncDirection.AUTO, store: SyncStore? = null): SyncResult = lock.withLock {
+        if (store == null) {
+            val s = graph.settings.settings.first()
+            // A code kept from an older version may have no device identity yet: mint it once and keep it,
+            // rather than registering a blank / changing id on each sync (GitHub #222).
+            if (s.syncMode == "cloud" && !s.syncCloudCode.isNullOrBlank() && s.syncCloudDevice.isNullOrBlank()) {
+                graph.settings.update { it.copy(syncCloudDevice = cloudDeviceId(s.syncCloudDevice)) }
+            }
+        }
         val target = store ?: store(graph.settings.settings.first()) ?: return SyncResult.FAILED
         _running.value = true
         try {
@@ -162,13 +191,29 @@ class DeviceSyncManager(private val graph: AppGraph, private val context: Contex
             var result = SyncEngine(side, bases).sync(target, direction, onFailure = { problem = it })
             // Another device wrote between this one's read and write: once more, with its changes.
             if (problem is CloudConflict) { problem = null; result = SyncEngine(side, bases).sync(target, direction, onFailure = { problem = it }) }
-            _lastProblem.value = problem?.let { syncProblem(it) to (it.message ?: it.javaClass.simpleName) }
+            // GitHub #222: only a sync that actually succeeded registers / refreshes this device. CHOOSE has not
+            // joined yet and FAILED may not have restored anything; neither may leave an orphan device entry.
+            // A registration hiccup does not undo a good restore: the same stable id retries on the next sync.
+            var registrationProblem: Throwable? = null
+            if (target is CloudStore && result != SyncResult.FAILED && result != SyncResult.CHOOSE) {
+                runCatching { target.confirmDevice() }.onFailure { registrationProblem = it }
+            }
+            val shownProblem = problem ?: registrationProblem?.takeIf { it is CloudGone || it is CloudRemoved }
+            _lastProblem.value = shownProblem?.let { syncProblem(it) to (it.message ?: it.javaClass.simpleName) }
             if (target is CloudStore) {
                 _cloudDevices.value = target.devices
                 // The code was changed or deleted elsewhere, or this device was removed: it stops (Settings says why).
-                if (problem is CloudGone || problem is CloudRemoved) graph.settings.update { it.copy(syncMode = "off", syncCloudCode = null, syncCloudDevice = null) }
+                // Gone keeps the stable identity for the next code; removed rotates it so an intentional rejoin
+                // with the code is not blocked by its own removed-list entry.
+                if (shownProblem is CloudGone) graph.settings.update { it.copy(syncMode = "off", syncCloudCode = null) }
+                if (shownProblem is CloudRemoved) graph.settings.update { it.copy(syncMode = "off", syncCloudCode = null, syncCloudDevice = null) }
             }
-            app.tiviate.data.EventLog.note("Sync", "${target.id.substringBefore(':')}: $result" + (problem?.let { " ($it)" } ?: ""))
+            app.tiviate.data.EventLog.note(
+                "Sync",
+                "${target.id.substringBefore(':')}: $result" +
+                    (problem?.let { " ($it)" } ?: "") +
+                    (registrationProblem?.let { " (device registration deferred: $it)" } ?: ""),
+            )
             graph.settings.update { it.copy(syncLastAt = System.currentTimeMillis(), syncLastResult = result.name) }
             result
         } finally {

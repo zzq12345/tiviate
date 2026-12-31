@@ -72,6 +72,7 @@ import app.tiviate.ui.components.ActionButton
 import app.tiviate.ui.components.Spinner
 import app.tiviate.ui.player.Choice
 import app.tiviate.ui.player.ChoiceDialog
+import app.tiviate.ui.player.MatchRefreshRate
 import app.tiviate.ui.player.SeekBar
 import app.tiviate.ui.player.SubtitleSyncDialog
 import app.tiviate.ui.player.ToggleChoice
@@ -102,6 +103,9 @@ fun VodPlayerScreen(item: VodPlay) {
     val touch = LocalFormFactor.current != FormFactor.TV
     val settings by graph.settings.screenSettings.collectAsStateWithLifecycle(graph.settings.latest)
     val playback by engine.state.collectAsStateWithLifecycle()
+    // GitHub #231: films and episodes get the same automatic frame-rate switching as live channels.
+    // Leaving VOD disposes this and hands the display mode back; the next episode re-matches its own rate.
+    MatchRefreshRate(enabled = settings.matchRefreshRate, frameRate = playback.frameRate)
     val ended by graph.player.vodEnded.collectAsState()
     var controls by remember { mutableStateOf(true) }
     var touchedAt by remember { mutableLongStateOf(0L) }
