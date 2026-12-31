@@ -4,6 +4,18 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-31 日語直播翻譯不利點修復（CJK 碎片/拼接/重疊）
+
+英語台即時翻譯可以、日語台不行，審計發現三處按英文空格邏輯寫死的放大器，三翻譯分支同步修（接續同日 worker 佇列修復）：
+
+- `app/src/main/java/app/tiviate/data/ai/LiveCaptions.kt`：`isFragment` 對含假名/漢字/諺文的無空格文本改用字數門檻（<8 字才算碎片，新增 `CJK_FRAGMENT_MAX_CHARS`），日文完整短句不再因「永遠 1 詞、<16 字」被扣住合併延遲送翻；英文維持原邏輯。`joinSegments` CJK 相鄰不加空格（並 trim 兩端），不再硬拼出帶空格的日文句。新增私有 `isCjk`（漢字/假名/半形假名/諺文）。
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：`mergeFragments` 滾動字幕重疊判定邊界允許 CJK 字元相鄰（不再要求詞邊界空格），2 字重疊僅全 CJK 時認（如 です），日文重複尾巴不再重複拼接膨脹送翻句；英文詞邊界規則不變。
+- `app/src/test/java/app/tiviate/data/ai/SherpaModelsTest.kt`：新增日文 join 無空格、英日混排、日文/韓文短句不扣碎片、真碎片仍扣的斷言。
+- `app/src/test/java/app/tiviate/data/ai/SubtitleTranslatorTest.kt`：新增日文滾動重疊（含 2 字 です）、中文滾動重疊合併斷言。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+待建置與日語台實機驗證：短句應即時出譯文、不再等合併；AppSettings 未加欄位。
+
 ### 2026-12-31 直播即時翻譯同語言不顯示修復
 
 - `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：同語言（辨識中文＋中文目標等）直接把原文當譯文顯示、不打後端、不被失敗 pause 擋住；後端回空白視為失敗繼續 fallback 鏈；全鏈失敗 pause 由 60 秒縮短為 15 秒；新增 diagnostic 狀態記錄失敗後端名＋錯誤原因，成功即清除。

@@ -337,12 +337,20 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
             if (b.isEmpty()) return n
             if (n.isEmpty() || b == n || b.endsWith(n)) return b
             if (n.startsWith(b)) return n
-            // Largest word-boundary overlap: buffer's tail == next's head (rolling captions).
+            // Largest overlap: buffer's tail == next's head (rolling captions). Spaced
+            // text must overlap on a word boundary; CJK text has no spaces, so CJK
+            // adjacency is a boundary too — requiring a space there never recognised
+            // the overlap and the repeated tail was appended again, inflating the
+            // sentence sent to translate. A 2-character overlap counts only when it
+            // is all CJK (short Japanese tails like です repeat across cues).
             var overlap = 0
-            for (k in minOf(b.length, n.length) downTo 3) {
+            for (k in minOf(b.length, n.length) downTo 2) {
                 if (!b.endsWith(n.substring(0, k))) continue
-                val beforeOk = b.length == k || b[b.length - k - 1] == ' '
-                val afterOk = k == n.length || n[k] == ' ' || n[k] in ",.!?;:，。！？；：、"
+                if (k < 3 && !n.substring(0, k).all { isCjk(it) }) continue
+                val beforeOk = b.length == k || b[b.length - k - 1] == ' ' ||
+                    isCjk(b[b.length - k - 1]) || isCjk(n[0])
+                val afterOk = k == n.length || n[k] == ' ' || n[k] in ",.!?;:，。！？；：、" ||
+                    isCjk(n[k]) || isCjk(n[k - 1])
                 if (beforeOk && afterOk) { overlap = k; break }
             }
             if (overlap > 0) {
