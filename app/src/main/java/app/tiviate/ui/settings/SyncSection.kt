@@ -288,6 +288,8 @@ internal fun CloudJoin(
     onJoined: suspend (SyncResult) -> Unit,
     /** The code field takes the remote's focus at once (the first screen's dialog). */
     autoFocus: Boolean = false,
+    /** AUTO in Settings (both set up → choose); TAKE for the first screen's restore (GitHub #222). */
+    direction: SyncDirection = SyncDirection.AUTO,
     onEdit: (app.tiviate.data.db.PlaylistEntity) -> Unit = run { val nav = app.tiviate.ui.LocalNavigator.current; { p -> nav.push(app.tiviate.ui.Screen.AddPlaylist(p.type, p.id)) } },
 ) {
     val graph = LocalGraph.current
@@ -316,7 +318,7 @@ internal fun CloudJoin(
                     return@launch
                 }.also { taken[l] = it }
             }
-            val result = graph.deviceSync.joinCloud(real)
+            val result = graph.deviceSync.joinCloud(real, direction)
             val lacking = graph.db.playlists().all().filter { it.needsLogin }
             scope.launch {
                 busy = false
@@ -363,8 +365,11 @@ internal fun SyncCodeDialog(onClose: () -> Unit) {
         if (!lacking) Caption(t("On one of your other devices, open Settings → Sync and choose \"Link a device with a one-time code\", then enter that code here (its sync code works too). Their playlists, favourites and settings come to this one."))
         CloudJoin(
             autoFocus = true,
+            // "Restore" means take the other setup: entering the code once finishes, even if this device has a
+            // demo / starter playlist that would otherwise make AUTO ask which setup to keep (GitHub #222).
+            direction = SyncDirection.TAKE,
             onJoined = { result ->
-                if (result == SyncResult.FAILED) return@CloudJoin
+                if (result == SyncResult.FAILED || result == SyncResult.CHOOSE) return@CloudJoin
                 // As after restoring a backup: the screens start again with the setup.
                 val ready = graph.db.playlists().all().none { it.needsLogin }
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { if (ready) activity?.recreate() else lacking = true }

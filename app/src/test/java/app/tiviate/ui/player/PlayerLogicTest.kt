@@ -2,8 +2,10 @@ package app.tiviate.ui.player
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import app.tiviate.data.DisplayMode
 import org.junit.Test
+import java.io.File
 
 class NumberEntryTest {
 
@@ -169,5 +171,19 @@ class SubtitleSyncTest {
         } finally {
             java.util.Locale.setDefault(prev)
         }
+    }
+}
+
+
+class VodRefreshRateWiringTest {
+
+    /** GitHub #231: AFR worked on live channels but films / episodes never asked for the display-mode switch. */
+    @Test
+    fun vodPlayerMatchesRefreshRateLikeLive() {
+        val vod = File("src/main/java/app/tiviate/ui/library/VodPlayerScreen.kt").readText()
+        val live = File("src/main/java/app/tiviate/ui/player/PlayerScreen.kt").readText()
+        assertTrue(vod.contains("import app.tiviate.ui.player.MatchRefreshRate"))
+        assertTrue(vod.contains("MatchRefreshRate(enabled = settings.matchRefreshRate, frameRate = playback.frameRate)"))
+        assertTrue(live.contains("internal fun MatchRefreshRate(enabled: Boolean, frameRate: Float?)"))
     }
 }

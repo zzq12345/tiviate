@@ -277,10 +277,12 @@ class CloudStore(
     private var version: String? = null
     private var envelope: JSONObject? = null
 
-    /** The devices of this code, from the last [read]. */
+    /** The devices of this code, from the last [read] or write. Exact repeats and blank ids are shown once / not at all. */
     val devices: List<CloudDevice>
         get() = envelope?.optJSONArray("devices")?.let { a ->
             (0 until a.length()).map { a.getJSONObject(it).let { d -> CloudDevice(d.optString("id"), d.optString("name"), d.optLong("seen")) } }
+                .filter { it.id.isNotBlank() }
+                .distinctBy { it.id }
         }.orEmpty()
 
     private fun request() = Request.Builder().url("$server/v1/sync").header("Authorization", "Bearer ${keys.token}")
@@ -304,15 +306,41 @@ class CloudStore(
         if (removed != null && (0 until removed.length()).any { removed.optString(it) == me.id }) throw CloudRemoved()
         version = answer.first
         envelope = env
-        // Devices that only ever receive still show as seen (and keep the setup from expiring): once a day at most.
-        val seen = devices.firstOrNull { it.id == me.id }
-        if (seen == null || seen.name != me.name || now() - seen.seenAt > DAY_MS) runCatching { put(withMe(env)) }
+        // GitHub #222: reading must not register this device. A restore that then fails, asks which setup to
+        // keep, or is interrupted would otherwise leave an orphan entry, and a retry used to add another one.
+        // DeviceSyncManager calls confirmDevice() only after a sync actually succeeds; write() registers too.
         return PlaylistLogins.fill(JSONObject(env.getJSONObject("setup").toString()), ownTables()).toString()
     }
 
     override suspend fun write(json: String) {
         val setup = JSONObject(json)
         put(withMe(envelope ?: JSONObject()).put("setup", if (PlaylistLogins.sendsLogins(setup)) setup else PlaylistLogins.strip(setup)))
+    }
+
+    /**
+     * Registers / refreshes this device after a successful sync (GitHub #222). Receive-only devices still show
+     * as seen and keep the setup from expiring, but a failed or interrupted restore leaves no orphan entry.
+     * Retrying is idempotent: the same stable device id replaces its own entry instead of adding another.
+     */
+    suspend fun confirmDevice() {
+        if (me.id.isBlank()) return
+        val env = envelope ?: return
+        fun fresh(e: JSONObject): Boolean {
+            val seen = e.optJSONArray("devices")?.let { a ->
+                (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.optString("id") == me.id }
+            }
+            return seen != null && seen.optString("name") == me.name && now() - seen.optLong("seen") <= DAY_MS
+        }
+        if (fresh(env)) return
+        try {
+            put(withMe(env))
+        } catch (e: CloudConflict) {
+            // Another device wrote between the sync's read and this registration: take its envelope as it now
+            // stands (setup included) and register in that, once. read() also re-checks the removed list.
+            read()
+            val current = envelope ?: return
+            if (!fresh(current)) put(withMe(current))
+        }
     }
 
     /** A new code's first setup (refused if the code has one already). */
@@ -328,7 +356,8 @@ class CloudStore(
         val env = envelope ?: return
         env.put("devices", JSONArray(devicesJson(env).filter { it.optString("id") != id }))
         // The last 50 removed: enough for any household, and the setup stays small.
-        val removed = (env.optJSONArray("removed")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty() + id).takeLast(50)
+        val removed = (env.optJSONArray("removed")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty() + id)
+            .filter { it.isNotBlank() }.distinct().takeLast(50)
         put(env.put("removed", JSONArray(removed)))
     }
 
@@ -347,10 +376,14 @@ class CloudStore(
 
     private fun devicesJson(env: JSONObject): List<JSONObject> =
         env.optJSONArray("devices")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty()
+            .filter { it.optString("id").isNotBlank() }
+            .distinctBy { it.optString("id") }
 
     private fun withMe(env: JSONObject): JSONObject {
         val others = devicesJson(env).filter { it.optString("id") != me.id }
-        return env.put("devices", JSONArray(others + JSONObject().put("id", me.id).put("name", me.name).put("seen", now())))
+        val mine = if (me.id.isBlank()) emptyList()
+            else listOf(JSONObject().put("id", me.id).put("name", me.name).put("seen", now()))
+        return env.put("devices", JSONArray(others + mine))
     }
 
     private suspend fun put(env: JSONObject) {

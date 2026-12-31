@@ -205,6 +205,9 @@ class CloudSyncTest {
         val phone = store(code, "phone")
         phone.read()
         tv.read()
+        assertEquals("reading alone does not register a device (#222)", setOf("tv"), tv.devices.map { it.id }.toSet())
+        phone.confirmDevice()
+        tv.read()
         assertEquals(setOf("tv", "phone"), tv.devices.map { it.id }.toSet())
         assertEquals("TV phone", tv.devices.first { it.id == "phone" }.name)
 
@@ -219,6 +222,54 @@ class CloudSyncTest {
         assertEquals(SyncProblem.NO_SETUP, syncProblem(CloudMissing()))
         assertEquals(SyncProblem.CODE_CHANGED, syncProblem(CloudGone()))
         assertEquals(SyncProblem.REMOVED, syncProblem(CloudRemoved()))
+    }
+
+    /** GitHub #222: one install, one entry — however often joining is retried, and none until it succeeds. */
+    @Test
+    fun joiningRetriesReuseOneDeviceEntryAndFailedRestoresLeaveNone() = runBlocking {
+        assertEquals("stable-id", cloudDeviceId("stable-id") { "new-id" })
+        assertEquals("new-id", cloudDeviceId(null) { "new-id" })
+        assertEquals("new-id", cloudDeviceId("  ") { "new-id" })
+
+        val code = SyncCode.new()
+        val tv = store(code, "tv")
+        tv.create(setup().toString())
+
+        // A restore that reads the setup but never succeeds (failed / interrupted / still choosing) registers nothing.
+        val failed = store(code, "failed-tv")
+        failed.read()
+        tv.read()
+        assertEquals(setOf("tv"), tv.devices.map { it.id }.toSet())
+
+        // The successful retry registers once; repeating it with the same stable id replaces, never duplicates.
+        val joined = store(code, "joined-tv")
+        joined.read()
+        joined.confirmDevice()
+        val retry = store(code, "joined-tv")
+        retry.read()
+        retry.confirmDevice()
+        tv.read()
+        assertEquals(setOf("tv", "joined-tv"), tv.devices.map { it.id }.toSet())
+        assertEquals(1, tv.devices.count { it.id == "joined-tv" })
+
+        // Registration after another device wrote meanwhile retries on the fresh envelope instead of failing.
+        val late = store(code, "late-tv")
+        late.read()
+        tv.write(setup(favourite = "cnn").toString())
+        late.confirmDevice()
+        tv.read()
+        assertEquals(setOf("tv", "joined-tv", "late-tv"), tv.devices.map { it.id }.toSet())
+        assertTrue("the other device's newer setup survived registration", tv.read().contains("cnn"))
+    }
+
+    /** GitHub #222: the welcome restore takes the other setup, so one code entry cannot bounce back to asking. */
+    @Test
+    fun welcomeRestoreTakesTheOtherSetupInOneEntry() {
+        val sync = java.io.File("src/main/java/app/tiviate/ui/settings/SyncSection.kt").readText()
+        assertTrue(sync.contains("direction: SyncDirection = SyncDirection.AUTO"))
+        assertTrue(sync.contains("graph.deviceSync.joinCloud(real, direction)"))
+        assertTrue(sync.contains("direction = SyncDirection.TAKE"))
+        assertTrue(sync.contains("result == SyncResult.FAILED || result == SyncResult.CHOOSE"))
     }
 
     @Test
