@@ -47,6 +47,8 @@ object LiveCaptions : TeeAudioProcessor.AudioBufferSink {
     private const val MAX_SEGMENT_MS = 4_000L
     /** Endpoint fragments shorter than this are held and merged into the next segment. */
     private const val FRAGMENT_MAX_CHARS = 16
+    /** Spaceless CJK (Japanese/Chinese/Korean) fragments: character count only. */
+    private const val CJK_FRAGMENT_MAX_CHARS = 8
     private const val FRAGMENT_HOLD_MS = 1_500L
     /** The last words don't stay on a silent picture. */
     private const val CLEAR_AFTER_MS = 9_000L
@@ -251,16 +253,34 @@ object LiveCaptions : TeeAudioProcessor.AudioBufferSink {
         }
     }
 
-    internal fun joinSegments(first: String, second: String): String = when {
-        first.isEmpty() -> second
-        second.isEmpty() -> first
-        else -> "$first $second"
+    internal fun joinSegments(first: String, second: String): String {
+        val a = first.trimEnd()
+        val b = second.trimStart()
+        return when {
+            a.isEmpty() -> b
+            b.isEmpty() -> a
+            // Japanese/Chinese/Korean text takes no space between segments; a forced
+            // space also breaks the translation backend's sentence reading.
+            isCjk(a.last()) || isCjk(b.first()) -> a + b
+            else -> "$a $b"
+        }
     }
 
     internal fun isFragment(text: String): Boolean {
         val trimmed = text.trim()
+        // Spaceless CJK text is always one "word", so the word-count rule held every
+        // short complete Japanese sentence (<16 chars) back as a fragment and delayed
+        // its translation. Judge it by characters alone: under 8 is a fragment.
+        if (trimmed.any { isCjk(it) } && trimmed.none { it.isWhitespace() }) {
+            return trimmed.length < CJK_FRAGMENT_MAX_CHARS
+        }
         return trimmed.length < FRAGMENT_MAX_CHARS && trimmed.split(Regex("\\s+")).size < 4
     }
+
+    private fun isCjk(ch: Char): Boolean =
+        ch.code in 0x4E00..0x9FFF || ch.code in 0x3400..0x4DBF ||
+            ch.code in 0x3040..0x30FF || ch.code in 0xFF66..0xFF9F ||
+            ch.code in 0xAC00..0xD7AF
 
     internal fun tailText(text: String, maxCodePoints: Int): String {
         val length = text.codePointCount(0, text.length)
