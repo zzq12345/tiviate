@@ -1,5 +1,6 @@
 package app.tiviate.data.record
 
+import app.tiviate.data.stalker.StalkerLinks
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -41,6 +42,23 @@ class StreamRecorderTest {
         var ext = ""
         runBlocking { recorder.record(server.url(path).toString(), "Tiviate-test", emptyMap(), untilMs, open = { e -> ext = e; out }, openMaster = ::newMaster, fromMs = fromMs) }
         return ext to out.toString(Charsets.UTF_8)
+    }
+
+    /** Report 594: a Stalker channel's link is only its name; every connection asks the portal for a real one. */
+    @Test
+    fun aStalkerChannelIsRecordedFromThePortalsLinks() {
+        var asked = 0
+        StalkerLinks.resolve = { link -> assertEquals("stalker://3/live?cmd=x", link); server.url("/real/${++asked}.ts").toString() }
+        try {
+            routes["/real/1.ts"] = { body("ONE") }
+            routes["/real/2.ts"] = { now = 10_000; body("TWO") }
+            val out = ByteArrayOutputStream()
+            runBlocking { recorder.record("stalker://3/live?cmd=x", "MAG", emptyMap(), 9_000, open = { out }, openMaster = ::newMaster) }
+            assertEquals("ONE", out.toString(Charsets.UTF_8).take(3))
+            assertEquals(2, asked)
+        } finally {
+            StalkerLinks.resolve = { null }
+        }
     }
 
     private fun newMaster() = File(temp.newFolder(), StreamRecorder.LIST)
@@ -96,6 +114,57 @@ class StreamRecorderTest {
         val (ext, data) = record("/live/1.ts", untilMs = 7_000)
         assertEquals("ts", ext)
         assertEquals("three connections (0 s, 3 s, 6 s)", "TSDATA".repeat(3), data)
+    }
+
+    /**
+     * Report 435 (nobef): the server sends each viewer on to a session address, and the lists' links are relative to that
+     * one. Resolved against the address asked for, every list and segment was missed and the recording ended at once.
+     */
+    /** Report 533: the server closed the first connection without an answer (an account's connection not free yet). */
+    @Test
+    fun aFirstConnectionThatIsDroppedIsTriedAgain() {
+        var asked = 0
+        routes["/live"] = { if (asked++ < 2) MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) else body("LIVE") }
+        assertTrue(record("/live", untilMs = now + 10_000).second.startsWith("LIVE"))
+    }
+
+    @Test
+    fun theLogsReasonNamesNoLinkServerOrFile() {
+        assertEquals("unexpected end of stream on •", Recordings.reasonForLog("unexpected end of stream on http://tv.example.com:8080/..."))
+        assertEquals("•: open failed: EROFS (Read-only file system)", Recordings.reasonForLog("/storage/1A2B/Movies/Star Sport 1.ts: open failed: EROFS (Read-only file system)"))
+        assertEquals("Failed to connect to •", Recordings.reasonForLog("Failed to connect to 10.0.0.1:80"))
+        assertEquals("HTTP 403", Recordings.reasonForLog("HTTP 403"))
+    }
+
+    @Test
+    fun hlsBehindARedirectResolvesItsLinksWhereTheListCameFrom() {
+        routes["/tve/index.m3u8"] = { MockResponse().setResponseCode(302).setHeader("Location", "/s1/tve/index.m3u8") }
+        routes["/s1/tve/index.m3u8"] = { body("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000\nv1/index.m3u8\n") }
+        // The media list asked for by its own address goes to another session address again.
+        routes["/s1/tve/v1/index.m3u8"] = { MockResponse().setResponseCode(302).setHeader("Location", "/s2/tve/v1/index.m3u8") }
+        routes["/s2/tve/v1/index.m3u8"] = { body("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:4,\nseg1.ts\n#EXTINF:4,\nseg2.ts\n#EXT-X-ENDLIST\n") }
+        listOf(1, 2).forEach { n -> routes["/s2/tve/v1/seg$n.ts"] = { body("[$n]") } }
+        val (ext, data) = record("/tve/index.m3u8", untilMs = 60_000)
+        assertEquals("ts", ext)
+        assertEquals("[1][2]", data)
+    }
+
+    /** Report 435: the same with the sound in a list of its own (kept as a folder). */
+    @Test
+    fun aFolderBehindARedirectResolvesEachListWhereItCameFrom() {
+        routes["/tve/index.m3u8"] = { MockResponse().setResponseCode(302).setHeader("Location", "/s1/tve/index.m3u8") }
+        routes["/s1/tve/index.m3u8"] = {
+            body("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"en\",DEFAULT=YES,URI=\"a1/index.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO=\"a\"\nv1/index.m3u8\n")
+        }
+        val list = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:4,\nseg1.ts\n#EXT-X-ENDLIST\n"
+        listOf("v1", "a1").forEach { t ->
+            routes["/s1/tve/$t/index.m3u8"] = { MockResponse().setResponseCode(302).setHeader("Location", "/s2/tve/$t/index.m3u8") }
+            routes["/s2/tve/$t/index.m3u8"] = { body(list) }
+            routes["/s2/tve/$t/seg1.ts"] = { body("[$t]") }
+        }
+        val master = recordFolder("/tve/index.m3u8", untilMs = 60_000)
+        assertEquals("[v1]", File(master.parentFile, "video/0.ts").readText())
+        assertEquals("[a1]", File(master.parentFile, "audio0/0.ts").readText())
     }
 
     @Test

@@ -167,7 +167,11 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     var leagueFilter by remember { mutableStateOf<String?>(null) }
     // Discussion #199 (DonRQ): the sport picked above the guide's games (null: all of them).
     var sportFilter by remember { mutableStateOf<String?>(null) }
-    var board by remember { mutableStateOf<SportsBoard?>(null) }
+    var loadedBoard by remember { mutableStateOf<SportsBoard?>(null) }
+    val scoresHidden by remember { graph.settings.screenSettings.map { it.sports.sportsHideScores == app.tiviate.data.ScoreSpoilers.ALL } }
+        .collectAsStateWithLifecycle(graph.settings.latest.sports.sportsHideScores == app.tiviate.data.ScoreSpoilers.ALL)
+    // Yesterday is nothing but results: there they stay, and OK still shows a hidden score.
+    val board by remember { androidx.compose.runtime.derivedStateOf { loadedBoard?.let { if (scoresHidden && day != SportsDay.YESTERDAY) withoutResults(it) else it } } }
     var reload by remember { mutableIntStateOf(0) }
     // Where the focus starts is decided once: a refresh never takes it back, nor does a board that arrives after a key press.
     var placed by remember { mutableStateOf(false) }
@@ -206,7 +210,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
                     val pid = graph.settings.settings.first().activePlaylistId
                     if (radar) radarNow = pid?.let { graph.channels.radar(it) } ?: app.tiviate.data.RadarNow(emptyList(), emptyList())
                     else if (sports || sportsShown) games = pid?.let { graph.channels.sports(it) } ?: SportsNow(emptyList(), emptyList())
-                    if (showBoard) board = graph.scores.board(pid, day)
+                    if (showBoard) loadedBoard = graph.scores.board(pid, day)?.let { b -> if (graph.settings.latest.sports.sportsWithChannelOnly) withChannelsOnly(b) else b }
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) {
                     // One failed refresh must not end the loop: the board stayed a skeleton
@@ -378,9 +382,9 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     fun hidden(g: BoardGame) = scoreHidden(g, searchSettings.sports.sportsHideScores, revealed)
 
     // A sports notification was tapped: its game on top, with its details, once the board has it.
-    LaunchedEffect(board, SportsMode.pendingGame) {
+    LaunchedEffect(loadedBoard, SportsMode.pendingGame) {
         val key = SportsMode.pendingGame ?: return@LaunchedEffect
-        val b = board ?: return@LaunchedEffect
+        val b = loadedBoard ?: return@LaunchedEffect // with the results left out of the rows: a "Final score" notification leads to one
         if (!sports) return@LaunchedEffect
         SportsMode.pendingGame = null
         (b.mine + b.leagues.flatMap { it.second }).firstOrNull { "${it.game.league}|${it.game.id}" == key }?.let { focusedGame = it; detailsFor = it }
@@ -494,7 +498,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
                 }
                 Text(t("Sports"), style = TextStyle(color = Tokens.Text, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp))
             }
-            if (withBoard) DayTabs(day, todayTab) { if (it != day) { day = it; board = null; leagueFilter = null } }
+            if (withBoard) DayTabs(day, todayTab) { if (it != day) { day = it; loadedBoard = null; leagueFilter = null } }
             // Reddit (flchamp89): "Live events only" leaves out what starts later; the choice is kept.
             app.tiviate.ui.components.ToggleRow(
                 t("Live events only"), searchSettings.sports.sportsLiveOnly, { graph.appScope.launch { graph.settings.update { it.copy(sports = it.sports.copy(sportsLiveOnly = !it.sports.sportsLiveOnly)) } } },
@@ -515,6 +519,24 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
                 if (b.mine.isNotEmpty()) LeagueRow(t("My teams"), b.mine.size, leagueFilter == MY_TEAMS, "sports_league_mine", androidx.compose.material.icons.Icons.Rounded.Star) { leagueFilter = MY_TEAMS }
                 b.leagues.forEach { (league, games) -> LeagueRow(t(league.name), games.size, leagueFilter == league.id, "sports_league_${league.id}") { leagueFilter = league.id } }
             }
+        }
+    }
+
+    /** GitHub #216 (Romerski): without the internet's scores the side held only "Live events only"; a header instead. */
+    @Composable
+    fun SportsHeader() {
+        val liveOnly = searchSettings.sports.sportsLiveOnly
+        Row(
+            Modifier.fillMaxWidth().padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, top = Tokens.SafeMargin),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.size(44.dp).background(Tokens.Cyan.copy(alpha = 0.16f), androidx.compose.foundation.shape.RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                androidx.tv.material3.Icon(androidx.compose.material.icons.Icons.Rounded.SportsSoccer, contentDescription = null, tint = Tokens.Cyan, modifier = Modifier.size(24.dp))
+            }
+            Text(t("Sports"), modifier = Modifier.weight(1f), style = TextStyle(color = Tokens.Text, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp))
+            app.tiviate.ui.library.Chip(
+                t("Live events only") + ": " + (if (liveOnly) t("On") else t("Off")), liveOnly, "sports_live_only", Modifier.focusRequester(liveOnlyChip),
+            ) { graph.appScope.launch { graph.settings.update { it.copy(sports = it.sports.copy(sportsLiveOnly = !it.sports.sportsLiveOnly)) } } }
         }
     }
 
@@ -549,7 +571,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
                     Modifier.weight(1f).fillMaxHeight().background(Tokens.Surface, androidx.compose.foundation.shape.RoundedCornerShape(22.dp)).padding(horizontal = 20.dp, vertical = 14.dp).testTag("sports_details"),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(hit.channel.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
+                    app.tiviate.ui.components.ScrollText(hit.channel.name, style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.SemiBold))
                     Text(hit.programme.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.HeadingSize, fontWeight = FontWeight.Bold))
                     Text("${formatTime(hit.programme.startMs)} – ${formatTime(hit.programme.stopMs)}", style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
                     hit.programme.description?.let { Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.CaptionSize)) }
@@ -718,7 +740,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
             }
             if (withBoard) {
                 if (tvSports) SportsBoardByState(board, leagueFilter, firstCard, ::openGame, ::holdGame, { focusedCard[0] = it }, ::hidden) { focusedGame = it; focusedHit = null }
-                else SportsBoardRows(board, day, { if (it != day) { day = it; board = null } }, firstCard, todayTab, ::openGame, ::holdGame, { focusedCard[0] = it }, ::hidden) { focusedGame = it }
+                else SportsBoardRows(board, day, { if (it != day) { day = it; loadedBoard = null } }, firstCard, todayTab, ::openGame, ::holdGame, { focusedCard[0] = it }, ::hidden) { focusedGame = it }
             }
             // The guide's own rows are today's; under the board they leave out what it shows as SHOWING IT.
             if (!withBoard || day == SportsDay.TODAY) {
@@ -831,7 +853,7 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
                                                 if (c.stableKey == current?.stableKey && c.playlistId == current?.playlistId) app.tiviate.ui.guide.PlayingBars("search_channel_playing")
                                             }
                                             c.epgRef?.let { channelsNow[it]?.now }?.let { p ->
-                                                Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("search_channel_now"), style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize))
+                                                app.tiviate.ui.components.ScrollText(p.title, modifier = Modifier.testTag("search_channel_now"), style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize))
                                                 app.tiviate.ui.components.ProgressLine(app.tiviate.ui.components.progressOf(p.startMs, p.stopMs, System.currentTimeMillis()), Modifier.padding(top = 3.dp), height = 2.dp)
                                             }
                                             // Another playlist's channel says whose it is.
@@ -887,7 +909,10 @@ fun SearchScreen(sports: Boolean = false, radar: Boolean = false) {
     }
     when {
         tvSports -> Row(Modifier.weight(1f).fillMaxWidth()) {
+            val sideNeeded = (showBoard && scoresOn == true) || sportsMode
+            if (sideNeeded) SportsSide()
             Column(Modifier.weight(1f).fillMaxHeight()) {
+                if (!sideNeeded) SportsHeader()
                 SportsTop()
                 if (liveTv) SportsLiveTv(activePid ?: searchSettings.activePlaylistId, current, ::play, Modifier.weight(1f).padding(start = Tokens.SafeMargin - 14.dp, end = Tokens.SafeMargin - 14.dp, top = 6.dp))
                 else bodyColumn()
@@ -1070,7 +1095,7 @@ private fun ProgrammeCard(
         Column(Modifier.padding(horizontal = 15.dp, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 channel?.let { ChannelLogo(it, 30.dp) }
-                Text(channelName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
+                app.tiviate.ui.components.ScrollText(channelName, style = TextStyle(color = Tokens.TextSecondary, fontSize = Tokens.CaptionSize))
             }
             Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Bold))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

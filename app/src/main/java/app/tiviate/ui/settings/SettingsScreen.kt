@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Shop
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Public
@@ -205,7 +206,14 @@ private enum class Section(val tag: String, val english: String, val icon: Image
     API_KEYS("section_api_keys", "API keys", Icons.Rounded.Key),
     SYNC("section_sync", "Sync", Icons.Rounded.Sync),
     OTHER("section_other", "Other", Icons.Rounded.MoreHoriz),
-    ABOUT("section_about", "About", Icons.Rounded.Info);
+    ABOUT("section_about", "About", Icons.Rounded.Info),
+    /** GitHub build where Google Play is: opened from the banner above the sections (the list itself keeps its order). */
+    MOVE("section_move", "Move to Google Play", Icons.Rounded.Shop);
+
+    companion object {
+        /** The sections listed; [MOVE] has its banner instead. */
+        val listed = entries.filter { it != MOVE }
+    }
 
     /** Looked up each time, so a language change shows at once. */
     val label: String get() = if (Tokens.IsTv) when (english) {
@@ -309,6 +317,35 @@ fun settingsOpenSection(english: String, tag: String? = null) {
 fun settingsPickModel() {
     settingsOpenSection("AI assistant")
     SettingsMemory.pickModel = true
+}
+
+/** The section a catalogue row is in. */
+private fun sectionOf(info: app.tiviate.data.ai.SettingInfo) = Section.entries.firstOrNull { it.english == info.section }
+
+/** The search's answer as rows: each opens its section with the setting focused. */
+@Composable
+private fun SearchResults(query: String, first: FocusRequester, onPick: (Section, String) -> Unit) {
+    val results = remember(query) { searchSettings(query).filter { sectionOf(it) != null } }
+    if (results.isEmpty()) Caption(tf("No setting matches \"%s\".", query.trim()))
+    results.forEachIndexed { i, info ->
+        val section = sectionOf(info)!!
+        NavRow(
+            searchLabel(info), { onPick(section, info.id) }, tag = "settings_result_$i",
+            caption = listOfNotNull(section.label, info.heading?.let(::t)).joinToString(" \u203a "),
+            modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
+        )
+    }
+}
+
+/** The search box at the top of Settings: on a TV OK opens the keyboard, on a phone a tap; the keyboard's Search goes to the first result. */
+@Composable
+private fun SettingsSearchField(query: String, onQuery: (String) -> Unit, results: FocusRequester) {
+    val scope = rememberCoroutineScope()
+    TvTextField(
+        "", query, onQuery, tag = "settings_search", hint = t("Search settings"), keyboardType = KeyboardType.Text,
+        pill = true, leadingIcon = Icons.Rounded.Search, clearable = true,
+        onSearch = { if (query.isNotBlank()) scope.launch { app.tiviate.ui.player.focusSoon(results) } },
+    )
 }
 
 /** Settings opens on API keys: the films' "free TMDB key" hint (sofiane, 11 Dec: TMDB was there but hard to find). */
@@ -765,6 +802,9 @@ private fun PhoneSettings() {
     SettingsMemory.jump = false
     androidx.compose.runtime.SideEffect { SettingsMemory.phoneOpen = open }
     androidx.activity.compose.BackHandler(enabled = open != null) { open = null }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val firstResult = remember { FocusRequester() }
+    androidx.activity.compose.BackHandler(enabled = open == null && query.isNotEmpty()) { query = "" }
     val s = open
     var barBottom by remember { mutableStateOf(0f) }
     var titleGone by remember(s) { mutableStateOf(false) }
@@ -781,7 +821,10 @@ private fun PhoneSettings() {
             // Remembered for the wide layout too, so turning the phone sideways keeps this section open.
             SectionTiles(
                 Modifier.weight(1f),
-                header = { bigTitle(t("Settings")) },
+                header = { bigTitle(t("Settings")); SettingsSearchField(query, { query = it }, firstResult) },
+                results = if (query.isBlank()) null else { {
+                    SearchResults(query, firstResult) { section, tag -> SettingsMemory.section = section; SettingsMemory.target.value = tag; query = ""; open = section }
+                } },
             ) { open = it; SettingsMemory.section = it }
         } else {
             val shown by androidx.compose.animation.core.animateFloatAsState(if (titleGone) 1f else 0f, label = "bar title")
@@ -834,6 +877,7 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
     ) {
         androidx.compose.runtime.CompositionLocalProvider(LocalTvRowChain provides chain) {
         Column(Modifier.fillMaxWidth().background(if (Tokens.IsTv) Tokens.Surface else Color(0xFF303239), RoundedCornerShape(13.dp)).padding(vertical = 4.dp)) {
+            MoveBanner(compact = true, selected = selectedSection == Section.MOVE) { onPick(Section.MOVE) }
             ClassicSections.forEachIndexed { i, s ->
                 val selected = s == selectedSection
                 FocusSurface(
@@ -862,6 +906,34 @@ private fun SectionList(selectedSection: Section?, first: FocusRequester, modifi
     }
 }
 
+/**
+ * GitHub build, where Google Play is: "Move to TVphile on Google Play" above the sections, so it is the first thing
+ * Settings shows (owner, 29 Dec 2026); it opens its own page ([Section.MOVE]). Nothing elsewhere.
+ */
+@Composable
+private fun MoveBanner(compact: Boolean, selected: Boolean, onClick: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val shown = remember { app.tiviate.data.backup.AppMove.newPackage != null && app.tiviate.data.backup.AppMove.storeAvailable(context) }
+    if (!shown) return
+    FocusSurface(
+        onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("settings_move_banner"),
+        container = if (selected) Tokens.Selected else Tokens.Cyan.copy(alpha = 0.14f).compositeOver(Tokens.Surface),
+        shape = if (compact) Tokens.PillShape else RoundedCornerShape(22.dp), scale = if (compact) 1.02f else 1f,
+    ) {
+        Row(
+            Modifier.padding(horizontal = if (compact) 6.dp else 14.dp, vertical = if (compact) 6.dp else 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionBadge(Section.MOVE, lit = true, size = if (compact) 28.dp else 36.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                // The TV's section list is narrow: the section's short name there.
+                Text(if (compact) Section.MOVE.label else t("Move to TVphile on Google Play"), maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.Text, fontSize = if (compact) Tokens.BodySize else 15.5.sp, fontWeight = FontWeight.Bold))
+                if (!compact) Text(t("Install it, then move everything with one button"), style = TextStyle(color = Tokens.TextSecondary, fontSize = 12.sp))
+            }
+        }
+    }
+}
+
 /** A section's icon in a tonal badge; the open (or lit) section's badge is a filled circle. */
 @Composable
 private fun SectionBadge(s: Section, lit: Boolean, size: androidx.compose.ui.unit.Dp) {
@@ -876,12 +948,14 @@ private fun SectionBadge(s: Section, lit: Boolean, size: androidx.compose.ui.uni
 
 /** Phones (design B): the sections as tiles, two a row, each with its current value or what it holds. */
 @Composable
-private fun SectionTiles(modifier: Modifier, header: @Composable () -> Unit = {}, onPick: (Section) -> Unit) {
+private fun SectionTiles(modifier: Modifier, header: @Composable () -> Unit = {}, results: (@Composable () -> Unit)? = null, onPick: (Section) -> Unit) {
     val graph = LocalGraph.current
     val settings by graph.settings.settings.collectAsStateWithLifecycle(graph.settings.latest)
     Column(modifier.verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         header()
-        Section.entries.chunked(2).forEach { pair ->
+        // Searching: the matching settings in place of the tiles (the box above keeps the keyboard).
+        if (results == null) MoveBanner(compact = false, selected = false) { onPick(Section.MOVE) }
+        if (results != null) results() else Section.listed.chunked(2).forEach { pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEach { s ->
                     FocusSurface(onClick = { onPick(s) }, modifier = Modifier.weight(1f).height(104.dp).testTag(s.tag), shape = RoundedCornerShape(22.dp), scale = 1f) {
@@ -935,6 +1009,7 @@ private fun SectionContent(section: Section, onOpenSection: (Section) -> Unit = 
                 Section.SYNC -> SyncSection()
                 Section.OTHER -> OtherSection()
                 Section.ABOUT -> AboutSection(onOpenSection)
+                Section.MOVE -> SectionColumn { MoveToPlayRows() }
             }
 }
 
@@ -2381,13 +2456,13 @@ private fun GeneralSection() {
                 (if (!settings.guideScreen) " " + t("The TV guide is still in the player's options when your playlist has one.") else ""),
         )
         val context = androidx.compose.ui.platform.LocalContext.current
-        if (!BuildConfig.PLAY) {
-            ToggleRow(t("Start Tiviate when the TV turns on"), settings.autoStartOnBoot, {
-                val turningOn = !settings.autoStartOnBoot
-                update { it.copy(autoStartOnBoot = turningOn) }
-                if (turningOn) AutoStart.askPermissionIfNeeded(context)
-            }, tag = "setting_autostart", caption = t("On Android 10 and newer, allow \"Display over other apps\" for Tiviate when asked \u2014 the TV needs it to open Tiviate at start-up."))
-        }
+        // Google Play builds don't ask for "Display over other apps" (Play restricts it): the switch is there, and works where
+        // Android lets an app open at start-up without it (Android 9 and older).
+        ToggleRow(t("Start Tiviate when the TV turns on"), settings.autoStartOnBoot, {
+            val turningOn = !settings.autoStartOnBoot
+            update { it.copy(autoStartOnBoot = turningOn) }
+            if (turningOn && !BuildConfig.PLAY) AutoStart.askPermissionIfNeeded(context)
+        }, tag = "setting_autostart", caption = if (BuildConfig.PLAY) t("Works on TVs with Android 9 and older. Newer Android opens apps at start-up only with \"Display over other apps\", which the Google Play version doesn't ask for.") else t("On Android 10 and newer, allow \"Display over other apps\" for Tiviate when asked — the TV needs it to open Tiviate at start-up."))
         Heading(t("Back"))
         ToggleRow(t("Back in the TV guide returns to the channel"), settings.guideBackToVideo, { update { it.copy(guideBackToVideo = !it.guideBackToVideo) } }, tag = "setting_guide_back_to_video", caption = t("Back then goes between the channel and the TV guide; leave Tiviate with Exit Tiviate in the options."))
         // GitHub #198: Back walks out the way Left goes in: the guide, its groups, the side menu, then out.
@@ -3371,7 +3446,7 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
     var suffixes by remember(p.id, p.nameSuffixes) { mutableStateOf(p.nameSuffixes.orEmpty()) }
     LaunchedEffect(p.id, p.lastSyncAt) {
         channels = graph.playlists.channelCount(p.id)
-        if (p.type == PlaylistType.XTREAM || p.type == PlaylistType.M3U_URL) account = graph.playlists.xtreamAccount(p.id)
+        if (p.type != PlaylistType.M3U_FILE) account = graph.playlists.xtreamAccount(p.id)
     }
     val typeIcon = when (p.type) {
         PlaylistType.M3U_URL -> Icons.Rounded.Link
@@ -4198,6 +4273,7 @@ private fun SportsSection() {
         if (settings.showSports) {
         ToggleRow(t("Scores and fixtures from the internet"), settings.sports.sportsScores, { update { it.copy(sports = it.sports.copy(sportsScores = !it.sports.sportsScores)) } }, tag = "setting_sports_scores", caption = t("Downloads public scores, schedules and tables from ESPN for the leagues below: while Sports is open, and for This game, Live now, game reminders and the team options you turn on below. ESPN sees your IP address, the app and Android versions, and which leagues and days are asked for. Nothing about your channels or playlists is sent.") + " " + t("On phones, Sports is at the top of Search, so scores load there too."))
         if (settings.sports.sportsScores) {
+            ToggleRow(t("Only games my channels show"), settings.sports.sportsWithChannelOnly, { update { it.copy(sports = it.sports.copy(sportsWithChannelOnly = !it.sports.sportsWithChannelOnly)) } }, tag = "setting_sports_with_channel_only", caption = t("Leaves out games none of your channels shows. Results stay."))
             ToggleRow(t("Best quality first"), settings.sports.sportsBestQuality, { update { it.copy(sports = it.sports.copy(sportsBestQuality = !it.sports.sportsBestQuality)) } }, tag = "setting_sports_best_quality", caption = t("A game's channels list 4K first, then FHD, HD and SD, as their names say."))
             ValueRow(t("Hide scores"), settings.sports.sportsHideScores.label, "setting_sports_hide_scores", caption = t("Spoiler-free: scores stay hidden until you ask. OK on a finished game, or hold OK on any game, shows its score.")) {
                 update { it.copy(sports = it.sports.copy(sportsHideScores = app.tiviate.data.ScoreSpoilers.entries.after(it.sports.sportsHideScores))) }
@@ -4597,6 +4673,8 @@ private fun PlayerSection() {
         ToggleRow(t("Subtitles on for English channels"), settings.englishSubtitles, { update { it.copy(englishSubtitles = !it.englishSubtitles) } }, tag = "setting_subs_english")
         ValueRow(t("Display mode"), settings.displayMode.label, "setting_display_mode") { update { it.copy(displayMode = DisplayMode.entries.after(it.displayMode)) } }
         ValueRow(t("Zoom"), "${settings.zoomPercent}%", "setting_zoom") { update { it.copy(zoomPercent = listOf(100, 110, 120, 130, 140, 150).after(it.zoomPercent)) } }
+        val mpvContext = androidx.compose.ui.platform.LocalContext.current
+        if (remember { app.tiviate.player.MpvPlayer.supported(mpvContext) }) ToggleRow(t("Second player when a channel won't play"), settings.secondPlayer, { update { it.copy(playbackGuide = it.playbackGuide.copy(secondPlayer = !it.secondPlayer)) } }, tag = "setting_second_player", caption = t("When the usual player can't play a channel (its picture or format), mpv tries it. Options → Player switches a channel by hand."))
         }
         // For a channel that plays without sound or a picture that turns green: most never need these.
         Folded(t("Advanced"), "setting_playback_advanced") {
@@ -4605,8 +4683,14 @@ private fun PlayerSection() {
             ToggleRow(t("Tunneled playback"), settings.tunneling, { update { it.copy(tunneling = !it.tunneling) } }, tag = "setting_tunneling")
             if (!Tokens.IsTv) ToggleRow(t("Use TextureView for the video"), settings.videoTextureView, { update { it.copy(videoTextureView = !it.videoTextureView) } }, tag = "setting_texture_view", caption = t("Keeps the last picture on screen while switching (some TVs turn green without it); may cost HDR or overlays on others."))
             ToggleRow(
-                t("Sync DVB subtitles to the picture (beta)"), settings.syncDvbSubtitles,
-                { update { it.copy(syncDvbSubtitles = !it.syncDvbSubtitles) } },
+                t("Whole pictures for the video decoder"), settings.ts.wholePictures,
+                { update { it.copy(playbackGuide = it.playbackGuide.copy(ts = it.ts.copy(wholePictures = !it.ts.wholePictures))) } },
+                tag = "setting_whole_pictures",
+                caption = t("On: a .ts channel's picture reaches the decoder in one piece. Turn it off if a channel that played well doesn't any more."),
+            )
+            ToggleRow(
+                t("Sync DVB subtitles to the picture (beta)"), settings.ts.syncDvbSubtitles,
+                { update { it.copy(playbackGuide = it.playbackGuide.copy(ts = it.ts.copy(syncDvbSubtitles = !it.ts.syncDvbSubtitles))) } },
                 tag = "setting_sync_dvb_subs",
                 caption = t("On: subtitle pages from providers that send them on another clock are put back on the stream's clock. Off keeps the player exactly as before."),
             )
@@ -4998,6 +5082,10 @@ private fun AppearanceSection() {
         }
         }
         SettingsGroup(t("TV guide"), "setting_appearance_guide_group") {
+        // TVs only: the phone guide has one look.
+        if (LocalFormFactor.current == FormFactor.TV) ValueRow(t("Guide style"), settings.guideStyle.label, "setting_guide_style") {
+            update { it.copy(playbackGuide = it.playbackGuide.copy(guideStyle = app.tiviate.data.GuideStyle.entries.after(it.guideStyle))) }
+        }
         ToggleRow(t("TV guide over the full-screen video"), settings.guideOverlay, { update { it.copy(guideOverlay = !it.guideOverlay) } }, tag = "setting_guide_overlay")
         if (!settings.guideOverlay) ToggleRow(t("Smaller video preview in the TV guide"), settings.guideSmallPreview, { update { it.copy(guideSmallPreview = !it.guideSmallPreview) } }, tag = "setting_guide_small_preview")
         ToggleRow(t("Two-line programme titles in the guide"), settings.twoLineTitles, { update { it.copy(twoLineTitles = !it.twoLineTitles) } }, tag = "setting_two_line_titles")
@@ -5126,11 +5214,8 @@ private fun AppearanceSection() {
                 ValueRow(t("Clock on the video"), settings.clockCorner.label, "setting_clock_corner") { update { it.copy(clockCorner = app.tiviate.data.ClockCorner.entries.after(it.clockCorner)) } }
             }
         }
-        // The Play build has its own single icon (TVphile's); the picker's choices are Tiviate's.
-        if (!BuildConfig.PLAY) {
-            // Discussion #83: set once, so folded away.
-            Folded(t("App icon"), "setting_app_icon_group") { AppIconPicker() }
-        }
+        // Discussion #83: set once, so folded away. Both builds (the Play build leaves out the old name's icon: AppIcons).
+        Folded(t("App icon"), "setting_app_icon_group") { AppIconPicker() }
     }
 }
 
@@ -5166,8 +5251,9 @@ private fun AboutSection(onOpenSection: (Section) -> Unit = {}) {
     SectionColumn {
         if (Tokens.IsTv) {
             // Advanced sections live here so the first level stays the screenshot ten.
+            // (MOVE has its banner above the sections, so it isn't repeated here.)
             SettingsGroup(t("More"), "setting_about_more_group", phoneHeading = false) {
-                Section.entries.filter { it !in ClassicSections }.forEach { s ->
+                Section.entries.filter { it !in ClassicSections && it != Section.MOVE }.forEach { s ->
                     NavRow(s.label, { onOpenSection(s) }, tag = s.tag)
                 }
             }
@@ -5175,10 +5261,9 @@ private fun AboutSection(onOpenSection: (Section) -> Unit = {}) {
         SettingsGroup(t("About"), "setting_about_group", phoneHeading = false) {
             AboutHero()
         }
-        if (BuildConfig.SELF_UPDATE) {
-            SettingsGroup(t("Updates"), "setting_about_updates_group") {
-                UpdateRows()
-            }
+        // Google Play builds can't update themselves (Play's rule): Play does it, and the rest of the section stays.
+        SettingsGroup(t("Updates"), "setting_about_updates_group") {
+            if (BuildConfig.SELF_UPDATE) UpdateRows() else PlayUpdateRows()
         }
         // Xivimate TV: no Help and feedback menu (phones keep it).
         if (!Tokens.IsTv) {
@@ -5203,16 +5288,18 @@ private fun AboutSection(onOpenSection: (Section) -> Unit = {}) {
                 { scope.launch { graph.settings.update { it.copy(autoCrashReports = !it.autoCrashReports) } } }, tag = "setting_auto_crash_reports",
             )
         }
-        // Google Play builds: no donation links in the app (Play's payments policy), and the privacy policy linked.
-        if (!BuildConfig.PLAY) SupportRows() else PrivacyRow()
+        // Google Play builds: no donation links in the app (Play's payments policy), the website and the privacy policy linked.
+        if (!BuildConfig.PLAY) SupportRows()
+        LinkPanel(t("Website"), WEBSITE_URL, "about_website")
+        if (BuildConfig.PLAY) LinkPanel(t("Privacy policy"), PRIVACY_URL, "about_privacy")
         }
         }
         SettingsGroup(t("Legal"), "setting_about_legal_group") {
         Column(Modifier.fillMaxWidth().reachableByRemote().background(Tokens.Surface, AboutPanel).padding(horizontal = 20.dp, vertical = 18.dp).testTag("about_legal"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             LegalText(t("Tiviate is a player only. It does not provide, host or store any channels, playlists or streams."))
             LegalText(t("You add your own subscription from your own provider, and you are responsible for having the right to watch it."))
-            // Not in the Play build: naming another app there invites a trademark flag, and the lines above already say it.
-            if (!BuildConfig.PLAY) LegalText(t("Tiviate is an independent project. It is not affiliated with TiviMate or any IPTV provider, and contains none of their code, images or text."))
+            // The same line in both builds: naming another app invites a trademark flag (Google Play), and this says it all.
+            LegalText(t("Tiviate is an independent project. It is not affiliated with any other IPTV app or provider, and contains none of their code, images or text."))
             LegalText(t("No accounts, no ads and no tracking: your logins stay on this device."))
             Text(t("Licence: GNU GPL v3.0"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.Medium))
             LegalText(
@@ -5336,29 +5423,88 @@ const val AUTHOR_NAME = "Amit Kumar"
 const val AUTHOR_GITHUB = "Amitk2108"
 const val PROJECT_URL = "github.com/Amitk2108/tiviate"
 
-/** Google Play wants the privacy policy reachable in the app: a QR code on TVs (Fire TV has no browser), a button on phones. */
+/**
+ * A link: a QR code on TVs (Fire TV has no browser), a button on phones. Google Play wants the privacy policy reachable in
+ * the app; the website is where the rest is (the GitHub build's support page among it).
+ */
 @Composable
-private fun PrivacyRow() {
+private fun LinkPanel(title: String, url: String, tag: String) {
     val context = androidx.compose.ui.platform.LocalContext.current
     if (LocalFormFactor.current == FormFactor.TV) {
         Row(Modifier.fillMaxWidth().reachableByRemote().background(Tokens.Surface, AboutPanel).padding(20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            app.tiviate.ui.components.QrImage(PRIVACY_URL, 96.dp, Modifier.testTag("about_privacy"))
+            app.tiviate.ui.components.QrImage(url, 96.dp, Modifier.testTag(tag))
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(t("Privacy policy"), style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
-                Text(PRIVACY_URL.removePrefix("https://"), style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium))
+                Text(title, style = TextStyle(color = Tokens.Text, fontSize = Tokens.BodySize, fontWeight = FontWeight.SemiBold))
+                Text(url.removePrefix("https://"), style = TextStyle(color = Tokens.Cyan, fontSize = Tokens.CaptionSize, fontWeight = FontWeight.Medium))
             }
         }
     } else {
-        NavRow(t("Privacy policy"), {
+        NavRow(title, {
             runCatching {
-                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(PRIVACY_URL)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
             }
-        }, tag = "about_privacy_open", caption = PRIVACY_URL.removePrefix("https://"))
+        }, tag = "${tag}_open", caption = url.removePrefix("https://"))
     }
 }
 
-const val PRIVACY_URL = "https://amitk2108.github.io/tiviate/tvphile/privacy.html"
+const val WEBSITE_URL = "https://amitcoder.com/tvphile"
 
+/** GitHub build, where Google Play is: install TVphile from Play, hand it everything, then uninstall this copy (owner, 29 Dec 2026). */
+@Composable
+private fun MoveToPlayRows() {
+    val pkg = app.tiviate.data.backup.AppMove.newPackage ?: return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    if (remember { !app.tiviate.data.backup.AppMove.storeAvailable(context) }) return
+    val graph = LocalGraph.current
+    val scope = rememberCoroutineScope()
+    var installed by remember { mutableStateOf(app.tiviate.data.backup.AppMove.newAppInstalled(context)) }
+    var current by remember { mutableStateOf(app.tiviate.data.backup.AppMove.newAppTakesEverything(context)) }
+    var sent by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    // Back from Google Play: installed now?
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        installed = app.tiviate.data.backup.AppMove.newAppInstalled(context)
+        current = app.tiviate.data.backup.AppMove.newAppTakesEverything(context)
+        onPauseOrDispose { }
+    }
+    Heading(t("Move to TVphile on Google Play"))
+    Caption(t("TVphile is on Google Play, where it updates by itself. Install it, then move your playlists, favourites, channel changes, film progress and settings to it with one button. Recordings stay here."))
+    NavRow(
+        t("1. Install TVphile from Google Play"), { app.tiviate.data.backup.AppMove.openStore(context, pkg) }, tag = "move_install",
+        caption = if (installed) t("Installed") else t("Opens its page on Google Play"),
+    )
+    // An older TVphile from Play (before 1.6.0) would leave this device's own settings behind: it is updated first.
+    if (installed && !current) NavRow(
+        t("2. Update TVphile on Google Play first"), { app.tiviate.data.backup.AppMove.openStore(context, pkg) }, tag = "move_update",
+        caption = t("Version 1.6.0 or newer takes every setting along"),
+    )
+    if (installed && current) NavRow(t("2. Move my data to TVphile"), {
+        scope.launch {
+            val json = app.tiviate.data.backup.Backup(graph.db, graph.settings, BuildConfig.VERSION_NAME).toMoveJson(app.tiviate.data.backup.AppMove.prefsJson(context))
+            sent = runCatching { app.tiviate.data.backup.AppMove.send(context, json, pkg) }.getOrDefault(false)
+            status = if (sent) null else t("TVphile didn't open. Open it once from the home screen, then try again.")
+        }
+    }, tag = "move_send", caption = t("TVphile opens and asks before it replaces what it has"))
+    if (sent) NavRow(
+        t("3. Uninstall this copy"), { app.tiviate.data.backup.AppMove.openOwnAppSettings(context) }, tag = "move_uninstall",
+        caption = t("When everything is in TVphile: opens this copy's app page, where Uninstall is"),
+    )
+    status?.let { Caption(it) }
+}
+
+const val PRIVACY_URL = "https://amitcoder.com/tvphile/privacy.html"
+
+
+/** Google Play builds: updates come from Play; its page is a button away, and "what's new" works as on GitHub. */
+@Composable
+private fun PlayUpdateRows() {
+    val graph = LocalGraph.current
+    val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val settings by graph.settings.settings.collectAsStateWithLifecycle(graph.settings.latest)
+    NavRow(t("Updates come from Google Play"), { app.tiviate.data.backup.AppMove.openStore(context, context.packageName) }, tag = "update_play", caption = t("Opens its page on Google Play"))
+    ToggleRow(t("Show what's new after an update"), settings.whatsNew, { scope.launch { graph.settings.update { it.copy(whatsNew = !it.whatsNew) } } }, tag = "setting_whats_new", caption = t("A few lines about the new version, once, the first time it opens."))
+}
 
 @Composable
 private fun UpdateRows() {
@@ -5399,6 +5545,8 @@ internal fun restoreBackup(graph: app.tiviate.AppGraph, activity: android.app.Ac
         val ok = runCatching {
             val json = app.tiviate.data.backup.BackupFiles.read(activity, uri)
             restoreJson(graph, json)
+            // The move from the GitHub build: its track picks, second-player channels, rotation and icon too.
+            app.tiviate.data.backup.AppMove.restorePrefs(activity, json)
         }.isSuccess
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
             done(ok)
@@ -5620,12 +5768,18 @@ private fun BackupRows(classic: Boolean = false, heading: Boolean = true) {
         NavRow(t("Restore") + ": " + f.name.substringAfter("-backup-").removeSuffix(".json"), { confirm = f.uri }, tag = "backup_restore_${f.name}")
     }
     // Moving to the renamed app on Google Play (owner, 8 Dec 2026): the whole backup handed straight to it.
-    if (!classic) app.tiviate.data.backup.AppMove.newPackage?.let { pkg ->
+    if (!classic) app.tiviate.data.backup.AppMove.newPackage?.takeIf { app.tiviate.data.backup.AppMove.storeAvailable(context) }?.let { pkg ->
         val name = app.tiviate.data.backup.AppMove.newName ?: pkg
         NavRow(tf("Move everything to %s", name), {
             if (busy) return@NavRow
+            // An older TVphile from Play would leave this device's own settings behind: updated first (as on the move page).
+            if (app.tiviate.data.backup.AppMove.newAppInstalled(context) && !app.tiviate.data.backup.AppMove.newAppTakesEverything(context)) {
+                status = t("Version 1.6.0 or newer takes every setting along")
+                app.tiviate.data.backup.AppMove.openStore(context, pkg)
+                return@NavRow
+            }
             scope.launch {
-                val sent = runCatching { app.tiviate.data.backup.AppMove.send(context, backup.toJson(), pkg) }.getOrDefault(false)
+                val sent = runCatching { app.tiviate.data.backup.AppMove.send(context, backup.toMoveJson(app.tiviate.data.backup.AppMove.prefsJson(context)), pkg) }.getOrDefault(false)
                 if (!sent) status = tf("Install %s from Google Play, then try again.", name)
             }
         }, tag = "backup_move", caption = tf("Sends your playlists, favourites, channel changes, film progress and settings straight to %s. Recordings stay here.", name))

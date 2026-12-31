@@ -46,6 +46,41 @@ class ChannelRepositoryTest {
         return pid
     }
 
+    /**
+     * Reports 441 and 480 (damian3381): a channel is found however its name is spaced: "Sportklub" finds "Sport Klub",
+     * "Sport Klub" finds "SportKlub" though "Sport Klub" names were found too, "USANetwork" finds "USA Network".
+     */
+    @Test
+    fun namesAreFoundWithOrWithoutTheirSpaces() = runBlocking {
+        val pid = db.playlists().insert(PlaylistEntity(name = "P", type = PlaylistType.M3U_URL, url = "u"))
+        db.channels().insertAll(
+            listOf("Sport Klub 1 HD", "SportKlub 2", "USA Network", "Cobalt Movies").mapIndexed { i, n ->
+                ChannelEntity(
+                    playlistId = pid, stableKey = n, number = i + 1, name = n, groupName = "G", logoUrl = null, streamUrl = "s$i",
+                    tvgId = null, tvgName = null, userAgent = null, referrer = null, epgRef = null, logoFallback = null,
+                    catchupDays = null, sortIndex = i + 1, syncStamp = 1,
+                )
+            },
+        )
+        fun names(q: String) = runBlocking { repo.searchChannels(pid, q) }.map { it.name }.sorted()
+        assertEquals(listOf("Sport Klub 1 HD", "SportKlub 2"), names("Sportklub"))
+        assertEquals(listOf("Sport Klub 1 HD", "SportKlub 2"), names("Sport Klub"))
+        assertEquals(listOf("USA Network"), names("USANetwork"))
+        assertEquals(listOf("USA Network"), names("USA Network"))
+        assertEquals(listOf("Cobalt Movies"), names("cobalt"))
+        assertEquals(emptyList<String>(), names("Ember"))
+    }
+
+    /** Report 445: a typed number picks its place in the group, reading only up to it; out of range is no channel. */
+    @Test
+    fun aNumberPicksItsPlaceInTheGroup() = runBlocking {
+        val pid = seed()
+        assertEquals("C", repo.channelAt(pid, Category.All, 3)?.name)
+        assertEquals("C", repo.channelAt(pid, Category.Group("News"), 2)?.name)
+        assertEquals(null, repo.channelAt(pid, Category.All, 5))
+        assertEquals(null, repo.channelAt(pid, Category.All, 0))
+    }
+
     /** Reddit: an empty Catch-up group kept the remote stuck; it comes back at start only when a channel has an archive. */
     @Test
     fun aSavedCatchupGroupComesBackOnlyWithAnArchive() = runBlocking {
@@ -642,14 +677,16 @@ class ChannelRepositoryTest {
     }
 
     @Test
-    fun elsewhereFindsTheBestCopyPerAccountAndSkipsWhatTheViewerHid() = runBlocking {
+    fun elsewhereFindsEveryOtherLinkAndSkipsWhatTheViewerHid() = runBlocking {
         val own = playlist("Own")
         val viewer = channel(own, "UK: News One FHD", tvgId = "news1.uk")
         channel(own, "News One")
         val a1 = playlist("A1", xtreamServer = "http://S:80")
         channel(a1, "News One +1", tvgId = "news1.uk")
         channel(a1, "News One HD", tvgId = "NEWS1.UK")
-        channel(playlist("A2", xtreamServer = "http://s:80"), "News One", tvgId = "news1.uk") // A1's login: one account
+        // A1's login in another list: its own link, so it counts too (email, 27 Dec: three lists of one login).
+        val a2 = playlist("A2", xtreamServer = "http://s:80")
+        channel(a2, "News One", tvgId = "news1.uk")
         channel(playlist("Guide"), "N1", epgRef = "7:news1.uk")
         val names = playlist("Names")
         channel(names, "DE: News One")
@@ -660,7 +697,7 @@ class ChannelRepositoryTest {
         channel(playlist("Off", enabled = false), "News One", tvgId = "news1.uk")
 
         val found = repo.elsewhere(viewer)
-        assertEquals(listOf("A1/News One HD", "Guide/N1", "Names/News One"), found.map { "${it.playlist.name}/${it.channel.name}" })
+        assertEquals(listOf("A1/News One HD", "A2/News One", "Guide/N1", "Names/News One"), found.map { "${it.playlist.name}/${it.channel.name}" })
         assertEquals("not the hidden ones", shown.id, found.last().channel.id)
 
         val alpha = channel(own, "Alpha", tvgId = "1346")
@@ -742,6 +779,9 @@ class ChannelRepositoryTest {
         // The same channel's repeats are its extra sources.
         val siblings = folded.siblingSources(own)
         assertEquals(listOf("s1", "s2"), siblings.map { it.channel.streamUrl })
+        // A number picks the place as listed: News One's repeats aren't rows, so place 2 is Sport Two.
+        assertEquals("Sport Two", folded.channelAt(pid, Category.All, 2)?.name)
+        assertEquals(null, folded.channelAt(pid, Category.All, 3))
     }
 
     /** #202: one channel listed per quality (SD/HD/FHD, plus a 4K row in another group). */
