@@ -3,6 +3,18 @@
 All notable changes to Tiviate. Versions follow `versionName` in `app/build.gradle.kts`.
 
 ## Xivimate 自訂版更新說明
+
+### 2027-01-01 日語即時翻譯只出一兩個字修復（CJK 累積整句）
+
+用戶裝最新版實測日語台每次只翻一兩個字：辨識 endpoint 把日文切成幾字一段，CJK 碎片門檻 <8 字＋翻譯等待 700ms 讓每小段單獨送翻。攢句邏輯套用到所有辨識語種（英/日/韓/中/粵/西/法/德/俄），三翻譯分支同步：
+
+- `app/src/main/java/app/tiviate/data/ai/LiveCaptions.kt`：`CJK_FRAGMENT_MAX_CHARS` 8→16、`FRAGMENT_MAX_CHARS` 16→40；所有語種累積到句末標點或足夠長度（CJK 16 字／空格語種 40 字或 8 詞）才 publish，1.5 秒靜默 hold 仍 flush 短句；partial 原文顯示不變。
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：不完整句等待 700ms→1.2 秒（CJK 與空格語種一致），合併上限 2.5→4 秒，累積足夠長（CJK 16 字／空格語種 40 字）或完整句立即送翻。
+- `app/src/test/java/app/tiviate/data/ai/SherpaModelsTest.kt`：短句無句號改斷言為碎片（累積），帶句號完整句不扣。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+待建置與實機驗證：譯文應整句出、可能落後一句；AppSettings 未加欄位。
+
 - 2026-12-31 cn-box 編譯修復：`app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt` 診斷行變量 `step` 改 `backend`（迴圈變量名為 backend，export 版迴圈變量為 step 故無此錯），修 build #26 Unresolved reference 'step'。`CHANGELOG.md` 本條。
 
 ### 2026-12-31 日語直播翻譯不利點修復（CJK 碎片/拼接/重疊）
