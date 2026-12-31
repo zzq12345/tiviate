@@ -48,11 +48,14 @@ object ThemeState {
     var loadingSpinner by mutableStateOf(true)
     var guideLogosFirst by mutableStateOf(false)
     var bigLogos by mutableStateOf(false)
+    /** Settings → Appearance → Font → Font size, for layouts that size in dp (bottom menu). */
+    var fontSizeScale by mutableStateOf(1f)
 
     fun apply(s: AppSettings) {
         loadingSpinner = s.loadingSpinner
         guideLogosFirst = s.guideLogosFirst
         bigLogos = s.bigLogos
+        fontSizeScale = s.fontSize.scale
         accent = Color(s.accent.argb)
         background = s.backgroundTheme
         transparency = s.panelTransparency.coerceIn(0, 60)
