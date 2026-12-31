@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.OpenInNew
@@ -695,6 +696,7 @@ fun optionIcon(tag: String): ImageVector = when (tag) {
     "option_external" -> Icons.Rounded.OpenInNew
     "option_channel" -> Icons.Rounded.Tune
     "option_search" -> Icons.Rounded.Search
+    "option_subtitle_font" -> Icons.Rounded.FormatSize
     "option_settings" -> Icons.Rounded.Settings
     else -> Icons.Rounded.MoreHoriz
 }
@@ -718,5 +720,6 @@ internal fun tvBottomLabel(option: OptionItem): String = when (option.tag) {
     "option_display" -> if (option.value == t("Fit")) t("Normal") else option.value ?: t("Display mode")
     "option_programme_guide" -> t("Programme guide")
     "option_guide" -> t("Guide")
+    "option_subtitle_font" -> option.title
     else -> option.title
 }

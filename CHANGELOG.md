@@ -4,6 +4,21 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2027-01-01 底部菜單新增「字幕字體」項（大小＋譯文繁簡）
+
+用戶明確要求：底部菜單「即時翻譯」旁邊加「字幕字體」項，點開選字幕字體大小與繁體/簡體（譯文字體），即時生效、與設定同步。四分支同步（無翻譯分支有字幕功能，同加）：
+
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：即時翻譯/語言項旁（無翻譯分支在設定前）新增 `option_subtitle_font`「字幕字體」按鈕；彈窗含字體大小小/中/大/特大（寫 `subtitleSize`，字幕與譯文 overlay 即時生效）與繁體中文/簡體中文（寫 `aiSubtitleLanguage=zh-Hant/zh` 並清翻譯快取，下一句即新繁簡），選完不關彈窗、返回關閉，與設定→即時翻譯字幕翻譯語言同步。
+- `app/src/main/java/app/tiviate/ui/player/PlayerViewModel.kt`：`PickerKind` 新增 `SUBTITLE_FONT`。
+- `app/src/main/java/app/tiviate/ui/player/OptionsPanel.kt`：字幕字體圖標（FormatSize）與底部標籤。
+- `app/src/main/java/app/tiviate/data/Settings.kt`：預設底部順序即時翻譯旁加入字幕字體（預設可見數 +1），舊存順序經 `NEWER_CARDS` 插入設定前；可隱藏/排序如其他按鈕。
+- `app/src/main/java/app/tiviate/ui/organise/Managers.kt`：按鈕隱藏開關清單名稱「Subtitle font」。
+- `app/src/main/java/app/tiviate/ui/settings/SettingIcons.kt`：字體組/中文繁簡圖標。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：新增「Subtitle font」=字幕字体/字幕字體。
+- `CHANGELOG.md`：補本條逐檔說明。
+
+待建置實機驗證；AppSettings 未加欄位（沿用 subtitleSize/aiSubtitleLanguage）。
+
 ### 2027-01-01 設定新增「字體」菜單（大小小/中/大＋繁簡切換）
 
 用戶澄清：不是字體太小，是沒有字體菜單選項（原字體大小埋在外觀組、繁簡藏在語言清單）。外觀最上方新增明確「字體」組，四分支同步：

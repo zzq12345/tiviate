@@ -146,7 +146,7 @@ enum class LogoStyle(override val english: String) : Labelled { ROUNDED("Rounded
  * Phone keeps the upstream order and shows everything by default.
  */
 val DEFAULT_OPTION_CARDS = if (BuildConfig.FORM_FACTOR == "tv") listOf(
-    "option_channels", "option_quality", "option_audio", "option_subtitles", "option_settings", "option_clear_recent", "option_programme_guide",
+    "option_channels", "option_quality", "option_audio", "option_subtitles", "option_subtitle_font", "option_settings", "option_clear_recent", "option_programme_guide",
     "option_search", "option_history", "option_movies", "option_series", "option_recordings", "option_my_list",
     "option_multiview", "option_pip", "option_audio_sync", "option_subtitle_sync", "option_display",
     "option_exit_fullscreen", "option_library", "option_archive", "option_start_over", "option_playpause", "option_live", "option_reload",
@@ -169,7 +169,7 @@ internal val LEGACY_TV_OPTION_CARDS = listOf(
 
 /** TV cards hidden on a new installation: everything after the screenshot's visible row. */
 val DEFAULT_HIDDEN_OPTION_CARDS: Set<String> = if (BuildConfig.FORM_FACTOR == "tv") {
-    DEFAULT_OPTION_CARDS.drop(7).toSet()
+    DEFAULT_OPTION_CARDS.drop(8).toSet()
 } else emptySet()
 
 /** The TV default order just before the screenshot defaults; an untouched copy migrates. */
@@ -185,7 +185,7 @@ internal val PREVIOUS_TV_OPTION_CARDS = listOf(
 val BOTTOM_MENU_SCALE_STEPS = listOf(100, 90, 80, 70, 60, 50)
 
 /** Option cards added after viewers saved their own order, and the card each goes before then. */
-val NEWER_CARDS = mapOf("option_this_game" to "option_sources")
+val NEWER_CARDS = mapOf("option_this_game" to "option_sources", "option_subtitle_font" to "option_settings")
 
 /** The TV side menu's entries that can be hidden or moved, in their default order (GitHub #198). The playlist, the
  *  profile and Settings stay where they are. */

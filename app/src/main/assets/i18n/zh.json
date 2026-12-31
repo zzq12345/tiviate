@@ -1675,5 +1675,6 @@
 "Global native decoding (DIYP mode)": "全局原生解码（DIYP 模式）",
 "TV build on by default, box build off, phone never. On: every eligible live channel change goes straight to the system player (the firmware's own decoder chain), whatever the codec, with no Media3 identification first; if it cannot show the channel, Media3 takes over silently, with no error card in between and no bounce back this tune. Off: the codec-first route is unchanged, and the AVS2 switch below still applies on its own. DASH/MPD, DRM, catch-up, films, external subtitles, Rewind live TV, software and external-player modes keep the Media3 route.": "电视版默认开启，机顶盒版默认关闭，手机版永不启用。开启时每次符合条件的直播换台不论编码，直接交给系统播放器（固件自带解码链），不先经 Media3 识别；它无法显示时，再静默换 Media3 接手，中间不弹错误卡，本次调台也不回跳原生。关闭时维持原有先识别编码的路线，下面的 AVS2 开关仍独立生效。DASH/MPD、DRM、回看、点播、外挂字幕、直播回看缓冲、软解与外部播放器模式保持 Media3 路线。",
 "Font": "字体",
-"Chinese script": "中文繁简"
+"Chinese script": "中文繁简",
+"Subtitle font": "字幕字体"
 }

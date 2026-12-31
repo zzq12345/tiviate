@@ -432,6 +432,12 @@ fun PlayerScreen() {
             },
             ch?.let { OptionItem("option_channel", t("Channel options"), null) { vm.lastOptionTag = "option_channel"; vm.close(); sheet = SheetTarget(it.playlistId, it, category, vm.nowNext[it.epgRef]?.now?.title) } },
             OptionItem("option_search", t("Search"), null) { vm.close(); nav.push(Screen.Search) },
+            // Beside live translation: subtitle font size + Traditional/Simplified
+            // translation script, without leaving playback (owner request).
+            if (Tokens.IsTv) OptionItem(
+                "option_subtitle_font", t("Subtitle font"),
+                settings.subtitleSize.label,
+            ) { pick("option_subtitle_font", PickerKind.SUBTITLE_FONT) } else null,
             OptionItem("option_settings", t("Settings"), null) { vm.close(); nav.push(Screen.Settings) },
             // Ask Tiviate as an option card, so a remote button can open it too (Settings → Remote control → Remote buttons).
             if (!kidsOn && settings.assistantShown) OptionItem("option_assistant", t("Ask Tiviate"), null) { vm.close(); nav.push(Screen.Assistant) } else null,
@@ -1532,6 +1538,25 @@ internal fun PlayerPicker(
             title = t("Speed"),
             choices = app.tiviate.ui.library.SPEEDS.map { v -> Choice(app.tiviate.ui.library.speedLabel(v), v == engine.speed) { engine.setSpeed(v); done() } },
             tag = "speed_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
+        )
+        PickerKind.SUBTITLE_FONT -> ChoiceDialog(
+            title = t("Subtitle font"),
+            choices = listOf(
+                app.tiviate.data.SubtitleSize.SMALL, app.tiviate.data.SubtitleSize.MEDIUM,
+                app.tiviate.data.SubtitleSize.LARGE, app.tiviate.data.SubtitleSize.EXTRA_LARGE,
+            ).map { size ->
+                Choice(t("Font size") + " · " + size.label, settings.subtitleSize == size) {
+                    graph.appScope.launch { graph.settings.update { it.copy(subtitleSize = size) } }
+                }
+            } + listOf(
+                Choice("繁體中文", (settings.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current) == "zh-Hant") {
+                    graph.appScope.launch { graph.settings.update { it.copy(aiSubtitleLanguage = "zh-Hant") } }
+                },
+                Choice("简体中文", (settings.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current) == "zh") {
+                    graph.appScope.launch { graph.settings.update { it.copy(aiSubtitleLanguage = "zh") } }
+                },
+            ),
+            tag = "subtitle_font_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
         )
         PickerKind.SLEEP -> ChoiceDialog(
             title = t("Sleep timer"),
