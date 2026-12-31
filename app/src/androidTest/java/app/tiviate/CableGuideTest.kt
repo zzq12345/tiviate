@@ -62,7 +62,7 @@ class CableGuideTest {
         Thread.sleep(1_500)
         InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("screencap -p /sdcard/cable-guide.png").close()
         Thread.sleep(1_500)
-        runBlocking { graph.settings.update { it.copy(guideStyle = GuideStyle.TIVIATE) } }
+        runBlocking { graph.settings.update { it.copy(playbackGuide = it.playbackGuide.copy(guideStyle = GuideStyle.TIVIATE)) } }
         rule.waitUntil(5_000) { !rule.onAllNodesWithTagExists("guide_cable_top") && rule.onAllNodesWithTagExists("guide_screen") }
     }
 

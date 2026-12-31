@@ -36,3 +36,5 @@
 
 # tvbus/sop P2P engine JNI bridge (user-supplied .so): names must stay.
 -keep class com.tvbus.engine.** { *; }
+# The second player (libmpv): its native code calls back into these classes by name.
+-keep class dev.jdtech.mpv.** { *; }

@@ -275,6 +275,33 @@ class PhoneFeaturesTest {
         assertTrue("still live, no catch-up", graph.player.catchup.value == null)
     }
 
+    /** GitHub #210 (trmdi): a programme's sheet only dims the guide, below the video and in the Guide tab; Back leaves the sheet, not the guide. */
+    @Test
+    fun theProgrammeSheetLeavesTheGuideInSight() {
+        start(xtream = false)
+        playFirstChannel()
+        fun sheetOver(name: String, list: String) {
+            val onNow = hasText("Aurora News Show 3") and hasAnyAncestor(hasTestTag(list))
+            rule.waitUntil(10_000) { rule.onAllNodes(onNow, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            rule.onAllNodes(onNow, useUnmergedTree = true)[0].performClick()
+            rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("phone_programme_sheet") }
+            rule.waitForIdle()
+            Thread.sleep(500)
+            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("screencap -p /sdcard/tiviate-phone/sheet_$name.png").close()
+            Thread.sleep(800)
+            val sheet = rule.onNodeWithTag("phone_programme_sheet").fetchSemanticsNode().boundsInRoot
+            val guide = rule.onNodeWithTag(list).fetchSemanticsNode().boundsInRoot
+            assertTrue("$name: the guide from ${guide.top} shows above the sheet at ${sheet.top}", sheet.top > guide.top)
+            androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+            rule.waitUntil(5_000) { !rule.onAllNodesWithTagExists("phone_programme_sheet") }
+            assertTrue("$name: the guide is still there", rule.onAllNodesWithTagExists(list))
+        }
+        rule.onNodeWithTag("phone_view_programmes").performClick()
+        sheetOver("this_channel", "guide_channel_programmes")
+        rule.onNodeWithTag("tab_guide").performClick()
+        sheetOver("guide_tab", "phone_guide_rows")
+    }
+
     /** Reports #137 #139 #143: sideways, a swipe up on the right side changes the volume and shows the level. */
     @Test
     fun aSwipeOnTheRightSideShowsTheVolumeLevel() {
@@ -318,6 +345,9 @@ class PhoneFeaturesTest {
         playFirstChannel()
         rule.onNodeWithTag("tab_search").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("search_video") }
+        Thread.sleep(1_500) // GitHub #210: a look at the top of the video (the screen's background covered it)
+        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("screencap -p /sdcard/tiviate-phone/search_video.png").close()
+        Thread.sleep(800)
         rule.onNodeWithTag("search_field_input").performTextInput("beacon")
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists("search_channel_0") }
         rule.onNodeWithTag("search_channel_0").performClick()

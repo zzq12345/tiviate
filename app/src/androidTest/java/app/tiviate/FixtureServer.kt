@@ -175,11 +175,24 @@ class FixtureServer {
                     path == "/dav/tiviate-sync.json" && request.method == "PUT" -> { davFile = request.body.readUtf8(); MockResponse().setResponseCode(201) }
                     path == "/dav/tiviate-sync.json" -> davFile?.let { MockResponse().setBody(it) } ?: MockResponse().setResponseCode(404)
                     path == "/list.m3u" -> MockResponse().setBody(playlist())
+                    // The same channels at other links: a second provider's copy (Sources leaves out the very same link).
+                    path == "/list2.m3u" -> MockResponse().setBody(playlist(copy = "&copy=2"))
                     // PR #27: one channel listed twice (two links, a multi-source list), then another channel.
                     // Reddit (Mi Box S): a plain MPEG-TS stream that doesn't state its frame rate (no master playlist).
                     path == "/ts.m3u" -> MockResponse().setBody("#EXTM3U\n#EXTINF:-1 group-title=\"News\",TS Channel\n${url("/hls/video/index.m3u8")}\n")
                     // Rewind live TV (0.7.4): a plain live MPEG-TS channel (12 s of the test video per connection).
+                    // 1.6.1: two plain TS channels, one to leave for the other.
+                    path == "/livets2.m3u" -> MockResponse().setBody(
+                        "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Live One\n${url("/live/plain/1.ts")}\n#EXTINF:-1 group-title=\"News\",Live Two\n${url("/live/plain/2.ts")}\n",
+                    )
+                    // Report 634, discussion #208: a decoder that gives an interlaced picture as two, both with the same time.
+                    path == "/pairs.m3u" -> MockResponse().setBody("#EXTM3U\n#EXTINF:-1 group-title=\"News\",Pairs\n${url("/live/pairs/1.ts")}\n")
+                    path == "/live/pairs/1.ts" -> MockResponse().setHeader("Content-Type", "video/mp2t").setChunkedBody(
+                        okio.Buffer().apply { (0..2).forEach { write(inPairs(assets.open("fixture/hls/video/seg0$it.ts").use { s -> s.readBytes() })) } }, 64 * 1024,
+                    )
                     path == "/livets.m3u" -> MockResponse().setBody("#EXTM3U\n#EXTINF:-1 group-title=\"News\",Live TS\n${url("/live/plain/1.ts")}\n")
+                    // GitHub #150: the same live channel with a guide, for the info bar's programme line next to the seek bar.
+                    path == "/livetsguide.m3u" -> MockResponse().setBody("#EXTM3U url-tvg=\"${url("/epg.xml")}\"\n#EXTINF:-1 tvg-id=\"ch0\" group-title=\"News\",Live TS\n${url("/live/plain/1.ts")}\n")
                     // GitHub #174 (Phoenix TV): a ".php" link whose server sends a page asking for its app to an "ExoPlayerLib" User-Agent.
                     path == "/agent.m3u" -> MockResponse().setBody("#EXTM3U\n#EXTINF:-1 group-title=\"News\",Agent Check\n${url("/agent/live.php")}\n")
                     path == "/agent/live.php" && request.getHeader("User-Agent").orEmpty().contains("ExoPlayerLib") ->
@@ -618,7 +631,7 @@ class FixtureServer {
             "get_simple_data_table" -> {
                 val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).parse(q.queryParameter("date").orEmpty())?.time?.div(1000) ?: 0L
                 js((0 until 24).joinToString(",", """{"total_items":24,"max_page_items":24,"data":[""", "]}") { h ->
-                    """{"id":"p$h","start_timestamp":"${day + h * 3600}","stop_timestamp":"${day + (h + 1) * 3600}","mark_archive":"1"}"""
+                    """{"id":"p$h","name":"Portal archive $h","descr":"From the archive.","start_timestamp":"${day + h * 3600}","stop_timestamp":"${day + (h + 1) * 3600}","mark_archive":"1"}"""
                 })
             }
             // GitHub #142: the portal's own guide for every channel, three hours from the last full hour.
@@ -651,14 +664,14 @@ class FixtureServer {
             (0 until 3).joinToString("") { i -> "#EXT-X-DISCONTINUITY\n#EXTINF:4.000000,\n${dir}seg0${(first + i) % 3}.ts\n" }
     }
 
-    private fun playlist() = buildString {
+    private fun playlist(copy: String = "") = buildString {
         appendLine("""#EXTM3U url-tvg="${url("/epg.xml")}"""")
         channelNames.forEachIndexed { i, name ->
             val group = if (i < 2) "News & Sports" else "Entertainment"
             // Aurora News keeps a 3-day archive (catch-up), served by the same test stream.
             val archive = if (i == 0) """ catchup="default" catchup-source="${url("/hls/master.m3u8")}?archive={utc}-{duration}" catchup-days="3"""" else ""
             appendLine("""#EXTINF:-1 tvg-id="ch$i" tvg-chno="${i + 1}" group-title="$group"$archive,$name""")
-            appendLine(url("/hls/master.m3u8") + "?ch=$i")
+            appendLine(url("/hls/master.m3u8") + "?ch=$i$copy")
         }
     }
 
@@ -761,6 +774,25 @@ class FixtureServer {
             "stopping" in q -> call("playback_check", org.json.JSONObject())
             else -> answer("Hello from the test AI.")
         }
+    }
+
+    /** The MPEG-TS [ts] with its pictures' times (25 a second) rounded down to every second one's: two pictures each time. */
+    private fun inPairs(ts: ByteArray): ByteArray {
+        for (packet in 0 until ts.size - 187 step 188) {
+            val starts = ts[packet + 1].toInt() and 0x40 != 0
+            val payload = packet + 4 + if (ts[packet + 3].toInt() and 0x20 != 0) 1 + (ts[packet + 4].toInt() and 0xFF) else 0
+            fun at(i: Int) = ts[payload + i].toLong() and 0xFF
+            // A video packet's header (00 00 01 E0) that says a time.
+            if (!starts || payload + 14 > packet + 188 || at(0) + at(1) != 0L || at(2) != 1L || at(3) != 0xE0L || at(7) and 0x80 == 0L) continue
+            var time = (at(9) shr 1 and 7 shl 30) or (at(10) shl 22) or (at(11) shr 1 shl 15) or (at(12) shl 7) or (at(13) shr 1)
+            time -= time % (2 * 90_000 / 25)
+            ts[payload + 9] = ((at(9) and 0xF1) or (time shr 30 and 7 shl 1)).toByte()
+            ts[payload + 10] = (time shr 22).toByte()
+            ts[payload + 11] = ((time shr 15 shl 1) or 1).toByte()
+            ts[payload + 12] = (time shr 7).toByte()
+            ts[payload + 13] = ((time shl 1) or 1).toByte()
+        }
+        return ts
     }
 
     private fun asset(path: String): MockResponse = try {
