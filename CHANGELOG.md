@@ -4,6 +4,16 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2026-12-31 tvbus/sop P2P 格式支持
+
+- `app/src/main/java/com/tvbus/engine/Listener.java`（新增）：P2P 引擎回調接口（onInited/onStart/onPrepared/onInfo/onStop/onQuit）。
+- `app/src/main/java/com/tvbus/engine/TVCore.java`（新增）：自寫 JNI 橋接，加載用戶自備引擎 .so；app 不內嵌任何 P2P 引擎庫。
+- `app/src/main/java/app/tiviate/player/P2pResolver.kt`（新增）：tvbus://、sop:// 解析。引擎放 `Download/Xivimate/engine/`（libtvcore.so/tvbus.so/libtvbus.so 或任一 .so，須合裝置 ABI），可選同目錄 tvbus.json（auth/name/pass/domain/broker/options）；引擎輸出本機 HLS 後交 Media3。無引擎時原樣返回、照舊報錯，EventLog 記明原因。解析超時 30 秒。
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：playableUrl 先判 P2P 格式走 P2pResolver；換到非 P2P 台時停引擎。rtp/udp 組播代理、rtsp 原生優先不變。
+- `app/proguard-rules.pro`：keep com.tvbus.engine.**，JNI 名稱不被 R8 改名。
+- `app/src/test/java/app/tiviate/player/P2pResolverTest.kt`（新增）：tvbus/sop 識別、rtp/rtsp/https/udp 不誤判。
+
+
 ### 2026-12-31 盒子版 DIYP 全局原生預設改關
 
 用戶實機發現盒子版「全局原生解碼（DIYP 模式）」預設沒關。根因是盒子產出共用電視介面（`FORM_FACTOR="tv"`），舊預設／舊遷移按電視介面判斷，把盒子一併打開；cn-box 分支的 tv 介面產出本身也是給盒子用。四分支同步修正：cn-box 是國內盒子分支，tv 介面產出改為預設關（公共庫 Media3 優先），手機版預設關；這是用戶實機發現「盒子版 DIYP 預設全局沒關」的直接修正。逐檔：

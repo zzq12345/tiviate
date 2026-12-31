@@ -49,3 +49,6 @@
 # (owner phone one-click test crash, 29 Dec 2026; debug/desktop never rename).
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
+
+# tvbus/sop P2P engine JNI bridge (user-supplied .so): names must stay.
+-keep class com.tvbus.engine.** { *; }
