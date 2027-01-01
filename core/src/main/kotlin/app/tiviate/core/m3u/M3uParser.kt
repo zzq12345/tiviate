@@ -110,7 +110,7 @@ object M3uParser {
             .filter { BARE_URL.matches(it) || it.contains("://") }
         if (urls.isEmpty()) return null
         return urls.map { url ->
-            M3uEntry(name = name, url = url, tvgId = null, tvgName = null, tvgLogo = null,
+            M3uEntry(name = name, url = url, tvgId = name, tvgName = name, tvgLogo = null, // txt EPG matches by channel name
                 groupTitle = group, tvgChno = null, catchup = null, catchupSource = null, catchupDays = null,
                 userAgent = null, referrer = null, attrs = emptyMap())
         }
