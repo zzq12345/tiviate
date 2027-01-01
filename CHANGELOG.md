@@ -4,6 +4,11 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2027-01-01 txt 節目源 EPG 按電視台名稱匹配
+
+- `core/src/main/kotlin/app/tiviate/core/m3u/M3uParser.kt`：txt 頻道 `tvgId`／`tvgName` 設為頻道名，EPG 以名稱匹配（xmltv id 為台名或 display-name 相同皆可對上）。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2027-01-01 新增清單標籤改 M3U/TXT 連結、本地檔案（.m3u/.txt）
 
 - `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：新增其他播放清單右欄「M3U連結」改「M3U/TXT連結」、「本地檔案」改「本地檔案（.m3u/.txt）」，清單類型標籤同步，說明文字已含 .txt。
