@@ -479,6 +479,12 @@ OptionItem("option_audio", t(if (Tokens.IsTv) "Audio track" else "Audio"), playb
                 "option_live_language", t("Language"),
                 t(app.tiviate.data.ai.SherpaLanguagePack.fromCode(settings.aiLiveSubtitlePack).english),
             ) { pick("option_live_language", PickerKind.LIVE_LANGUAGE) } else null,
+            // Beside live translation: subtitle font size + Traditional/Simplified
+            // translation script, without leaving playback (owner request).
+            if (Tokens.IsTv) OptionItem(
+                "option_subtitle_font", t("Subtitle font"),
+                settings.subtitleSize.label,
+            ) { pick("option_subtitle_font", PickerKind.SUBTITLE_FONT) } else null,
             OptionItem("option_settings", t("Settings"), null) { vm.close(); nav.push(Screen.Settings) },
             // Ask Tiviate as an option card, so a remote button can open it too (Settings → Remote control → Remote buttons).
             if (!kidsOn && settings.assistantShown) OptionItem("option_assistant", t("Ask Tiviate"), null) { vm.close(); nav.push(Screen.Assistant) } else null,
@@ -1255,7 +1261,8 @@ internal fun MatchRefreshRate(enabled: Boolean, frameRate: Float?) {
     }
 }
 
-private val ZOOM_STEPS = listOf(100, 110, 120, 130, 140, 150)
+/** Steps of 5 (report 668: 130 % too little, 140 % too much). */
+internal val ZOOM_STEPS = (100..150 step 5).toList()
 private val SLEEP_STEPS = listOf(15, 30, 60, 90, 120)
 private val AUDIO_SYNC_STEPS = listOf(-500, -400, -300, -200, -150, -100, -50, 0, 50, 100, 150, 200, 300, 400, 500)
 
@@ -1637,6 +1644,48 @@ internal fun PlayerPicker(
                 }
             },
             tag = "live_language_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
+        )
+        PickerKind.SUBTITLE_FONT -> ChoiceDialog(
+            title = t("Subtitle font"),
+            message = t("Press OK to change"),
+            // Same subtitle-style settings as Settings (live translation / playback), one row
+            // each showing the current value; OK cycles to the next, applied at once and
+            // kept in sync with Settings because both write the same stored fields.
+            choices = listOf(
+                Choice(t("Subtitle size") + " · " + settings.subtitleSize.label, false) {
+                    graph.appScope.launch { graph.settings.update { s -> s.copy(subtitleSize = app.tiviate.data.SubtitleSize.entries.let { e -> e[(e.indexOf(s.subtitleSize).coerceAtLeast(0) + 1) % e.size] }) } }
+                },
+                Choice(t("Subtitle position") + " · " + settings.subtitlePosition.label, false) {
+                    graph.appScope.launch { graph.settings.update { s -> s.copy(subtitlePosition = app.tiviate.data.SubtitlePosition.entries.let { e -> e[(e.indexOf(s.subtitlePosition).coerceAtLeast(0) + 1) % e.size] }) } }
+                },
+                Choice(
+                    t("Picture subtitles") + " · " + when {
+                        settings.pictureSubtitleShift > 0 -> tf("%d %% lower", settings.pictureSubtitleShift)
+                        settings.pictureSubtitleShift < 0 -> tf("%d %% higher", -settings.pictureSubtitleShift)
+                        else -> t("Where the channel puts them")
+                    }, false,
+                ) {
+                    graph.appScope.launch { graph.settings.update { s -> s.copy(pictureSubtitleShift = listOf(0, 5, 10, 15, 20, 25, -5, -10).let { e -> e[(e.indexOf(s.pictureSubtitleShift).coerceAtLeast(0) + 1) % e.size] }) } }
+                },
+                Choice(t("Subtitle background") + " · " + settings.subtitleBackground.label, false) {
+                    graph.appScope.launch { graph.settings.update { s -> s.copy(subtitleBackground = app.tiviate.data.SubtitleBackground.entries.let { e -> e[(e.indexOf(s.subtitleBackground).coerceAtLeast(0) + 1) % e.size] }) } }
+                },
+                Choice(t("Translation colour") + " · " + t(settings.aiTranslationColor.english), false) {
+                    graph.appScope.launch { graph.settings.update { s -> s.copy(aiTranslationColor = app.tiviate.data.SubtitleColor.entries.let { e -> e[(e.indexOf(s.aiTranslationColor).coerceAtLeast(0) + 1) % e.size] }) } }
+                },
+                Choice(t("Subtitle display") + " · " + t(settings.aiSubtitleDisplayMode.english), false) {
+                    graph.appScope.launch { graph.settings.update { s -> val mode = app.tiviate.data.SubtitleDisplayMode.entries.let { e -> e[(e.indexOf(s.aiSubtitleDisplayMode).coerceAtLeast(0) + 1) % e.size] }; s.copy(aiSubtitleDisplayMode = mode, aiSubtitlesBilingual = mode == app.tiviate.data.SubtitleDisplayMode.BILINGUAL) } }
+                },
+                Choice("繁體中文", (settings.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current) == "zh-Hant") {
+                    graph.appScope.launch { graph.settings.update { it.copy(aiSubtitleLanguage = "zh-Hant") } }
+                    graph.subtitleTranslator.clear()
+                },
+                Choice("简体中文", (settings.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current) == "zh") {
+                    graph.appScope.launch { graph.settings.update { it.copy(aiSubtitleLanguage = "zh") } }
+                    graph.subtitleTranslator.clear()
+                },
+            ),
+            tag = "subtitle_font_dialog", onDismiss = { done() }, focusSuspended = Tokens.IsTv && (playback.issue != null || mainMenuOpen), onFlipToMainMenu = onFlipToMainMenu,
         )
         PickerKind.SLEEP -> ChoiceDialog(
             title = t("Sleep timer"),

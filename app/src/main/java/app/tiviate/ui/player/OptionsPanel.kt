@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Search
@@ -415,20 +416,17 @@ fun OptionsPanel(
                     .padding(start = Tokens.SafeMargin, end = Tokens.SafeMargin, top = 20.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // Bottom menu scale (Settings → Appearance): 100% is 1.5× the old compact size;
-                // the setting still steps 50–100%. Type follows the smaller TV text scale.
-                // If every visible button would not fit the screen width at that size, the
-                // whole row shrinks proportionally so no button is cut off at the edge.
+                // Bottom menu scale (Settings → Appearance → Info bar → Bottom menu size):
+                // 100% is 1.5× the old compact size; the setting still steps 50–100% and
+                // the label type follows it directly (about 16 sp at 100%).
                 val menuScale = bottomMenuScalePercent.coerceIn(50, 100) / 100f * 1.5f
                 val menuGap = 4.dp * menuScale
-                val desiredButtonWidth = 112.dp * menuScale
-                val availableRowWidth = panelMaxWidth - Tokens.SafeMargin * 2 - 4.dp
-                val fitButtonWidth = if (bottomOptions.isEmpty()) desiredButtonWidth else
-                    (availableRowWidth - menuGap * (bottomOptions.size - 1)) / bottomOptions.size
-                val buttonWidth = minOf(desiredButtonWidth, fitButtonWidth).coerceAtLeast(40.dp)
-                val fitScale = (buttonWidth / desiredButtonWidth).coerceIn(0.3f, 1f)
-                val contentScale = menuScale * fitScale
-                val menuRowHeight = (panelMaxHeight * 0.10f).coerceIn(38.dp, 50.dp) * contentScale
+                // Readable type first: buttons are as wide as their label needs at the
+                // chosen size and the row scrolls sideways. The old fit-to-width shrink
+                // squeezed nine equal buttons into the screen and shrank long labels
+                // (e.g. the live-translation language) to ~8 sp, unreadable from the sofa.
+                val contentScale = menuScale * app.tiviate.ui.theme.ThemeState.fontSizeScale
+                val menuRowHeight = (panelMaxHeight * 0.10f).coerceIn(38.dp, 50.dp) * (contentScale / 1.5f).coerceAtLeast(0.8f)
                 channel?.let {
                     // The info area is a stop of its own: Up from the row (or the seek line)
                     // lands here, Down walks back; the frame shows where the remote is.
@@ -495,7 +493,7 @@ fun OptionsPanel(
                             modifier = (if (o.tag == focusTag || (bottomOptions.none { it.tag == focusTag } && i == 0)) Modifier.focusRequester(focus) else Modifier)
                                 .focusRequester(cardFocus.getValue(o.tag))
                                 .onFocusChanged { focused = it.isFocused; if (it.isFocused) { focusedCard = i; focusedTag = o.tag; bottomIndex = i; zone = 0 } }
-                                .width(buttonWidth).height(menuRowHeight).testTag(o.tag),
+                                .width(bottomButtonWidth(tvBottomLabel(o), contentScale)).height(menuRowHeight).testTag(o.tag),
                             container = Color.Transparent,
                             focusedContainer = Color.Transparent,
                             focusedBorderColor = Color.Transparent,
@@ -593,6 +591,18 @@ fun OptionsPanel(
     }
 }
 
+internal fun bottomLabelWeight(label: String): Float = label.sumOf { ch ->
+    when {
+        ch == ' ' -> 0.35
+        ch.code > 0x2E7F -> 1.0 // CJK glyphs are full-width
+        else -> 0.58
+    }
+}.toFloat().coerceAtLeast(1f)
+
+/** Width a bottom-row button needs for [label] at [scale]: icon circle + gap + full label + padding. */
+internal fun bottomButtonWidth(label: String, scale: Float): androidx.compose.ui.unit.Dp =
+    (22f * scale + 4f + bottomLabelWeight(label) * 10.7f * scale * 1.04f + 14f).dp
+
 /** Compact TV menu item: icon beside one label line. [scale] 1.5 = the 100% size, 1 = the old compact size. */
 @Composable
 private fun TvCompactOptionContent(icon: ImageVector, label: String, focused: Boolean, compact: Boolean, scale: Float = 1.5f) {
@@ -604,16 +614,10 @@ private fun TvCompactOptionContent(icon: ImageVector, label: String, focused: Bo
         contentAlignment = Alignment.Center,
     ) {
         val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(0.5f)
-        val circle = minOf((if (compact) 20.dp else 34.dp) * scale, maxWidth * 0.30f)
+        val circle = minOf((if (compact) 20.dp else 22.dp) * scale, maxWidth * 0.30f)
         val textAvail = (maxWidth - circle - 10.dp).value.coerceAtLeast(12f)
-        val weighted = label.sumOf { ch ->
-            when {
-                ch == ' ' -> 0.35
-                ch.code > 0x2E7F -> 1.0 // CJK glyphs are full-width
-                else -> 0.58
-            }
-        }.toFloat().coerceAtLeast(1f)
-        val baseFont = (if (compact) 11f else 13f) * scale
+        val weighted = bottomLabelWeight(label)
+        val baseFont = (if (compact) 11f else 10.7f) * scale // ~16 sp at the 100% menu size
         val fittedFont = minOf(baseFont, textAvail / weighted / fontScale * 0.96f).coerceAtLeast(7f)
         Row(
             horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
@@ -698,6 +702,7 @@ fun optionIcon(tag: String): ImageVector = when (tag) {
     "option_search" -> Icons.Rounded.Search
     "option_live_translation" -> Icons.Rounded.Translate
     "option_live_language" -> Icons.Rounded.Language
+    "option_subtitle_font" -> Icons.Rounded.FormatSize
     "option_settings" -> Icons.Rounded.Settings
     else -> Icons.Rounded.MoreHoriz
 }
@@ -721,7 +726,8 @@ internal fun tvBottomLabel(option: OptionItem): String = when (option.tag) {
     "option_display" -> if (option.value == t("Fit")) t("Normal") else option.value ?: t("Display mode")
     // State visible in the row itself: "Live translation On" / "Live translation Off".
     "option_live_translation" -> option.title + " " + (option.value ?: t("Off"))
-    "option_live_language" -> option.title + " " + (option.value ?: "")
+    "option_live_language" -> option.title + " " + (option.value ?: "").substringBefore("（").substringBefore("(").trim()
+    "option_subtitle_font" -> option.title
     "option_programme_guide" -> t("Programme guide")
     "option_guide" -> t("Guide")
     else -> option.title
