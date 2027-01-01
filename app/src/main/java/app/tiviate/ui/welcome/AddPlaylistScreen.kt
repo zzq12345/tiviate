@@ -214,7 +214,7 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
             }
             "file" -> {
                 val text = f["m3u"].orEmpty()
-                if (!text.contains("#EXTINF")) { error = t("That file isn't an M3U playlist."); return }
+                if (!text.contains("#EXTINF") && !text.contains(",#genre#", ignoreCase = true) && !Regex(""",\s*[A-Za-z][A-Za-z0-9+.-]*://""").containsMatchIn(text)) { error = t("That file isn't an M3U or txt playlist."); return }
                 val file = File(context.filesDir, "playlists/phone-${System.currentTimeMillis()}.m3u").apply { parentFile?.mkdirs(); writeText(text) }
                 repo.addM3uFile(given.ifBlank { f["filename"]?.substringBeforeLast('.')?.ifBlank { null } ?: t("Local playlist") }, file.absolutePath, null)
             }
@@ -299,7 +299,7 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
         when (type) {
             PlaylistType.M3U_URL -> {
                 FormPanel {
-                    TvTextField(t("Playlist address"), url, { url = it }, Modifier.focusRequester(firstField), tag = "field_url", hint = "http://…/playlist.m3u")
+                    TvTextField(t("Playlist address"), url, { url = it }, Modifier.focusRequester(firstField), tag = "field_url", hint = "http://…/playlist.m3u or .txt")
                     nameField(t("Name (optional)"))
                 }
                 AdvancedPanel(listOf(t("TV guide address"), t("User-Agent")), advancedOpen, { advancedOpen = !advancedOpen }) {
@@ -356,7 +356,7 @@ fun AddPlaylistScreen(type: PlaylistType, editId: Long? = null) {
             when (type) {
                 PlaylistType.M3U_URL -> {
                     FormPanel {
-                        TvTextField(t("Playlist address"), url, { url = it }, Modifier.focusRequester(firstField), tag = "field_url", hint = "http://…/playlist.m3u")
+                        TvTextField(t("Playlist address"), url, { url = it }, Modifier.focusRequester(firstField), tag = "field_url", hint = "http://…/playlist.m3u or .txt")
                         TvTextField(t("EPG address (XMLTV, optional)"), epgUrl, { epgUrl = it }, tag = "field_epg", hint = t("Detected from the playlist when empty"))
                     }
                     FormPanel(t("Optional")) {
@@ -548,7 +548,7 @@ private fun title(type: PlaylistType) = when (type) {
 private fun help(type: PlaylistType) = when (type) {
     PlaylistType.M3U_URL -> t("Enter the playlist address your provider gave you. The TV guide is picked up automatically when the playlist includes one.")
     PlaylistType.XTREAM -> t("Enter the login details from your provider. Channels, groups and the TV guide are loaded automatically.")
-    PlaylistType.M3U_FILE -> t("Pick an .m3u or .m3u8 file stored on this device or on a USB drive.")
+    PlaylistType.M3U_FILE -> t("Pick an .m3u, .m3u8 or .txt file stored on this device or on a USB drive.")
     PlaylistType.STALKER -> t("Enter the portal address and the MAC address your provider registered for you. Channels and groups load automatically; for the TV guide, add your provider's XMLTV link in Settings → TV guide.")
     PlaylistType.TVHEADEND -> t("Enter your Tvheadend server address and login. Channels, groups and the TV guide are loaded automatically; leave the password empty if your server doesn't use one.")
 }

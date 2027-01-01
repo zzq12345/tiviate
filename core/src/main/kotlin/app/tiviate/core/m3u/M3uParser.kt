@@ -28,6 +28,7 @@ object M3uParser {
         var variants = false
         var segments = false
         var firstLine = true
+        var txtGroup: String? = null // txt lists: "Group,#genre#" sets the group for following channels
         var header = emptyMap<String, String>()
 
         while (true) {
@@ -70,7 +71,14 @@ object M3uParser {
                 upper.startsWith("#EXT-X-STREAM-INF") -> variants = true
                 // Only a stream's own segment list has it: its #EXTINF lines are segments, never channels.
                 upper.startsWith("#EXT-X-TARGETDURATION") -> segments = true
+                // txt lists (DIYP-style): "Group,#genre#" starts a group.
+                line.endsWith(",#genre#", ignoreCase = true) || line.equals("#genre#", ignoreCase = true) ->
+                    txtGroup = line.removeSuffix(",#genre#").removeSuffix(",#GENRE#").trim().ifEmpty { null }
                 line.startsWith("#") -> Unit // Other directives are not used.
+                // txt channel lines: "Name,URL" (extra sources after '#'), "Name URL", "Name$URL".
+                pending == null && txtEntry(line, txtGroup) != null -> {
+                    txtEntry(line, txtGroup)!!.forEach { onEntry(it); entries++ }
+                }
                 // A line without #EXTINF counts only if it is a link: an HTML error page or other text served
                 // instead of the playlist must not turn into "channels".
                 pending == null && !BARE_URL.matches(line) -> skipped++
@@ -90,6 +98,22 @@ object M3uParser {
         }
         if (pending != null) skipped++
         return M3uStats(entries = entries, skipped = skipped, hlsStream = segments || (variants && entries == 0))
+    }
+
+    /** One txt line -> entries (one per '#'-separated source), or null if it is not a channel line. */
+    private fun txtEntry(line: String, group: String?): List<M3uEntry>? {
+        val urlAt = Regex("""[A-Za-z][A-Za-z0-9+.-]*://""").find(line)?.range?.first ?: return null
+        if (urlAt == 0) return null // bare URL handled by the M3U path
+        val name = line.substring(0, urlAt).trim().trimEnd(',', '$').trim()
+        if (name.isEmpty()) return null
+        val urls = line.substring(urlAt).split('#').map { it.trim().substringBefore(' ').substringBefore('\t') }
+            .filter { BARE_URL.matches(it) || it.contains("://") }
+        if (urls.isEmpty()) return null
+        return urls.map { url ->
+            M3uEntry(name = name, url = url, tvgId = null, tvgName = null, tvgLogo = null,
+                groupTitle = group, tvgChno = null, catchup = null, catchupSource = null, catchupDays = null,
+                userAgent = null, referrer = null, attrs = emptyMap())
+        }
     }
 
     private fun parseHeader(rest: String): M3uHeader {
