@@ -4,6 +4,11 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2027-01-01 test 分支：versionName 與官方一致 1.6.4
+
+- `app/build.gradle.kts`：versionName 非 play 由 1.6.4-test 改為 1.6.4（去掉 -test 後綴，與官方一致）；versionCode 87 不變
+- `CHANGELOG.md`：補本條逐檔說明
+
 ### 2027-01-01 test 分支：同步上游 1.6.4＋帶入 main 最新字幕字體/攢句翻譯
 
 三方合併：base 上游 1.6.3（df20696a）、ours Xivimate 自訂 test（160aab96＋FLV 修復，未提交修改已保留）、theirs 上游 1.6.4（620d64b8，versionCode 87，103 檔）。其後 cherry-pick main ccc6c67c/ccf98310/b553fd8b（翻譯同語種/CJK/攢句）、fafa3450（底部菜單標籤寬）、4c894072（設定 Font 菜單）、df80a34a（底部字幕字體項）、c451fadc（字幕字體彈窗全項）。只推 test 分支，現行四分支（main/cn-box/export-box/no-translation）不動，不推 workflow。保留：Xivimate 名稱/包名 `app.xivimate.custom.*`/深藍圖標/固定簽名、電視寬屏界面、簡繁中文、解碼路線（電視全局原生預設開、盒子關、MStar/MTK AVS2 不開 MediaCodec、MPD/DRM 閘門、永不 tunneling）、即時翻譯（騰訊/豆包/谷歌/本地）、tvbus/sop、#222/#231。versionName 非 play 為 1.6.4-test、versionCode 87。AppSettings 主建構子未加參數（仍 250，新欄位無；df80 只改菜單序）。DB：自訂已佔 v12–v15，上游 v14（list_episode）改號 v16，migration 15→16。逐檔：
