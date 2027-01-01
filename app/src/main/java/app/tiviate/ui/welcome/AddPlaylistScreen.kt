@@ -538,9 +538,9 @@ private fun typeIcon(type: PlaylistType): ImageVector = when (type) {
 }
 
 private fun title(type: PlaylistType) = when (type) {
-    PlaylistType.M3U_URL -> t("M3U link")
+    PlaylistType.M3U_URL -> t("M3U/TXT link")
     PlaylistType.XTREAM -> t("Xtream Codes")
-    PlaylistType.M3U_FILE -> t("Local file")
+    PlaylistType.M3U_FILE -> t("Local file (.m3u/.txt)")
     PlaylistType.STALKER -> t("Stalker portal")
     PlaylistType.TVHEADEND -> t("Tvheadend")
 }
