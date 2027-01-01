@@ -1374,6 +1374,21 @@ class Media3Engine(
                 // the chip decoder as the Media3 fallback (it claims only when
                 // no hardware AVS+ decoder exists or one was forced off after
                 // a failure); stripping it left such channels with no picture.
+                // Media3's own renderer makes way for ours (SteadyVideo.kt), built as it builds its own.
+                val at = out.indexOfFirst { it.javaClass == androidx.media3.exoplayer.video.MediaCodecVideoRenderer::class.java }
+                if (at >= 0) {
+                    val decoders = codecAdapterFactory
+                    out[at] = SteadyVideoRenderer(
+                        androidx.media3.exoplayer.video.MediaCodecVideoRenderer.Builder(context)
+                            .setCodecAdapterFactory { OrderedCodec(decoders.createAdapter(it), depth = { keptForOrder }) }
+                            .setMediaCodecSelector(mediaCodecSelector).setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
+                            .setEnableDecoderFallback(enableDecoderFallback).setEventHandler(eventHandler).setEventListener(eventListener)
+                            .setMaxDroppedFramesToNotify(MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY),
+                        newDecoder = { decoderEachChannel },
+                        keepOverSize = { decoder -> (!newDecoderForSize && !needsNewDecoderForSize(decoder)).also { keptOverSize = it } },
+                        refreshNs = ::screenRefreshNs,
+                    ) { timeUs -> if (outOfOrder.onFrame(timeUs)) main.post { decoderOutOfOrder() } }
+                }
             }
 
             override fun buildAudioRenderers(
@@ -1405,28 +1420,6 @@ class Media3Engine(
                     out.addAll(0, ffmpeg)
                 }
             }
-            // Media3's own renderer makes way for ours (SteadyVideo.kt), built as it builds its own.
-            override fun buildVideoRenderers(
-                context: Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector, enableDecoderFallback: Boolean,
-                eventHandler: android.os.Handler, eventListener: androidx.media3.exoplayer.video.VideoRendererEventListener, allowedVideoJoiningTimeMs: Long,
-                out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>,
-            ) {
-                super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out)
-                val at = out.indexOfFirst { it.javaClass == androidx.media3.exoplayer.video.MediaCodecVideoRenderer::class.java }
-                if (at < 0) return
-                val decoders = codecAdapterFactory
-                out[at] = SteadyVideoRenderer(
-                    androidx.media3.exoplayer.video.MediaCodecVideoRenderer.Builder(context)
-                        .setCodecAdapterFactory { OrderedCodec(decoders.createAdapter(it), depth = { keptForOrder }) }
-                        .setMediaCodecSelector(mediaCodecSelector).setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
-                        .setEnableDecoderFallback(enableDecoderFallback).setEventHandler(eventHandler).setEventListener(eventListener)
-                        .setMaxDroppedFramesToNotify(MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY),
-                    newDecoder = { decoderEachChannel },
-                    keepOverSize = { decoder -> (!newDecoderForSize && !needsNewDecoderForSize(decoder)).also { keptOverSize = it } },
-                    refreshNs = ::screenRefreshNs,
-                ) { timeUs -> if (outOfOrder.onFrame(timeUs)) main.post { decoderOutOfOrder() } }
-            }
-
             // GitHub #172: DVB subtitles (pictures, in MPEG-TS) reach the text renderer undecoded, and nothing was drawn.
             // Legacy decoding hands them to Media3's own DVB decoder; other subtitles take the same path as before.
             // Found by rodvieirasilva (PR #136).
@@ -1587,12 +1580,7 @@ class Media3Engine(
             val result = if (tvMode == DecoderMode.SOFTWARE) usable else usable.ifEmpty { ordered }
             // The viewer's decoder-by-name choice first, within the kind the mode allows:
             // a name outside the compatible list (or filtered out by the mode) changes nothing.
-            TvHdr.preferredFirst(result, s.preferredVideoDecoder)
-            // Reports 327 and 336 (Galaxy S24/S25): every Full HD channel with MP2 sound stayed loading on Samsung's own MP2
-            // decoder, while 720p channels with AAC played. FFmpeg's takes MP2 there, as VLC and Kodi decode it.
-            if (mimeType == MimeTypes.AUDIO_MPEG_L2 && FFMPEG_MP2) return@setMediaCodecSelector all.filterNot { it.name.startsWith(SAMSUNG_CODEC) }
-            val ordered = if (softwareFirst) all.sortedBy { it.hardwareAccelerated } else all
-            ordered.filterNot { it.name in avoidedNow }.ifEmpty { ordered }
+            return@setMediaCodecSelector TvHdr.preferredFirst(result, s.preferredVideoDecoder)
         }
 
         val preset = s.bufferPreset
@@ -4389,6 +4377,9 @@ class Media3Engine(
             audioDecoder = audioDecoderName,
             streamKind = request?.url?.let { streamKindOf(it) },
             tuneMs = tuneMs,
+            engine = "Media3",
+            decoder = videoDecoderName,
+            hdr = v?.let(::hdrKind),
         )
     }
 
@@ -4406,10 +4397,6 @@ class Media3Engine(
             scheme == "http" || scheme == "https" -> "HTTP stream"
             else -> null
         }
-            engine = "Media3",
-            decoder = videoDecoderName,
-            hdr = v?.let(::hdrKind),
-        )
     }
 
     /** The HDR kind the stream states (what reaches the screen depends on the TV); null for SDR or unsaid. */

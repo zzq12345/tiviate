@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2027-01-01 test 分支：修合併重複宣告與殘留（編譯錯誤 run 53092363404）
+
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：合併重複的 buildVideoRenderers（SteadyVideoRenderer 替換併入保留 AVS 的那一份，刪上游重複一份）；selector 尾刪重複 ordered 與已在音訊分支處理的 MP2 殘留，preferredFirst 改 return；stats 補 engine/decoder/hdr 三欄，刪 streamKindOf 後殘留的同三行
+- `app/src/main/java/app/tiviate/ui/guide/GuideScreen.kt`：BoxWithConstraints padding 改 start/end/top/bottom（無 start/end/vertical 重載）
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：sectionMenuLabels when 補 Section.MOVE 分支
+- `CHANGELOG.md`：補本條逐檔說明
+
 ### 2027-01-01 test 分支：補推完整 main/core 源碼（遠端缺檔致編譯錯誤 run 53090678014）
 
 - `app/src/main/java/**`、`core/src/main/**`、`app/build.gradle.kts`、`build.gradle.kts`、`core/build.gradle.kts`、`settings.gradle.kts`、`gradle/libs.versions.toml`、`app/proguard-rules.pro`：本地 test 合併樹完整源碼全量補推（此前只推 115 檔子集，遠端缺自訂檔致 Unresolved reference；GuideFontManager 全樹/遠端搜尋均不存在，非真實錯誤）。內容與本地樹一致，未改邏輯

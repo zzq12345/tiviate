@@ -858,7 +858,7 @@ private fun GuideScreenBody() {
         // the multi-column grid / programme list takes the height, preview on the right.
         BoxWithConstraints(
             Modifier.fillMaxWidth().weight(if (tvLayout) 1f else 1f - top)
-                .padding(start = if (cable) CableStyle.EdgeMargin else 12.dp, end = if (cable) 0.dp else 12.dp, vertical = if (tvLayout && !cable) 12.dp else 0.dp)
+                .padding(start = if (cable) CableStyle.EdgeMargin else 12.dp, end = if (cable) 0.dp else 12.dp, top = if (tvLayout && !cable) 12.dp else 0.dp, bottom = if (tvLayout && !cable) 12.dp else 0.dp)
                 // One holder takes the keys for the grid and "This channel" alike (the guide's own key handling).
                 .focusRequester(gridFocus).focusProperties { canFocus = !tvLayout || side == SideNav.GRID }.focusable().onKeyEvent { handleKey(it.nativeKeyEvent) },
         ) {
