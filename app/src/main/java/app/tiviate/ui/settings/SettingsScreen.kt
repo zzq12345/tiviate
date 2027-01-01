@@ -2629,8 +2629,8 @@ private fun TvPlaylistsSection(
                             label = p.name,
                             caption = listOfNotNull(
                                 when (p.type) {
-                                    PlaylistType.M3U_URL -> t("M3U link")
-                                    PlaylistType.M3U_FILE -> t("Local file")
+                                    PlaylistType.M3U_URL -> t("M3U/TXT link")
+                                    PlaylistType.M3U_FILE -> t("Local file (.m3u/.txt)")
                                     PlaylistType.XTREAM -> t("Xtream Codes")
                                     PlaylistType.STALKER -> t("Stalker portal")
                                     PlaylistType.TVHEADEND -> t("Tvheadend")
@@ -2816,14 +2816,14 @@ private fun TvSettingsLevelRow(
 @Composable
 private fun AddPlaylistTypeRows(firstAction: Modifier = Modifier) {
     val nav = LocalNavigator.current
-    NavRow(t("M3U link"), { nav.push(Screen.AddPlaylist(PlaylistType.M3U_URL)) }, caption = t("Paste an .m3u or .txt playlist web address"), icon = Icons.Rounded.Link, modifier = firstAction)
+    NavRow(t("M3U/TXT link"), { nav.push(Screen.AddPlaylist(PlaylistType.M3U_URL)) }, caption = t("Paste an .m3u or .txt playlist web address"), icon = Icons.Rounded.Link, modifier = firstAction)
     NavRow(t("Xtream Codes"), { nav.push(Screen.AddPlaylist(PlaylistType.XTREAM)) }, caption = t("Server, username and password"), icon = Icons.Rounded.Key)
     NavRow(t("Stalker portal"), { nav.push(Screen.AddPlaylist(PlaylistType.STALKER)) }, tag = "add_stalker", caption = t("Portal address and MAC"))
     // Tvheadend is a TV-flavour source only; the phone build keeps its four rows.
     if (app.tiviate.ui.flavorFormFactor == FormFactor.TV) {
         NavRow(t("Tvheadend"), { nav.push(Screen.AddPlaylist(PlaylistType.TVHEADEND)) }, tag = "add_tvheadend", caption = t("Server address and login (password optional)"), icon = Icons.Rounded.SettingsInputAntenna)
     }
-    NavRow(t("Local file"), { nav.push(Screen.AddPlaylist(PlaylistType.M3U_FILE)) }, caption = t("An .m3u or .txt file on this device"), icon = Icons.Rounded.FolderOpen)
+    NavRow(t("Local file (.m3u/.txt)"), { nav.push(Screen.AddPlaylist(PlaylistType.M3U_FILE)) }, caption = t("An .m3u or .txt file on this device"), icon = Icons.Rounded.FolderOpen)
 }
 
 /**
@@ -3097,8 +3097,8 @@ private fun PlaylistCard(index: Int, p: PlaylistEntity, active: Boolean, movable
                 }
                 Text(
                     when (p.type) {
-                        PlaylistType.M3U_URL -> t("M3U link")
-                        PlaylistType.M3U_FILE -> t("Local file")
+                        PlaylistType.M3U_URL -> t("M3U/TXT link")
+                        PlaylistType.M3U_FILE -> t("Local file (.m3u/.txt)")
                         PlaylistType.XTREAM -> t("Xtream Codes")
                         PlaylistType.STALKER -> t("Stalker portal")
                         PlaylistType.TVHEADEND -> t("Tvheadend")

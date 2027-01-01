@@ -133,12 +133,12 @@ fun WelcomeScreen() {
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             // Both cards of a row grow together when a title wraps (narrow tablets, phones held sideways).
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                SourceCard(Icons.Rounded.Link, t("M3U link"), t("Paste a playlist web address"), Modifier.weight(1f).focusRequester(first), height, phone, primary = true) { nav.push(Screen.AddPlaylist(PlaylistType.M3U_URL)) }
+                SourceCard(Icons.Rounded.Link, t("M3U/TXT link"), t("Paste an .m3u or .txt playlist web address"), Modifier.weight(1f).focusRequester(first), height, phone, primary = true) { nav.push(Screen.AddPlaylist(PlaylistType.M3U_URL)) }
                 SourceCard(Icons.Rounded.Key, t("Xtream Codes"), t("Server, username and password"), Modifier.weight(1f), height, phone) { nav.push(Screen.AddPlaylist(PlaylistType.XTREAM)) }
             }
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
                 SourceCard(Icons.Rounded.Router, t("Stalker portal"), t("Portal address and MAC"), Modifier.weight(1f).testTag("welcome_stalker"), height, phone) { nav.push(Screen.AddPlaylist(PlaylistType.STALKER)) }
-                SourceCard(Icons.Rounded.Description, t("Local file"), t("An .m3u file on this device"), Modifier.weight(1f), height, phone) { nav.push(Screen.AddPlaylist(PlaylistType.M3U_FILE)) }
+                SourceCard(Icons.Rounded.Description, t("Local file (.m3u/.txt)"), t("An .m3u or .txt file on this device"), Modifier.weight(1f), height, phone) { nav.push(Screen.AddPlaylist(PlaylistType.M3U_FILE)) }
             }
         }
     }
@@ -241,11 +241,11 @@ fun WelcomeScreen() {
                                 },
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            SourceRow(Icons.Rounded.Link, t("M3U link"), t("Paste a playlist web address")) { nav.push(Screen.AddPlaylist(PlaylistType.M3U_URL)) }
+                            SourceRow(Icons.Rounded.Link, t("M3U/TXT link"), t("Paste an .m3u or .txt playlist web address")) { nav.push(Screen.AddPlaylist(PlaylistType.M3U_URL)) }
                             SourceRow(Icons.Rounded.Key, t("Xtream Codes"), t("Server, username and password")) { nav.push(Screen.AddPlaylist(PlaylistType.XTREAM)) }
                             SourceRow(Icons.Rounded.Router, t("Stalker portal"), t("Portal address and MAC"), tag = "welcome_stalker") { nav.push(Screen.AddPlaylist(PlaylistType.STALKER)) }
                             SourceRow(Icons.Rounded.SettingsInputAntenna, t("Tvheadend"), t("Server address and login (password optional)"), tag = "welcome_tvheadend") { nav.push(Screen.AddPlaylist(PlaylistType.TVHEADEND)) }
-                            SourceRow(Icons.Rounded.Description, t("Local file"), t("An .m3u file on this device")) { nav.push(Screen.AddPlaylist(PlaylistType.M3U_FILE)) }
+                            SourceRow(Icons.Rounded.Description, t("Local file (.m3u/.txt)"), t("An .m3u or .txt file on this device")) { nav.push(Screen.AddPlaylist(PlaylistType.M3U_FILE)) }
                             Box(Modifier.padding(top = 12.dp)) { demo() }
                             // Restore/Sync were phone-only: on TV the dialogs existed but
                             // no row could reach them. Same expanded list, below demo.

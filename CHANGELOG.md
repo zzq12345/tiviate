@@ -4,6 +4,13 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2027-01-01 新增清單標籤改 M3U/TXT 連結、本地檔案（.m3u/.txt）
+
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：新增其他播放清單右欄「M3U連結」改「M3U/TXT連結」、「本地檔案」改「本地檔案（.m3u/.txt）」，清單類型標籤同步，說明文字已含 .txt。
+- `app/src/main/java/app/tiviate/ui/welcome/WelcomeScreen.kt`／`AddPlaylistScreen.kt`／`app/src/main/java/app/tiviate/ui/guide/GuideScreen.kt`／`app/src/main/java/app/tiviate/data/PhoneLink.kt`：同標籤與說明同步。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：新增兩標籤簡/繁譯名。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2027-01-01 節目源支援 txt 文件（本地＋URL）
 
 - `core/src/main/kotlin/app/tiviate/core/m3u/M3uParser.kt`：解析 txt 格式「頻道名,URL」（`#` 分隔多源各成一台）、「頻道名 URL」、「頻道名$URL」，「分組,#genre#」設定後續頻道分組；M3U 原路徑不變，本地文件與 URL 清單共用同一解析器。
