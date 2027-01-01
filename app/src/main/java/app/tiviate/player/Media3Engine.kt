@@ -769,6 +769,9 @@ class Media3Engine(
                             }
                             failed != null && switchOtherAudioTrack(failed) -> Unit
                             else -> app.tiviate.data.EventLog.note("Player", "Picture playing but no sound renders (${failed?.sampleMimeType}); no other sound route left")
+                        }
+                    }
+                }
                 if (video != null && !softwareVideo && !settings.preferSoftwareDecoder && !settings.useTunneling) {
                     val c = p.videoDecoderCounters?.also { it.ensureUpdated() }
                     // Without a surface (another app on top) no picture can be shown.
@@ -850,6 +853,7 @@ class Media3Engine(
                     val shown = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount.toLong() }
                     if (shown != null) tunnelledRate.onSample(SystemClock.elapsedRealtime(), p.isPlaying, shown)?.let { fps -> _state.update { it.copy(frameRate = fps) } }
                 }
+            }
             }
             main.postDelayed(this, 1_000)
         }
@@ -1400,6 +1404,7 @@ class Media3Engine(
                     out.removeAll(ffmpeg)
                     out.addAll(0, ffmpeg)
                 }
+            }
             // Media3's own renderer makes way for ours (SteadyVideo.kt), built as it builds its own.
             override fun buildVideoRenderers(
                 context: Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector, enableDecoderFallback: Boolean,

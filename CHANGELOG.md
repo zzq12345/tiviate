@@ -4,6 +4,11 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2027-01-01 test 分支：修 Media3Engine 合併括號錯位（編譯錯誤 run 53090101508）
+
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：補回合併插入上游區塊時遺失的 5 個 `}`：tick 內 silent-audio when/if 關閉 3 個（frozen/jerk 區塊原本被吞進 when）、tick 外層 if 關閉 1 個、buildAudioRenderers 關閉 1 個（buildVideoRenderers 原本嵌在其中）。括號總數 1112/1112 平衡、類成員深度全為 1；全局原生/MStar AVS2/MPD-DRM 閘門邏輯未改
+- `CHANGELOG.md`：補本條逐檔說明
+
 ### 2027-01-01 test 分支：修 Media3Engine/Recovery 合併殘留註釋（編譯錯誤 run 53089484309）
 
 - `app/src/main/java/app/tiviate/player/Media3Engine.kt`：補回 avoidedByChannel 註釋缺失的 `/**` 開頭（163-166 行裸 `*` 致後續 806/848/889/1118/1260/1265/1269/1434/1612/2480/2484/2486/5013 連鎖語法錯誤）
