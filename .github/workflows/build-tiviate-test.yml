@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: main
+          ref: test
 
       # APK icon (Xivimate TV/play art, text and watermark cropped out).
       # push-files only carries UTF-8, so the PNGs live base64-encoded
