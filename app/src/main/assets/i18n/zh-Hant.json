@@ -1752,5 +1752,9 @@
   "Font": "字體",
   "Chinese script": "中文繁簡",
   "Subtitle font": "字幕字體",
-  "Press OK to change": "按 OK 切換"
+  "Press OK to change": "按 OK 切換",
+  "An .m3u or .txt file on this device": "本機上的 .m3u 或 .txt 檔案",
+  "Paste an .m3u or .txt playlist web address": "貼上 .m3u 或 .txt 節目源網址",
+  "Pick an .m3u, .m3u8 or .txt file stored on this device or on a USB drive.": "選擇本機或 USB 隨身碟上的 .m3u、.m3u8 或 .txt 檔案。",
+  "That file isn't an M3U or txt playlist.": "該檔案不是 M3U 或 txt 節目源。"
 }
