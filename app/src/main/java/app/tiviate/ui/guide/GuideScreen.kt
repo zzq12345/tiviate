@@ -750,8 +750,8 @@ private fun GuideScreenBody() {
         GroupsColumn(
             playlistName = playlist?.name,
             playlistKind = when (playlist?.type) {
-                app.tiviate.data.db.PlaylistType.M3U_URL -> t("M3U link")
-                app.tiviate.data.db.PlaylistType.M3U_FILE -> t("Local file")
+                app.tiviate.data.db.PlaylistType.M3U_URL -> t("M3U/TXT link")
+                app.tiviate.data.db.PlaylistType.M3U_FILE -> t("Local file (.m3u/.txt)")
                 app.tiviate.data.db.PlaylistType.XTREAM -> t("Xtream Codes")
                 app.tiviate.data.db.PlaylistType.STALKER -> t("Stalker portal")
                 app.tiviate.data.db.PlaylistType.TVHEADEND -> t("Tvheadend")
@@ -1044,8 +1044,8 @@ private fun GuideScreenBody() {
                     GroupsColumn(
                         playlistName = playlist?.name,
                         playlistKind = when (playlist?.type) {
-                            app.tiviate.data.db.PlaylistType.M3U_URL -> t("M3U link")
-                            app.tiviate.data.db.PlaylistType.M3U_FILE -> t("Local file")
+                            app.tiviate.data.db.PlaylistType.M3U_URL -> t("M3U/TXT link")
+                            app.tiviate.data.db.PlaylistType.M3U_FILE -> t("Local file (.m3u/.txt)")
                             app.tiviate.data.db.PlaylistType.XTREAM -> t("Xtream Codes")
                             app.tiviate.data.db.PlaylistType.STALKER -> t("Stalker portal")
                             app.tiviate.data.db.PlaylistType.TVHEADEND -> t("Tvheadend")

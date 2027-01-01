@@ -231,7 +231,7 @@ class PhoneLink(
             Form.PLAYLIST -> """
                 <div class="tabs" role="radiogroup">
                   <label><input type="radio" name="type" value="xtream" checked><span>${h(t("Xtream Codes"))}</span></label>
-                  <label><input type="radio" name="type" value="m3u"><span>${h(t("M3U link"))}</span></label>
+                  <label><input type="radio" name="type" value="m3u"><span>${h(t("M3U/TXT link"))}</span></label>
                   <label><input type="radio" name="type" value="file"><span>${h(t("M3U file"))}</span></label>
                   <label><input type="radio" name="type" value="stalker"><span>${h(t("Stalker portal"))}</span></label>
                 </div>
