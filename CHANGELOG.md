@@ -4,6 +4,11 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2027-01-01 test 分支：補推完整 main/core 源碼（遠端缺檔致編譯錯誤 run 53090678014）
+
+- `app/src/main/java/**`、`core/src/main/**`、`app/build.gradle.kts`、`build.gradle.kts`、`core/build.gradle.kts`、`settings.gradle.kts`、`gradle/libs.versions.toml`、`app/proguard-rules.pro`：本地 test 合併樹完整源碼全量補推（此前只推 115 檔子集，遠端缺自訂檔致 Unresolved reference；GuideFontManager 全樹/遠端搜尋均不存在，非真實錯誤）。內容與本地樹一致，未改邏輯
+- `CHANGELOG.md`：補本條逐檔說明
+
 ### 2027-01-01 test 分支：修 Media3Engine 合併括號錯位（編譯錯誤 run 53090101508）
 
 - `app/src/main/java/app/tiviate/player/Media3Engine.kt`：補回合併插入上游區塊時遺失的 5 個 `}`：tick 內 silent-audio when/if 關閉 3 個（frozen/jerk 區塊原本被吞進 when）、tick 外層 if 關閉 1 個、buildAudioRenderers 關閉 1 個（buildVideoRenderers 原本嵌在其中）。括號總數 1112/1112 平衡、類成員深度全為 1；全局原生/MStar AVS2/MPD-DRM 閘門邏輯未改
