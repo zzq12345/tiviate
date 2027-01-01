@@ -184,9 +184,6 @@ class FrozenPictureWatch(private val limitMs: Long = 6_000) {
      * retry/log the fallback every second when it had no route left (AVS2/AVS3
      * hardware-only, no tunneling): the other watches report once too.
      */
-     * True when the decoder gave no picture for [limitMs] while playback moved on by about as much. [leftOut]: pictures it gave
-     * that came too late or had no screen to go to. It works then, and another one changes nothing (report 499: 332 late).
-     */
     fun onSample(nowMs: Long, playing: Boolean, framesShown: Long, positionMs: Long, leftOut: Long = 0): Boolean {
         val given = framesShown + leftOut
         if (!playing || given != frames) {

@@ -4,6 +4,12 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2027-01-01 test 分支：修 Media3Engine/Recovery 合併殘留註釋（編譯錯誤 run 53089484309）
+
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：補回 avoidedByChannel 註釋缺失的 `/**` 開頭（163-166 行裸 `*` 致後續 806/848/889/1118/1260/1265/1269/1434/1612/2480/2484/2486/5013 連鎖語法錯誤）
+- `app/src/main/java/app/tiviate/player/Recovery.kt`：刪 FrozenPictureWatch.onSample 重複註釋尾巴（187-189 行裸 `*`/`*/` 合併殘留，保留完整版註釋）
+- `CHANGELOG.md`：補本條逐檔說明
+
 ### 2027-01-01 test 分支：修 EpgSyncer companion object 被擠出類外（編譯錯誤）
 
 - `app/src/main/java/app/tiviate/data/sync/EpgSyncer.kt`：刪 WantedChannels.add() 後多出的一個 `}`（合併殘留）。該多餘括號提前關閉 EpgSyncer，使 companion object 落在類外，DAY/PORTAL_GUIDE/PORTAL_GUIDE_HOURS/DOWNLOAD_THREADS/BATCH/CHANNEL_BATCH/PROGRESS_INTERVAL_MS/CLOCK_WRONG/CLOCK_SET 全部 Unresolved（連帶 StalkerPastDays 的 PORTAL_GUIDE/size）。常數定義本身與上游 1.6.4 一致，未改值

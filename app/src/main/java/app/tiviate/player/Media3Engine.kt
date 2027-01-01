@@ -160,6 +160,7 @@ class Media3Engine(
     @Volatile private var audioDecoderName: String? = null
     /** Tune to first playing picture of the current request, for the Stats overlay; null until it plays. */
     @Volatile private var tuneMs: Long? = null
+    /**
      * Video decoders that gave a channel's pictures out of order (GitHub #170): that channel gets the next one, for this run
      * of the app. By channel: kept for all of them, one such channel took the device's decoder from every other until
      * Tiviate was started again (discussion #224).
