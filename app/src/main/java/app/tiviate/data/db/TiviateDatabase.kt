@@ -12,11 +12,13 @@ import androidx.room.RoomDatabase
         GroupPrefEntity::class, CustomGroupEntity::class, CustomGroupMemberEntity::class,
         MovieEntity::class, SeriesEntity::class, WatchProgressEntity::class, RecordingEntity::class,
         VodMarkEntity::class, TitlePrefEntity::class, MetaCacheEntity::class, ProfileEntity::class, KidsGroupEntity::class,
+        ListEpisodeEntity::class,
     ],
     // v12/v13 are this build's EPG choice and quality-variant folding (already on viewers' boxes);
     // upstream 0.9.27's own v12 (per-title subtitle sync) is v14 here, and upstream 0.9.28's v13
-    // (own groups across playlists, quality family) is v15. Schema 15.json is KSP-generated.
-    version = 15,
+    // (own groups across playlists, quality family) is v15, and upstream 1.6.4's v14 (M3U list
+    // episodes) is v16. Schema 16.json is KSP-generated.
+    version = 16,
     exportSchema = true,
 )
 abstract class TiviateDatabase : RoomDatabase() {

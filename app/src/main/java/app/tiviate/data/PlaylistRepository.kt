@@ -258,7 +258,7 @@ class PlaylistRepository(
         }
         // A panel link's (get.php) films and series play with its login only. A link without one takes them away now:
         // the next library update may fail and would leave titles that cannot play.
-        if (xtreamCredentialsFromM3uUrl(url.trim()) == null) { db.vod().deleteMovies(id); db.vod().deleteSeries(id) }
+        if (xtreamCredentialsFromM3uUrl(url.trim()) == null) { db.vod().deletePanelMoviesBlocking(id); db.vod().deletePanelSeriesBlocking(id) }
     }
 
     /** Names editor: saves the lists and renames the playlist's channels right away. */
@@ -606,7 +606,8 @@ class PlaylistRepository(
     /**
      * The scheduled update (background job, and once when Tiviate starts): playlists that are due
      * under [mode], then the guide. At start the guide only updates when [guideOnStart] is on and it
-     * is over an hour old, or when a playlist was just reloaded.
+     * is over an hour old, or when a playlist was just reloaded. [again]: Android stopped this update after its 10 minutes, and
+     * it goes on with the guides it didn't get to (report 734: a slow box began with the first one each time, all day long).
      */
     suspend fun scheduledUpdate(
         mode: PlaylistUpdate,
@@ -615,6 +616,7 @@ class PlaylistRepository(
         forceStart: Boolean = false,
         sourcesOnStart: Boolean = true,
         epgOnStart: Boolean = true,
+        again: Boolean = false,
     ) {
         val enabled = db.playlists().all().filter { it.enabled }
         val now = clock()
@@ -657,10 +659,15 @@ class PlaylistRepository(
         // recent the last success was; the only hold-back is failure backoff for a source
         // that has failed repeatedly in this process (see EpgFailureBackoff), and a manual
         // "Update guide now" always tries every source.
-        if ((startUpdate && epgOnStart) || (!startUpdate && (!atStart || reloaded.isNotEmpty() || SyncScheduler.shouldSyncOnStart(guideOnStart, oldestGuideUpdate(enabled), now)))) {
+        if ((startUpdate && epgOnStart) || (!startUpdate && (!atStart || again || reloaded.isNotEmpty() || SyncScheduler.shouldSyncOnStart(guideOnStart, oldestGuideUpdate(enabled), now)))) {
             withGuideLock {
                 try {
-                    epgSyncer.syncPlaylists(enabled.map { it.id }, respectFailureBackoff = true) // shared guide links download once
+                    // Shared guide links download once; a stopped update going on (again) leaves the guides
+                    // loaded within AGAIN_MS, unless a playlist just reloaded and wants every guide.
+                    epgSyncer.syncPlaylists(
+                        enabled.map { it.id }, respectFailureBackoff = true,
+                        loadedSince = if (again && reloaded.isEmpty() && !startUpdate) now - SyncScheduler.AGAIN_MS else Long.MAX_VALUE,
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -731,7 +738,7 @@ class PlaylistRepository(
         val sql = db.openHelper.readableDatabase
         val live = db.playlists().all().mapTo(HashSet()) { it.id }
         val gone = HashSet<Long>()
-        for (table in listOf("channel", "movie", "series")) distinctIds(sql, table, "playlistId").filterTo(gone) { it > 0 && it !in live }
+        for (table in listOf("channel", "movie", "series", "list_episode")) distinctIds(sql, table, "playlistId").filterTo(gone) { it > 0 && it !in live }
         val cleared = gone.count { id -> db.playlists().get(id) == null && run { deleteRows(id, db.epg().autoSource(id)?.id); true } }
         // A playlist's own guide whose playlist is gone (its delete stopped before the guide went).
         val autoGuides = ArrayList<Pair<Long, Long>>()
@@ -754,6 +761,7 @@ class PlaylistRepository(
         db.deleteInBatches("channel", "playlistId", playlistId)
         db.deleteInBatches("movie", "playlistId", playlistId)
         db.deleteInBatches("series", "playlistId", playlistId)
+        db.deleteInBatches("list_episode", "playlistId", playlistId)
         db.withTransaction {
             db.epg().autoSource(playlistId)?.let { src ->
                 // Other playlists may share this guide row: it stays for them.

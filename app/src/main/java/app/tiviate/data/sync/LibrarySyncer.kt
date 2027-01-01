@@ -36,16 +36,18 @@ class LibrarySyncer(
     private val slow = http.newBuilder().readTimeout(90, TimeUnit.SECONDS).build()
 
     /**
-     * Returns how many films and series were loaded (0 for playlists without an Xtream login). Films and series load on their own:
+     * Returns how many films and series were loaded (0 for playlists without an Xtream login, whose M3U list may have its own). Films and series load on their own:
      * one failing keeps that list as it was and still loads the other; it then throws the first failure.
      */
     suspend fun sync(playlistId: Long): Int = withContext(BackgroundSync.dispatcher) {
         val p = db.playlists().get(playlistId) ?: return@withContext 0
         if (p.type == app.tiviate.data.db.PlaylistType.STALKER) return@withContext behindTheScreen { syncPortal(p) }.also { LibraryRepository.markAdult(db, p.id, emptySet(), emptySet(), clock()) }
         val creds = LibraryRepository.libraryCreds(p) ?: run {
-            // An M3U link edited away from a panel's: what the old one loaded can't be played any more.
-            db.vod().deleteMovies(p.id)
-            db.vod().deleteSeries(p.id)
+            // Its films and series are the ones in the list (PlaylistSyncer). An M3U link edited away from a panel's: what the
+            // old one loaded can't be played any more.
+            db.vod().deletePanelMoviesBlocking(p.id)
+            db.vod().deletePanelSeriesBlocking(p.id)
+            LibraryRepository.markAdult(db, p.id, emptySet(), emptySet(), clock())
             return@withContext 0
         }
         // Its own stamp, never the previous load's (same millisecond): deleteStale must tell them apart.
@@ -91,12 +93,13 @@ class LibrarySyncer(
             }
         }
         if (movies.isNotEmpty()) db.vod().upsertMoviesBlocking(movies)
-        // An empty answer (provider hiccup) must not wipe the stored films, as with channels.
-        if (movieCount == 0 && db.vod().movieCountBlocking(p.id) > 0) {
+        // An empty answer (provider hiccup) must not wipe the stored panel films, as with channels;
+        // films from the M3U list itself (PlaylistSyncer) stay either way.
+        if (movieCount == 0 && db.vod().hasPanelMoviesBlocking(p.id)) {
             throw SyncException("The provider sent no films. Your films were kept; try again later.")
         }
         // Only after the list arrived in full: what the provider dropped goes.
-        db.vod().deleteStaleMoviesBlocking(p.id, stamp)
+        if (movieCount == 0) db.vod().deletePanelMoviesBlocking(p.id) else db.vod().deleteStaleMoviesBlocking(p.id, stamp)
         return movieCount
     }
 
@@ -117,10 +120,13 @@ class LibrarySyncer(
             }
         }
         if (series.isNotEmpty()) db.vod().upsertSeriesBlocking(series)
-        if (seriesCount == 0 && db.vod().seriesCountBlocking(p.id) > 0) {
+        if (seriesCount == 0 && db.vod().hasPanelSeriesBlocking(p.id)) {
             throw SyncException("The provider sent no series. Your series were kept; try again later.")
         }
-        db.vod().deleteStaleSeriesBlocking(p.id, stamp)
+        if (seriesCount == 0) db.vod().deletePanelSeriesBlocking(p.id) else {
+            db.vod().deleteStaleSeriesBlocking(p.id, stamp)
+            db.vod().deleteListEpisodesBlocking(p.id)
+        }
         return seriesCount
     }
 

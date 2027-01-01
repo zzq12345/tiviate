@@ -46,7 +46,9 @@ object LiveCaptions : TeeAudioProcessor.AudioBufferSink {
     private const val MAX_SEGMENT_CHARS = 160
     private const val MAX_SEGMENT_MS = 4_000L
     /** Endpoint fragments shorter than this are held and merged into the next segment. */
-    private const val FRAGMENT_MAX_CHARS = 16
+    private const val FRAGMENT_MAX_CHARS = 40
+    /** Spaceless CJK (Japanese/Chinese/Korean) fragments: character count only. */
+    private const val CJK_FRAGMENT_MAX_CHARS = 16
     private const val FRAGMENT_HOLD_MS = 1_500L
     /** The last words don't stay on a silent picture. */
     private const val CLEAR_AFTER_MS = 9_000L
@@ -254,16 +256,42 @@ object LiveCaptions : TeeAudioProcessor.AudioBufferSink {
         }
     }
 
-    internal fun joinSegments(first: String, second: String): String = when {
-        first.isEmpty() -> second
-        second.isEmpty() -> first
-        else -> "$first $second"
+    internal fun joinSegments(first: String, second: String): String {
+        val a = first.trimEnd()
+        val b = second.trimStart()
+        return when {
+            a.isEmpty() -> b
+            b.isEmpty() -> a
+            // Japanese/Chinese/Korean text takes no space between segments; a forced
+            // space also breaks the translation backend's sentence reading.
+            isCjk(a.last()) || isCjk(b.first()) -> a + b
+            else -> "$a $b"
+        }
     }
 
     internal fun isFragment(text: String): Boolean {
         val trimmed = text.trim()
-        return trimmed.length < FRAGMENT_MAX_CHARS && trimmed.split(Regex("\\s+")).size < 4
+        // Spaceless CJK text is always one "word". Recognizer endpoints chop Japanese
+        // into a few characters at a time; publishing each piece translated to one or
+        // two Chinese characters (owner, 1 Jan). Accumulate until a sentence ends
+        // (terminal punctuation) or 16 characters collect; the 1.5 s silence hold
+        // still flushes a short final sentence.
+        if (trimmed.any { isCjk(it) } && trimmed.none { it.isWhitespace() }) {
+            val endsSentence = trimmed.trimEnd('」','』','）',')','"').lastOrNull() in listOf('。','！','？','!','?','…')
+            return !endsSentence && trimmed.length < CJK_FRAGMENT_MAX_CHARS
+        }
+        // Spaced languages (English/Spanish/French/German/Russian...): a couple of
+        // words alone translate just as badly. Accumulate to a sentence end, 40
+        // characters or 8 words; the silence hold flushes short final lines.
+        val endsSentence = trimmed.trimEnd('"','\'','”','’',')','）').lastOrNull() in listOf('.','!','?','…')
+        return !endsSentence && trimmed.length < FRAGMENT_MAX_CHARS &&
+            trimmed.split(Regex("\\s+")).size < 8
     }
+
+    private fun isCjk(ch: Char): Boolean =
+        ch.code in 0x4E00..0x9FFF || ch.code in 0x3400..0x4DBF ||
+            ch.code in 0x3040..0x30FF || ch.code in 0xFF66..0xFF9F ||
+            ch.code in 0xAC00..0xD7AF
 
     internal fun tailText(text: String, maxCodePoints: Int): String {
         val length = text.codePointCount(0, text.length)

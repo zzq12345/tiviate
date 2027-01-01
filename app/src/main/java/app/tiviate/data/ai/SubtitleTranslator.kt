@@ -48,6 +48,10 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
     /** The merged original sentence, for bilingual display above its translation (discussion #175). */
     val original: StateFlow<String?> = _original
 
+    private val _diagnostic = MutableStateFlow<String?>(null)
+    /** Last playback translation failure (backend + reason), for the on-screen diagnostic; null after a success. */
+    val diagnostic: StateFlow<String?> = _diagnostic
+
     private val cache = LruCache<String, String>(1000)
     private var job: Job? = null
     /** Last normalised cue seen, so the player's repeats of one line don't restart anything (#175). */
@@ -57,6 +61,11 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
     private var bufferSinceMs = 0L
     private var generation = 0L
     private var pausedUntil = 0L
+    /** Newest sentence waiting for the translation worker; older pending ones are dropped, never queued stale. */
+    private var pendingFlush: Pair<String, Long>? = null
+    private var flushActive = false
+    /** Newest generation whose translation is on screen; a completed older sentence never overwrites a newer one. */
+    private var shownGeneration = 0L
 
     /** From the player, on its thread, each time the subtitle lines change ([lines] null: none shown). */
     fun onCues(lines: String?) {
@@ -85,8 +94,17 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         // the buffer still merges fragments for display, then lets go of the finished sentence.
         val originalOnly =
             graph.settings.latest.aiSubtitleDisplayMode == app.tiviate.data.SubtitleDisplayMode.ORIGINAL_ONLY
-        val waitMs = if (isCompleteSentence(merged) || merged.length >= MAX_MERGE_CHARS) 0L
-            else minOf(FRAGMENT_WAIT_MS, (bufferSinceMs + MAX_MERGE_WAIT_MS - clock()).coerceAtLeast(0L))
+        val cjk = isCjkText(merged)
+        val waitMs = when {
+            isCompleteSentence(merged) || merged.length >= MAX_MERGE_CHARS -> 0L
+            // CJK finals arrive a few characters at a time; 700 ms flushed each piece
+            // alone (one or two translated characters). Wait longer and collect up
+            // to a full clause; 16+ characters translate at once.
+            cjk && merged.length >= CJK_MIN_CHARS -> 0L
+            !cjk && merged.length >= SPACED_MIN_CHARS -> 0L
+            cjk -> minOf(CJK_FRAGMENT_WAIT_MS, (bufferSinceMs + CJK_MAX_MERGE_WAIT_MS - clock()).coerceAtLeast(0L))
+            else -> minOf(FRAGMENT_WAIT_MS, (bufferSinceMs + MAX_MERGE_WAIT_MS - clock()).coerceAtLeast(0L))
+        }
         val mine = generation
         job = graph.appScope.launch(Dispatchers.IO) {
             if (waitMs > 0) delay(waitMs)
@@ -95,7 +113,7 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
             buffer = null
             bufferSinceMs = 0L
             if (originalOnly) return@launch
-            flush(sentence, mine)
+            requestFlush(sentence, mine)
         }
     }
 
@@ -104,7 +122,15 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         val s = graph.settings.latest
         val key = cacheKey(sentence, s.aiTranslationBackend, s.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current, s.aiLiveSubtitlePack)
         cache.get(key)?.let {
-            if (mine == generation) _text.value = it
+            if (mine > shownGeneration) { shownGeneration = mine; _text.value = it }
+            return
+        }
+        // Already in the target language: the original IS the translation. No backend
+        // call, and no failure pause may blank it (Chinese channel, Chinese target).
+        sameLanguageText(sentence, s.aiLiveSubtitlePack, s.aiSubtitleLanguage ?: app.tiviate.ui.I18n.current)?.let {
+            cache.put(key, it)
+            _diagnostic.value = null
+            if (mine > shownGeneration) { shownGeneration = mine; _text.value = it }
             return
         }
         if (clock() < pausedUntil) return
@@ -113,22 +139,55 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            pausedUntil = clock() + 60_000
+            pausedUntil = clock() + 15_000
             EventLog.note("Assistant", "subtitle translation failed: ${(e as? AiException)?.kind ?: e.javaClass.simpleName}")
             return
         }
         cache.put(key, translated)
-        if (mine == generation) _text.value = translated
+        if (mine > shownGeneration) { shownGeneration = mine; _text.value = translated }
+    }
+
+    /**
+     * Single translation worker: a new recognised sentence must not cancel the backend
+     * call already in flight (live speech finals arrive every few seconds; cancelling
+     * each time meant no translation ever landed). Only the newest pending sentence
+     * waits; the in-flight one finishes and shows, then the newest is translated.
+     */
+    private fun requestFlush(sentence: String, mine: Long) {
+        synchronized(this) {
+            pendingFlush = sentence to mine
+            if (flushActive) return
+            flushActive = true
+        }
+        graph.appScope.launch(Dispatchers.IO) {
+            while (true) {
+                val next = synchronized(this@SubtitleTranslator) {
+                    val n = pendingFlush
+                    pendingFlush = null
+                    if (n == null) flushActive = false
+                    n
+                } ?: break
+                try {
+                    flush(next.first, next.second)
+                } catch (e: CancellationException) {
+                    synchronized(this@SubtitleTranslator) { flushActive = false }
+                    throw e
+                }
+            }
+        }
     }
 
     fun clear() {
         job?.cancel()
         generation++
+        synchronized(this) { pendingFlush = null }
+        shownGeneration = generation
         lastCue = null
         buffer = null
         bufferSinceMs = 0L
         _original.value = null
         _text.value = null
+        _diagnostic.value = null
     }
 
     /** Save and apply: forget cached lines, any buffered fragment and any failure pause, so the new backend/language take effect at once. */
@@ -252,11 +311,15 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
 
     companion object {
         /** How long an incomplete fragment waits for its continuation before translating as-is. */
-        internal const val FRAGMENT_WAIT_MS = 700L
+        internal const val FRAGMENT_WAIT_MS = 1_200L
+        internal const val CJK_FRAGMENT_WAIT_MS = 1_200L
+        internal const val CJK_MAX_MERGE_WAIT_MS = 4_000L
+        internal const val CJK_MIN_CHARS = 16
+        internal const val SPACED_MIN_CHARS = 40
         /** A merged sentence this long translates at once, complete or not. */
         internal const val MAX_MERGE_CHARS = 220
         /** Total time fragments may keep collecting before the sentence translates as-is. */
-        internal const val MAX_MERGE_WAIT_MS = 2_500L
+        internal const val MAX_MERGE_WAIT_MS = 4_000L
 
         /**
          * One line, tidy spacing: line breaks and runs of whitespace collapse to single spaces,
@@ -287,12 +350,20 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
             if (b.isEmpty()) return n
             if (n.isEmpty() || b == n || b.endsWith(n)) return b
             if (n.startsWith(b)) return n
-            // Largest word-boundary overlap: buffer's tail == next's head (rolling captions).
+            // Largest overlap: buffer's tail == next's head (rolling captions). Spaced
+            // text must overlap on a word boundary; CJK text has no spaces, so CJK
+            // adjacency is a boundary too — requiring a space there never recognised
+            // the overlap and the repeated tail was appended again, inflating the
+            // sentence sent to translate. A 2-character overlap counts only when it
+            // is all CJK (short Japanese tails like です repeat across cues).
             var overlap = 0
-            for (k in minOf(b.length, n.length) downTo 3) {
+            for (k in minOf(b.length, n.length) downTo 2) {
                 if (!b.endsWith(n.substring(0, k))) continue
-                val beforeOk = b.length == k || b[b.length - k - 1] == ' '
-                val afterOk = k == n.length || n[k] == ' ' || n[k] in ",.!?;:，。！？；：、"
+                if (k < 3 && !n.substring(0, k).all { isCjk(it) }) continue
+                val beforeOk = b.length == k || b[b.length - k - 1] == ' ' ||
+                    isCjk(b[b.length - k - 1]) || isCjk(n[0])
+                val afterOk = k == n.length || n[k] == ' ' || n[k] in ",.!?;:，。！？；：、" ||
+                    isCjk(n[k]) || isCjk(n[k - 1])
                 if (beforeOk && afterOk) { overlap = k; break }
             }
             if (overlap > 0) {
@@ -312,6 +383,32 @@ class SubtitleTranslator(private val graph: AppGraph, private val clock: () -> L
         private fun isCjk(ch: Char): Boolean =
             ch.code in 0x4E00..0x9FFF || ch.code in 0x3400..0x4DBF ||
                 ch.code in 0x3040..0x30FF || ch.code in 0xAC00..0xD7AF
+
+        internal fun isCjkText(text: String): Boolean =
+            text.any { isCjk(it) } && text.none { it.isWhitespace() }
+
+        /**
+         * The text itself when it is already in the target language (source and target
+         * share a primary language, e.g. recognised Chinese with a Chinese target), so
+         * translation-only display shows it instead of blanking on a backend that has
+         * no same-language model. Simplified Chinese into a Traditional target still
+         * gets the character conversion. Null when a real translation is needed.
+         */
+        internal fun sameLanguageText(text: String, packCode: String?, targetTag: String?): String? {
+            val target = targetTag?.trim()?.replace('_', '-')?.lowercase(Locale.ROOT)
+                ?.substringBefore('-')?.let { when (it) { "nb", "nn" -> "no"; "iw" -> "he"; "in" -> "id"; "fil" -> "tl"; else -> it } }
+                ?: return null
+            val source = LocalTranslation.detectSourceTag(text, packCode) ?: return null
+            if (source != target) return null
+            val traditional = targetTag.trim().replace('_', '-').lowercase(Locale.ROOT) in
+                setOf("zh-hant", "zh-tw", "zh-hk", "zh-mo")
+            if (source == "zh" && traditional) {
+                return runCatching {
+                    android.icu.text.Transliterator.getInstance("Simplified-Traditional").transliterate(text)
+                }.getOrDefault(text)
+            }
+            return text
+        }
 
         /** Repeated-sentence cache key: normalised text, scoped to backend, target language and recognition pack. */
         internal fun cacheKey(text: String, backend: TranslationBackend, targetTag: String, packCode: String): String =

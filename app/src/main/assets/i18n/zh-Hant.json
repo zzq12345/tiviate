@@ -1748,5 +1748,9 @@
   "This model is fetched by Google's model service in a proprietary format, so it cannot be downloaded or imported by hand. On a box without Google services it will not download: use Google free translation or the custom large model instead, or the cn-box build, whose OPUS model can be placed by hand in Download/Xivimate/models/opus-mt-en-zh/.": "此模型由谷歌模型服務下載，是專有格式，無法手動下載或匯入。沒有谷歌服務的盒子上下載不了：請改用谷歌免費翻譯或自定義大模型，或使用 cn-box 版，其 OPUS 模型可手動放到 Download/Xivimate/models/opus-mt-en-zh/。",
   "Any OpenAI-compatible service, filled in here — no need to set up the AI assistant. The key stays on this device and isn't in backups.": "任何 OpenAI 相容服務，直接在這裡填寫——不需要設定 AI 助手。金鑰只儲存在本裝置上，不會進入備份。",
   "Download the local speech model in Settings → Live translation first": "請先在 設定 → 即時翻譯 下載本地語音模型",
-  "Downloading local translation model…": "正在下載本地翻譯模型…"
+  "Downloading local translation model…": "正在下載本地翻譯模型…",
+  "Font": "字體",
+  "Chinese script": "中文繁簡",
+  "Subtitle font": "字幕字體",
+  "Press OK to change": "按 OK 切換"
 }
