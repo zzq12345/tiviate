@@ -4,6 +4,14 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2027-01-01 節目源支援 txt 文件（本地＋URL）
+
+- `core/src/main/kotlin/app/tiviate/core/m3u/M3uParser.kt`：解析 txt 格式「頻道名,URL」（`#` 分隔多源各成一台）、「頻道名 URL」、「頻道名$URL」，「分組,#genre#」設定後續頻道分組；M3U 原路徑不變，本地文件與 URL 清單共用同一解析器。
+- `app/src/main/java/app/tiviate/ui/welcome/AddPlaylistScreen.kt`：手機傳檔驗證接受 txt；本地文件說明與地址提示加 .txt。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：新增清單兩項說明加 .txt。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：新增上述文案簡/繁譯名。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2027-01-01 底部「字幕字體」彈窗擴充為即時翻譯字幕樣式全項
 
 用戶指出字幕字體彈窗沒有調用即時翻譯菜單裡的翻譯字體顏色、位置等信息。彈窗改為與設定同一組字幕樣式項，每項一行顯示當前值、按 OK 循環切換下一值，即時生效、與設定同步（同寫同一存儲欄位），選完不關彈窗、返回關閉。四分支同步：
