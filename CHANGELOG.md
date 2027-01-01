@@ -4,6 +4,14 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2027-01-01 節目源支援 txt 文件（本地＋URL）
+
+- `core/src/main/kotlin/app/tiviate/core/m3u/M3uParser.kt`：解析 txt 格式「頻道名,URL」（`#` 分隔多源各成一台）、「頻道名 URL」、「頻道名$URL」，「分組,#genre#」設定後續頻道分組；M3U 原路徑不變，本地文件與 URL 清單共用同一解析器。
+- `app/src/main/java/app/tiviate/ui/welcome/AddPlaylistScreen.kt`：手機傳檔驗證接受 txt；本地文件說明與地址提示加 .txt。
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：新增清單兩項說明加 .txt。
+- `app/src/main/assets/i18n/zh.json`／`zh-Hant.json`：新增上述文案簡/繁譯名。
+- `CHANGELOG.md`：補本條逐檔說明。
+
 ### 2027-01-01 test 分支：修合併重複宣告與殘留（編譯錯誤 run 53092363404）
 
 - `app/src/main/java/app/tiviate/player/Media3Engine.kt`：合併重複的 buildVideoRenderers（SteadyVideoRenderer 替換併入保留 AVS 的那一份，刪上游重複一份）；selector 尾刪重複 ordered 與已在音訊分支處理的 MP2 殘留，preferredFirst 改 return；stats 補 engine/decoder/hdr 三欄，刪 streamKindOf 後殘留的同三行
