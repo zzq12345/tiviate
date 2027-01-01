@@ -53,6 +53,17 @@ class SubtitleTranslatorTest {
         assertEquals("hello, world", SubtitleTranslator.mergeFragments("hello", ", world"))
         // Hyphenated word split.
         assertEquals("well-known fact", SubtitleTranslator.mergeFragments("well-", "known fact"))
+        // CJK rolling captions: the repeated tail has no space boundary, but the
+        // overlap is still recognised instead of appended a second time.
+        assertEquals(
+            "今日は良い天気ですね",
+            SubtitleTranslator.mergeFragments("今日は良い天気", "良い天気ですね"),
+        )
+        assertEquals(
+            "明日は雨ですから傘を持って",
+            SubtitleTranslator.mergeFragments("明日は雨です", "ですから傘を持って"),
+        )
+        assertEquals("我們去商店買東西", SubtitleTranslator.mergeFragments("我們去商店買", "商店買東西"))
     }
 
     @Test fun cacheKeyScopes() {
@@ -65,5 +76,14 @@ class SubtitleTranslatorTest {
         assertNotEquals(base, SubtitleTranslator.cacheKey("Hello, world.", TranslationBackend.LOCAL_OFFLINE, "zh", "en"))
         assertNotEquals(base, SubtitleTranslator.cacheKey("Hello, world.", TranslationBackend.LOCAL_OFFLINE, "zh-Hant", "zh-en"))
         assertNotEquals(base, SubtitleTranslator.cacheKey("Hello, there.", TranslationBackend.LOCAL_OFFLINE, "zh-Hant", "en"))
+    }
+
+    @Test fun sameLanguageShowsOriginal() {
+        // Chinese channel, Chinese target: original is the translation, no backend.
+        assertEquals("這是一件事", SubtitleTranslator.sameLanguageText("這是一件事", "zh-en", "zh"))
+        assertEquals("Hello there", SubtitleTranslator.sameLanguageText("Hello there", "en", "en"))
+        // Different languages still need a backend.
+        assertEquals(null, SubtitleTranslator.sameLanguageText("Hello there", "en", "zh-Hant"))
+        assertEquals(null, SubtitleTranslator.sameLanguageText("這是一件事", "zh-en", "en"))
     }
 }
