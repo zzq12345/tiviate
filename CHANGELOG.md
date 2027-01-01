@@ -4,6 +4,11 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2027-01-01 test 分支：修 EpgSyncer companion object 被擠出類外（編譯錯誤）
+
+- `app/src/main/java/app/tiviate/data/sync/EpgSyncer.kt`：刪 WantedChannels.add() 後多出的一個 `}`（合併殘留）。該多餘括號提前關閉 EpgSyncer，使 companion object 落在類外，DAY/PORTAL_GUIDE/PORTAL_GUIDE_HOURS/DOWNLOAD_THREADS/BATCH/CHANNEL_BATCH/PROGRESS_INTERVAL_MS/CLOCK_WRONG/CLOCK_SET 全部 Unresolved（連帶 StalkerPastDays 的 PORTAL_GUIDE/size）。常數定義本身與上游 1.6.4 一致，未改值
+- `CHANGELOG.md`：補本條逐檔說明
+
 ### 2027-01-01 test 分支：versionName 與官方一致 1.6.4
 
 - `app/build.gradle.kts`：versionName 非 play 由 1.6.4-test 改為 1.6.4（去掉 -test 後綴，與官方一致）；versionCode 87 不變

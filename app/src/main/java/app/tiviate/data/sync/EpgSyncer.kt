@@ -983,7 +983,6 @@ class EpgSyncer(
                 if (loose && '&' in n) NameNormalizer.guideKey(n.replace("&", " and ")).takeIf(String::isNotEmpty)?.let(names::add)
             }
         }
-        }
     }
 
     companion object {
