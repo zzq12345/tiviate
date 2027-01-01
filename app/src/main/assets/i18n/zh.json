@@ -1853,5 +1853,7 @@
   "An .m3u or .txt file on this device": "本机上的 .m3u 或 .txt 文件",
   "Paste an .m3u or .txt playlist web address": "粘贴 .m3u 或 .txt 节目源网址",
   "Pick an .m3u, .m3u8 or .txt file stored on this device or on a USB drive.": "选择本机或 U 盘上的 .m3u、.m3u8 或 .txt 文件。",
-  "That file isn't an M3U or txt playlist.": "该文件不是 M3U 或 txt 节目源。"
+  "That file isn't an M3U or txt playlist.": "该文件不是 M3U 或 txt 节目源。",
+  "M3U/TXT link": "M3U/TXT 链接",
+  "Local file (.m3u/.txt)": "本地文件（.m3u/.txt）"
 }
