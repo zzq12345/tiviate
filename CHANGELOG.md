@@ -4,6 +4,129 @@ All notable changes to Tiviate. Versions follow `versionName` in `app/build.grad
 
 ## Xivimate 自訂版更新說明
 
+### 2027-01-01 test 分支：同步上游 1.6.4＋帶入 main 最新字幕字體/攢句翻譯
+
+三方合併：base 上游 1.6.3（df20696a）、ours Xivimate 自訂 test（160aab96＋FLV 修復，未提交修改已保留）、theirs 上游 1.6.4（620d64b8，versionCode 87，103 檔）。其後 cherry-pick main ccc6c67c/ccf98310/b553fd8b（翻譯同語種/CJK/攢句）、fafa3450（底部菜單標籤寬）、4c894072（設定 Font 菜單）、df80a34a（底部字幕字體項）、c451fadc（字幕字體彈窗全項）。只推 test 分支，現行四分支（main/cn-box/export-box/no-translation）不動，不推 workflow。保留：Xivimate 名稱/包名 `app.xivimate.custom.*`/深藍圖標/固定簽名、電視寬屏界面、簡繁中文、解碼路線（電視全局原生預設開、盒子關、MStar/MTK AVS2 不開 MediaCodec、MPD/DRM 閘門、永不 tunneling）、即時翻譯（騰訊/豆包/谷歌/本地）、tvbus/sop、#222/#231。versionName 非 play 為 1.6.4-test、versionCode 87。AppSettings 主建構子未加參數（仍 250，新欄位無；df80 只改菜單序）。DB：自訂已佔 v12–v15，上游 v14（list_episode）改號 v16，migration 15→16。逐檔：
+
+- `CHANGELOG.md`：補本條逐檔說明；上游 1.6.4 原文段插入上游區（0.9.28 之前），自訂段與官方分開
+- `app/build.gradle.kts`：versionCode 86→87、versionName 1.6.3-test→1.6.4-test（play 1.6.4）；保留 Xivimate 名稱/包名/固定簽名，不跟 TVphile
+- `app/schemas/app.tiviate.data.db.TiviateDatabase/16.json`：新增：DB v16 schema（自訂 v15 + 上游 list_episode 表）；identityHash 待 KSP 建置生成核對
+- `app/src/androidTest/java/app/tiviate/FixtureServer.kt`：上游 1.6.4 androidTest 更新（自動合併）
+- `app/src/androidTest/java/app/tiviate/MigrationTest.kt`：上游 list_episode migration 測試改號 15→16
+- `app/src/androidTest/java/app/tiviate/Release161Test.kt`：上游 1.6.4 androidTest 更新（自動合併）
+- `app/src/androidTest/java/app/tiviate/Release163Test.kt`：上游 1.6.4 androidTest 更新（自動合併）
+- `app/src/androidTest/java/app/tiviate/Release164Test.kt`：新增（上游）：1.6.4 release 測試
+- `app/src/main/assets/i18n/ar.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/bg.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/bn.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/cs.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/da.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/de.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/el.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/es.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/fi.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/fr.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/gu.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/he.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/hi.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/hr.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/hu.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/it.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/ka.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/kn.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/lt.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/lv.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/ml.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/mr.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/nb.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/nl.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/pa.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/pl.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/pt-BR.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/pt-PT.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/ro.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/ru.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/sk.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/sl.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/sr.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/sv.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/ta.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/te.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/tr.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/uk.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/vi.json`：上游 1.6.4 譯文鍵（自動合併）
+- `app/src/main/assets/i18n/zh-Hant.json`：main 4c89/df80/c451 繁體字體鍵
+- `app/src/main/assets/i18n/zh.json`：上游 1.6.4 七鍵＋main 字體四鍵（Font/Chinese script/Subtitle font/Press OK to change），保留自訂簡體全表
+- `app/src/main/assets/whats_new.json`：上游 1.6.4 What's New（M3U 電影/體育頁/畫面穩定等）
+- `app/src/main/java/app/tiviate/AppGraph.kt`：上游 1.6.4 接線（自動合併）
+- `app/src/main/java/app/tiviate/data/LibraryRepository.kt`：上游 M3U 電影/劇集進 Movies & Series（自動合併）
+- `app/src/main/java/app/tiviate/data/PlaylistRepository.kt`：保留自訂 start 更新（forceStart/sourcesOnStart/epgOnStart/EventLog/withPlaylistLock），加上游 again 續跑（loadedSince=now-AGAIN_MS）與 list_episode 清理、panel 電影刪除改 deletePanel*
+- `app/src/main/java/app/tiviate/data/Settings.kt`：main df80：底部菜單加 option_subtitle_font（預設序/隱藏序/NEWER_CARDS）；AppSettings 主建構子未加參數（仍 250）
+- `app/src/main/java/app/tiviate/data/ai/LiveCaptions.kt`：main ccf+b553：日語 CJK 碎片/拼接/重疊修復＋全語種攢句後才翻譯
+- `app/src/main/java/app/tiviate/data/ai/SettingsCatalogue.kt`：上游 Zoom 改 ZOOM_STEPS（5% 步進）；保留 secondPlayer 巢狀 playbackGuide 寫法
+- `app/src/main/java/app/tiviate/data/ai/SubtitleTranslator.kt`：main ccc+ccf+b553：同語種顯示原文、worker 不取消在途後端呼叫、CJK 處理、攢句翻譯
+- `app/src/main/java/app/tiviate/data/db/BatchDelete.kt`：上游分批刪除（自動合併）
+- `app/src/main/java/app/tiviate/data/db/Daos.kt`：上游 matchRows 分頁（改 offset 分頁保 playlist 順序）、pickedKeys、@Transaction 標記；保留 deleteStale/maxSyncStamp 自訂
+- `app/src/main/java/app/tiviate/data/db/Migrations.kt`：上游 list_episode migration 13→14 改號 15→16（自訂已佔 12–15），ALL 追加 MIGRATION_15_16
+- `app/src/main/java/app/tiviate/data/db/TiviateDatabase.kt`：DB version 15→16，加 ListEpisodeEntity；註明上游 v14 改號 v16
+- `app/src/main/java/app/tiviate/data/db/VodEntities.kt`：上游 ListEpisodeEntity + VodDao list_episode/panel 刪除查詢（自動合併）
+- `app/src/main/java/app/tiviate/data/record/Recordings.kt`：上游錄影修復（自動合併）
+- `app/src/main/java/app/tiviate/data/record/StreamRecorder.kt`：上游錄影/HLS 地址修復（自動合併）
+- `app/src/main/java/app/tiviate/data/stalker/StalkerPortal.kt`：上游 Stalker portal 修復（自動合併）
+- `app/src/main/java/app/tiviate/data/sync/EpgSyncer.kt`：保留自訂並行下載/SharedDownloads/failure backoff/loose WantedChannels/增量 relink，加上游 loadedSince 跳過已載源、matchRows 分頁（offset 保順序）、WantedChannels 增量 add、relink 分頁；again 時全 relink
+- `app/src/main/java/app/tiviate/data/sync/LibrarySyncer.kt`：上游 panel/M3U 電影區分（deletePanel*、markAdult）；保留空答覆不清空 guard（改查 hasPanel*，M3U 電影不誤刪）
+- `app/src/main/java/app/tiviate/data/sync/PlaylistSyncer.kt`：上游 M3U filmsInList/TitleWriter/deleteStaleInBatches；保留自訂唯一 stamp（writer.stamp）、flush(force)、fold/quality 欄位
+- `app/src/main/java/app/tiviate/data/sync/SyncWorker.kt`：上游 MAX_TRIES/again/AGAIN_MS；保留自訂 forceStart/sourcesOnStart/epgOnStart 傳參
+- `app/src/main/java/app/tiviate/player/HlsAsTsDataSource.kt`：上游 HLS-as-TS 修復（自動合併）
+- `app/src/main/java/app/tiviate/player/LiveBuffer.kt`：上游 run/call.cancel/ensureCurrent/discontinuity/part 重試/redirect base；保留 tvAvs3=true
+- `app/src/main/java/app/tiviate/player/LiveListInterceptor.kt`：新增（上游）：直播清單地址攔截
+- `app/src/main/java/app/tiviate/player/Media3Engine.kt`：三方合併：保留全部自訂解碼路線（全局原生/MStar AVS2/MPD-DRM 閘門/FLV 單次啟動/held picture 清除），加上游 damagedSound、RealLoadControl、joinsFields、non-IDR 新解碼器、softwareTooSlow、videoDecoderFailed 收窄+videoDecoderBroke（MStar 守衛含兩者）、HDR layer renew、dropBuffer
+- `app/src/main/java/app/tiviate/player/MpvPlayer.kt`：上游 mpv 第二播放器修復（自動合併；libmpv 仍未進 APK，見風險）
+- `app/src/main/java/app/tiviate/player/RealBuffer.kt`：新增（上游）：真實緩衝/RealLoadControl
+- `app/src/main/java/app/tiviate/player/Recovery.kt`：上游 picturesBeforeStart、OutOfOrderWatch.MAX_PLACES 可見性（去 CR 三方合併）
+- `app/src/main/java/app/tiviate/player/SteadySound.kt`：新增（上游）：DolbyGuard/SettledSound，損壞 Dolby 音軌丟棄
+- `app/src/main/java/app/tiviate/player/SteadyVideo.kt`：上游畫面穩定修復（自動合併）
+- `app/src/main/java/app/tiviate/player/SubtitleClock.kt`：上游 DolbyGuardReaders + HLS joinFields；保留 tvAvs/guardSubtitles 參數
+- `app/src/main/java/app/tiviate/player/WholePictures.kt`：上游 WholePictureReaders 走 DolbyGuard（自動合併）
+- `app/src/main/java/app/tiviate/ui/guide/GuideScreen.kt`：上游 Loop lists 指南↑過 tabs 到末行；保留自訂 TV listIndex 迴圈
+- `app/src/main/java/app/tiviate/ui/organise/Managers.kt`：main df80：OPTION_CARD_TITLES 加 option_subtitle_font；保留 option_player
+- `app/src/main/java/app/tiviate/ui/player/OptionsPanel.kt`：main fafa+4c89+df80：底部菜單按標籤寬度/可讀字體、字幕字體項
+- `app/src/main/java/app/tiviate/ui/player/PlayerScreen.kt`：上游 1.6.4（ZOOM_STEPS 等）＋main df80/c451 字幕字體彈窗全項（大小/位置/畫面移位/背景/譯文顏色/顯示模式/繁簡，OK 循環即時生效）
+- `app/src/main/java/app/tiviate/ui/player/PlayerViewModel.kt`：main df80：字幕字體彈窗狀態接線
+- `app/src/main/java/app/tiviate/ui/player/VideoSurface.kt`：main ccc：即時翻譯同語種顯示原文＋螢幕診斷（去 CR 三方合併）
+- `app/src/main/java/app/tiviate/ui/search/SearchScreen.kt`：上游搜尋修復（自動合併）
+- `app/src/main/java/app/tiviate/ui/search/SportsBoard.kt`：上游體育頁崩潰修復（自動合併）
+- `app/src/main/java/app/tiviate/ui/settings/SettingIcons.kt`：main df80：字幕字體項圖標
+- `app/src/main/java/app/tiviate/ui/settings/SettingsScreen.kt`：上游 1.6.4 設定修復＋main 4c89 明確 Font 菜單（小/中/大＋繁簡）
+- `app/src/main/java/app/tiviate/ui/theme/Tokens.kt`：main 4c89：字體菜單相關 token
+- `app/src/test/java/app/tiviate/data/PlaylistRepositoryTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `app/src/test/java/app/tiviate/data/ai/SherpaModelsTest.kt`：main ccc/ccf/b553 翻譯修復測試
+- `app/src/test/java/app/tiviate/data/ai/SubtitleTranslatorTest.kt`：main ccc/ccf/b553 翻譯修復測試
+- `app/src/test/java/app/tiviate/data/db/DaoTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `app/src/test/java/app/tiviate/data/record/StreamRecorderTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `app/src/test/java/app/tiviate/data/sync/LibrarySyncerTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `app/src/test/java/app/tiviate/data/sync/PlaylistSyncerTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `app/src/test/java/app/tiviate/data/sync/StalkerSyncTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `app/src/test/java/app/tiviate/player/AudioDecoderFallbackTest.kt`：保留自訂 DRA/AV3A privateAudioFallback 測試＋上游 videoDecoderFailed/Broke 測試
+- `app/src/test/java/app/tiviate/player/HlsAsTsDataSourceTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `app/src/test/java/app/tiviate/player/LiveBufferTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `app/src/test/java/app/tiviate/player/LiveListInterceptorTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `app/src/test/java/app/tiviate/player/RealBufferTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `app/src/test/java/app/tiviate/player/RecoveryTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `app/src/test/java/app/tiviate/player/SteadySoundTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `app/src/test/java/app/tiviate/player/SteadyVideoTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `app/src/test/java/app/tiviate/player/WholePicturesTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `app/src/test/java/app/tiviate/ui/search/SpoilerTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `core/src/main/kotlin/app/tiviate/core/m3u/M3uTitles.kt`：新增（上游）：M3U 電影/劇集標題解析
+- `core/src/main/kotlin/app/tiviate/core/match/EpgMatcher.kt`：上游 EPG loose matching 修復（自動合併）
+- `core/src/main/kotlin/app/tiviate/core/stalker/Stalker.kt`：上游 Stalker 修復（自動合併）
+- `core/src/test/kotlin/app/tiviate/core/m3u/M3uTitlesTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `core/src/test/kotlin/app/tiviate/core/match/EpgMatcherLooseTest.kt`：上游 1.6.4 單元測試更新/新增（自動合併）
+- `fastlane/metadata/android/en-US/changelogs/87.txt`：新增（上游）：1.6.4 fastlane changelog
+
+降級/風險：(1) mpv 第二播放器 libmpv.so/libplayer.so 仍未進 APK（workflow 只警告），1.6.4 的 mpv 修復暫不可用；(2) schema 16.json identityHash 待 KSP 建置生成核對，migration 測試未跑；(3) 本地無編譯驗證（Gradle daemon 記憶體不足），待 CI 建置；(4) EPG matchRows 改 offset 分頁保 playlist 順序，與上游 id 游標不同，大清單效能待實機；(5) PlaylistSyncer 空頻道但有電影時按上游語意清頻道；(6) GuideScreen 上游 tabs↑迴圈與自訂 TV 導航並存，待實機驗焦點。待建置後實機：啟動不閃退、M3U 電影進 Movies & Series、體育頁、慢動作/卡頓台、FLV 出圖、字幕字體彈窗、日語/英語整句譯文、指南↑迴圈。
+
+
 ### 2026-12-31 test 分支：修 FLV 出圖慢（play 重複啟動＋held picture 蓋住原生畫面）
 
 用戶實機：test 版 FLV 台 6-7 秒才出圖，現行 0.9.28 同台很快。審計根因兩處，都在合併帶入的 play() 尾巴與原生路線。逐檔：
@@ -1227,6 +1350,44 @@ Xivimate 電視版（tv APK）設定→關於不再顯示「幫助與反饋」�
   - `app/src/main/java/app/tiviate/player/TvNativePlayer.kt`：新增系統 MediaPlayer 包裝（URL 資格檢查、Surface attach、prepared／出畫／錯誤回調、20 秒未 prepared 失敗釋放）。
   - `app/src/test/java/app/tiviate/player/NativeAvsPlayerTest.kt`：新增原生兜底 URL 與資格條件測試。
 - **回退記錄**：同日曾加入的 DRM 階段持久化與 N1 直接 Widevine L3 起播已取消，代碼回退到當日 07:40 的逐級 DRM 重試行為（每次開播從頭、失敗才逐級重試）；這兩項不生效，不要再重引入，除非重新明確要求並實機驗證。
+
+## 1.6.4 — 2027-01-01
+
+### New
+- **Films and series of an M3U playlist** (Reddit, pruebasa and Expensive-Elk3791) show in Movies & Series, also without a
+  panel's login. An Xtream panel's own film links leave Live TV; other film files (mkv, mp4, avi…) show in both places.
+  Favourites, films in own groups and hidden, locked or kids groups stay on Live TV as they were. Settings → Playlists →
+  What to load turns this off: with Movies or Series off, they are channels as before.
+- **Zoom in steps of 5 %** (report 668).
+
+### Changed
+- **A new video decoder for each picture size** on Amlogic and Nvidia boxes and with Android's software decoders (reports
+  642, 643, 647, 649, 680, 694, 695, 709, 717): the one kept from the channel before broke there. Other boxes learn it when it happens.
+
+### Fixed
+- **The Sports page closed the app** when a competition was listed in two seasons (reports 646 to 731).
+- **Slow motion that never ended** (GitHub #224, Reddit, Christian3x): on a box a little too slow for a channel, 1.6.3 showed every late
+  picture and never caught up. Pictures more than half a second late are left out again.
+- **A jerking picture** (reports 651, 657, 660, 667) is started again once with a new decoder, and with both fields of an
+  interlaced picture sent together, also in HLS. What helped is kept for the other channels.
+- **A picture that stops while the sound goes on** (report 704): the new decoder gets both fields together. When the stream's own
+  pictures are behind its sound (report 675), the decoder stays.
+- **Channels without IDR pictures** (GitHub #241) get their own decoder, so they no longer break the next channel's picture.
+- **The software decoder where it is too slow** (reports 672, 706): the device's own comes back.
+- **Pictures far out of order** on MediaTek (reports 681, 682, 698): a fresh decoder first, another one only when that doesn't last.
+- **The TV stayed in Dolby Vision or HDR** under the menus after a film (GitHub #231).
+- **Damaged Dolby Digital sound** ended the channel (reports 644, 649, 663, 678): the damaged parts are now left out.
+- **A second player that was only slow** (report 654) can be used again.
+- **A player still starting** was taken for one that hangs (reports 703, 714).
+- **Live lists of two servers behind one address** (reports 662, 710), while watching and recording, and recordings of
+  channels whose list address stops after some minutes (GitHub #238).
+- **Rewind with quick channel changes** (reports 540, 655): the buffer of the channel before went on writing.
+- **Stalker portals** that stop after a day (GitHub #142) or give no channels at …/stalker_portal/c/ (report 656), and links refused once.
+- **A guide update that never ended on slow boxes** (report 734): Android stops background work after 10 minutes, and each time it
+  began with the first guide again, all day long, which held up channel changes. It now goes on with the guides it didn't get to.
+- **Guide matching** needs far less memory with big guides (report 648), which closed the app.
+- **Very long playlists** (report 699: 169,886 channels) closed the app while the guide was linked.
+- **"Loop lists" in the guide** (Reddit, Djjubee): Up on the first channel reaches the last one, past the tabs.
 
 ## 0.9.28 — 2026-12-26
 
